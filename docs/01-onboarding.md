@@ -274,8 +274,9 @@ adds it if needed. This uses the Documents location that PowerShell resolves.
 Apply takes a separate pre-edit copy when it adds the line to an existing
 profile. Start a new PowerShell session to load the profile. Put machine-local
 settings in the [PowerShell overlay](local-overlay-examples/profile.local.ps1.example)
-at `~/.config/oh-my-devenv/powershell/profile.local.ps1`. If the overlay sets
-`GOBIN`, the profile prepends that directory to `PATH` when it is missing.
+at `~/.config/oh-my-devenv/powershell/profile.local.ps1`. With the Go stack
+enabled, the profile prepends the overlay's `GOBIN` to `PATH` if the overlay
+sets it and `PATH` lacks that entry.
 Apply adds the mise shims directory, `~/.local/bin`, and, when the Go stack is enabled, the Go binary directory
 to the user `Path`. Restart an already running app if it still sees the old
 `Path`. Apply records missing entries in

@@ -113,8 +113,9 @@ chezmoi init --apply https://github.com/kangmingxuan/oh-my-devenv.git
 ```
 
 Use `git@github.com:kangmingxuan/oh-my-devenv.git` instead if you clone over SSH.
-chezmoi asks for your Git name, email, and whether to install the desktop
-baseline. On Linux, the system package step asks for `sudo`.
+chezmoi asks for your Git name and email, then whether to install the desktop
+baseline and the Go toolchain stack. On Linux, the system package step asks
+for `sudo`.
 
 **3. Check the result.** Look for `All checks passed.` in the
 environment-check summary. Open a new terminal so that your shell picks up the new tools.

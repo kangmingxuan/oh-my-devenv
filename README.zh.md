@@ -109,7 +109,7 @@ apply 之前请先把 Arch 完整升级。引导过程不会刷新软件包数�
 chezmoi init --apply https://github.com/kangmingxuan/oh-my-devenv.git
 ```
 
-如果你通过 SSH 克隆，改用 `git@github.com:kangmingxuan/oh-my-devenv.git`。chezmoi 会询问你的 Git 姓名、邮箱，以及是否安装桌面基线。在 Linux 上，安装系统软件包的步骤会请求 `sudo`。
+如果你通过 SSH 克隆，改用 `git@github.com:kangmingxuan/oh-my-devenv.git`。chezmoi 会询问你的 Git 姓名和邮箱，再询问是否安装桌面基线和 Go 工具链。在 Linux 上，安装系统软件包的步骤会请求 `sudo`。
 
 **3. 看到成功信号。** 在环境检查的汇总里找到 `All checks passed.`。打开一个新终端，让 shell 加载新安装的工具。
 
