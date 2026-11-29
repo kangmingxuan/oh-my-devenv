@@ -1,6 +1,6 @@
 # Technical Design: Optional Toolchain Stacks
 
-Status: proposed. Phase 1 (the Go stack) is in progress.
+Status: accepted. Phase 1 (the Go stack) shipped in v0.6.0. Phases 2 and 3 are not started.
 
 ## Decisions and Ownership
 
