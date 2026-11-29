@@ -1,6 +1,6 @@
 # Technical Design: Optional Toolchain Stacks
 
-Status: accepted. Phase 1 (the Go stack) shipped in v0.6.0. Phases 2 and 3 are not started.
+Status: accepted. Phase 1 (the Go stack) shipped in v0.6.0. The phase 2 design (section 10) is accepted, and its implementation is in progress. Phase 3 is not started.
 
 ## Decisions and Ownership
 
@@ -12,6 +12,7 @@ User proposals and feedback on 2026-11-29:
 | Deliver in small steps | Go first, then the other stacks, then install profiles. |
 | Python and uv are core | The user said Python and uv could be core. The design puts them in core. |
 | Phase 1 plan | Claude proposed one Go switch, on by default, with no uninstall on disable. The user said they had no objection to that phase 1 plan. |
+| Phase 2 plan | Claude summarized the section 10 decisions to the user. The user agreed with them. |
 
 Claude made the remaining decisions (D2–D11 and section 5) within that scope, after design reviews by Codex `gpt-6-astra`, Codex `gpt-6.2-astra`, and agy Gemini 4 Neon.
 
@@ -226,3 +227,107 @@ Assert effects, not words. Hash comments may still name Go inputs.
 ## 9. Open Questions
 
 - Should CI add one Linux apply job with `stacks.go = false`? The transition tests planned in section 7 cover the hook behavior with stubs. The Go build cache step checks only the event type today, so an off job would also need a stack-aware cache condition.
+
+## 10. Phase 2 Design
+
+Phase 2 adds the `node` and `python-tools` stacks and reuses the phase 1 mechanism. The user asked on 2026-11-29 to continue in the agreed order. Claude proposed the decisions below and summarized them to the user, who agreed with them on 2026-11-29. Codex `gpt-6.2-astra` and agy Gemini 4 Carbon reviewed the first draft. Codex `gpt-6.2-sol` and agy Gemini 4 Neon fact-checked the revision. This version includes their findings, except where an item says otherwise.
+
+### P1. Keys and prompts
+
+- Add `stacks.node` and `stacks.python-tools` beside `stacks.go`. Each gets its own `promptBoolOnce` with the prompt default `true`. The prompt texts are `Install Node.js toolchain stack` and `Install Python tools stack`. They are stable `--promptBool` keys and contain no commas.
+- Keep independent once-prompts and the existing boolean table. A later prompt redesign, such as a multichoice prompt, must keep this storage. A test with chezmoi v2.73.2 confirmed that a saved `stacks.go = false` survives an init that adds the two new keys.
+- Go templates cannot write `.stacks.python-tools`, because the name contains a hyphen. Every reader goes through the P2 partial, which uses `index`.
+
+### P2. One generic partial and one stack list
+
+- Keep the known stack names in `bootstrap/manifests/stacks.txt`, one name per line. Templates, Bash, and PowerShell all validate owner names, so one list avoids three copies. The list holds names only. Prompts stay in `.chezmoi.toml.tmpl`, and membership stays with each inventory. Carbon proposed an inline list in the partial instead. Claude kept the file, as Astra recommended, because the Bash and PowerShell manifest parsers also need the names.
+- Replace `.chezmoitemplates/stack-go` with `stack-enabled`. Call it with a map: `includeTemplate "stack-enabled" (dict "data" . "name" "node")`. It fails on an unknown name, a missing value, or a non-boolean value, and prints `true` or `false`.
+- `.chezmoiignore` loops over `stacks.txt` and calls the partial for each name. A configuration that lacks any key then fails before hooks and writes, as in D3.
+- `check.sh` and `check.ps1` probe with `execute-template`, which skips `.chezmoiignore`. Their probes validate every listed stack, not only the ones they use.
+
+### P3. Selection reaches every installer and checker
+
+A changed hash schedules a hook, but the command it runs still needs the selection.
+
+- Pass the enabled set as a space-separated argument in Bash and as `[string[]]$EnabledStacks` in PowerShell. A supplied empty string or empty array is a valid all-off selection. Omission must never mean "all tools" or "core only".
+- Only the standalone uv installers and the direct environment checkers resolve an omitted set from the active chezmoi configuration. They probe with the source checkout that contains the script (`--source`), as `check.sh` does, and honor the selected config separately.
+- Completions: replace the single `go` value in `install-shell-completions.sh` and the `-Go` switch in `install-shell-completions.ps1` and `Invoke-PowerShellCompletion` with the enabled set. `install` and `check` require an explicit set, as D4 requires today. Filter by exact membership before executable lookup. `list` takes no set, reads no stack values, and stays unfiltered for the uninstallers.
+- uv tools:
+  - Unix: hook 50 passes its rendered set to `install-uv-tools.sh`. A standalone run without it resolves the set with `execute-template` and honors `--config`.
+  - Windows: hook 50 dot-sources `install-uv-tools.ps1` and calls `Install-UvTool`, so `Install-UvTool` takes `-EnabledStacks`. The script entry point resolves an omitted set from its source checkout and honors `-Config`. `Confirm-EcosystemTool` also takes `-EnabledStacks`.
+  - The `check.sh` repair hint carries the active config and the checker's effective set, including an explicit empty set, so the repair installs what the check required.
+- Checkers:
+  - Unix hook 60 passes its rendered set to `check.sh`. Hooks 50, 55, and 60 then use the same selection, even when `--override-data` differs from the saved data. A direct `check.sh` run resolves the set from the configuration.
+  - `check.sh` has two uv consumers: the executable check (`check_manifest_cmds`) and the environment check (`check_uv_tool_envs`). Both take the selected rows.
+  - Windows hook 60 passes the set to `check.ps1`. A direct run resolves it. `check.ps1` filters the uv and completion checks before it builds the profile probe expectations.
+- Go-specific consumers keep a Go flag derived from the enabled set: `Update-HookPath`, `Get-ManagedProfilePathEntry`, `Get-ProfileProbePath`, `Confirm-ManagedProfile`, and `profile-probe.ps1`.
+
+### P4. Node stack
+
+- Members: the mise `node` entry only. No core tool needs Node: pre-commit runs gitleaks and shellcheck, and no bootstrap script calls `npm` or `npx`. The pinned `basedpyright` declares and uses `nodejs-wheel-binaries`, so Node off with Python tools on is valid.
+- The `npmrc` overlay stays user-owned and is not part of the stack. The general mise checks still cover an overlay-selected Node, as in D7.
+- A Node toggle changes the rendered mise tool table. The D5 rendered hash then reruns Unix hooks 40, 50, 55, and 60 and Windows hooks 40 and 50, and changes the Windows 55 completion fingerprint. Windows hooks 55 and 60 run on every apply.
+
+### P5. Python tools stack and the uv manifest
+
+- Members: `ruff` and `basedpyright` in `uv-tools.txt`, and the `ruff` completion. `pre-commit`, uv, and Python stay core.
+- `uv-tools.txt` takes the same optional owner column as `completions.txt`: `<requirement><TAB><stack>`. A line without the column is core.
+- Parser rules:
+  - Split on a literal TAB before trimming, because a requirement may contain spaces.
+  - Validate every row before any filtering or install: empty or unknown owner, extra column, duplicate tool name across owners.
+  - Pass only the requirement to uv and to version extraction.
+  - In Bash, check the parser's exit status. A row loop fed by process substitution does not fail when the parser fails on a later row.
+- Parser homes:
+  - Unix: add a side-effect-free sourced helper, for example `bootstrap/scripts/uv-tools.sh`, that reads and selects uv rows. `install-uv-tools.sh` and `check.sh` source it. Hooks 50 and 60 hash it. Do not put the reader in `install-uv-tools.sh`, which validates arguments and installs at top level.
+  - Windows: keep the parser in `ecosystem.ps1`, where `Read-UvToolManifest` lives today.
+  - Do not change `common.sh` or `common.ps1` for this. The rendered `run_onchange` hooks from 20 onward hash them on each platform. With the desktop baseline off, Unix hook 22 renders an empty body, and Windows omits hook 22 from the managed source state. The Windows 55 fingerprint also includes `common.ps1`. On each v0.6.0 machine, the next supported full apply after such a change would rerun the system package hook 20 and the downstream hooks whose rendered inputs changed.
+- Turning the stack off skips those entries in install and check. Installed tools stay, as in D6. The user removes them with `uv tool uninstall`. The completion installer prunes the owned `ruff` completion.
+
+### P6. Hook triggers for a stack outside the mise tool table
+
+A `python-tools` toggle does not change the mise tool table. Hash only the enabled rows of `uv-tools.txt` and `completions.txt` through a template partial, instead of the raw files.
+
+- The partial validates the whole manifest before it emits selected rows, and fails on a malformed row. Both manifests share the owner-column rules. Each validates its first column and duplicate keys by its own contract: a uv requirement for `uv-tools.txt`, and a command name with case-insensitive duplicates across all owners for `completions.txt`. A malformed disabled row then stops apply, even though the selected rows did not change.
+- Use the partial in Unix hooks 50, 55, and 60, in Windows hook 50, and for both manifest inputs of the Windows 55 fingerprint.
+- A toggle changes Unix hooks 50, 55, and 60, Windows hook 50, and the Windows 55 fingerprint. Hook 40 stays unchanged.
+- A version bump of a disabled tool does not rerun hooks or change the fingerprint, which keeps the D5 rule.
+- Windows 55 collects targets before it reuses fingerprints, so disabling the stack prunes `ruff` even with an unchanged fingerprint.
+- The smoke suite's manifest-hash contract check learns the new partial.
+
+### P7. Upgrade
+
+- Existing v0.6.0 machines run `chezmoi update --init` once more. It keeps the saved `stacks.go` and asks the two new prompts, which default to yes.
+- A plain `chezmoi update` pulls the source and stops in `.chezmoiignore`. Until the active config holds all three booleans, `chezmoi managed` and the uninstallers stop too. Recover with `chezmoi init`, then `chezmoi apply`.
+- State this in the CHANGELOG, the maintenance guide, and both README command tables.
+
+### P8. Tests
+
+- Seed all three booleans in every fixture that passes chezmoi data. Isolated template sources copy the partial and `stacks.txt`. Each negative fixture removes or corrupts exactly one key and asserts its name.
+- Migrate the direct and stub callers to the new contracts: the Unix uv repair tests and `run_uv_installer` in `run-smoke-tests.sh`, the completion test wrapper that passes literal `go`, `Phase4.Tests.ps1`, `Phase5.Tests.ps1`, and the direct calls in `ci-configuration.ps1`. Give stub tests explicit selections. Give standalone repair cases a disposable config. Derive full-stack expectations from fixture data and manifests.
+- Cover a Python-tools-only transition with Go and Node held fixed: clean off, enable, disable, unchanged off, re-enable. Record the selected uv requirements, hook 40 calls, and the owned `ruff` completion. Check core `pre-commit` in every state, retained binaries after disable, a clean direct check, and an untouched neighbor file. Test the Node toggle separately.
+- Cover an unchanged-off apply after a valid disabled pin bump: no additional change-triggered hook runs, the Windows 55 fingerprint stays the same, and enabled completion files stay untouched.
+- Cover a malformed disabled uv row and a malformed disabled completion row separately. Each makes apply fail.
+- Cover an apply whose `--override-data` selection differs from the saved one, and assert that the install and check agree.
+- Cover the all-off selection with saved data that differs from the supplied empty set.
+- Cover the completion installers with Go alone, Python tools alone, both, and neither, with `ruff` still on `PATH`.
+- Cover the uv parser with a valid first row followed by an invalid disabled row, and assert zero installs or rebuilds.
+- Cover the documented uv repair command with Python tools on and off, with saved and effective selections that differ, and from a checkout that differs from the default chezmoi source.
+- Add the new uv helper to the standalone checker fixture's script copy. Route the existing uv manifest smoke probe through the shared reader.
+- Include a v0.6.0 configuration with `stacks.go = false` in the upgrade test.
+
+### P9. Docs to update
+
+- `docs/01-onboarding.md`: the prompts, core versus optional uv tools, and cleanup with `uv tool uninstall` and `mise uninstall node`.
+- `docs/03-maintenance.md`: the upgrade step, recovery for all three keys including `chezmoi managed` and the uninstallers, and the uv repair command.
+- `docs/04-macos-preflight.md`: the prompt count, all three stacks on for the full-stack signoff, and the shared uv row reader in the manifest example.
+- `docs/02-reference.md`: the tool inventories.
+- `README.md`, `README.zh.md`: the first-run prompt descriptions, the tool inventories, and the upgrade command.
+- `bootstrap/manifests/shell/completions.txt`: the contract comment, which now names Go as the only owner. Point it at `stacks.txt`.
+- `bootstrap/scripts/ci-apply.sh`, `docs/assets/demo/Dockerfile`: the full-stack answers.
+- `CHANGELOG.md`: the new options, the upgrade step, the manifest column, and the hook reruns.
+- `docs/design/03-optional-stacks.zh.md`: sync this section after review. Update the status lines of both files when the phase status changes.
+
+### P10. Out of scope
+
+- The mise idiomatic version file setting for `python` is not part of phase 2. Claude proposed it as a separate PR. The user said on 2026-11-29 that their uv projects use whatever Python version each project needs. Claude implemented it in PR #96.
+- Install profiles stay in phase 3. Independent saved booleans let phase 3 supply first-init defaults.
