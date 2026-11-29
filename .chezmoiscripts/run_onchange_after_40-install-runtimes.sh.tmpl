@@ -18,6 +18,8 @@ if ! command -v mise >/dev/null 2>&1; then
 fi
 
 log_phase "Syncing mise-managed runtimes and tools..."
-mise install --yes
+# Install from / regardless of the apply destination, so its version files do not
+# replace the baseline request.
+(cd / && mise install --yes)
 
 log_phase_done

@@ -2,6 +2,10 @@
 # anonymous API rate limit during attestation verification.
 [settings]
 github_attestations = false
+# Let a project's .python-version or .python-versions select mise's Python.
+# Keep go out of this list: a go.mod or go.work file could then request Go,
+# and mise can install it, even when the Go stack is off.
+idiomatic_version_file_enable_tools = ["python"]
 
 [settings.aqua]
 github_attestations = false

@@ -254,6 +254,26 @@ environment variables override it for a single run:
 MISE_GITHUB_ATTESTATIONS=true MISE_AQUA_GITHUB_ATTESTATIONS=true chezmoi apply
 ```
 
+The managed config also enables mise idiomatic version files for `python` only
+(`idiomatic_version_file_enable_tools = ["python"]`). mise then reads a
+`.python-version` or `.python-versions` file in the current directory or a
+parent directory as a Python version request. A file in a directory below your
+home takes precedence over the global `config.toml` pin. A `~/.python-version`
+in the home directory itself does not override that pin. A numeric project pin can
+give mise and uv the same version request. Each tool applies its own
+configuration precedence and resolves its own interpreter, so a uv project can
+still get a different Python from uv than plain `python` gets from mise. When the selected version is missing, mise can install it when you
+invoke the `python` shim; see the mise
+[`auto_install`](https://mise.jdx.dev/configuration/settings.html#auto_install)
+and
+[`not_found_auto_install`](https://mise.jdx.dev/configuration/settings.html#not_found_auto_install)
+settings. Runtime installation, uv tool Python selection, and
+the runtime checks run mise from `/` on Unix and from the system drive root on
+Windows, regardless of the apply directory, so project pins below the root do
+not change them. To turn the behavior off on one machine, set
+`idiomatic_version_file_enable_tools = []` under `[settings]` in the
+`config.local.toml` overlay.
+
 ## Machine-local overlay slots
 
 The baseline reads a small set of user-owned files that it never deploys. The full
