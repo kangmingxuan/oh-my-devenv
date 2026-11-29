@@ -1131,26 +1131,27 @@ $env:OH_MY_DEVENV_PROFILE_LOADED = '1'
                 -not (Get-PathApplication -Name $_.Name -Optional) -and
                 -not [IO.File]::Exists((Join-Path $completionLocalData "PowerShell/completions/$($_.Name).ps1"))
         } | Select-Object -First 1
-        if ($availabilityEntry) {
-            $name = $availabilityEntry.Name
-            $completion = Join-Path $completionDirectory "$name.ps1"
-            if ([IO.File]::Exists($completion)) { throw "Completion '$completion' exists without its application." }
-            $executable = Join-Path $fixture "stub-bin/$name.exe"
-            $expectedGeneratorCalls = $generatorCalls + "$name`n"
-            try {
-                [IO.File]::Copy((Join-Path $fixture 'stub.exe'), $executable)
-                Invoke-FixtureApply
-                if (-not (Test-OwnedPowerShellCompletion -Path $completion) -or
-                    [IO.File]::ReadAllText($generatorLog) -cne $expectedGeneratorCalls) {
-                    throw "Apply did not generate exactly one completion for the newly available '$name'."
-                }
-            } finally {
-                [IO.File]::Delete($executable)
+        if (-not $availabilityEntry) {
+            throw 'The completion availability fixture requires a selected command with no application on PATH and no shipped completion.'
+        }
+        $name = $availabilityEntry.Name
+        $completion = Join-Path $completionDirectory "$name.ps1"
+        if ([IO.File]::Exists($completion)) { throw "Completion '$completion' exists without its application." }
+        $executable = Join-Path $fixture "stub-bin/$name.exe"
+        $expectedGeneratorCalls = $generatorCalls + "$name`n"
+        try {
+            [IO.File]::Copy((Join-Path $fixture 'stub.exe'), $executable)
+            Invoke-FixtureApply
+            if (-not (Test-OwnedPowerShellCompletion -Path $completion) -or
+                [IO.File]::ReadAllText($generatorLog) -cne $expectedGeneratorCalls) {
+                throw "Apply did not generate exactly one completion for the newly available '$name'."
             }
-            Invoke-FixtureApply -Reapply
-            if ([IO.File]::Exists($completion) -or [IO.File]::ReadAllText($generatorLog) -cne $expectedGeneratorCalls) {
-                throw "Apply did not prune the completion for the newly absent '$name' without generating files."
-            }
+        } finally {
+            [IO.File]::Delete($executable)
+        }
+        Invoke-FixtureApply -Reapply
+        if ([IO.File]::Exists($completion) -or [IO.File]::ReadAllText($generatorLog) -cne $expectedGeneratorCalls) {
+            throw "Apply did not prune the completion for the newly absent '$name' without generating files."
         }
 
         $checkOptions = @{
