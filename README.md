@@ -215,7 +215,7 @@ run the check command below to verify at any time. The
 | Task | Command |
 | --- | --- |
 | Pull the latest source and reapply | `chezmoi update` |
-| Upgrade from v0.6.0 or earlier to add the stack choices | `chezmoi update --init`. A plain update stops apply, `chezmoi managed`, and both uninstallers until the new keys exist. Recover with `chezmoi init`, then `chezmoi apply`. [Upgrade details](docs/03-maintenance.md#release--rollout) |
+| Upgrade from v0.6.0 or earlier to add the stack choices | `chezmoi update --init`. The active config must have all three stack keys as booleans. With a missing or invalid key, a plain `chezmoi update` stops at apply. `chezmoi managed` and both uninstallers also fail. Recover with `chezmoi init`, then `chezmoi apply`. [Upgrade details](docs/03-maintenance.md#release--rollout) |
 | Reapply after you edit the local source | `chezmoi apply` |
 | Check the environment without applying configuration or installing tools (macOS and Linux) | `bash "$(chezmoi source-path)/bootstrap/scripts/check.sh"` |
 

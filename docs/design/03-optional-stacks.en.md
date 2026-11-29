@@ -90,6 +90,9 @@ chezmoi applies entries one at a time and renders each entry when it applies it,
 
 Commands that evaluate `.chezmoiignore`, including `apply` and `managed`, run this guard. `chezmoi execute-template` skips `.chezmoiignore`; a probe reaches the check only when its template calls the partial. `uninstall.sh` and `uninstall.ps1` call `chezmoi managed`, so they also fail until the active configuration supplies a valid `stacks.go` boolean. `chezmoi init` is one way to restore it.
 
+This paragraph describes the phase 1 guard. Phase 2 requires all three stack
+values to be booleans. See [P7](#p7-upgrade).
+
 The upgrade path for an existing machine is one command: `chezmoi update --init`. It pulls the new source, regenerates the configuration (the prompt defaults to keeping Go), and applies. A plain `chezmoi update` updates the source checkout first, then fails with the `chezmoi init` message before it changes any destination file. Phase 1 documents this step in the CHANGELOG and the maintenance doc. Phase 2 adds keys and repeats this step once.
 
 ### D4. Declare membership where each item lives

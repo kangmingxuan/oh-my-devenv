@@ -135,15 +135,19 @@ hook 20 的设备策略规则停止 apply。
 
 每次 apply 时，hook 55 读取共享的逐行命令清单
 [`bootstrap/manifests/shell/completions.txt`](../../bootstrap/manifests/shell/completions.txt)。
-安装器创建缺失的脚本，并替换输入指纹已变化的受管脚本。输入指纹涵盖共享清单、安装器及
-辅助脚本、Windows 系统包清单、mise 配置，以及 Go 和 uv 清单。安装器将指纹写入每个
-脚本的归属标记。对于仍在清单中且在 `PATH` 上可用的命令，指纹相同时保留受管文件，也跳过对应的生成器。
+安装器创建缺失的脚本，并替换输入指纹已变化的受管脚本。指纹涵盖安装器及辅助脚本、
+Windows 系统包清单、渲染后的 mise 配置，以及补全和 uv 清单中的核心条目和已启用栈的条目。
+模板先校验这两份清单的全部条目，再选择参与哈希计算的条目。只有启用 Go 栈时，Go 清单才
+计入指纹。只要修改后的版本合法，调整禁用栈中 uv 工具的锁定版本就不会改变指纹。
+安装器将指纹写入各脚本的归属标记。对于已选中且仍可在 `PATH` 上找到的命令，指纹相同时，
+安装器保留受管文件并跳过生成器。
 若 `PATH` 上的命令需要创建或替换补全脚本，优先使用上游安装位置
 `%LOCALAPPDATA%\PowerShell\completions` 中现有的 PowerShell 补全。无现有脚本时，
-使用该命令的生成器。安装和检查要求清单中的每个命令都有 PowerShell 生成器适配器。
-已知命令的应用程序不在 `PATH` 上时，记录原因。
-带归属标记的脚本存放在 `%LOCALAPPDATA%\oh-my-devenv\completions\powershell`。
-命令从清单移除或在 `PATH` 上变为不可用时，安装器清除对应的受管脚本。
+使用该命令的生成器。安装和检查要求每个选中的命令都有 PowerShell 生成器适配器。
+选中的命令包括核心命令和已启用栈的命令。若所选命令的应用程序不在 `PATH` 上，安装和
+检查会记录原因并跳过该命令。
+安装器将带归属标记的脚本存放在 `%LOCALAPPDATA%\oh-my-devenv\completions\powershell`。
+命令从清单移除、所属栈被禁用或应用程序不在 `PATH` 上时，安装器清除对应的受管脚本。
 检查会报告缺失或过时的脚本。列表会为卸载返回所有受管脚本，包括过时条目。
 [mise 补全配置](https://mise.jdx.dev/shell-setup.html#autocompletion)
 
@@ -245,7 +249,10 @@ hook 10 在文件内容上沿用 Unix 的约定：首次 apply 覆盖目标之�
 
 现在不为生态 manifest 设计逐条目的平台标记。只有某个具体条目在 Windows 上失败时才加。届时针对该情况设计最小的标记，并按 `AGENTS.md` 的要求，在同一次改动中更新该 manifest 的所有读取方。
 
-每个共享 manifest 有两个解析器：一个 Bash，一个 PowerShell。Pester 测试复用 Unix smoke suite 中这些解析器已有的测试用例。manifest 格式变化时，在同一次改动中更新两个解析器和两组测试用例。
+Bash 和 PowerShell 各自读取共享清单。对于 `uv-tools.txt` 和 `completions.txt`，
+chezmoi 的 `selected-manifest-rows` 模板 partial 也会校验条目，为 hook 哈希和
+补全指纹提供输入。Unix smoke 套件覆盖模板渲染。清单格式变化时，在同一次改动中更新
+所有相关读取器及其测试。
 
 ## 9. 配置目标
 

@@ -23,7 +23,7 @@ installers, and shared bootstrap code, so routine re-applies are cheap.
 | 4 | `run_onchange_after_25-install-shell-assets` | Installs oh-my-zsh and the plugins from the shell manifest. |
 | 5 | `run_onchange_after_30-install-mise` | Installs [mise](https://mise.jdx.dev/) (Homebrew on macOS, installer script on Linux). |
 | 6 | `run_onchange_after_40-install-runtimes` | Runs `mise install` to fetch the pinned runtimes. |
-| 7 | `run_onchange_after_50-sync-ecosystem-tools` | Installs the Go tools (`go install`) and Python tools (`uv tool`). |
+| 7 | `run_onchange_after_50-sync-ecosystem-tools` | Runs `go install` for Go tools when the Go stack is enabled. Runs `uv tool` for core uv tools and uv tools in enabled stacks. |
 | 8 | `run_onchange_after_55-install-shell-completions` | Generates official CLI completion assets in the standard Bash and Zsh user data directories. |
 | 9 | `run_onchange_after_60-check` | Change-triggered wrapper around `bootstrap/scripts/check.sh`. It passes the active chezmoi config to the shared check and prints the apply-time next-steps block. The shared check prints **`All checks passed.`** and a core-tool version list on success. |
 

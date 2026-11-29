@@ -140,18 +140,24 @@ apply under the same device-policy rule as hook 20.
 On every apply, hook 55 reads the one-command-per-line inventory in
 [`bootstrap/manifests/shell/completions.txt`](../../bootstrap/manifests/shell/completions.txt).
 It creates missing completions and replaces owned completions whose input
-fingerprint has changed. The fingerprint covers the shared inventory, installer
-and helpers, Windows system package manifest, mise configuration, and Go and uv
-manifests. The installer records it in each script's ownership marker. For
-commands still in the inventory and available on `PATH`, it leaves owned files
-with the current fingerprint untouched and skips their generators.
+fingerprint has changed. The fingerprint covers the installer and helpers,
+the Windows system package manifest, the rendered mise configuration, and the
+core and enabled-stack rows of the completion and uv manifests. The template
+validates both manifests in full before selecting rows for hashing. It includes
+the Go manifest only when the Go stack is enabled. A valid pin change for a uv
+tool in a disabled stack leaves the fingerprint unchanged. The installer
+records the fingerprint in each script's ownership marker. It keeps owned
+files with the current fingerprint for selected commands still available on
+`PATH` and skips their generators.
 When it needs a completion for a command on `PATH`, it prefers a script in the
 upstream installation location `%LOCALAPPDATA%\PowerShell\completions` and
 otherwise uses the CLI's generator. Install and check require a PowerShell
-generator adapter for every manifest command. They log when a known command is
-absent from `PATH`. Install stores the marked scripts under
-`%LOCALAPPDATA%\oh-my-devenv\completions\powershell` and prunes owned scripts
-when the command leaves the inventory or becomes unavailable on `PATH`.
+generator adapter for every selected command. The selection includes core
+commands and commands in enabled stacks. Install and check log and skip a
+selected command when its application is absent from `PATH`. Install stores
+the marked scripts under `%LOCALAPPDATA%\oh-my-devenv\completions\powershell`.
+It prunes owned scripts when the command leaves the inventory, its stack is
+disabled, or its application is absent from `PATH`.
 Check reports missing or obsolete scripts.
 List returns owned scripts, including obsolete entries, for uninstall.
 [mise completion setup](https://mise.jdx.dev/shell-setup.html#autocompletion)
@@ -259,7 +265,11 @@ The soft consistency rule from section 2 works like this:
 
 Do not design a per-entry platform marker for the ecosystem manifests now. Add one only when a concrete entry fails on Windows. Then design the smallest marker for that case and update every reader of the manifest in the same change, as `AGENTS.md` requires.
 
-Two parsers, one in Bash and one in PowerShell, read each shared manifest. The Pester tests reuse the test cases that the Unix smoke suite already uses for these parsers. A change to a manifest format updates both parsers and both sets of test cases in the same change.
+Bash and PowerShell have separate readers for shared manifests. For
+`uv-tools.txt` and `completions.txt`, the chezmoi `selected-manifest-rows`
+template partial also validates rows for hook hashes and the completion
+fingerprint. The Unix smoke suite covers template rendering. When a manifest
+format changes, update every applicable reader and its tests in the same change.
 
 ## 9. Configuration Targets
 
