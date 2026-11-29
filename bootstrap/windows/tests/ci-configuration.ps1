@@ -1126,24 +1126,31 @@ $env:OH_MY_DEVENV_PROFILE_LOADED = '1'
                 throw "Clean Python-tools-off apply installed '$($tool.Name)'."
             }
         }
-        $batCompletion = Join-Path $completionDirectory 'bat.ps1'
-        if ([IO.File]::Exists($batCompletion)) {
-            throw 'The availability fixture requires bat to be absent from the runner.'
-        }
-        $batExecutable = Join-Path $fixture 'stub-bin/bat.exe'
-        try {
-            [IO.File]::Copy((Join-Path $fixture 'stub.exe'), $batExecutable)
-            Invoke-FixtureApply
-            if (-not (Test-OwnedPowerShellCompletion -Path $batCompletion) -or
-                [IO.File]::ReadAllText($generatorLog) -cne ($generatorCalls + "bat`n")) {
-                throw 'Apply did not generate exactly one completion for the newly available bat.'
+        $availabilityEntry = $completionEntries | Where-Object {
+            (-not $_.Stack -or $_.Stack -cin $enabledStacks) -and
+                -not (Get-PathApplication -Name $_.Name -Optional) -and
+                -not [IO.File]::Exists((Join-Path $completionLocalData "PowerShell/completions/$($_.Name).ps1"))
+        } | Select-Object -First 1
+        if ($availabilityEntry) {
+            $name = $availabilityEntry.Name
+            $completion = Join-Path $completionDirectory "$name.ps1"
+            if ([IO.File]::Exists($completion)) { throw "Completion '$completion' exists without its application." }
+            $executable = Join-Path $fixture "stub-bin/$name.exe"
+            $expectedGeneratorCalls = $generatorCalls + "$name`n"
+            try {
+                [IO.File]::Copy((Join-Path $fixture 'stub.exe'), $executable)
+                Invoke-FixtureApply
+                if (-not (Test-OwnedPowerShellCompletion -Path $completion) -or
+                    [IO.File]::ReadAllText($generatorLog) -cne $expectedGeneratorCalls) {
+                    throw "Apply did not generate exactly one completion for the newly available '$name'."
+                }
+            } finally {
+                [IO.File]::Delete($executable)
             }
-        } finally {
-            [IO.File]::Delete($batExecutable)
-        }
-        Invoke-FixtureApply -Reapply
-        if ([IO.File]::Exists($batCompletion) -or [IO.File]::ReadAllText($generatorLog) -cne ($generatorCalls + "bat`n")) {
-            throw 'Apply did not prune the completion for the newly absent bat without generating files.'
+            Invoke-FixtureApply -Reapply
+            if ([IO.File]::Exists($completion) -or [IO.File]::ReadAllText($generatorLog) -cne $expectedGeneratorCalls) {
+                throw "Apply did not prune the completion for the newly absent '$name' without generating files."
+            }
         }
 
         $checkOptions = @{

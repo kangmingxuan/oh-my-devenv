@@ -1419,6 +1419,17 @@ cp -R "$repo_root/.chezmoitemplates" "$stack_source/"
 cp -R "$repo_root/bootstrap/manifests" "$stack_source/bootstrap/"
 stack_uv_manifest="$stack_source/bootstrap/manifests/ecosystem/uv-tools.txt"
 stack_shell_manifest="$stack_source/bootstrap/manifests/shell/completions.txt"
+stack_completion_dir="$stack_home/.local/share/zsh/site-functions"
+stack_completion_rows="$(manifest_entries "$stack_shell_manifest")"
+python_completion_paths="$(
+  awk -F '\t' -v directory="$stack_completion_dir" '
+    $2 ~ /^[[:space:]]*python-tools[[:space:]]*$/ {
+      gsub(/^[[:space:]]+|[[:space:]]+$/, "", $1)
+      print directory "/_" $1
+    }
+  ' <<<"$stack_completion_rows"
+)"
+[[ -n "$python_completion_paths" ]] || fail_test 'Stack fixture requires at least one Python-tools-owned completion'
 cat >"$stack_uv_manifest" <<'EOF'
 ruff==1.2.3	python-tools
 basedpyright==2.3.4	python-tools
@@ -1501,16 +1512,25 @@ assert_uv_sync() {
     assert_file_contains "$stack_home/uv-bin/$(uv_tool_binary_name "$spec")" "$spec"
   done <<<"$specs"
 }
+assert_python_completions() {
+  local state="$1" context="$2" completion_path=""
+  while IFS= read -r completion_path; do
+    if [[ "$state" == present ]]; then
+      [[ -s "$completion_path" ]] || fail_test "$context missed completion $completion_path"
+    else
+      [[ ! -e "$completion_path" ]] || fail_test "$context kept completion $completion_path"
+    fi
+  done <<<"$python_completion_paths"
+}
 apply_stack_fixture false >"$tmp_dir/stack-clean-off.log" 2>&1
 [[ ! -e "$stack_home/go/bin" ]] || fail_test 'Go-off apply created GOBIN'
 assert_uv_sync "$core_uv_specs" 0
 for optional_uv_tool in ruff basedpyright; do
   [[ ! -e "$stack_home/uv-bin/$optional_uv_tool" ]] || fail_test "Clean Python-tools-off apply installed $optional_uv_tool"
 done
-[[ ! -e "$stack_home/.local/share/zsh/site-functions/_ruff" ]] || fail_test 'Clean Python-tools-off apply installed ruff completion'
+assert_python_completions absent 'Clean Python-tools-off apply'
 assert_file_not_contains "$stack_calls" 'go tools'
 apply_stack_fixture true >"$tmp_dir/stack-on.log" 2>&1
-stack_completion_dir="$stack_home/.local/share/zsh/site-functions"
 printf '# user\n' >"$stack_completion_dir/_stack-neighbor"
 apply_stack_fixture false >"$tmp_dir/stack-off.log" 2>&1
 assert_file_contains "$stack_home/go/bin/fixture-tool" 'retained binary'
@@ -1521,7 +1541,7 @@ while IFS=$'\t' read -r stack_command stack_owner; do
   elif [[ -z "$stack_owner" ]]; then
     [[ -s "$stack_completion_dir/_$stack_command" ]] || fail_test "Go-off apply lost core completion for $stack_command"
   fi
-done <<<"$(manifest_entries "$completion_manifest")"
+done <<<"$stack_completion_rows"
 cp "$stack_calls" "$stack_calls.before"
 apply_stack_fixture false >"$tmp_dir/stack-off-unchanged.log" 2>&1
 cmp -s "$stack_calls.before" "$stack_calls" || fail_test 'Unchanged Go-off apply reran an onchange hook'
@@ -1540,18 +1560,18 @@ apply_stack_fixture true >"$tmp_dir/stack-on-again.log" 2>&1
 while IFS=$'\t' read -r stack_command stack_owner; do
   [[ "$stack_owner" != go || -s "$stack_completion_dir/_$stack_command" ]] \
     || fail_test "Go-on apply did not restore completion for $stack_command"
-done <<<"$(manifest_entries "$completion_manifest")"
+done <<<"$stack_completion_rows"
 smoke_phase "Testing Python tools and Node stack transitions..."
 mise_calls="$(grep -Fxc 'mise install' "$stack_calls")"
 call_start="$(wc -l <"$stack_calls")"
 apply_stack_fixture true true true >"$tmp_dir/stack-python-on.log" 2>&1
 assert_uv_sync "$all_uv_specs" "$call_start"
-[[ -s "$stack_completion_dir/_ruff" ]] || fail_test 'Enabling Python tools missed the ruff completion'
+assert_python_completions present 'Enabling Python tools'
 
 call_start="$(wc -l <"$stack_calls")"
 apply_stack_fixture true true false >"$tmp_dir/stack-python-off.log" 2>&1
 assert_uv_sync "$core_uv_specs" "$call_start"
-[[ ! -e "$stack_completion_dir/_ruff" ]] || fail_test 'Disabling Python tools kept the owned ruff completion'
+assert_python_completions absent 'Disabling Python tools'
 for optional_uv_tool in ruff basedpyright; do
   assert_file_contains "$stack_home/uv-bin/$optional_uv_tool" "$optional_uv_tool"
 done
@@ -1601,7 +1621,7 @@ done
 call_start="$(wc -l <"$stack_calls")"
 apply_stack_fixture true true true >"$tmp_dir/stack-python-reenabled.log" 2>&1
 assert_uv_sync "$all_uv_specs" "$call_start"
-[[ -s "$stack_completion_dir/_ruff" ]] || fail_test 'Re-enabling Python tools missed the ruff completion'
+assert_python_completions present 'Re-enabling Python tools'
 [[ "$(grep -Fxc 'mise install' "$stack_calls")" == "$mise_calls" ]] || fail_test 'Python tools toggle reran hook 40'
 assert_file_contains "$stack_completion_dir/_stack-neighbor" '# user'
 [[ "$(render_stack_fingerprint)" != "$off_fingerprint" ]] || fail_test 'Python tools toggle did not change the Windows fingerprint'
@@ -1624,7 +1644,7 @@ assert_uv_sync "$core_uv_specs" "$call_start"
 if ! grep -Fxq 'uv stacks=<>' "$stack_calls" || ! grep -Fxq 'check stacks=<>' "$stack_calls"; then
   fail_test 'Installer and checker disagreed on the explicit all-off override'
 fi
-[[ ! -e "$stack_completion_dir/_ruff" ]] || fail_test 'All-off override kept the owned ruff completion'
+assert_python_completions absent 'All-off override'
 
 smoke_phase "Checking completion ownership and generator adapters..."
 
@@ -2322,7 +2342,20 @@ assert_file_contains "$check_root/uv-python-matched.log" 'All checks passed.'
 # choice opposite to the effective choice. The configured source is unusable.
 repair_config="$check_root/home/repair inputs.toml"
 repair_manifest="$check_root/bootstrap/manifests/ecosystem/uv-tools.txt"
-for repair_tool in "$uv_check_name" pre-commit; do
+repair_core_spec="$(read_uv_tool_requirements "$repair_manifest" "" | sed -n '1p')"
+repair_python_spec="$(
+  manifest_entries "$repair_manifest" | awk -F '\t' '
+    !found && $2 ~ /^[[:space:]]*python-tools[[:space:]]*$/ {
+      gsub(/^[[:space:]]+|[[:space:]]+$/, "", $1)
+      print $1
+      found = 1
+    }
+  '
+)"
+[[ -n "$repair_core_spec" && -n "$repair_python_spec" ]] || fail_test 'Repair fixture requires core and Python-tools-owned uv tools'
+repair_core_tool="$(uv_tool_binary_name "$repair_core_spec")"
+repair_python_tool="$(uv_tool_binary_name "$repair_python_spec")"
+for repair_tool in "$repair_python_tool" "$repair_core_tool"; do
   mkdir -p "$check_root/uv-tools/$repair_tool/bin"
   ln -sf "$check_root/python" "$check_root/uv-tools/$repair_tool/bin/python"
   printf 'version_info = 3.12.9.final.0\n' >"$check_root/uv-tools/$repair_tool/pyvenv.cfg"
@@ -2352,12 +2385,12 @@ for repair_effective in python-tools ""; do
 done
 # The disabled optional environments may stay stale while the direct check is clean.
 printf '[data]\ndesktopBaseline = true\n[data.stacks]\ngo = true\nnode = true\npython-tools = false\n' >"$repair_config"
-printf 'version_info = 3.13.16.final.0\n' >"$check_root/uv-tools/pre-commit/pyvenv.cfg"
+printf 'version_info = 3.13.16.final.0\n' >"$check_root/uv-tools/$repair_core_tool/pyvenv.cfg"
 run_check_fixture "$darwin_chezmoi_data" bash "$check_root/bootstrap/scripts/check.sh" "$repair_config" \
   >"$check_root/python-off-direct.log" 2>&1
 assert_file_contains "$check_root/python-off-direct.log" 'All checks passed.'
-assert_file_not_contains "$check_root/python-off-direct.log" "uv tool $uv_check_name:"
-printf 'version_info = 3.13.16.final.0\n' >"$check_root/uv-tools/$uv_check_name/pyvenv.cfg"
+assert_file_not_contains "$check_root/python-off-direct.log" "uv tool $repair_python_tool:"
+printf 'version_info = 3.13.16.final.0\n' >"$check_root/uv-tools/$repair_python_tool/pyvenv.cfg"
 
 # The two uv checks share one manifest read. A failed open must be reported
 # as a check failure, with neither the executable nor environment check run.
