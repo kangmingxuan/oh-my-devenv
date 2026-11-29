@@ -1,5 +1,7 @@
+# A requirement may end with a TAB and an owner from ../stacks.txt.
+# A requirement without an owner is core.
 # Prefer pinned versions for fast-moving Python CLI tools so diagnostics and
 # local automation stay stable across machines.
-ruff==0.15.22
-basedpyright==1.40.2
+ruff==0.15.22	python-tools
+basedpyright==1.40.2	python-tools
 pre-commit==4.6.2

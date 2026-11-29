@@ -1,4 +1,8 @@
-param([string]$ManifestPath)
+param(
+    [string]$ManifestPath,
+    [string[]]$EnabledStacks,
+    [string]$Config
+)
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -6,14 +10,17 @@ $ErrorActionPreference = 'Stop'
 if (-not $IsWindows) { throw 'The uv installer requires native Windows.' }
 
 function Install-UvTool {
-    param([Parameter(Mandatory)][string]$ManifestPath)
+    param(
+        [Parameter(Mandatory)][string]$ManifestPath,
+        [Parameter(Mandatory)][AllowEmptyCollection()][string[]]$EnabledStacks
+    )
 
-    $uv = Get-MiseToolExecutable -Name uv
-    $tools = @(Read-UvToolManifest -Path $ManifestPath)
+    $tools = @(Read-UvToolManifest -Path $ManifestPath -EnabledStacks $EnabledStacks)
     if (-not $tools.Count) {
         Write-LogSkip -Message 'No uv tools to install.'
         return
     }
+    $uv = Get-MiseToolExecutable -Name uv
     $python = Get-MiseToolExecutable -Name python
     $pythonVersion = Get-PythonVersion -Executable $python
     $snapshot = (Invoke-NativeCommand -Executable $uv -Arguments @('tool', 'list')).Stdout
@@ -49,6 +56,10 @@ if ($MyInvocation.InvocationName -ne '.') {
     }
     Write-LogPhase -Message 'Syncing uv tools...'
     Update-HookPath -Managed
-    Install-UvTool -ManifestPath $ManifestPath
+    if (-not $PSBoundParameters.ContainsKey('EnabledStacks')) {
+        $chezmoi = Get-PathApplication -Name chezmoi
+        $EnabledStacks = @(Get-ConfiguredStack -Chezmoi $chezmoi.Source -Config $Config)
+    }
+    Install-UvTool -ManifestPath $ManifestPath -EnabledStacks $EnabledStacks
     Write-LogPhaseDone
 }

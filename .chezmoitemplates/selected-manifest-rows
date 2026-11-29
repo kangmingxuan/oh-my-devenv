@@ -1,0 +1,45 @@
+{{- /* Validate every row, including disabled rows, before returning the hash input. */ -}}
+{{- $path := .path -}}
+{{- $known := splitList "\n" (include "bootstrap/manifests/stacks.txt" | trim) -}}
+{{- $enabled := splitList " " .enabled -}}
+{{- $specifier := `(===|==|~=|!=|<=|>=|<|>)[ ]*[^ ,;()]+` -}}
+{{- $constraints := printf "%s([ ]*,[ ]*%s)*" $specifier $specifier -}}
+{{- $suffix := printf `^[ ]*(\[[A-Za-z0-9._, -]+\][ ]*)?(@[ ]*[^ ;]+|%s|\([ ]*%s[ ]*\))?([ ]*;[ ]*[^ ].*)?$` $constraints $constraints -}}
+{{- $seen := dict -}}
+{{- $selected := list -}}
+{{- range splitList "\n" (include $path) -}}
+{{-   $row := regexReplaceAll "#.*$" . "" -}}
+{{-   if not (regexMatch `^[[:space:]]*#|^[ ]*$` .) -}}
+{{-     $columns := splitList "\t" $row -}}
+{{-     if gt (len $columns) 2 -}}
+{{-       fail (printf "%s: expected one entry and at most one TAB-separated stack: %q" $path $row) -}}
+{{-     end -}}
+{{-     $entry := index $columns 0 | trim -}}
+{{-     $key := lower $entry -}}
+{{-     if eq (base $path) "uv-tools.txt" -}}
+{{-       $name := first (regexSplit "[[:space:]\\[=~!<>@]" $entry 2) -}}
+{{-       if not (and (regexMatch "^[A-Za-z0-9]([A-Za-z0-9._-]*[A-Za-z0-9])?$" $name) (regexMatch $suffix (trimPrefix $name $entry))) -}}
+{{-         fail (printf "%s: invalid uv tool entry: %q" $path $entry) -}}
+{{-       end -}}
+{{-       $key = regexReplaceAll "[._-]+" (lower $name) "-" -}}
+{{-     else if not (regexMatch "^[A-Za-z0-9][A-Za-z0-9_.+-]*$" $entry) -}}
+{{-       fail (printf "%s: invalid completion command name: %q" $path $entry) -}}
+{{-     end -}}
+{{-     if hasKey $seen $key -}}
+{{-       fail (printf "%s: duplicate entry: %q" $path $key) -}}
+{{-     end -}}
+{{-     $_ := set $seen $key true -}}
+{{-     if eq (len $columns) 1 -}}
+{{-       $selected = append $selected $entry -}}
+{{-     else -}}
+{{-       $owner := index $columns 1 | trim -}}
+{{-       if not (has $owner $known) -}}
+{{-         fail (printf "%s: unknown stack: %q" $path $owner) -}}
+{{-       end -}}
+{{-       if has $owner $enabled -}}
+{{-         $selected = append $selected (printf "%s\t%s" $entry $owner) -}}
+{{-       end -}}
+{{-     end -}}
+{{-   end -}}
+{{- end -}}
+{{- join "\n" $selected -}}

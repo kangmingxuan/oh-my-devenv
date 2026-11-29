@@ -24,7 +24,7 @@ RUN git -C /root/.local/share/chezmoi init -q -b main \
  && git -C /root/.local/share/chezmoi -c user.name=Demo -c user.email=demo@example.com \
       commit -qm "Demo snapshot"
 RUN mkdir -p /root/.config/chezmoi \
- && printf 'name = "Demo User"\nemail = "demo@example.com"\ndesktopBaseline = false\n[stacks]\ngo = true\n' >/tmp/data.toml \
+ && printf 'name = "Demo User"\nemail = "demo@example.com"\ndesktopBaseline = false\n[stacks]\ngo = true\nnode = true\npython-tools = true\n' >/tmp/data.toml \
  && chezmoi execute-template --init --override-data-file /tmp/data.toml \
       --file /root/.local/share/chezmoi/.chezmoi.toml.tmpl >/root/.config/chezmoi/chezmoi.toml \
  && CI=true chezmoi apply

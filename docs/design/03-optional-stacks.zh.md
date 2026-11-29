@@ -1,6 +1,6 @@
 # 技术设计：可选工具链栈
 
-状态：已接受。阶段 1（Go 栈）已在 v0.6.0 发布。阶段 2 的设计（第 10 节）已接受，正在实现。阶段 3 尚未开始。
+状态：已接受。阶段 1（Go 栈）已在 v0.6.0 发布。阶段 2（第 10 节）已实现，等待评审。阶段 3 尚未开始。
 
 ## 决策与归属
 
@@ -146,7 +146,7 @@ chezmoi 逐个 apply 条目，并在 apply 某个条目时才渲染它。所以�
 
 ### D8. 托管配置中不为 Go 开启 mise 原生版本文件
 
-mise 只为 `idiomatic_version_file_enable_tools` 中列出的工具读取原生版本文件，默认值是 `[]`。对 `go`，这些文件包括 `go.mod` 和 `go.work`。如果托管配置开启了它们，一个指定了未安装 Go 版本的合格文件，可能在自动安装开启时让 mise 安装 Go，从而绕过 `stacks.go = false`。托管配置中不把 `go` 放进这个列表。用户 overlay 和项目配置按 D7 归用户所有。阶段 2 可能加入 `python`，因为 Python 属于核心。
+mise 只为 `idiomatic_version_file_enable_tools` 中列出的工具读取原生版本文件，默认值是 `[]`。对 `go`，这些文件包括 `go.mod` 和 `go.work`。如果托管配置开启了它们，一个指定了未安装 Go 版本的合格文件，可能在自动安装开启时让 mise 安装 Go，从而绕过 `stacks.go = false`。托管配置中不把 `go` 放进这个列表。用户 overlay 和项目配置按 D7 归用户所有。Python 属于核心。PR #96 已加入 `python`。
 
 ### D9. 检查读取与 apply 相同的开关
 

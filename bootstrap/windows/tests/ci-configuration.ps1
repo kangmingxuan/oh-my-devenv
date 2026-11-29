@@ -664,7 +664,7 @@ $config = Join-Path $fixture 'chezmoi.json'
 $packageManifestPath = Join-Path $source 'bootstrap/manifests/system/winget-packages.json'
 $fontManifestPath = Join-Path $source 'bootstrap/manifests/desktop/maple-mono-nf-cn.env'
 $fixtureConfig = @{
-    data = @{ name = 'Windows CI'; email = 'smoke@example.invalid'; desktopBaseline = $false; stacks = @{ go = $true } }
+    data = @{ name = 'Windows CI'; email = 'smoke@example.invalid'; desktopBaseline = $false; stacks = @{ go = $true; node = $true; 'python-tools' = $true } }
     persistentState = Join-Path $fixture 'state.boltdb'
     scriptEnv = @{ OH_MY_DEVENV_WINDOWS_BACKUP_ROOT = $backupRoot }
 }
@@ -831,7 +831,7 @@ function prompt {{ 'overlay prompt> ' }}
         $renderedRoot = Join-Path $fixture 'rendered'
         foreach ($hook in Get-ChildItem -LiteralPath (Join-Path $source '.chezmoiscripts') -Filter '*.ps1.tmpl') {
             $rendered = Invoke-FixtureChezmoi -Arguments @(
-                '--override-data', '{"desktopBaseline":true,"stacks":{"go":true}}', 'execute-template', '--file', $hook.FullName
+                '--override-data', '{"desktopBaseline":true,"stacks":{"go":true,"node":true,"python-tools":true}}', 'execute-template', '--file', $hook.FullName
             )
             Set-FixtureText -Path (Join-Path $renderedRoot $hook.BaseName) -Content $rendered.Stdout
         }
@@ -1097,10 +1097,11 @@ $env:OH_MY_DEVENV_PROFILE_LOADED = '1'
         Assert-FixturePathUnchanged
         $phase4Calls = @(Get-Content -LiteralPath (Join-Path $fixture 'phase4.log'))
         $manifestDirectory = Join-Path $source 'bootstrap/manifests/ecosystem'
+        $enabledStacks = @($fixtureConfig.data.stacks.Keys | Where-Object { $fixtureConfig.data.stacks[$_] })
         $expectedCalls = @(
             'mise install'
             Read-GoToolManifest -Path (Join-Path $manifestDirectory 'go-tools.txt') | ForEach-Object { "go install $($_.Spec)" }
-            Read-UvToolManifest -Path (Join-Path $manifestDirectory 'uv-tools.txt') | ForEach-Object { "uv install $($_.Spec)" }
+            Read-UvToolManifest -Path (Join-Path $manifestDirectory 'uv-tools.txt') -EnabledStacks $enabledStacks | ForEach-Object { "uv install $($_.Spec)" }
         )
         if (($phase4Calls -join "`n") -cne ($expectedCalls -join "`n")) {
             throw "Unexpected stub install calls across apply and reapply: $phase4Calls"
@@ -1172,16 +1173,46 @@ $env:OH_MY_DEVENV_PROFILE_LOADED = '1'
                 $orphanedGoBytes = @($goCompletions | ForEach-Object { ,([IO.File]::ReadAllBytes($_)) })
             }
         }
-        $fixtureConfig.data.stacks.Remove('go')
-        Set-FixtureText -Path $config -Content ($fixtureConfig | ConvertTo-Json -Depth 4)
-        Assert-FixtureCheckFailure -Pattern 'chezmoi init'
-        & (Join-Path $helpers 'check.ps1') @checkOptions -Go:$false -DesktopBaseline:$false
-        if ($LASTEXITCODE -ne 0) { throw 'Direct check did not honor the explicitly bound Go flag.' }
-        $guard = Invoke-FixtureChezmoi -Arguments @('apply', '--force') -AllowFailure
-        if ($guard.ExitCode -eq 0 -or $guard.Stderr -notmatch 'chezmoi init') {
-            throw 'Apply accepted a missing Go stack choice.'
+        $ruffCompletion = Join-Path $completionDirectory 'ruff.ps1'
+        $uvBinaries = @(Read-UvToolManifest -Path (Join-Path $manifestDirectory 'uv-tools.txt') -EnabledStacks $enabledStacks |
+            ForEach-Object { Join-Path $env:UV_TOOL_BIN_DIR "$($_.Name).exe" })
+        foreach ($enabled in @($false, $false, $true)) {
+            $previous = $fixtureConfig.data.stacks['python-tools']
+            $fixtureConfig.data.stacks['python-tools'] = $enabled
+            Set-FixtureText -Path $config -Content ($fixtureConfig | ConvertTo-Json -Depth 4)
+            $logLength = $fixtureInstallLog.Length
+            Invoke-FixtureApply -Reapply:($previous -eq $enabled)
+            $applyLog = $fixtureInstallLog.Substring($logLength)
+            if ($applyLog -match 'Syncing mise-managed' -or
+                ($applyLog -match 'Syncing uv tools') -ne ($previous -ne $enabled)) {
+                throw 'The wrong install hooks ran after a Python tools choice.'
+            }
+            if ([IO.File]::Exists($ruffCompletion) -ne $enabled) {
+                throw "Unexpected ruff completion state with Python tools set to $enabled."
+            }
+            foreach ($file in $uvBinaries) {
+                if (-not [IO.File]::Exists($file)) { throw "Python tools toggle removed '$file'." }
+            }
+            if (-not [Linq.Enumerable]::SequenceEqual[byte]([IO.File]::ReadAllBytes($unownedCompletion), $unownedCompletionBytes)) {
+                throw 'Python tools toggle changed the unowned completion.'
+            }
+            & (Join-Path $helpers 'check.ps1') @checkOptions
+            if ($LASTEXITCODE -ne 0) { throw "Direct check failed with Python tools set to $enabled." }
         }
-        $fixtureConfig.data.stacks.go = $false
+        $effectiveStacks = @($fixtureConfig.data.stacks.Keys | Where-Object { $fixtureConfig.data.stacks[$_] })
+        foreach ($stack in Get-KnownStack) {
+            $saved = $fixtureConfig.data.stacks[$stack]
+            $fixtureConfig.data.stacks.Remove($stack)
+            Set-FixtureText -Path $config -Content ($fixtureConfig | ConvertTo-Json -Depth 4)
+            Assert-FixtureCheckFailure -Pattern "stacks\.$stack"
+            $guard = Invoke-FixtureChezmoi -Arguments @('apply', '--force') -AllowFailure
+            if ($guard.ExitCode -eq 0 -or $guard.Stderr -notmatch "stacks\.$stack") {
+                throw "Apply accepted a missing stack choice for '$stack'."
+            }
+            $fixtureConfig.data.stacks[$stack] = $saved
+        }
+        & (Join-Path $helpers 'check.ps1') @checkOptions -EnabledStacks $effectiveStacks -DesktopBaseline:$false
+        if ($LASTEXITCODE -ne 0) { throw 'Direct check did not honor the explicit stack selection.' }
         Set-FixtureText -Path $config -Content ($fixtureConfig | ConvertTo-Json -Depth 4)
         for ($i = 0; $i -lt $goCompletions.Count; $i++) {
             [IO.File]::WriteAllBytes($goCompletions[$i], $orphanedGoBytes[$i])
@@ -1268,11 +1299,12 @@ if ($env:OH_MY_DEVENV_PROFILE_LOADED -cne '1' -or $env:OH_MY_DEVENV_POSH_CONFIG 
     }
     Assert-FixturePathUnchanged
     Update-HookPath -Managed -Go
+    $enabledStacks = @($fixtureConfig.data.stacks.Keys | Where-Object { $fixtureConfig.data.stacks[$_] })
     $installedTools = @(
         Get-PathApplication -Name mise.exe | ForEach-Object Source
         Get-MiseProfileCommand -ConfigPath $miseConfig -ShimsDirectory $managedPath[0] | ForEach-Object Path
         Confirm-EcosystemTool -GoManifest (Join-Path $source 'bootstrap/manifests/ecosystem/go-tools.txt') `
-            -UvManifest (Join-Path $source 'bootstrap/manifests/ecosystem/uv-tools.txt') | ForEach-Object Path
+            -UvManifest (Join-Path $source 'bootstrap/manifests/ecosystem/uv-tools.txt') -EnabledStacks $enabledStacks | ForEach-Object Path
     )
     $completionNames = @(Read-CompletionManifest -Path $completionManifest | ForEach-Object { $_.Name })
     foreach ($tool in $installedTools) {

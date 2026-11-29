@@ -3,6 +3,8 @@ $ErrorActionPreference = 'Stop'
 
 if (-not $IsWindows) { throw 'The ecosystem helpers require native Windows.' }
 
+. (Join-Path $PSScriptRoot 'stack-selection.ps1')
+
 function Read-EcosystemManifest {
     param([Parameter(Mandatory)][string]$Path)
 
@@ -30,14 +32,41 @@ function Read-GoToolManifest {
 }
 
 function Read-UvToolManifest {
-    param([Parameter(Mandatory)][string]$Path)
+    param(
+        [Parameter(Mandatory)][string]$Path,
+        [Parameter(Mandatory)][AllowEmptyCollection()][string[]]$EnabledStacks
+    )
 
-    foreach ($spec in Read-EcosystemManifest -Path $Path) {
-        $name = $spec -creplace '(\s|\[|===|==|~=|!=|<=|>=|<|>|@).*$'
-        if (-not $name) { throw "Invalid uv tool entry: $spec" }
-        $version = if ($spec.Contains('==')) { ($spec -csplit '==')[-1] }
-        @{ Spec = $spec; Name = $name; Version = $version }
+    Assert-EnabledStack -EnabledStacks $EnabledStacks
+    $known = @(Get-KnownStack)
+    $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    $specifier = '(===|==|~=|!=|<=|>=|<|>)[ ]*[^ ,;()]+'
+    $constraints = "$specifier([ ]*,[ ]*$specifier)*"
+    $suffix = '^[ ]*(\[[A-Za-z0-9._, -]+\][ ]*)?(@[ ]*[^ ;]+|{0}|\([ ]*{0}[ ]*\))?([ ]*;[ ]*[^ ].*)?$' -f $constraints
+    $rows = foreach ($line in [IO.File]::ReadAllLines($Path)) {
+        if ($line -match '^\s*#|^ *$') { continue }
+        $columns = ($line -creplace '#.*$').Split("`t")
+        if ($columns.Count -gt 2) {
+            throw "Expected a requirement and at most one TAB-separated stack in '$Path': '$line'."
+        }
+        $spec = $columns[0].Trim()
+        $name = $spec -creplace '[\s\[=~!<>@].*$'
+        if ($name -cnotmatch '^[A-Za-z0-9]([A-Za-z0-9._-]*[A-Za-z0-9])?$' -or
+            $spec.Substring($name.Length) -cnotmatch $suffix) {
+            throw "Invalid uv tool entry in '$Path': '$spec'."
+        }
+        if (-not $seen.Add(($name -replace '[._-]+', '-'))) {
+            throw "Duplicate uv tool in '$Path': '$name'."
+        }
+        $owner = if ($columns.Count -eq 2) {
+            $stack = $columns[1].Trim()
+            if ($stack -cnotin $known) { throw "Unknown uv tool stack in '$Path': '$stack'." }
+            $stack
+        }
+        $version = if ($spec -cmatch '^[^=~!<>@;]+==[ ]*([^ =,;()]+)$') { $Matches[1] }
+        @{ Spec = $spec; Name = $name; Version = $version; Stack = $owner }
     }
+    $rows | Where-Object { -not $_.Stack -or $_.Stack -cin $EnabledStacks }
 }
 
 function Get-PythonVersion {
@@ -91,10 +120,14 @@ function Confirm-ToolBinary {
 }
 
 function Confirm-EcosystemTool {
-    param([string]$GoManifest, [string]$UvManifest)
+    param(
+        [string]$GoManifest,
+        [string]$UvManifest,
+        [Parameter(Mandatory)][AllowEmptyCollection()][string[]]$EnabledStacks
+    )
 
     $goTools = @(if ($GoManifest) { Read-GoToolManifest -Path $GoManifest })
-    $uvTools = @(Read-UvToolManifest -Path $UvManifest)
+    $uvTools = @(Read-UvToolManifest -Path $UvManifest -EnabledStacks $EnabledStacks)
     if ($goTools.Count) {
         $go = Get-MiseToolExecutable -Name go
         foreach ($tool in $goTools) {

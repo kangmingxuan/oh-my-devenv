@@ -90,13 +90,14 @@ A reviewable change is ready to merge when all of the following hold:
 
 ## Release / Rollout
 
-When upgrading an existing machine to the release that adds the Go stack
-choice, run `chezmoi update --init`. It updates the source and regenerates the
-configuration before applying. A plain `chezmoi update` updates the source but
-stops before managed file writes and repository hooks if `stacks.go` is missing.
-Run `chezmoi init` followed by `chezmoi apply` to recover. Commands that read
-the managed state, including the baseline uninstaller, also need a valid
-boolean `stacks.go`.
+To upgrade from v0.6.0, run `chezmoi update --init`. It updates the source,
+keeps the saved Go choice, prompts for Node.js and Python tools with yes as
+the default, and applies. A plain `chezmoi update` pulls the source and then
+stops before managed file writes and repository hooks if a stack value is
+missing or invalid. The same guard stops `chezmoi managed` and both
+uninstallers. Run `chezmoi init` followed by `chezmoi apply` to recover.
+The active config must contain booleans for `go`, `node`, and
+`python-tools` under `[data.stacks]`.
 
 Users pull the latest `main` through `chezmoi update`. Because changes reach
 machines immediately, prefer:
@@ -180,13 +181,15 @@ categories:
   `install-oh-my-zsh-assets.sh`, `bootstrap/scripts/check.sh`, and
   `run-smoke-tests.sh`); adding a field or special case means updating all four.
 - **Shell completions**: `bootstrap/manifests/shell/completions.txt` lists one
-  command per line. The installer detects native assets per command and shell
+  command per line with an optional tab-separated owner from
+  `bootstrap/manifests/stacks.txt`. The installer detects native assets per command and shell
   on the running machine and generates only missing assets. Package-manager
   assets stay package-owned. Debian `batcat` wrappers expose completion as
   `bat`; where native `bat` files exist, as in the Arch package, no `bat` asset
   is generated.
   `install-shell-completions.sh` reads the manifest for install, check, and list;
-  uninstall enumerates assets through `list`; the 55 and 60 hooks hash it.
+  uninstall enumerates assets through `list`. Unix hooks 55 and 60 and the
+  Windows completion fingerprint hash the selected rows after full validation.
   Removing a command or finding a native replacement makes the next install
   prune obsolete marked files. Check reports them as stale; list includes them
   until pruning. Pruning never removes unmarked files or symlinks; install
@@ -204,7 +207,9 @@ categories:
   an exact `module@vX.Y.Z` version so clean installs and existing machines
   converge; the installer rejects anything else.
 - **Python tools** (`bootstrap/manifests/ecosystem/uv-tools.txt`): prefer pinned
-  versions.
+  versions. An optional tab-separated owner from `stacks.txt` selects a stack.
+  Single-column requirements are core. The installers and checkers validate
+  every row and act on the selected requirements.
 
 `bootstrap/scripts/check.sh` validates the same declared inventories the
 installers consumed instead of a second tool list: apt manifests through
@@ -218,7 +223,7 @@ this script during apply.
 
 Run `bash bootstrap/scripts/check.sh [config-file]` to check an existing
 installation on demand. The optional argument selects the chezmoi config that
-contains the persisted desktop choice. Omit it to use the normal chezmoi config.
+contains the persisted desktop and stack choices. Omit it to use the normal chezmoi config.
 The check fails when PATH selects an executable for a Go or uv manifest entry
 other than the one its installer owns. It evaluates the hook PATH built by `check.sh`: user-local bin
 (`$HOME/.local/bin`), mise shims, Homebrew's executable directory on macOS, then
@@ -241,6 +246,13 @@ source_dir="$(chezmoi source-path)"
 bash "$source_dir/bootstrap/scripts/install-uv-tools.sh" \
   "$source_dir/bootstrap/manifests/ecosystem/uv-tools.txt"
 ```
+
+The standalone installer reads stack choices from the active chezmoi config
+using the source checkout that contains the script. If you use a different
+config, pass `--config /path/to/chezmoi.toml` before the manifest argument.
+For a check failure, use the repair command printed by `check.sh`. It passes
+the active config and the check's effective stack selection, including an
+explicit empty selection when all stacks are off.
 
 Related low-risk dependency updates may share a merge request when they use the
 same validation path and remain easy to review and roll back. Keep major,

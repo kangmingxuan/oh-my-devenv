@@ -1,6 +1,7 @@
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
+. (Join-Path $PSScriptRoot 'stack-selection.ps1')
 . (Join-Path $PSScriptRoot '../../dot_config/oh-my-devenv/powershell/completions.ps1')
 
 function Get-CompletionLocalData {
@@ -18,11 +19,12 @@ function Get-CompletionLocalData {
 function Read-CompletionManifest {
     param([Parameter(Mandatory)][string]$Path)
 
+    $known = @(Get-KnownStack)
     $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     # Close the file before validation can throw.
     foreach ($line in [IO.File]::ReadAllLines($Path)) {
+        if ($line -match '^\s*#|^ *$') { continue }
         $entry = $line -replace '#.*$'
-        if ([string]::IsNullOrWhiteSpace($entry)) { continue }
         $columns = $entry.Split("`t")
         if ($columns.Count -gt 2) {
             throw "Completion manifest entry must be '<command>' or '<command><TAB><stack>' in '$Path': '$entry'."
@@ -34,7 +36,7 @@ function Read-CompletionManifest {
         if (-not $seen.Add($name)) { throw "Duplicate completion command in '$Path': '$name'." }
         $stack = if ($columns.Count -eq 2) {
             $owner = $columns[1].Trim()
-            if ($owner -cne 'go') { throw "Unknown completion stack in '$Path': '$owner'." }
+            if ($owner -cnotin $known) { throw "Unknown completion stack in '$Path': '$owner'." }
             $owner
         }
         @{ Name = $name; Stack = $stack }
@@ -77,14 +79,17 @@ function Invoke-PowerShellCompletion {
         [Parameter(Mandatory)][string]$ManifestPath,
         [Parameter(Mandatory)][string]$LocalData,
         [ValidatePattern('^[0-9a-f]{64}$', Options = 'None')][string]$Fingerprint,
-        [switch]$Go
+        [string[]]$EnabledStacks
     )
 
     if ($Action -eq 'install' -and -not $Fingerprint) {
         throw 'A completion input fingerprint is required for install.'
     }
-    if ($Action -ne 'list' -and -not $PSBoundParameters.ContainsKey('Go')) {
-        throw 'The Go stack setting is required for completion install and check.'
+    $hasSelection = $PSBoundParameters.ContainsKey('EnabledStacks')
+    if ($Action -eq 'list' -and $hasSelection) { throw 'Completion list takes no stack selection.' }
+    if ($Action -ne 'list') {
+        if (-not $hasSelection) { throw 'EnabledStacks is required for completion install and check.' }
+        Assert-EnabledStack -EnabledStacks $EnabledStacks
     }
     $entries = @(Read-CompletionManifest -Path $ManifestPath)
     $directory = Get-PowerShellCompletionDirectory -LocalData $LocalData
@@ -96,7 +101,7 @@ function Invoke-PowerShellCompletion {
     $targets = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     $missing = 0
     foreach ($entry in $entries) {
-        if ($entry.Stack -eq 'go' -and -not $Go) { continue }
+        if ($entry.Stack -and $entry.Stack -cnotin $EnabledStacks) { continue }
         $name = $entry.Name
         $source = Get-PowerShellCompletionSource -Name $name -LocalData $LocalData
         if (-not $source) { continue }

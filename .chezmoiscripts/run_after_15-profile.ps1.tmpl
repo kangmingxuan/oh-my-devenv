@@ -1,4 +1,4 @@
-{{- $stackGo := includeTemplate "stack-go" . -}}
+{{- $stackGo := includeTemplate "stack-enabled" (dict "data" . "name" "go") -}}
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 

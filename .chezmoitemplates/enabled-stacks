@@ -1,0 +1,7 @@
+{{- $enabled := list -}}
+{{- range splitList "\n" (include "bootstrap/manifests/stacks.txt" | trim) -}}
+{{-   if eq (includeTemplate "stack-enabled" (dict "data" $ "name" .)) "true" -}}
+{{-     $enabled = append $enabled . -}}
+{{-   end -}}
+{{- end -}}
+{{- join " " $enabled -}}

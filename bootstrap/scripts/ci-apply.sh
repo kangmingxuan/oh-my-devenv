@@ -57,6 +57,8 @@ email = "ci@example.com"
 desktopBaseline = $desktop_baseline
 [stacks]
 go = true
+node = true
+python-tools = true
 EOF
 chezmoi execute-template --init \
   --source="$repo_root" \

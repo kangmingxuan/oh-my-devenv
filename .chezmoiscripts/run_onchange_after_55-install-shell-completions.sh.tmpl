@@ -1,13 +1,15 @@
-{{- $stackGo := eq (includeTemplate "stack-go" .) "true" -}}
+{{- $enabled := includeTemplate "enabled-stacks" . -}}
+{{- $stackGo := eq (includeTemplate "stack-enabled" (dict "data" . "name" "go")) "true" -}}
 #!/bin/bash
 {{ includeTemplate "common-bootstrap-hashes" . -}}
+# Stack selection helper hash: {{ include "bootstrap/scripts/stack-selection.sh" | sha256sum }}
 # completion installer hash: {{ include "bootstrap/scripts/install-shell-completions.sh" | sha256sum }}
-# completion manifest hash: {{ include "bootstrap/manifests/shell/completions.txt" | sha256sum }}
+# completion manifest hash: {{ includeTemplate "selected-manifest-rows" (dict "path" "bootstrap/manifests/shell/completions.txt" "enabled" $enabled) | sha256sum }}
 # mise config hash: {{ includeTemplate "dot_config/mise/config.toml.tmpl" . | sha256sum }}
 {{ if $stackGo -}}
 # go-tools.txt hash: {{ include "bootstrap/manifests/ecosystem/go-tools.txt" | sha256sum }}
 {{ end -}}
-# uv-tools.txt hash: {{ include "bootstrap/manifests/ecosystem/uv-tools.txt" | sha256sum }}
+# uv-tools.txt hash: {{ includeTemplate "selected-manifest-rows" (dict "path" "bootstrap/manifests/ecosystem/uv-tools.txt" "enabled" $enabled) | sha256sum }}
 
 set -euo pipefail
 
@@ -27,5 +29,5 @@ export_tool_path
 
 log_phase "Installing shell completions..."
 bash "$scripts_dir/install-shell-completions.sh" install '{{ .chezmoi.os }}' "$manifests_dir/shell/completions.txt" \
-  '{{ if $stackGo }}go{{ end }}'
+  '{{ $enabled }}'
 log_phase_done

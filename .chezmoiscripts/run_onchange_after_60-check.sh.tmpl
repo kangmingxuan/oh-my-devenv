@@ -1,8 +1,11 @@
-{{- $stackGo := eq (includeTemplate "stack-go" .) "true" -}}
+{{- $enabled := includeTemplate "enabled-stacks" . -}}
+{{- $stackGo := eq (includeTemplate "stack-enabled" (dict "data" . "name" "go")) "true" -}}
 {{- $packageManager := includeTemplate "system-package-manager" . -}}
 {{- $isSupportedDesktop := eq (includeTemplate "desktop-platform-supported" .) "true" -}}
 #!/bin/bash
 {{ includeTemplate "common-bootstrap-hashes" . -}}
+# Stack selection helper hash: {{ include "bootstrap/scripts/stack-selection.sh" | sha256sum }}
+# uv tool reader hash: {{ include "bootstrap/scripts/uv-tools.sh" | sha256sum }}
 {{ if eq $packageManager "pacman" -}}
 # pacman-packages.txt hash: {{ include "bootstrap/manifests/system/pacman-packages.txt" | sha256sum }}
 {{ else if eq $packageManager "apt" -}}
@@ -27,9 +30,9 @@
 {{ if $stackGo -}}
 # go-tools.txt hash: {{ include "bootstrap/manifests/ecosystem/go-tools.txt" | sha256sum }}
 {{ end -}}
-# uv-tools.txt hash: {{ include "bootstrap/manifests/ecosystem/uv-tools.txt" | sha256sum }}
+# uv-tools.txt hash: {{ includeTemplate "selected-manifest-rows" (dict "path" "bootstrap/manifests/ecosystem/uv-tools.txt" "enabled" $enabled) | sha256sum }}
 # oh-my-zsh-plugins.txt hash: {{ include "bootstrap/manifests/shell/oh-my-zsh-plugins.txt" | sha256sum }}
-# completions.txt hash: {{ include "bootstrap/manifests/shell/completions.txt" | sha256sum }}
+# completions.txt hash: {{ includeTemplate "selected-manifest-rows" (dict "path" "bootstrap/manifests/shell/completions.txt" "enabled" $enabled) | sha256sum }}
 # completion installer hash: {{ include "bootstrap/scripts/install-shell-completions.sh" | sha256sum }}
 # mise config hash: {{ includeTemplate "dot_config/mise/config.toml.tmpl" . | sha256sum }}
 
@@ -42,7 +45,7 @@ scripts_dir="$bootstrap_dir/scripts"
 
 source "$scripts_dir/common.sh"
 
-bash "$scripts_dir/check.sh" {{ .chezmoi.configFile | quote }}
+bash "$scripts_dir/check.sh" '{{ replace "'" "'\\''" .chezmoi.configFile }}' '{{ $enabled }}'
 
 # Welcome and next steps belong to the apply flow.
 detect_shell_rc_file() {

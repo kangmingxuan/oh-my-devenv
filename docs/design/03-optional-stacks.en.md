@@ -1,6 +1,6 @@
 # Technical Design: Optional Toolchain Stacks
 
-Status: accepted. Phase 1 (the Go stack) shipped in v0.6.0. The phase 2 design (section 10) is accepted, and its implementation is in progress. Phase 3 is not started.
+Status: accepted. Phase 1 (the Go stack) shipped in v0.6.0. The phase 2 implementation (section 10) is ready for review. Phase 3 is not started.
 
 ## Decisions and Ownership
 
@@ -146,7 +146,7 @@ The general mise checks keep reading the merged configuration. They still report
 
 ### D8. Keep mise idiomatic version files for Go off in the managed configuration
 
-mise reads idiomatic version files only for tools listed in `idiomatic_version_file_enable_tools`; the default is `[]`. For `go`, the files include `go.mod` and `go.work`. If the managed configuration enabled them, an eligible file that selects a missing Go version could make mise install Go when auto-install is on, and bypass `stacks.go = false`. Keep `go` out of that list in the managed configuration. User overlays and project configuration stay user-owned under D7. Phase 2 may add `python`, because Python is core.
+mise reads idiomatic version files only for tools listed in `idiomatic_version_file_enable_tools`; the default is `[]`. For `go`, the files include `go.mod` and `go.work`. If the managed configuration enabled them, an eligible file that selects a missing Go version could make mise install Go when auto-install is on, and bypass `stacks.go = false`. Keep `go` out of that list in the managed configuration. User overlays and project configuration stay user-owned under D7. PR #96 added `python` because Python is core.
 
 ### D9. Check reads the same flag as apply
 

@@ -4,7 +4,7 @@ param(
     [string]$RegistryPath = 'Environment',
     [switch]$DesktopBaseline,
     [string]$ProbeFixtureBin,
-    [switch]$Go,
+    [string[]]$EnabledStacks,
     [string]$Config
 )
 
@@ -37,13 +37,12 @@ try {
     Update-HookPath -Managed
     $chezmoi = Get-PathApplication -Name chezmoi
     $chezmoiArgs = @(if ($Config) { "--config=$Config" })
-    if (-not $PSBoundParameters.ContainsKey('Go')) {
-        $checkName = 'Go stack configuration'
-        $source = Join-Path $PSScriptRoot '../..'
-        $data = Invoke-NativeCommand -Executable $chezmoi.Source -Arguments ($chezmoiArgs + @('--source', $source,
-            'execute-template', '{{ includeTemplate "stack-go" . }}'))
-        $Go = [bool]::Parse($data.Stdout.Trim())
+    $checkName = 'Stack configuration'
+    if (-not $PSBoundParameters.ContainsKey('EnabledStacks')) {
+        $EnabledStacks = @(Get-ConfiguredStack -Chezmoi $chezmoi.Source -Config $Config)
     }
+    Assert-EnabledStack -EnabledStacks $EnabledStacks
+    $Go = 'go' -cin $EnabledStacks
     if ($Go) { Update-HookPath -Managed -Go }
     $checkName = 'Environment'
     $git = Get-PathApplication -Name git
@@ -91,13 +90,13 @@ try {
     $checkName = 'mise toolchain'
     $runtimes = @(Get-MiseProfileCommand -ConfigPath $configPath -ShimsDirectory $managedEntries[0])
     $checkName = 'Ecosystem tools'
-    $ecosystem = @{ UvManifest = Join-Path $manifestRoot 'ecosystem/uv-tools.txt' }
+    $ecosystem = @{ UvManifest = Join-Path $manifestRoot 'ecosystem/uv-tools.txt'; EnabledStacks = $EnabledStacks }
     if ($Go) { $ecosystem.GoManifest = Join-Path $manifestRoot 'ecosystem/go-tools.txt' }
     $commands = $runtimes + @(Confirm-EcosystemTool @ecosystem)
     $checkName = 'PowerShell completions'
     $completionLocalData = Get-CompletionLocalData -Destination $Destination
     Invoke-PowerShellCompletion -Action check -ManifestPath (Join-Path $manifestRoot 'shell/completions.txt') `
-        -LocalData $completionLocalData -Go:$Go
+        -LocalData $completionLocalData -EnabledStacks $EnabledStacks
     $checkName = 'PowerShell profile'
     Confirm-ManagedProfile -ProfilePath $ProfilePath -Destination $Destination -Commands $commands -FixtureBin $ProbeFixtureBin `
         -CompletionLocalData $completionLocalData -Go:$Go

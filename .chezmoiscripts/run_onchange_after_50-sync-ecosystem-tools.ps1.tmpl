@@ -1,12 +1,14 @@
-{{- $stackGo := includeTemplate "stack-go" . -}}
+{{- $enabled := includeTemplate "enabled-stacks" . -}}
+{{- $stackGo := includeTemplate "stack-enabled" (dict "data" . "name" "go") -}}
 {{ if eq $stackGo "true" -}}
 # go-tools.txt: {{ include "bootstrap/manifests/ecosystem/go-tools.txt" | sha256sum }}
 {{ end -}}
-# uv-tools.txt: {{ include "bootstrap/manifests/ecosystem/uv-tools.txt" | sha256sum }}
+# uv-tools.txt: {{ includeTemplate "selected-manifest-rows" (dict "path" "bootstrap/manifests/ecosystem/uv-tools.txt" "enabled" $enabled) | sha256sum }}
 {{ if eq $stackGo "true" -}}
 # install-go-tools.ps1: {{ include "bootstrap/windows/install-go-tools.ps1" | sha256sum }}
 {{ end -}}
 # install-uv-tools.ps1: {{ include "bootstrap/windows/install-uv-tools.ps1" | sha256sum }}
+# stack-selection.ps1: {{ include "bootstrap/windows/stack-selection.ps1" | sha256sum }}
 # ecosystem.ps1: {{ include "bootstrap/windows/ecosystem.ps1" | sha256sum }}
 # common.ps1: {{ include "bootstrap/windows/common.ps1" | sha256sum }}
 # environment.ps1: {{ include "dot_config/oh-my-devenv/powershell/environment.ps1" | sha256sum }}
@@ -38,5 +40,5 @@ $manifests = {{ includeTemplate "powershell-literal" (joinPath .chezmoi.sourceDi
 {{ if eq $stackGo "true" -}}
 Install-GoTool -ManifestPath (Join-Path $manifests 'go-tools.txt')
 {{ end -}}
-Install-UvTool -ManifestPath (Join-Path $manifests 'uv-tools.txt')
+Install-UvTool -ManifestPath (Join-Path $manifests 'uv-tools.txt') -EnabledStacks @('{{ $enabled }}'.Split(' ', [StringSplitOptions]::RemoveEmptyEntries))
 Write-LogPhaseDone
