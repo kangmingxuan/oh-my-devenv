@@ -3,7 +3,9 @@ param(
     [string]$ProfilePath = $PROFILE.CurrentUserAllHosts,
     [string]$RegistryPath = 'Environment',
     [switch]$DesktopBaseline,
-    [string]$ProbeFixtureBin
+    [string]$ProbeFixtureBin,
+    [switch]$Go,
+    [string]$Config
 )
 
 Set-StrictMode -Version Latest
@@ -33,8 +35,18 @@ Write-LogPhase -Message 'Running environment checks...'
 $checkName = 'Environment'
 try {
     Update-HookPath -Managed
-    $git = Get-PathApplication -Name git
     $chezmoi = Get-PathApplication -Name chezmoi
+    $chezmoiArgs = @(if ($Config) { "--config=$Config" })
+    if (-not $PSBoundParameters.ContainsKey('Go')) {
+        $checkName = 'Go stack configuration'
+        $source = Join-Path $PSScriptRoot '../..'
+        $data = Invoke-NativeCommand -Executable $chezmoi.Source -Arguments ($chezmoiArgs + @('--source', $source,
+            'execute-template', '{{ includeTemplate "stack-go" . }}'))
+        $Go = [bool]::Parse($data.Stdout.Trim())
+    }
+    if ($Go) { Update-HookPath -Managed -Go }
+    $checkName = 'Environment'
+    $git = Get-PathApplication -Name git
 
     $checkName = 'Managed files'
     foreach ($relativePath in @('.gitconfig', '.config/mise/config.toml', '.config/oh-my-devenv/powershell/profile.ps1',
@@ -68,7 +80,7 @@ try {
     Confirm-MiseToolchain
     $configPath = Join-Path $Destination '.config/mise/config.toml'
     $checkName = 'User Path'
-    $managedEntries = @(Get-ManagedProfilePathEntry)
+    $managedEntries = @(Get-ManagedProfilePathEntry -Go:$Go)
     $userPath = Read-UserPath -RegistryPath $RegistryPath
     Write-MiseUserPathWarning -PathValue $userPath -ShimsDirectory $managedEntries[0]
     $missingPath = @(Get-MissingUserPathEntry -PathValue $userPath -Entries $managedEntries)
@@ -79,15 +91,16 @@ try {
     $checkName = 'mise toolchain'
     $runtimes = @(Get-MiseProfileCommand -ConfigPath $configPath -ShimsDirectory $managedEntries[0])
     $checkName = 'Ecosystem tools'
-    $commands = $runtimes + @(Confirm-EcosystemTool -GoManifest (Join-Path $manifestRoot 'ecosystem/go-tools.txt') `
-        -UvManifest (Join-Path $manifestRoot 'ecosystem/uv-tools.txt'))
+    $ecosystem = @{ UvManifest = Join-Path $manifestRoot 'ecosystem/uv-tools.txt' }
+    if ($Go) { $ecosystem.GoManifest = Join-Path $manifestRoot 'ecosystem/go-tools.txt' }
+    $commands = $runtimes + @(Confirm-EcosystemTool @ecosystem)
     $checkName = 'PowerShell completions'
     $completionLocalData = Get-CompletionLocalData -Destination $Destination
     Invoke-PowerShellCompletion -Action check -ManifestPath (Join-Path $manifestRoot 'shell/completions.txt') `
-        -LocalData $completionLocalData
+        -LocalData $completionLocalData -Go:$Go
     $checkName = 'PowerShell profile'
     Confirm-ManagedProfile -ProfilePath $ProfilePath -Destination $Destination -Commands $commands -FixtureBin $ProbeFixtureBin `
-        -CompletionLocalData $completionLocalData
+        -CompletionLocalData $completionLocalData -Go:$Go
 
     $checkName = 'SSH config'
     $ssh = Get-PathApplication -Name ssh
@@ -106,7 +119,7 @@ try {
     Write-LogOk -Name 'SSH config' -Detail "$sshConfig"
 
     if (-not $PSBoundParameters.ContainsKey('DesktopBaseline')) {
-        $data = Invoke-NativeCommand -Executable $chezmoi.Source -Arguments @('data', '--format=json')
+        $data = Invoke-NativeCommand -Executable $chezmoi.Source -Arguments ($chezmoiArgs + @('data', '--format=json'))
         $DesktopBaseline = [bool](ConvertFrom-Json -InputObject $data.Stdout -AsHashtable)['desktopBaseline']
     }
     $packageManifests = @(

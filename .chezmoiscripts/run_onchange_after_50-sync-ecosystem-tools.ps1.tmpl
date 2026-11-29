@@ -1,12 +1,17 @@
+{{- $stackGo := includeTemplate "stack-go" . -}}
+{{ if eq $stackGo "true" -}}
 # go-tools.txt: {{ include "bootstrap/manifests/ecosystem/go-tools.txt" | sha256sum }}
+{{ end -}}
 # uv-tools.txt: {{ include "bootstrap/manifests/ecosystem/uv-tools.txt" | sha256sum }}
+{{ if eq $stackGo "true" -}}
 # install-go-tools.ps1: {{ include "bootstrap/windows/install-go-tools.ps1" | sha256sum }}
+{{ end -}}
 # install-uv-tools.ps1: {{ include "bootstrap/windows/install-uv-tools.ps1" | sha256sum }}
 # ecosystem.ps1: {{ include "bootstrap/windows/ecosystem.ps1" | sha256sum }}
 # common.ps1: {{ include "bootstrap/windows/common.ps1" | sha256sum }}
 # environment.ps1: {{ include "dot_config/oh-my-devenv/powershell/environment.ps1" | sha256sum }}
 # mise.ps1: {{ include "bootstrap/windows/mise.ps1" | sha256sum }}
-# mise config: {{ include "dot_config/mise/config.toml.tmpl" | sha256sum }}
+# mise config: {{ includeTemplate "dot_config/mise/config.toml.tmpl" . | sha256sum }}
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -22,12 +27,16 @@ if (-not $IsWindows) { throw 'This hook requires native Windows.' }
 
 . {{ includeTemplate "powershell-literal" (joinPath .chezmoi.sourceDir "bootstrap/windows/mise.ps1") }}
 . {{ includeTemplate "powershell-literal" (joinPath .chezmoi.sourceDir "bootstrap/windows/ecosystem.ps1") }}
+{{ if eq $stackGo "true" -}}
 . {{ includeTemplate "powershell-literal" (joinPath .chezmoi.sourceDir "bootstrap/windows/install-go-tools.ps1") }}
+{{ end -}}
 . {{ includeTemplate "powershell-literal" (joinPath .chezmoi.sourceDir "bootstrap/windows/install-uv-tools.ps1") }}
 
 Write-LogPhase -Message 'Syncing ecosystem tools...'
-Update-HookPath -Managed
+Update-HookPath -Managed -Go:${{ $stackGo }}
 $manifests = {{ includeTemplate "powershell-literal" (joinPath .chezmoi.sourceDir "bootstrap/manifests/ecosystem") }}
+{{ if eq $stackGo "true" -}}
 Install-GoTool -ManifestPath (Join-Path $manifests 'go-tools.txt')
+{{ end -}}
 Install-UvTool -ManifestPath (Join-Path $manifests 'uv-tools.txt')
 Write-LogPhaseDone

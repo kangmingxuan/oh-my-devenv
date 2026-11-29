@@ -1,3 +1,4 @@
+{{- $stackGo := eq (includeTemplate "stack-go" .) "true" -}}
 {{- $packageManager := includeTemplate "system-package-manager" . -}}
 {{- $isSupportedDesktop := eq (includeTemplate "desktop-platform-supported" .) "true" -}}
 #!/bin/bash
@@ -23,12 +24,14 @@
 # Maple Mono Fontconfig hash: {{ include "dot_config/fontconfig/conf.d/99-oh-my-devenv-maple-mono-nf-cn.conf.tmpl" | sha256sum }}
 {{ end -}}
 {{ end -}}
+{{ if $stackGo -}}
 # go-tools.txt hash: {{ include "bootstrap/manifests/ecosystem/go-tools.txt" | sha256sum }}
+{{ end -}}
 # uv-tools.txt hash: {{ include "bootstrap/manifests/ecosystem/uv-tools.txt" | sha256sum }}
 # oh-my-zsh-plugins.txt hash: {{ include "bootstrap/manifests/shell/oh-my-zsh-plugins.txt" | sha256sum }}
 # completions.txt hash: {{ include "bootstrap/manifests/shell/completions.txt" | sha256sum }}
 # completion installer hash: {{ include "bootstrap/scripts/install-shell-completions.sh" | sha256sum }}
-# mise config hash: {{ include "dot_config/mise/config.toml.tmpl" | sha256sum }}
+# mise config hash: {{ includeTemplate "dot_config/mise/config.toml.tmpl" . | sha256sum }}
 
 # environment check hash: {{ include "bootstrap/scripts/check.sh" | sha256sum }}
 

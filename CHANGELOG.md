@@ -7,8 +7,28 @@ versioning and release policy lives in
 
 ## [Unreleased]
 
+### Added
+
+- Choose whether to install the Go toolchain per machine. The
+  `Install Go toolchain stack` prompt defaults to yes. To change the choice,
+  run `chezmoi init --prompt` or edit `[data.stacks].go`, then apply.
+  Opting out prunes owned Go completions and keeps installed Go versions,
+  binaries, and existing Windows user `Path` entries. See the
+  [manual cleanup steps](docs/01-onboarding.md#go-toolchain-stack).
+
 ### Changed
 
+- Upgrade existing machines with `chezmoi update --init`. A plain
+  `chezmoi update` pulls the source, then fails with a `chezmoi init` message
+  before managed-target writes or repository hooks if `stacks.go` is missing.
+- Completion manifest entries accept an optional tab-separated stack column.
+  Rows with one column are core. Both uninstallers still enumerate every owned
+  completion.
+- Hooks that hashed the mise template now hash its rendered configuration.
+  The first apply after upgrade reruns the affected runtime, ecosystem,
+  completion, and check hooks. Go-only inputs affect their hashes only while
+  Go is enabled. The Windows completion fingerprint also uses the rendered
+  configuration.
 - Document how and when to re-record the README demo GIF in the
   [maintenance guide](docs/03-maintenance.md#readme-demo).
 

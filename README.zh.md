@@ -36,7 +36,7 @@
     <td width="50%" valign="top"><strong>一份来源，覆盖受支持的平台</strong><br>macOS（Intel 和 Apple Silicon）、Ubuntu / Debian 与 Arch Linux 共用一套模板化基线。原生 Windows 有自己的 hook。</td>
   </tr>
   <tr>
-    <td valign="top"><strong>锁定版本的运行时</strong><br>通过 <a href="https://mise.jdx.dev/">mise</a> 管理 Go、Node、Python 与 golangci-lint，外加 <code>gopls</code>、<code>dlv</code>、<code>ruff</code>、<code>basedpyright</code> 和 <code>pre-commit</code>。</td>
+    <td valign="top"><strong>锁定版本的运行时</strong><br>通过 <a href="https://mise.jdx.dev/">mise</a> 管理 Node 和 Python，并安装 <code>ruff</code>、<code>basedpyright</code> 和 <code>pre-commit</code>。<a href="docs/01-onboarding.md#go-toolchain-stack">默认开启的 Go 工具链</a>包含 Go、golangci-lint、<code>gopls</code> 和 <code>dlv</code>。</td>
     <td valign="top"><strong>顺手的 shell</strong><br>macOS 和 Linux：Zsh 带 oh-my-zsh、自动建议、语法高亮和生成的补全，Linux 上还管理 Bash。Windows：PowerShell 带 Oh My Posh 和补全。</td>
   </tr>
   <tr>
@@ -109,7 +109,7 @@ apply 之前请先把 Arch 完整升级。引导过程不会刷新软件包数�
 chezmoi init --apply https://github.com/kangmingxuan/oh-my-devenv.git
 ```
 
-如果你通过 SSH 克隆，改用 `git@github.com:kangmingxuan/oh-my-devenv.git`。chezmoi 会询问你的 Git 姓名、邮箱，以及是否安装桌面基线。在 Linux 上，安装系统软件包的步骤会请求 `sudo`。
+如果你通过 SSH 克隆，改用 `git@github.com:kangmingxuan/oh-my-devenv.git`。chezmoi 会询问你的 Git 姓名和邮箱，再询问是否安装桌面基线和 Go 工具链。在 Linux 上，安装系统软件包的步骤会请求 `sudo`。
 
 **3. 看到成功信号。** 在环境检查的汇总里找到 `All checks passed.`。打开一个新终端，让 shell 加载新安装的工具。
 
@@ -172,6 +172,7 @@ chezmoi 先渲染 dotfiles，再运行有序 hook。hook 从 `bootstrap/manifest
 | 任务 | 命令 |
 | --- | --- |
 | 拉取最新源码并重新应用 | `chezmoi update` |
+| 从尚无 Go 工具链选项的版本升级 | `chezmoi update --init` |
 | 编辑本地源码后重新应用 | `chezmoi apply` |
 | 检查环境，不应用配置也不安装工具（macOS 和 Linux） | `bash "$(chezmoi source-path)/bootstrap/scripts/check.sh"` |
 

@@ -3,7 +3,8 @@ param(
     [Parameter(Mandatory)][ValidateSet('windows')][string]$Platform,
     [Parameter(Mandatory)][string]$ManifestPath,
     [string]$Destination = $HOME,
-    [string]$Fingerprint
+    [string]$Fingerprint,
+    [switch]$Go
 )
 
 Set-StrictMode -Version Latest
@@ -20,8 +21,14 @@ if ($PSVersionTable.PSVersion -lt [version]'7.6') { throw 'PowerShell 7.6 or lat
 
 . (Join-Path $PSScriptRoot 'completions.ps1')
 
-if ($Platform -eq 'windows' -and $Action -ne 'list') { Update-HookPath -Managed }
 $options = @{ Action = $Action; ManifestPath = $ManifestPath; LocalData = Get-CompletionLocalData -Destination $Destination }
+if ($Action -ne 'list') {
+    if (-not $PSBoundParameters.ContainsKey('Go')) {
+        throw 'The Go stack setting is required for completion install and check.'
+    }
+    Update-HookPath -Managed -Go:$Go
+    $options.Go = $Go
+}
 if ($PSBoundParameters.ContainsKey('Fingerprint')) { $options.Fingerprint = $Fingerprint }
 if ($Action -eq 'install') { Write-LogPhase -Message 'Installing shell completions...' }
 Invoke-PowerShellCompletion @options

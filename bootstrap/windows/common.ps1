@@ -290,13 +290,12 @@ function Get-HookPath {
 function Update-HookPath {
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '',
         Justification = 'Changes the current hook process environment.')]
-    param([switch]$Managed)
+    param([switch]$Managed, [switch]$Go)
 
     $entries = @(Get-HookPath)
     if ($Managed) {
-        if (-not $env:GOPATH) { $env:GOPATH = Join-Path $HOME 'go' }
-        if (-not $env:GOBIN) { $env:GOBIN = Get-DefaultGoBin }
-        $entries = @(Get-ManagedProfilePathEntry) + $entries
+        if ($Go) { Initialize-ManagedGoEnvironment }
+        $entries = @(Get-ManagedProfilePathEntry -Go:$Go) + $entries
     }
     $env:PATH = ($entries | Select-Object -Unique) -join [IO.Path]::PathSeparator
 }

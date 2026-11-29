@@ -25,16 +25,33 @@ function Get-DefaultGoBin {
     Join-Path $firstGoPath 'bin'
 }
 
+function Read-ManagedGoStack {
+    param([string]$Path)
+
+    if ([IO.File]::Exists($Path)) {
+        switch -CaseSensitive ([IO.File]::ReadAllText($Path).TrimEnd("`r", "`n")) {
+            'true' { return $true }
+            'false' { return $false }
+        }
+    }
+    throw "Go stack data '$Path' is missing or invalid. Run chezmoi apply."
+}
+
+function Initialize-ManagedGoEnvironment {
+    if (-not $env:GOPATH) { $env:GOPATH = Join-Path $HOME 'go' }
+    if (-not $env:GOBIN) { $env:GOBIN = Get-DefaultGoBin }
+}
+
 function Get-ManagedProfilePathEntry {
+    param([switch]$Go)
+
     $localData = [Environment]::GetFolderPath('LocalApplicationData')
     if (-not $localData) {
         throw 'Windows did not resolve the LocalApplicationData known folder.'
     }
-    $goBin = $env:GOBIN
-    if (-not $goBin) {
-        $goBin = Get-DefaultGoBin
-    }
     Join-Path $localData 'mise/shims'
     Join-Path $HOME '.local/bin'
-    $goBin
+    if ($Go) {
+        if ($env:GOBIN) { $env:GOBIN } else { Get-DefaultGoBin }
+    }
 }

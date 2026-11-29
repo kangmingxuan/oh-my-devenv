@@ -1,3 +1,4 @@
+{{- $stackGo := includeTemplate "stack-go" . -}}
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
@@ -21,7 +22,7 @@ $backupRoot = Get-HookBackupRoot -Destination $destination -HomeDirectory $homeD
 $pathTarget = Get-HookUserPathTarget -Destination $destination -HomeDirectory $homeDirectory
 Add-ManagedProfileLine -ProfilePath $profilePath -Destination $destination -BackupRoot $backupRoot
 if ($pathTarget.RegistryPath -ne 'Environment') {
-    Add-ManagedUserPath @pathTarget -Entries @(Get-ManagedProfilePathEntry) -Notify {}
+    Add-ManagedUserPath @pathTarget -Entries @(Get-ManagedProfilePathEntry -Go:${{ $stackGo }}) -Notify {}
 } else {
-    Add-ManagedUserPath @pathTarget -Entries @(Get-ManagedProfilePathEntry)
+    Add-ManagedUserPath @pathTarget -Entries @(Get-ManagedProfilePathEntry -Go:${{ $stackGo }})
 }

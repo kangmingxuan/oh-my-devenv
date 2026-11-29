@@ -23,8 +23,8 @@ initialization remains in the documented
 ## What you'll be prompted for
 
 `chezmoi` will ask for a **Git author name**, **email address**, and whether to
-install the **desktop baseline**. Those values only affect this computer and are
-not committed back into the repository.
+install the **desktop baseline** and **Go toolchain stack**. It stores the
+answers in this machine's local chezmoi configuration.
 
 The desktop choice defaults to yes on macOS and Windows, and on Arch Linux and
 Ubuntu 26.04+ outside WSL when the init process can see a graphical-session signal
@@ -44,6 +44,43 @@ The Git values become the default identity in the managed `~/.gitconfig`. If
 you later need a different identity for a specific repository, prefer repo-local
 `git config user.name ...` / `git config user.email ...` in that repository
 instead of duplicating the machine-wide default in a shared overlay.
+
+### Go toolchain stack
+
+The `Install Go toolchain stack` prompt defaults to yes on every supported
+platform. It controls Go, golangci-lint, gopls, Delve, their managed completions,
+and the baseline Go environment. Python, uv, and the uv tools are core.
+For unattended init, pass `--promptBool 'Install Go toolchain stack=false'`
+along with the answers for the other prompts.
+
+To change the selection, run `chezmoi init --prompt` and answer again. You can
+also run `chezmoi edit-config` and change `go` under `[data.stacks]` in the TOML
+configuration. Run `chezmoi apply` after either method. When upgrading from a
+version before this prompt, run `chezmoi update --init`.
+
+After you turn Go off and apply, the baseline stops managing
+`GOPATH`, `GOBIN`, and its Go binary directory on `PATH`. Apply prunes the
+generated Go completions it owns. Installed mise versions and Go tool binaries
+stay on disk. An existing Windows user `Path` entry also stays, with its
+ownership record so the baseline uninstaller can remove it.
+
+For manual cleanup, record the Go binary directory before opting out. List the
+installed versions with `mise ls go golangci-lint`. Run
+`mise uninstall go@<version> golangci-lint@<version>` for the versions you no
+longer use, or use `mise prune` to remove versions unused by all tracked
+configurations. On Unix, run
+`rm -- "/path/to/go/bin/gopls" "/path/to/go/bin/dlv"` with your recorded path.
+On Windows, use
+`Remove-Item -LiteralPath 'C:\path\to\go\bin\gopls.exe', 'C:\path\to\go\bin\dlv.exe'`.
+Remove only the binaries you no longer need. Keep any other files in that
+directory.
+
+You can select Go in the local mise overlay while the stack is off. Set any
+Go variables and add your binary directory to `PATH` in the local `env.sh`
+or `profile.local.ps1` overlay. The environment check still checks the
+effective mise tool inventory.
+
+### Desktop assets
 
 On supported Ubuntu machines, the desktop baseline also manages
 `$XDG_CONFIG_HOME/fontconfig/conf.d/99-oh-my-devenv-maple-mono-nf-cn.conf`. This rule
@@ -79,7 +116,7 @@ After a successful first `chezmoi apply`, you should have:
 
 - **Shells**: managed `zsh` and `bash`; `zsh` includes [oh-my-zsh](https://ohmyz.sh/) and the plugins listed in this repo’s manifest.
 - **Runtimes**: `go`, `node`, `python`, and [mise](https://mise.jdx.dev/) as the version manager.
-- **Tooling**: `git`, `curl`, `uv`, `golangci-lint`, `shellcheck`, `shfmt`, plus the Go and Python CLI tools declared in `bootstrap/manifests/ecosystem/`.
+- **Tooling** includes `git`, `curl`, `uv`, `shellcheck`, `shfmt`, and the core Python CLI tools. The default Go stack adds `golangci-lint` and the CLI tools in `bootstrap/manifests/ecosystem/go-tools.txt`.
 - **Dotfiles**: managed copies of `~/.zshrc`, `~/.bashrc`, `~/.gitconfig`, mise config, and related files — one maintainer's deliberate, opinionated defaults.
 - **Optional desktop baseline**: an all-or-nothing platform bundle with Ghostty and Maple Mono NF CN on supported workstations, plus OrbStack on macOS.
 - **Python workflow**: `uv` as the only documented package / auth / publish path; no pip-era machine-global config in the baseline.
@@ -171,7 +208,7 @@ and deploys the PowerShell profile body. It imports the user-scope packages in
 source and leaves installed versions in place. Update a package separately,
 for example with `winget upgrade --id Git.Git`.
 Apply installs mise with WinGet when it is missing. It also installs the
-runtimes in the shared mise configuration and the Go and uv tools in
+runtimes in the shared mise configuration, the enabled Go tools, and the core uv tools in
 `bootstrap/manifests/ecosystem/`.
 
 ### Prompt and completions
@@ -237,9 +274,10 @@ adds it if needed. This uses the Documents location that PowerShell resolves.
 Apply takes a separate pre-edit copy when it adds the line to an existing
 profile. Start a new PowerShell session to load the profile. Put machine-local
 settings in the [PowerShell overlay](local-overlay-examples/profile.local.ps1.example)
-at `~/.config/oh-my-devenv/powershell/profile.local.ps1`. If the overlay sets
-`GOBIN`, the profile prepends that directory to `PATH` when it is missing.
-Apply adds the mise shims directory, `~/.local/bin`, and the Go binary directory
+at `~/.config/oh-my-devenv/powershell/profile.local.ps1`. With the Go stack
+enabled, the profile prepends the overlay's `GOBIN` to `PATH` if the overlay
+sets it and `PATH` lacks that entry.
+Apply adds the mise shims directory, `~/.local/bin`, and, when the Go stack is enabled, the Go binary directory
 to the user `Path`. Restart an already running app if it still sees the old
 `Path`. Apply records missing entries in
 `%LOCALAPPDATA%\oh-my-devenv\user-path.json` before it adds them. If the registry

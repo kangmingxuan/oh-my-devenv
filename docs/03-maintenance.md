@@ -90,6 +90,14 @@ A reviewable change is ready to merge when all of the following hold:
 
 ## Release / Rollout
 
+When upgrading an existing machine to the release that adds the Go stack
+choice, run `chezmoi update --init`. It updates the source and regenerates the
+configuration before applying. A plain `chezmoi update` updates the source but
+stops before managed file writes and repository hooks if `stacks.go` is missing.
+Run `chezmoi init` followed by `chezmoi apply` to recover. Commands that read
+the managed state, including the baseline uninstaller, also need a valid
+boolean `stacks.go`.
+
 Users pull the latest `main` through `chezmoi update`. Because changes reach
 machines immediately, prefer:
 
