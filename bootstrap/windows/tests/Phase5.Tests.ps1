@@ -189,6 +189,7 @@ Describe 'PowerShell completion lifecycle' {
         @{ Lines = @('one two'); Diagnostic = 'Invalid completion command name' }
         @{ Lines = @("fixture-generated`tgo", 'FIXTURE-GENERATED'); Diagnostic = 'Duplicate completion command' }
         @{ Lines = @('fixture-generated', "fixture-shipped`tunknown"); Diagnostic = 'Unknown completion stack' }
+        @{ Lines = @('fixture-generated', "ruff`t"); Diagnostic = 'Unknown completion stack' }
         @{ Lines = @('fixture-generated', "fixture-shipped`tgo`textra"); Diagnostic = 'Completion manifest entry must be' }
     ) {
         Set-Content -LiteralPath $manifest -Value $Lines
@@ -196,6 +197,11 @@ Describe 'PowerShell completion lifecycle' {
         [IO.File]::Exists($stale) | Should -BeTrue
         [IO.File]::Exists($generated) | Should -BeFalse
         Should -Invoke Get-PathApplication -Times 0 -Exactly
+    }
+
+    It 'skips whitespace-only rows in a completion manifest' {
+        [IO.File]::WriteAllText($manifest, "uv`r`n `t `r`n")
+        @(Read-CompletionManifest -Path $manifest).Name | Should -BeExactly 'uv'
     }
 
     It 'selects Go and Python tools independently and retains only enabled completions' {

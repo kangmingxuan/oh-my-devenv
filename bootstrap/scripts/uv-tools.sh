@@ -6,15 +6,21 @@ read_uv_tool_requirements() {
   local known="" row="" spec="" name="" key="" owner="" seen=" "
   local -a requirements=() owners=()
   local i=0
-  local blank=$'^[ \r]*$'
   local tab=$'\t'
-  local specifier='(===|==|~=|!=|<=|>=|<|>)[ ]*[^ ,;()]+'
-  local constraints="$specifier([ ]*,[ ]*$specifier)*"
-  local suffix="^[ ]*(\\[[A-Za-z0-9._, -]+\\][ ]*)?(@[ ]*[^ ;]+|$constraints|\\([ ]*${constraints}[ ]*\\))?([ ]*;[ ]*[^ ].*)?$"
-  local name_pattern='^[A-Za-z0-9]([A-Za-z0-9._-]*[A-Za-z0-9])?$'
+  local blank=$'^[ \t\r]*$'
+  local name_pattern='[A-Za-z0-9]([A-Za-z0-9._-]*[A-Za-z0-9])?'
+  local number='(0|[1-9][0-9]*)'
+  local local_part="[a-z0-9]*[a-z][a-z0-9]*|$number"
+  local version="([1-9][0-9]*!)?$number(\\.$number)*((a|b|rc)$number)?(\\.post$number)?(\\.dev$number)?(\\+($local_part)(\\.($local_part))*)?"
+  local requirement_pattern="^$name_pattern(==$version)?$"
+  local contents=""
 
   if [[ ! -f "$manifest" ]]; then
     log_error "$manifest not found"
+    return 1
+  fi
+  if ! contents="$(cat -- "$manifest" 2>/dev/null)"; then
+    log_error "could not read uv tool manifest: $manifest"
     return 1
   fi
   known="$(read_known_stacks)" || return 1
@@ -30,11 +36,11 @@ read_uv_tool_requirements() {
       return 1
     fi
     IFS=$' \r' read -r spec <<<"${row%%"$tab"*}"
-    name="$(uv_tool_binary_name "$spec")"
-    if [[ ! "$name" =~ $name_pattern || ! "${spec#"$name"}" =~ $suffix ]]; then
+    if [[ ! "$spec" =~ $requirement_pattern ]]; then
       log_error "$manifest: invalid uv tool entry: '$spec'"
       return 1
     fi
+    name="${spec%%==*}"
     key="$(printf '%s' "$name" | LC_ALL=C tr '[:upper:]' '[:lower:]' | sed -E 's/[._-]+/-/g')"
     if [[ "$seen" == *" $key "* ]]; then
       log_error "$manifest: duplicate uv tool: '$name'"
@@ -52,7 +58,7 @@ read_uv_tool_requirements() {
     requirements[i]="$spec"
     owners[i]="$owner"
     i=$((i + 1))
-  done <"$manifest"
+  done <<<"$contents"
 
   local row_count="$i"
   for ((i = 0; i < row_count; i++)); do

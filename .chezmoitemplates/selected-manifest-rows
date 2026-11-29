@@ -2,14 +2,16 @@
 {{- $path := .path -}}
 {{- $known := splitList "\n" (include "bootstrap/manifests/stacks.txt" | trim) -}}
 {{- $enabled := splitList " " .enabled -}}
-{{- $specifier := `(===|==|~=|!=|<=|>=|<|>)[ ]*[^ ,;()]+` -}}
-{{- $constraints := printf "%s([ ]*,[ ]*%s)*" $specifier $specifier -}}
-{{- $suffix := printf `^[ ]*(\[[A-Za-z0-9._, -]+\][ ]*)?(@[ ]*[^ ;]+|%s|\([ ]*%s[ ]*\))?([ ]*;[ ]*[^ ].*)?$` $constraints $constraints -}}
+{{- $namePattern := `[A-Za-z0-9]([A-Za-z0-9._-]*[A-Za-z0-9])?` -}}
+{{- $number := `(0|[1-9][0-9]*)` -}}
+{{- $localPart := printf `[a-z0-9]*[a-z][a-z0-9]*|%s` $number -}}
+{{- $version := printf `([1-9][0-9]*!)?%[1]s(\.%[1]s)*((a|b|rc)%[1]s)?(\.post%[1]s)?(\.dev%[1]s)?(\+(%[2]s)(\.(%[2]s))*)?` $number $localPart -}}
+{{- $requirement := printf "^%s(==%s)?$" $namePattern $version -}}
 {{- $seen := dict -}}
 {{- $selected := list -}}
 {{- range splitList "\n" (include $path) -}}
 {{-   $row := regexReplaceAll "#.*$" . "" -}}
-{{-   if not (regexMatch `^[[:space:]]*#|^[ ]*$` .) -}}
+{{-   if not (regexMatch `^[[:space:]]*#|^[ \t\r]*$` .) -}}
 {{-     $columns := splitList "\t" $row -}}
 {{-     if gt (len $columns) 2 -}}
 {{-       fail (printf "%s: expected one entry and at most one TAB-separated stack: %q" $path $row) -}}
@@ -17,10 +19,10 @@
 {{-     $entry := index $columns 0 | trim -}}
 {{-     $key := lower $entry -}}
 {{-     if eq (base $path) "uv-tools.txt" -}}
-{{-       $name := first (regexSplit "[[:space:]\\[=~!<>@]" $entry 2) -}}
-{{-       if not (and (regexMatch "^[A-Za-z0-9]([A-Za-z0-9._-]*[A-Za-z0-9])?$" $name) (regexMatch $suffix (trimPrefix $name $entry))) -}}
+{{-       if not (regexMatch $requirement $entry) -}}
 {{-         fail (printf "%s: invalid uv tool entry: %q" $path $entry) -}}
 {{-       end -}}
+{{-       $name := first (splitList "==" $entry) -}}
 {{-       $key = regexReplaceAll "[._-]+" (lower $name) "-" -}}
 {{-     else if not (regexMatch "^[A-Za-z0-9][A-Za-z0-9_.+-]*$" $entry) -}}
 {{-       fail (printf "%s: invalid completion command name: %q" $path $entry) -}}

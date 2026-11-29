@@ -40,21 +40,22 @@ function Read-UvToolManifest {
     Assert-EnabledStack -EnabledStacks $EnabledStacks
     $known = @(Get-KnownStack)
     $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
-    $specifier = '(===|==|~=|!=|<=|>=|<|>)[ ]*[^ ,;()]+'
-    $constraints = "$specifier([ ]*,[ ]*$specifier)*"
-    $suffix = '^[ ]*(\[[A-Za-z0-9._, -]+\][ ]*)?(@[ ]*[^ ;]+|{0}|\([ ]*{0}[ ]*\))?([ ]*;[ ]*[^ ].*)?$' -f $constraints
+    $namePattern = '[A-Za-z0-9]([A-Za-z0-9._-]*[A-Za-z0-9])?'
+    $number = '(0|[1-9][0-9]*)'
+    $localPart = "[a-z0-9]*[a-z][a-z0-9]*|$number"
+    $versionPattern = '([1-9][0-9]*!)?{0}(\.{0})*((a|b|rc){0})?(\.post{0})?(\.dev{0})?(\+({1})(\.({1}))*)?' -f $number, $localPart
+    $requirementPattern = '^' + $namePattern + '(==' + $versionPattern + ')?$'
     $rows = foreach ($line in [IO.File]::ReadAllLines($Path)) {
-        if ($line -match '^\s*#|^ *$') { continue }
+        if ($line -match '^\s*#|^[ \t\r]*$') { continue }
         $columns = ($line -creplace '#.*$').Split("`t")
         if ($columns.Count -gt 2) {
             throw "Expected a requirement and at most one TAB-separated stack in '$Path': '$line'."
         }
         $spec = $columns[0].Trim()
-        $name = $spec -creplace '[\s\[=~!<>@].*$'
-        if ($name -cnotmatch '^[A-Za-z0-9]([A-Za-z0-9._-]*[A-Za-z0-9])?$' -or
-            $spec.Substring($name.Length) -cnotmatch $suffix) {
+        if ($spec -cnotmatch $requirementPattern) {
             throw "Invalid uv tool entry in '$Path': '$spec'."
         }
+        $name, $version = $spec -csplit '==', 2
         if (-not $seen.Add(($name -replace '[._-]+', '-'))) {
             throw "Duplicate uv tool in '$Path': '$name'."
         }
@@ -63,7 +64,6 @@ function Read-UvToolManifest {
             if ($stack -cnotin $known) { throw "Unknown uv tool stack in '$Path': '$stack'." }
             $stack
         }
-        $version = if ($spec -cmatch '^[^=~!<>@;]+==[ ]*([^ =,;()]+)$') { $Matches[1] }
         @{ Spec = $spec; Name = $name; Version = $version; Stack = $owner }
     }
     $rows | Where-Object { -not $_.Stack -or $_.Stack -cin $EnabledStacks }

@@ -1417,9 +1417,17 @@ mkdir -p "$stack_source"/{.chezmoiscripts,bootstrap/scripts,dot_config/mise,dot_
 cp "$repo_root/.chezmoiignore" "$stack_source/"
 cp -R "$repo_root/.chezmoitemplates" "$stack_source/"
 cp -R "$repo_root/bootstrap/manifests" "$stack_source/bootstrap/"
+stack_uv_manifest="$stack_source/bootstrap/manifests/ecosystem/uv-tools.txt"
+stack_shell_manifest="$stack_source/bootstrap/manifests/shell/completions.txt"
+cat >"$stack_uv_manifest" <<'EOF'
+ruff==1.2.3	python-tools
+basedpyright==2.3.4	python-tools
+pre-commit==3.4.5
+EOF
 cp -R "$repo_root/bootstrap/windows" "$stack_source/bootstrap/"
 cp -R "$repo_root/dot_config/oh-my-devenv/powershell" "$stack_source/dot_config/oh-my-devenv/"
-cp "$repo_root/.chezmoiscripts/run_after_55-install-shell-completions.ps1.tmpl" "$stack_source/.chezmoiscripts/"
+cp "$repo_root"/.chezmoiscripts/{run_onchange_after_50-sync-ecosystem-tools,run_after_55-install-shell-completions}.ps1.tmpl \
+  "$stack_source/.chezmoiscripts/"
 cp "$repo_root"/.chezmoiscripts/run_onchange_after_{40,50,55,60}-*.sh.tmpl "$stack_source/.chezmoiscripts/"
 cp "$repo_root/dot_config/mise/config.toml.tmpl" "$stack_source/dot_config/mise/"
 cp "$repo_root/dot_local/share/oh-my-devenv/xdg.sh" "$stack_source/dot_local/share/oh-my-devenv/"
@@ -1481,8 +1489,25 @@ apply_stack_fixture() {
     --persistent-state="$stack_home.boltdb" --override-data "{\"chezmoi\":$supported_linux_chezmoi_data$override_stacks}" apply
 }
 
+# The expected calls are fixed to the fixture rows above. Keep them
+# independent of the reader the stub installer uses.
+core_uv_specs='pre-commit==3.4.5'
+all_uv_specs=$'ruff==1.2.3\nbasedpyright==2.3.4\npre-commit==3.4.5'
+assert_uv_sync() {
+  local specs="$1" call_start="$2" spec=""
+  tail -n "+$((call_start + 1))" "$stack_calls" | sed -n 's/^uv requirement //p' >"$stack_calls.uv"
+  [[ "$(<"$stack_calls.uv")" == "$specs" ]] || fail_test 'Apply synced the wrong uv requirements'
+  while IFS= read -r spec; do
+    assert_file_contains "$stack_home/uv-bin/$(uv_tool_binary_name "$spec")" "$spec"
+  done <<<"$specs"
+}
 apply_stack_fixture false >"$tmp_dir/stack-clean-off.log" 2>&1
 [[ ! -e "$stack_home/go/bin" ]] || fail_test 'Go-off apply created GOBIN'
+assert_uv_sync "$core_uv_specs" 0
+for optional_uv_tool in ruff basedpyright; do
+  [[ ! -e "$stack_home/uv-bin/$optional_uv_tool" ]] || fail_test "Clean Python-tools-off apply installed $optional_uv_tool"
+done
+[[ ! -e "$stack_home/.local/share/zsh/site-functions/_ruff" ]] || fail_test 'Clean Python-tools-off apply installed ruff completion'
 assert_file_not_contains "$stack_calls" 'go tools'
 apply_stack_fixture true >"$tmp_dir/stack-on.log" 2>&1
 stack_completion_dir="$stack_home/.local/share/zsh/site-functions"
@@ -1517,21 +1542,6 @@ while IFS=$'\t' read -r stack_command stack_owner; do
     || fail_test "Go-on apply did not restore completion for $stack_command"
 done <<<"$(manifest_entries "$completion_manifest")"
 smoke_phase "Testing Python tools and Node stack transitions..."
-stack_uv_manifest="$stack_source/bootstrap/manifests/ecosystem/uv-tools.txt"
-stack_shell_manifest="$stack_source/bootstrap/manifests/shell/completions.txt"
-core_uv_specs="$(read_uv_tool_requirements "$stack_uv_manifest" "")"
-all_uv_specs="$(read_uv_tool_requirements "$stack_uv_manifest" "$full_stacks")"
-assert_uv_sync() {
-  local specs="$1" call_start="$2" spec=""
-  tail -n "+$((call_start + 1))" "$stack_calls" | sed -n 's/^uv requirement //p' >"$stack_calls.uv"
-  [[ "$(<"$stack_calls.uv")" == "$specs" ]] || fail_test 'Apply synced the wrong uv requirements'
-  while IFS= read -r spec; do
-    assert_file_contains "$stack_home/uv-bin/$(uv_tool_binary_name "$spec")" "$spec"
-  done <<<"$specs"
-}
-[[ ! -e "$stack_completion_dir/_ruff" && ! -e "$stack_home/uv-bin/ruff" ]] \
-  || fail_test 'Clean Python-tools-off apply installed ruff'
-assert_file_contains "$stack_home/uv-bin/pre-commit" 'pre-commit'
 mise_calls="$(grep -Fxc 'mise install' "$stack_calls")"
 call_start="$(wc -l <"$stack_calls")"
 apply_stack_fixture true true true >"$tmp_dir/stack-python-on.log" 2>&1
@@ -1549,12 +1559,17 @@ cp "$stack_calls" "$stack_calls.before"
 apply_stack_fixture true true false >"$tmp_dir/stack-python-off-unchanged.log" 2>&1
 cmp -s "$stack_calls.before" "$stack_calls" || fail_test 'Unchanged Python-tools-off apply reran a hook'
 
+render_windows_stack_hook() {
+  "$stack_chezmoi" --source="$stack_source" --config="$stack_config" \
+    --override-data '{"chezmoi":{"os":"windows"}}' execute-template \
+    --file "$stack_source/.chezmoiscripts/$1.ps1.tmpl"
+}
 render_stack_fingerprint() {
-  "$stack_chezmoi" --source="$stack_source" --config="$stack_config" execute-template \
-    --file "$stack_source/.chezmoiscripts/run_after_55-install-shell-completions.ps1.tmpl" \
+  render_windows_stack_hook run_after_55-install-shell-completions \
     | sed -n "s/.*-Fingerprint '\([^']*\)'.*/\1/p"
 }
 off_fingerprint="$(render_stack_fingerprint)"
+render_windows_stack_hook run_onchange_after_50-sync-ecosystem-tools >"$tmp_dir/windows-hook-50.before"
 [[ ${#off_fingerprint} == 64 ]] || fail_test 'Windows completion fingerprint was not rendered'
 cp "$stack_uv_manifest" "$stack_uv_manifest.saved"
 sed 's/^ruff==[^[:space:]]*/ruff==9999.0/' "$stack_uv_manifest.saved" >"$stack_uv_manifest"
@@ -1564,6 +1579,9 @@ touch -t 200001010000 "$tmp_dir/completion-marker"
 apply_stack_fixture true true false >"$tmp_dir/stack-python-off-pin.log" 2>&1
 cmp -s "$stack_calls.before" "$stack_calls" || fail_test 'Disabled uv pin bump reran a change-triggered hook'
 [[ "$(render_stack_fingerprint)" == "$off_fingerprint" ]] || fail_test 'Disabled uv pin bump changed the Windows fingerprint'
+render_windows_stack_hook run_onchange_after_50-sync-ecosystem-tools >"$tmp_dir/windows-hook-50.after"
+cmp -s "$tmp_dir/windows-hook-50.before" "$tmp_dir/windows-hook-50.after" \
+  || fail_test 'Disabled uv pin bump changed Windows hook 50'
 [[ -z "$(find "$stack_completion_dir" -type f -newer "$tmp_dir/completion-marker" -print)" ]] \
   || fail_test 'Disabled uv pin bump rewrote completion files'
 mv "$stack_uv_manifest.saved" "$stack_uv_manifest"
@@ -1780,6 +1798,19 @@ invalid_completion_data="$tmp_dir/completions-invalid-data"
 invalid_completion_target="$invalid_completion_data/zsh/site-functions/_stale"
 mkdir -p "$(dirname "$invalid_completion_target")"
 printf '# oh-my-devenv: generated by install-shell-completions.sh\n# preserved\n' >"$invalid_completion_target"
+# Tab-only separators are blank, but a trailing tab on a command is an owner column.
+printf 'uv\n \t \r\n' >"$invalid_completion_manifest"
+run_completion_installer "$invalid_completion_data" list darwin "$invalid_completion_manifest" >/dev/null
+cp "$stack_shell_manifest" "$stack_shell_manifest.saved"
+cp "$invalid_completion_manifest" "$stack_shell_manifest"
+completion_render='{{ includeTemplate "selected-manifest-rows" (dict "path" "bootstrap/manifests/shell/completions.txt" "enabled" "") }}'
+[[ "$("$stack_chezmoi" --source="$stack_source" execute-template "$completion_render")" == uv ]] \
+  || fail_test 'Template did not skip a whitespace-only completion row'
+printf 'ruff\t\r\n' >"$stack_shell_manifest"
+expect_failure "$completion_errors" "$stack_chezmoi" --source="$stack_source" execute-template "$completion_render"
+assert_file_contains "$completion_errors" 'unknown stack'
+mv "$stack_shell_manifest.saved" "$stack_shell_manifest"
+
 while IFS='|' read -r invalid_rows expected_error; do
   printf 'ruff\n%b\n' "$invalid_rows" >"$invalid_completion_manifest"
   for invalid_completion_action in install check list; do
@@ -2328,29 +2359,56 @@ assert_file_contains "$check_root/python-off-direct.log" 'All checks passed.'
 assert_file_not_contains "$check_root/python-off-direct.log" "uv tool $uv_check_name:"
 printf 'version_info = 3.13.16.final.0\n' >"$check_root/uv-tools/$uv_check_name/pyvenv.cfg"
 
+# The two uv checks share one manifest read. A failed open must be reported
+# as a check failure, with neither the executable nor environment check run.
+if [[ "$(id -u)" != 0 ]]; then
+  : >"$check_root/calls"
+  chmod 000 "$repair_manifest"
+  unreadable_check_status=0
+  run_check_fixture "$darwin_chezmoi_data" bash "$check_root/bootstrap/scripts/check.sh" \
+    "$check_config" >"$check_root/unreadable-uv.log" 2>&1 || unreadable_check_status=$?
+  chmod 600 "$repair_manifest"
+  [[ "$unreadable_check_status" != 0 ]] || fail_test 'Checker accepted an unreadable uv manifest'
+  assert_file_contains "$check_root/unreadable-uv.log" "could not read uv tool manifest: $repair_manifest"
+  assert_file_contains "$check_root/unreadable-uv.log" "$plain_failed_label Checks failed. (1 failed check)"
+  assert_file_not_contains "$check_root/unreadable-uv.log" "[ok] $uv_check_name"
+  if grep -Eq '^uv tool dir( --bin)?$' "$check_root/calls"; then
+    fail_test 'An unreadable manifest reached a uv directory probe'
+  fi
+fi
+
 # Missing initialization must fail with a direct instruction, before the
 # baseline checks. Cover normal config discovery and an explicit config path.
 mv "$check_config" "$check_config.saved"
-for check_config_state in missing uninitialized invalid-go missing-go missing-desktop; do
-  case "$check_config_state" in
-    uninitialized) printf '[data]\n' >"$check_config" ;;
-    invalid-go) printf '[data]\ndesktopBaseline = true\n[data.stacks]\ngo = "false"\nnode = true\npython-tools = true\n' >"$check_config" ;;
-    missing-go) printf '[data]\ndesktopBaseline = true\n' >"$check_config" ;;
-    missing-desktop) printf '[data.stacks]\ngo = true\nnode = true\npython-tools = true\n' >"$check_config" ;;
-  esac
-  for check_config_mode in default explicit; do
-    check_config_args=()
-    if [[ "$check_config_mode" == explicit ]]; then
-      check_config_args=("$check_config")
+assert_direct_check_config_failure() {
+  local case_name="$1" diagnostic="$2" mode="" error_file=""
+  local config_args=()
+  for mode in default explicit; do
+    config_args=()
+    if [[ "$mode" == explicit ]]; then
+      config_args=("$check_config")
     fi
-    check_config_error="$check_root/$check_config_state-$check_config_mode.err"
-    expect_failure "$check_config_error" run_check_fixture "$darwin_chezmoi_data" \
-      bash "$check_root/bootstrap/scripts/check.sh" ${check_config_args[@]+"${check_config_args[@]}"}
-    assert_file_contains "$check_config_error" "Run 'chezmoi init' first."
-    assert_file_not_contains "$check_config_error" 'Bootstrap step failed (exit'
-    assert_file_not_contains "$check_config_error" 'map has no entry'
-    assert_file_not_contains "$check_config_error" "$plain_failed_label Checks failed."
+    error_file="$check_root/$case_name-$mode.err"
+    expect_failure "$error_file" run_check_fixture "$darwin_chezmoi_data" \
+      bash "$check_root/bootstrap/scripts/check.sh" ${config_args[@]+"${config_args[@]}"}
+    assert_file_contains "$error_file" "Run 'chezmoi init' first."
+    [[ -z "$diagnostic" ]] || assert_file_contains "$error_file" "$diagnostic"
+    assert_file_not_contains "$error_file" 'Bootstrap step failed (exit'
+    assert_file_not_contains "$error_file" 'map has no entry'
+    assert_file_not_contains "$error_file" "$plain_failed_label Checks failed."
   done
+}
+
+assert_direct_check_config_failure missing ""
+printf '[data]\n' >"$check_config"
+assert_direct_check_config_failure uninitialized ""
+sed '/^desktopBaseline =/d' "$check_config.saved" >"$check_config"
+assert_direct_check_config_failure missing-desktop desktopBaseline
+for stack_key in go node python-tools; do
+  sed "/^$stack_key =/d" "$check_config.saved" >"$check_config"
+  assert_direct_check_config_failure "missing-$stack_key" "stacks.$stack_key"
+  sed "s/^$stack_key =.*/$stack_key = \"false\"/" "$check_config.saved" >"$check_config"
+  assert_direct_check_config_failure "invalid-$stack_key" "stacks.$stack_key"
 done
 mv "$check_config.saved" "$check_config"
 
@@ -3402,6 +3460,9 @@ uv_log="$tmp_dir/uv-args"
 mkdir -p "$uv_stub_bin" "$tmp_dir/uv-python" "$tmp_dir/uv-project"
 cat >"$uv_stub_bin/uv" <<'STUB'
 #!/usr/bin/env bash
+if [[ -n "${UV_TEST_TRACE:-}" ]]; then
+  printf '%s\n' "$*" >>"$UV_TEST_TRACE"
+fi
 case "$1 $2" in
   "tool dir") printf '%s\n' "$UV_TEST_TOOL_DIR" ;;
   "tool list")
@@ -3454,7 +3515,7 @@ run_uv_installer() {
     cd "$tmp_dir/uv-project"
     PATH="$uv_stub_bin:$PATH" UV_TEST_TOOL_DIR="$uv_tool_dir" UV_TEST_LOG="$uv_log" \
       UV_TEST_PYTHON="$tmp_dir/uv-python/python" \
-      bash "$repo_root/bootstrap/scripts/install-uv-tools.sh" "$uv_manifest" "" >/dev/null
+      bash "$repo_root/bootstrap/scripts/install-uv-tools.sh" "$uv_manifest" "${1-}" >/dev/null
   )
 }
 run_uv_installer || fail_test "uv installer must resolve global Python from /"
@@ -3477,6 +3538,58 @@ printf '%s\n' 'tool uninstall healthy' "tool install --python $tmp_dir/uv-python
   "tool install --python $tmp_dir/uv-python/python absent==1.0" >"$tmp_dir/uv-expected"
 cmp -s "$tmp_dir/uv-expected" "$uv_log" \
   || fail_test "uv installer must rebuild every installed tool on force reinstall: $(<"$uv_log")"
+# The Bash reader, the hook render, and Windows Pester use the same corpus.
+# Each case follows a valid row and puts the test requirement in a disabled
+# stack. Include separators containing spaces, tabs, and CRLF.
+uv_grammar_cases="$repo_root/bootstrap/tests/fixtures/uv-tool-requirements.tsv"
+uv_trace="$tmp_dir/uv-trace"
+render_uv_grammar() {
+  "$stack_chezmoi" --source="$stack_source" execute-template \
+    '{{ includeTemplate "selected-manifest-rows" (dict "path" "bootstrap/manifests/ecosystem/uv-tools.txt" "enabled" "'"$1"'") }}'
+}
+cp "$uv_manifest" "$uv_manifest.saved"
+cp "$stack_uv_manifest" "$stack_uv_manifest.saved"
+while IFS=$'\t' read -r grammar_case requirement; do
+  printf 'healthy==1.0\n \t \r\n%s\tpython-tools # optional fixture\n' "$requirement" >"$uv_manifest"
+  cp "$uv_manifest" "$stack_uv_manifest"
+  if [[ "$grammar_case" == valid ]]; then
+    [[ "$(read_uv_tool_requirements "$uv_manifest" "")" == 'healthy==1.0' ]] \
+      || fail_test "Bash reader selected disabled requirement $requirement"
+    [[ "$(read_uv_tool_requirements "$uv_manifest" python-tools)" == "$(printf 'healthy==1.0\n%s' "$requirement")" ]] \
+      || fail_test "Bash reader changed requirement $requirement"
+    [[ "$(render_uv_grammar "")" == 'healthy==1.0' ]] \
+      || fail_test "Template selected disabled requirement $requirement"
+    [[ "$(render_uv_grammar python-tools)" == "$(printf 'healthy==1.0\n%s\tpython-tools' "$requirement")" ]] \
+      || fail_test "Template changed requirement $requirement"
+  else
+    # Keep the invalid requirement test independent of the blank-line case.
+    printf 'healthy==1.0\n%s\tpython-tools\n' "$requirement" >"$uv_manifest"
+    cp "$uv_manifest" "$stack_uv_manifest"
+    : >"$uv_trace"
+    UV_TEST_TRACE="$uv_trace" DOTFILES_FORCE_REINSTALL=1 expect_failure "$tmp_dir/uv-grammar.err" run_uv_installer
+    assert_file_contains "$tmp_dir/uv-grammar.err" 'invalid uv tool entry'
+    [[ ! -s "$uv_trace" ]] || fail_test "Invalid requirement reached uv: $requirement"
+    expect_failure "$tmp_dir/uv-render.err" render_uv_grammar ""
+    assert_file_contains "$tmp_dir/uv-render.err" 'invalid uv tool entry'
+  fi
+done <"$uv_grammar_cases"
+printf 'healthy==1.0\noptional\t\r\n' >"$stack_uv_manifest"
+expect_failure "$tmp_dir/uv-render.err" render_uv_grammar ""
+assert_file_contains "$tmp_dir/uv-render.err" 'unknown stack'
+mv "$uv_manifest.saved" "$uv_manifest"
+mv "$stack_uv_manifest.saved" "$stack_uv_manifest"
+
+if [[ "$(id -u)" != 0 ]]; then
+  : >"$uv_trace"
+  chmod 000 "$uv_manifest"
+  unreadable_uv_status=0
+  UV_TEST_TRACE="$uv_trace" run_uv_installer 2>"$tmp_dir/uv-unreadable.err" || unreadable_uv_status=$?
+  chmod 600 "$uv_manifest"
+  [[ "$unreadable_uv_status" != 0 ]] || fail_test 'Standalone installer accepted an unreadable uv manifest'
+  assert_file_contains "$tmp_dir/uv-unreadable.err" "could not read uv tool manifest: $uv_manifest"
+  [[ ! -s "$uv_trace" ]] || fail_test 'Unreadable manifest reached uv'
+fi
+
 # A valid first row cannot trigger a rebuild when a disabled row is invalid.
 cp "$uv_manifest" "$uv_manifest.saved"
 for bad_uv_row in 'invalid==1.0\tpython-tools\textra' 'invalid==1.0\t' 'invalid==1.0\tunknown' \

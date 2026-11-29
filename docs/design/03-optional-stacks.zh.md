@@ -272,11 +272,12 @@ hash 变化只会让 hook 被调度，hook 运行的命令仍然需要拿到选�
 
 - 成员：`uv-tools.txt` 中的 `ruff` 和 `basedpyright`，以及 `ruff` 的补全。`pre-commit`、uv 和 Python 仍属于核心。
 - `uv-tools.txt` 采用与 `completions.txt` 相同的可选归属列：`<requirement><TAB><stack>`。没有该列的行属于核心。
+- Codex `gpt-6.2-astra` 评审后，Claude 在已批准的阶段 2 范围内收窄了第一列的语法。接受工具名或 `name==version`，精确版本使用规范化的字面值。拒绝 extras、URL、marker、版本范围、通配符版本以及条目内的空白。参见[清单语法](../03-maintenance.md#uv-tool-requirements)。
 - 解析规则：
-  - 先按字面 TAB 拆分，再去除首尾空白，因为 requirement 中可能包含空格。
-  - 在任何过滤或安装之前校验每一行：归属为空或未知、多余的列、跨归属重复的工具名。
+  - 跳过纯空白行并去掉以 `#` 开始的注释。先按字面 TAB 拆分其余行，再去除列的首尾空白。
+  - 在过滤或安装之前校验每一行。拒绝无效条目、为空或未知的归属、多余的列，以及跨归属重复的工具名。
   - 只把 requirement 传给 uv 和版本提取。
-  - 在 Bash 中检查解析器的退出状态。由进程替换驱动的行循环，在解析器处理后面某行失败时不会失败。
+  - 在 Bash 中先确认清单可读，再解析。在使用选中的条目前检查解析器的退出状态。
 - 解析器的位置：
   - Unix：新增一个无副作用、供 source 的辅助脚本，例如 `bootstrap/scripts/uv-tools.sh`，负责读取并选择 uv 行。`install-uv-tools.sh` 和 `check.sh` source 它。hook 50 和 60 对它做 hash。不要把读取器放进 `install-uv-tools.sh`，因为它在顶层校验参数并执行安装。
   - Windows：解析器留在 `ecosystem.ps1`，`Read-UvToolManifest` 目前就在那里。
@@ -287,7 +288,7 @@ hash 变化只会让 hook 被调度，hook 运行的命令仍然需要拿到选�
 
 切换 `python-tools` 不会改变 mise 工具表。通过一个模板 partial，只对 `uv-tools.txt` 和 `completions.txt` 中启用的行做 hash，而不是对原始文件做 hash。
 
-- 该 partial 在输出选中的行之前校验整个清单，遇到格式错误的行就失败。两份清单共用归属列规则。各自按自己的约定校验第一列和重复键：`uv-tools.txt` 要求 uv requirement，`completions.txt` 要求命令名，并跨所有归属不区分大小写地校验重复键。这样，即使选中的行没有变化，一行格式错误的已关闭条目也会让 apply 停止。
+- 该 partial 在输出选中的行之前校验整个清单，遇到格式错误的行就失败。两份清单共用归属列规则。各自按自己的约定校验第一列和重复键：`uv-tools.txt` 使用 P5 的工具名或精确版本语法，`completions.txt` 要求命令名，并跨所有归属不区分大小写地校验重复键。这样，即使选中的行没有变化，一行格式错误的已关闭条目也会让 apply 停止。
 - 在 Unix hook 50、55、60，Windows hook 50，以及 Windows 55 fingerprint 的两个清单输入中使用该 partial。
 - 切换会改变 Unix hook 50、55、60，Windows hook 50，以及 Windows 55 的 fingerprint。hook 40 不变。
 - 已关闭工具的版本升级不会让 hook 重新运行，也不会改变 fingerprint，这保持了 D5 的规则。

@@ -1,0 +1,15 @@
+valid	optional
+valid	optional==1.2.3
+valid	optional==2!1.2rc1.post2.dev3+build.4
+invalid	optional[extra]==1.2.3
+invalid	optional @ https://example.invalid/tool.whl#subdirectory=cli
+invalid	optional == 1; nonsense
+invalid	optional >= 1
+invalid	optional==1.*
+invalid	optional; python_version < "4"
+invalid	optional(>=1)
+invalid	optional==1..2
+invalid	optional==1,2
+invalid	optional == 1
+invalid	optional==1.0-
+invalid	optional==01.0

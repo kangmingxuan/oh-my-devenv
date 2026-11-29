@@ -142,17 +142,26 @@ Describe 'Windows phase 4 helpers' -Skip:(-not $IsWindows) {
             { Read-GoToolManifest -Path $manifest } | Should -Throw '*must pin an exact module version*'
         }
 
-        It 'reads literal uv extras, exact pins and other requirement forms' {
-            [IO.File]::WriteAllLines($manifest, @('some-tool[extra]==1.2.3', 'other-tool>=2',
-                "direct-tool @ https://example.invalid/direct.whl`tpython-tools"))
-            $tools = @(Read-UvToolManifest -Path $manifest -EnabledStacks @('python-tools'))
-            $tools.Name | Should -BeExactly @('some-tool', 'other-tool', 'direct-tool')
-            $tools[0].Version | Should -BeExactly '1.2.3'
-            $tools[1].Version | Should -BeNullOrEmpty
-            $tools[2].Version | Should -BeNullOrEmpty
-            $tools[2].Spec | Should -BeExactly 'direct-tool @ https://example.invalid/direct.whl'
-            @(Read-UvToolManifest -Path $manifest -EnabledStacks @()).Name |
-                Should -BeExactly @('some-tool', 'other-tool')
+        It 'validates <Case> uv requirement <Requirement>' -ForEach @(
+            foreach ($row in Get-Content -LiteralPath (Join-Path $PSScriptRoot '../../tests/fixtures/uv-tool-requirements.tsv')) {
+                $kind, $entry = $row -csplit "`t", 2
+                @{ Case = $kind; Requirement = $entry }
+            }
+        ) {
+            if ($Case -ceq 'valid') {
+                [IO.File]::WriteAllText($manifest, "core==1.0`r`n `t `r`n$Requirement`tpython-tools # fixture`r`n")
+                $off = @(Read-UvToolManifest -Path $manifest -EnabledStacks @())
+                $on = @(Read-UvToolManifest -Path $manifest -EnabledStacks @('python-tools'))
+                $off.Count | Should -Be 1
+                $off[0].Spec | Should -BeExactly 'core==1.0'
+                $on.Spec | Should -BeExactly @('core==1.0', $Requirement)
+                $name, $version = $Requirement -csplit '==', 2
+                $on[1].Name | Should -BeExactly $name
+                $on[1].Version | Should -BeExactly $version
+            } else {
+                [IO.File]::WriteAllLines($manifest, @('core==1.0', "$Requirement`tpython-tools"))
+                { Read-UvToolManifest -Path $manifest -EnabledStacks @() } | Should -Throw '*Invalid uv tool entry*'
+            }
         }
 
         It 'derives a name for every shared entry' {

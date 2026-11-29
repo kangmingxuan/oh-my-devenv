@@ -138,7 +138,7 @@ Windows hooks do not read `bootstrap.env`; see [Native Windows restricted networ
 After a successful first `chezmoi apply`, you should have:
 
 - **Shells**: managed `zsh` and `bash`; `zsh` includes [oh-my-zsh](https://ohmyz.sh/) and the plugins listed in this repo’s manifest.
-- **Runtimes**: `go`, `node`, `python`, and [mise](https://mise.jdx.dev/) as the version manager.
+- **Runtimes**: [mise](https://mise.jdx.dev/) manages core Python. The optional Go and Node.js toolchain stacks add their respective runtimes.
 - **Tooling** includes `git`, `curl`, `uv`, `shellcheck`, `shfmt`, and `pre-commit`. The default Python tools stack adds `ruff` and `basedpyright`. The default Go stack adds `golangci-lint` and the CLI tools in `bootstrap/manifests/ecosystem/go-tools.txt`.
 - **Dotfiles**: managed copies of `~/.zshrc`, `~/.bashrc`, `~/.gitconfig`, mise config, and related files — one maintainer's deliberate, opinionated defaults.
 - **Optional desktop baseline**: an all-or-nothing platform bundle with Ghostty and Maple Mono NF CN on supported workstations, plus OrbStack on macOS.
@@ -242,9 +242,9 @@ and binds Tab to a completion menu, matching the Unix Oh My Zsh baseline. The lo
 PowerShell overlay runs after initialization and can override the prompt and
 these key settings.
 
-Apply installs PowerShell completions for available commands in the shared
-completion inventory. It logs and skips a known command when its application
-is absent from `PATH`. Each inventory command must have a PowerShell generator
+Apply installs PowerShell completions for available core commands and
+available commands in enabled stacks. It logs and skips a selected command
+when its application is absent from `PATH`. Each inventory command must have a PowerShell generator
 adapter. If no shipped script exists, apply runs the generator and fails if it
 fails or returns empty or invalid PowerShell. Open a new interactive PowerShell
 7.6 or later (`pwsh`) terminal with profile loading enabled to load the scripts

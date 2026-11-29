@@ -1,5 +1,7 @@
-# A requirement may end with a TAB and an owner from ../stacks.txt.
-# A requirement without an owner is core.
+# Use name or name==version. Pins use literal normalized version syntax.
+# A TAB followed by an owner from ../stacks.txt limits a row to that stack.
+# A row without an owner is core. A # starts a comment.
+# See docs/03-maintenance.md for the name and version grammar.
 # Prefer pinned versions for fast-moving Python CLI tools so diagnostics and
 # local automation stay stable across machines.
 ruff==0.15.22	python-tools

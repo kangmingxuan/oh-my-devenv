@@ -24,9 +24,12 @@ versioning and release policy lives in
 - Upgrade from v0.6.0 with `chezmoi update --init`. It keeps the saved Go
   choice and asks for the two new choices. A plain `chezmoi update` pulls the
   source and stops before managed writes or hooks if any stack choice is
-  missing. Run `chezmoi init` and then `chezmoi apply` to recover.
-- The uv tools manifest accepts an optional tab-separated stack owner after
-  each requirement. Single-column requirements are core. uv and completion
+  missing. The same guard stops `chezmoi managed` and both uninstallers.
+  Run `chezmoi init` and then `chezmoi apply` to recover.
+- The uv tools manifest accepts `name` or `name==version` with a literal
+  normalized pin. An optional tab-separated owner limits the row to a stack.
+  Single-column requirements are core. See the
+  [manifest grammar](docs/03-maintenance.md#uv-tool-requirements). uv and completion
   manifest hashes cover the selected rows after validating the entire file.
 - The first apply after this upgrade reruns Unix hooks 40, 50, 55, and 60 and
   Windows hooks 40 and 50 because their rendered inputs changed. Windows

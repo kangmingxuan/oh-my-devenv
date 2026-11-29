@@ -206,10 +206,23 @@ categories:
 - **Go tools** (`bootstrap/manifests/ecosystem/go-tools.txt`): every entry pins
   an exact `module@vX.Y.Z` version so clean installs and existing machines
   converge; the installer rejects anything else.
-- **Python tools** (`bootstrap/manifests/ecosystem/uv-tools.txt`): prefer pinned
-  versions. An optional tab-separated owner from `stacks.txt` selects a stack.
-  Single-column requirements are core. The installers and checkers validate
-  every row and act on the selected requirements.
+### uv tool requirements
+
+Use `name` or `name==version` in `bootstrap/manifests/ecosystem/uv-tools.txt`.
+Prefer an exact pin for each tool. Add a literal TAB and an owner from
+`bootstrap/manifests/stacks.txt` to limit the row to a stack. A single-column
+row is core. A `#` starts a comment. Readers ignore whitespace-only lines
+and validate every row before selecting tools.
+
+- Names match `^[A-Za-z0-9]([A-Za-z0-9._-]*[A-Za-z0-9])?$`.
+- Versions use dot-separated release numbers. They can start with a positive
+  epoch followed by `!`. They can end with these optional parts in order:
+  `aN`, `bN`, or `rcN`, then `.postN`, then `.devN`, then `+local`.
+  Each number matches `0|[1-9][0-9]*`. Local labels use dot-separated groups
+  of lowercase letters and digits. A digits-only group follows the same
+  number rule. For example, `tool==2!1.2rc1.post2.dev3+build.4` is valid.
+- The manifest rejects extras, URLs, markers, version ranges, wildcard pins,
+  and spaces inside the requirement.
 
 `bootstrap/scripts/check.sh` validates the same declared inventories the
 installers consumed instead of a second tool list: apt manifests through

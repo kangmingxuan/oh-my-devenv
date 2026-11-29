@@ -23,7 +23,7 @@ function Read-CompletionManifest {
     $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     # Close the file before validation can throw.
     foreach ($line in [IO.File]::ReadAllLines($Path)) {
-        if ($line -match '^\s*#|^ *$') { continue }
+        if ($line -match '^\s*#|^[ \t\r]*$') { continue }
         $entry = $line -replace '#.*$'
         $columns = $entry.Split("`t")
         if ($columns.Count -gt 2) {

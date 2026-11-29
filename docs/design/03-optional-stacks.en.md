@@ -272,11 +272,12 @@ A changed hash schedules a hook, but the command it runs still needs the selecti
 
 - Members: `ruff` and `basedpyright` in `uv-tools.txt`, and the `ruff` completion. `pre-commit`, uv, and Python stay core.
 - `uv-tools.txt` takes the same optional owner column as `completions.txt`: `<requirement><TAB><stack>`. A line without the column is core.
+- After the Codex `gpt-6.2-astra` review, Claude narrowed the first-column grammar within the approved phase 2 scope. Accept a bare name or `name==version` with a literal normalized pin. Reject extras, URLs, markers, ranges, wildcard pins, and internal whitespace. See the [manifest grammar](../03-maintenance.md#uv-tool-requirements).
 - Parser rules:
-  - Split on a literal TAB before trimming, because a requirement may contain spaces.
-  - Validate every row before any filtering or install: empty or unknown owner, extra column, duplicate tool name across owners.
+  - Skip whitespace-only lines and strip comments that start with `#`. Split each remaining row on a literal TAB before trimming its columns.
+  - Validate every row before filtering or installing. Reject invalid requirements, empty or unknown owners, extra columns, and duplicate tool names across owners.
   - Pass only the requirement to uv and to version extraction.
-  - In Bash, check the parser's exit status. A row loop fed by process substitution does not fail when the parser fails on a later row.
+  - In Bash, check that the manifest can be read before parsing it. Check the parser's exit status before using the selected requirements.
 - Parser homes:
   - Unix: add a side-effect-free sourced helper, for example `bootstrap/scripts/uv-tools.sh`, that reads and selects uv rows. `install-uv-tools.sh` and `check.sh` source it. Hooks 50 and 60 hash it. Do not put the reader in `install-uv-tools.sh`, which validates arguments and installs at top level.
   - Windows: keep the parser in `ecosystem.ps1`, where `Read-UvToolManifest` lives today.
@@ -287,7 +288,7 @@ A changed hash schedules a hook, but the command it runs still needs the selecti
 
 A `python-tools` toggle does not change the mise tool table. Hash only the enabled rows of `uv-tools.txt` and `completions.txt` through a template partial, instead of the raw files.
 
-- The partial validates the whole manifest before it emits selected rows, and fails on a malformed row. Both manifests share the owner-column rules. Each validates its first column and duplicate keys by its own contract: a uv requirement for `uv-tools.txt`, and a command name with case-insensitive duplicates across all owners for `completions.txt`. A malformed disabled row then stops apply, even though the selected rows did not change.
+- The partial validates the whole manifest before it emits selected rows, and fails on a malformed row. Both manifests share the owner-column rules. Each validates its first column and duplicate keys by its own contract: the bare name or literal pin grammar from P5 for `uv-tools.txt`, and a command name with case-insensitive duplicates across all owners for `completions.txt`. A malformed disabled row then stops apply, even though the selected rows did not change.
 - Use the partial in Unix hooks 50, 55, and 60, in Windows hook 50, and for both manifest inputs of the Windows 55 fingerprint.
 - A toggle changes Unix hooks 50, 55, and 60, Windows hook 50, and the Windows 55 fingerprint. Hook 40 stays unchanged.
 - A version bump of a disabled tool does not rerun hooks or change the fingerprint, which keeps the D5 rule.

@@ -120,7 +120,7 @@ load_completion_manifest() {
   local stack=""
   local seen_commands=" "
   local tab=$'\t'
-  local blank=$'^[ \r]*$'
+  local blank=$'^[ \t\r]*$'
 
   known="$(read_known_stacks)" || exit 1
 

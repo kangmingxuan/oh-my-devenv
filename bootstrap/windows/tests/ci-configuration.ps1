@@ -687,6 +687,7 @@ try {
         $destination = Join-Path $fixture "home with spaces [test] and 'quote’"
         $profilePath = Join-Path $fixture 'redirected Documents/PowerShell/profile.ps1'
         $fixtureConfig.scriptEnv.OH_MY_DEVENV_WINDOWS_PROFILE_PATH = $profilePath
+        $fixtureConfig.data.stacks['python-tools'] = $false
         Initialize-FixtureStub
         $pathTarget = @{
             RegistryPath = "Software/oh-my-devenv-fixture-$([Guid]::NewGuid())".Replace('/', '\')
@@ -1098,13 +1099,24 @@ $env:OH_MY_DEVENV_PROFILE_LOADED = '1'
         $phase4Calls = @(Get-Content -LiteralPath (Join-Path $fixture 'phase4.log'))
         $manifestDirectory = Join-Path $source 'bootstrap/manifests/ecosystem'
         $enabledStacks = @($fixtureConfig.data.stacks.Keys | Where-Object { $fixtureConfig.data.stacks[$_] })
+        $uvManifest = Join-Path $manifestDirectory 'uv-tools.txt'
+        $allUvTools = @(Read-UvToolManifest -Path $uvManifest -EnabledStacks @(Get-KnownStack))
+        $pythonTools = @($allUvTools | Where-Object { $_.Stack -ceq 'python-tools' })
         $expectedCalls = @(
             'mise install'
             Read-GoToolManifest -Path (Join-Path $manifestDirectory 'go-tools.txt') | ForEach-Object { "go install $($_.Spec)" }
-            Read-UvToolManifest -Path (Join-Path $manifestDirectory 'uv-tools.txt') -EnabledStacks $enabledStacks | ForEach-Object { "uv install $($_.Spec)" }
+            $allUvTools | Where-Object { -not $_.Stack -or $_.Stack -cin $enabledStacks } | ForEach-Object { "uv install $($_.Spec)" }
         )
         if (($phase4Calls -join "`n") -cne ($expectedCalls -join "`n")) {
             throw "Unexpected stub install calls across apply and reapply: $phase4Calls"
+        }
+        $ruffCompletion = Join-Path $completionDirectory 'ruff.ps1'
+        if ([IO.File]::Exists($ruffCompletion)) { throw 'Clean Python-tools-off apply installed the ruff completion.' }
+        foreach ($tool in $pythonTools) {
+            if ([IO.File]::Exists((Join-Path $env:UV_TOOL_BIN_DIR "$($tool.Name).exe")) -or
+                [IO.Directory]::Exists((Join-Path $env:UV_TOOL_DIR $tool.Name))) {
+                throw "Clean Python-tools-off apply installed '$($tool.Name)'."
+            }
         }
         $batCompletion = Join-Path $completionDirectory 'bat.ps1'
         if ([IO.File]::Exists($batCompletion)) {
@@ -1173,19 +1185,41 @@ $env:OH_MY_DEVENV_PROFILE_LOADED = '1'
                 $orphanedGoBytes = @($goCompletions | ForEach-Object { ,([IO.File]::ReadAllBytes($_)) })
             }
         }
-        $ruffCompletion = Join-Path $completionDirectory 'ruff.ps1'
-        $uvBinaries = @(Read-UvToolManifest -Path (Join-Path $manifestDirectory 'uv-tools.txt') -EnabledStacks $enabledStacks |
-            ForEach-Object { Join-Path $env:UV_TOOL_BIN_DIR "$($_.Name).exe" })
-        foreach ($enabled in @($false, $false, $true)) {
+        $uvBinaries = @($allUvTools | ForEach-Object { Join-Path $env:UV_TOOL_BIN_DIR "$($_.Name).exe" })
+        foreach ($step in @(
+            @{ Enabled = $true; Rebuild = $false }
+            @{ Enabled = $false; Rebuild = $false }
+            @{ Enabled = $false; Rebuild = $false }
+            @{ Enabled = $true; Rebuild = $true }
+        )) {
+            $enabled = $step.Enabled
             $previous = $fixtureConfig.data.stacks['python-tools']
+            if ($previous -and -not $enabled) {
+                # An erroneous selection must now try to rebuild optional tools.
+                foreach ($tool in $pythonTools) {
+                    $pyvenv = Join-Path $env:UV_TOOL_DIR "$($tool.Name)/pyvenv.cfg"
+                    Set-FixtureText -Path $pyvenv -Content 'version_info = 0.0.0'
+                }
+            }
             $fixtureConfig.data.stacks['python-tools'] = $enabled
             Set-FixtureText -Path $config -Content ($fixtureConfig | ConvertTo-Json -Depth 4)
+            $callCount = @(Get-Content -LiteralPath $phase4Log).Count
             $logLength = $fixtureInstallLog.Length
             Invoke-FixtureApply -Reapply:($previous -eq $enabled)
             $applyLog = $fixtureInstallLog.Substring($logLength)
             if ($applyLog -match 'Syncing mise-managed' -or
                 ($applyLog -match 'Syncing uv tools') -ne ($previous -ne $enabled)) {
                 throw 'The wrong install hooks ran after a Python tools choice.'
+            }
+            $calls = @(Get-Content -LiteralPath $phase4Log | Select-Object -Skip $callCount)
+            $expected = @(if ($enabled) {
+                foreach ($tool in $pythonTools) {
+                    if ($step.Rebuild) { "uv uninstall $($tool.Name)" }
+                    "uv install $($tool.Spec)"
+                }
+            })
+            if (($calls -join "`n") -cne ($expected -join "`n")) {
+                throw "Unexpected stub install calls with Python tools set to ${enabled}: $calls"
             }
             if ([IO.File]::Exists($ruffCompletion) -ne $enabled) {
                 throw "Unexpected ruff completion state with Python tools set to $enabled."
@@ -1218,7 +1252,7 @@ $env:OH_MY_DEVENV_PROFILE_LOADED = '1'
             [IO.File]::WriteAllBytes($goCompletions[$i], $orphanedGoBytes[$i])
         }
         Assert-FixturePathUninstall -Options $uninstallOptions
-        Assert-FixtureCompletionUninstall -Owned $ownedCompletions -UserFile $unownedCompletion -UserBytes $unownedCompletionBytes
+        Assert-FixtureCompletionUninstall -Owned ($ownedCompletions + $ruffCompletion) -UserFile $unownedCompletion -UserBytes $unownedCompletionBytes
         return
     }
 

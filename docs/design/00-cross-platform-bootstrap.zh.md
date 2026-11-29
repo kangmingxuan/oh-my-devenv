@@ -286,7 +286,8 @@ bat
 
 说明：
 
-- `uv-tools.txt` 允许使用标准 Python requirement specifier
+- `uv-tools.txt` 接受 `name` 或 `name==version`。精确版本使用规范化的字面值。
+  可用 TAB 添加可选栈归属。参见[清单语法](../03-maintenance.md#uv-tool-requirements)。
 - 对变化较快、会直接影响诊断与本地自动化行为的 CLI 工具，优先固定版本
 
 ### `config.toml.tmpl`

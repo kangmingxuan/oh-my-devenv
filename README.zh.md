@@ -172,7 +172,7 @@ chezmoi 先渲染 dotfiles，再运行有序 hook。hook 从 `bootstrap/manifest
 | 任务 | 命令 |
 | --- | --- |
 | 拉取最新源码并重新应用 | `chezmoi update` |
-| 从 v0.6.0 或更早版本升级并添加工具栈选项 | `chezmoi update --init` |
+| 从 v0.6.0 或更早版本升级并添加工具栈选项 | `chezmoi update --init`。普通 update 会在缺少新键时停止 apply、`chezmoi managed` 和两个卸载脚本。先运行 `chezmoi init`，再运行 `chezmoi apply` 恢复。[升级说明](docs/03-maintenance.md#release--rollout) |
 | 编辑本地源码后重新应用 | `chezmoi apply` |
 | 检查环境，不应用配置也不安装工具（macOS 和 Linux） | `bash "$(chezmoi source-path)/bootstrap/scripts/check.sh"` |
 

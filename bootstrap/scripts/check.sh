@@ -405,15 +405,15 @@ if [[ " $enabled_stacks " == *" go "* ]]; then
     errors=$((errors + 1))
   fi
 fi
-uv_bin_dir=""
-if ! uv_bin_dir="$(capture_probe uv tool dir --bin)"; then
-  log_warn "could not resolve the uv tool binary directory"
-  [[ -z "$uv_bin_dir" ]] || log_detail "$uv_bin_dir"
-  uv_bin_dir=""
-  errors=$((errors + 1))
-fi
 uv_manifest="$manifests_dir/ecosystem/uv-tools.txt"
 if uv_tools="$(read_uv_tool_requirements "$uv_manifest" "$enabled_stacks")"; then
+  uv_bin_dir=""
+  if ! uv_bin_dir="$(capture_probe uv tool dir --bin)"; then
+    log_warn "could not resolve the uv tool binary directory"
+    [[ -z "$uv_bin_dir" ]] || log_detail "$uv_bin_dir"
+    uv_bin_dir=""
+    errors=$((errors + 1))
+  fi
   check_manifest_cmds "$uv_tools" uv_tool_binary_name "$uv_bin_dir"
   check_uv_tool_envs "$uv_manifest" "$uv_tools"
 else

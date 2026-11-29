@@ -72,15 +72,6 @@ installed_version_for() {
   ' <<<"$installed_snapshot"
 }
 
-requirement_version_spec() {
-  local spec="$1"
-  local exact_pin='^[^=~!<>@;]+==[ ]*([^ =,;()]+)$'
-
-  if [[ "$spec" =~ $exact_pin ]]; then
-    printf '%s\n' "${BASH_REMATCH[1]}"
-  fi
-}
-
 tool_dir="$(capture_probe uv tool dir)" || {
   probe_status=$?
   log_error "could not resolve the uv tool directory (exit $probe_status)." "$tool_dir"
@@ -95,8 +86,11 @@ rebuild_tool() {
 }
 
 while IFS= read -r tool; do
-  name="$(uv_tool_binary_name "$tool")"
-  wanted="$(requirement_version_spec "$tool")"
+  name="${tool%%==*}"
+  wanted=""
+  if [[ "$tool" == *==* ]]; then
+    wanted="${tool#*==}"
+  fi
   current=""
 
   if [[ -n "$installed_snapshot" ]]; then

@@ -286,7 +286,9 @@ The current entries live in [`bootstrap/manifests/ecosystem/uv-tools.txt`](../..
 
 Notes:
 
-- `uv-tools.txt` accepts standard Python requirement specifiers
+- `uv-tools.txt` accepts `name` or `name==version` with a literal normalized pin.
+  A TAB can assign the requirement to an optional stack. See the
+  [manifest grammar](../03-maintenance.md#uv-tool-requirements).
 - Prefer pinned versions for fast-moving CLI tools that directly affect diagnostics and local automation behavior
 
 ### `config.toml.tmpl`
