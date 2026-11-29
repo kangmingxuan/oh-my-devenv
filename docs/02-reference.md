@@ -23,7 +23,7 @@ installers, and shared bootstrap code, so routine re-applies are cheap.
 | 4 | `run_onchange_after_25-install-shell-assets` | Installs oh-my-zsh and the plugins from the shell manifest. |
 | 5 | `run_onchange_after_30-install-mise` | Installs [mise](https://mise.jdx.dev/) (Homebrew on macOS, installer script on Linux). |
 | 6 | `run_onchange_after_40-install-runtimes` | Runs `mise install` to fetch the pinned runtimes. |
-| 7 | `run_onchange_after_50-sync-ecosystem-tools` | Installs the Go tools (`go install`) and Python tools (`uv tool`). |
+| 7 | `run_onchange_after_50-sync-ecosystem-tools` | Runs `go install` for Go tools when the Go stack is enabled. Runs `uv tool` for core uv tools and uv tools in enabled stacks. |
 | 8 | `run_onchange_after_55-install-shell-completions` | Generates official CLI completion assets in the standard Bash and Zsh user data directories. |
 | 9 | `run_onchange_after_60-check` | Change-triggered wrapper around `bootstrap/scripts/check.sh`. It passes the active chezmoi config to the shared check and prints the apply-time next-steps block. The shared check prints **`All checks passed.`** and a core-tool version list on success. |
 
@@ -52,14 +52,17 @@ is the source of truth for exact packages and pinned versions.
 | Desktop packages | WinGet (native Windows) | [`bootstrap/manifests/desktop/winget-packages.json`](../bootstrap/manifests/desktop/winget-packages.json) | PowerToys |
 | Desktop terminal | `apt` + managed config (Ubuntu 26.04+) | [`bootstrap/manifests/desktop/apt-packages.txt`](../bootstrap/manifests/desktop/apt-packages.txt) | Ghostty, Fontconfig support, and a Ghostty-specific font-discovery workaround |
 | Desktop font | verified archive (Arch Linux / Ubuntu 26.04+) | [`bootstrap/manifests/desktop/maple-mono-nf-cn.env`](../bootstrap/manifests/desktop/maple-mono-nf-cn.env) | the font family and required faces shared with the check and the Ghostty/Fontconfig templates, plus the pinned Linux release installed under the user data directory |
-| Runtimes and binary tools | [mise](https://mise.jdx.dev/) | [`dot_config/mise/config.toml.tmpl`](../dot_config/mise/config.toml.tmpl) | node, python, uv, usage, plus go and golangci-lint when the Go stack is enabled |
+| Runtimes and binary tools | [mise](https://mise.jdx.dev/) | [`dot_config/mise/config.toml.tmpl`](../dot_config/mise/config.toml.tmpl) | python, uv, usage. The Node.js stack adds node. The Go stack adds go and golangci-lint. |
 | Go tools | `go install` | [`bootstrap/manifests/ecosystem/go-tools.txt`](../bootstrap/manifests/ecosystem/go-tools.txt) | gopls and dlv when the Go stack is enabled |
-| Python tools | `uv tool` | [`bootstrap/manifests/ecosystem/uv-tools.txt`](../bootstrap/manifests/ecosystem/uv-tools.txt) | ruff, basedpyright, pre-commit |
+| Python tools | `uv tool` | [`bootstrap/manifests/ecosystem/uv-tools.txt`](../bootstrap/manifests/ecosystem/uv-tools.txt) | pre-commit. The Python tools stack adds ruff and basedpyright. |
 | Shell assets | git clone | [`bootstrap/manifests/shell/oh-my-zsh-plugins.txt`](../bootstrap/manifests/shell/oh-my-zsh-plugins.txt) | oh-my-zsh + zsh-autosuggestions, zsh-completions, zsh-syntax-highlighting |
 | Shell completions | native assets or CLI generators | [`bootstrap/manifests/shell/completions.txt`](../bootstrap/manifests/shell/completions.txt) | Bash and Zsh on Linux, Zsh on macOS, and PowerShell on Windows. An optional tab-separated stack column limits a row to that stack. |
 
-Go is enabled by default. See [Go toolchain stack](01-onboarding.md#go-toolchain-stack)
-to change the machine's choice or clean up after opting out.
+All three stacks are enabled by default. See the onboarding guide for
+[Go](01-onboarding.md#go-toolchain-stack) and
+[Node.js and Python tools](01-onboarding.md#nodejs-toolchain-and-python-tools).
+The [stack manifest](../bootstrap/manifests/stacks.txt) lists accepted inventory
+owners.
 
 The desktop layer is controlled by the persisted `desktopBaseline` machine
 choice. It is an all-or-nothing, platform-specific bundle supported on macOS

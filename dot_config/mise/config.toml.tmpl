@@ -11,11 +11,13 @@ idiomatic_version_file_enable_tools = ["python"]
 github_attestations = false
 
 [tools]
-{{- if eq (includeTemplate "stack-go" .) "true" }}
+{{- if eq (includeTemplate "stack-enabled" (dict "data" . "name" "go")) "true" }}
 go = "1.27.1"
 golangci-lint = "v2.14.0"
 {{- end }}
+{{- if eq (includeTemplate "stack-enabled" (dict "data" . "name" "node")) "true" }}
 node = "24.21.0"
+{{- end }}
 python = "3.13.16"
 uv = "0.11.33"
 usage = "6.12.0"

@@ -2,7 +2,7 @@
 
 The `smoke-tests-macos` GitHub Actions job runs source-level checks on
 `macos-latest` with the system `/bin/bash` (Bash 3.2). The `apply-macos` job
-runs a full apply with the desktop baseline and Go stack enabled on
+runs a full apply with the desktop baseline and all three stacks enabled on
 `macos-latest`. It installs and
 checks the system and desktop Brewfiles, mise runtimes, Go/uv tools, Ghostty,
 Maple Mono NF CN, and the OrbStack cask. It does not launch OrbStack. It also
@@ -69,8 +69,9 @@ chezmoi init --prompt --apply --source="$(pwd)"
 
 Enter the Git author name and email address you use on this machine. Select
 the desktop baseline to exercise Ghostty, Maple Mono NF CN, and OrbStack.
-Answer yes to `Install Go toolchain stack` for full-stack signoff. The
-`--prompt` option asks all four questions again on an existing setup.
+For full-stack signoff, answer yes to `Install Go toolchain stack`,
+`Install Node.js toolchain stack`, and `Install Python tools stack`.
+The `--prompt` option asks all six questions again on an existing setup.
 
 Run the shared check directly after initialization. Do not rely on hook 60
 rerunning when its hashed inputs are unchanged.
@@ -133,23 +134,29 @@ binary cannot pass the preflight:
 ```bash
 /bin/bash -c '
   source bootstrap/scripts/common.sh
+  source bootstrap/scripts/stack-selection.sh
+  source bootstrap/scripts/uv-tools.sh
+  enabled_stacks="$(read_configured_stacks chezmoi "$PWD" "")" || exit 1
+  go_entries="$(manifest_entries bootstrap/manifests/ecosystem/go-tools.txt)" || exit 1
+  uv_entries="$(read_uv_tool_requirements bootstrap/manifests/ecosystem/uv-tools.txt "$enabled_stacks")" || exit 1
   setup_go_env
   export_tool_path "$GOBIN"
   failed=0
-  while IFS="|" read -r parser manifest; do
+  for kind in go uv; do
+    case "$kind" in
+      go) entries="$go_entries" ;;
+      uv) entries="$uv_entries" ;;
+    esac
     while IFS= read -r entry; do
-      tool="$("$parser" "$entry")"
+      tool="$("${kind}_tool_binary_name" "$entry")"
       if "$tool" --help >/dev/null 2>&1; then
         printf "[ok] %s\n" "$tool"
       else
         printf "[failed] %s\n" "$tool" >&2
         failed=1
       fi
-    done < <(manifest_entries "$manifest")
-  done <<EOF
-go_tool_binary_name|bootstrap/manifests/ecosystem/go-tools.txt
-uv_tool_binary_name|bootstrap/manifests/ecosystem/uv-tools.txt
-EOF
+    done <<<"$entries"
+  done
   exit "$failed"
 '
 ```
@@ -193,7 +200,7 @@ Copy the template below verbatim into the review description (append to the exis
 - [ ] MR SHA validated: `<git rev-parse HEAD output>`
 - [ ] Hardware / OS: `<arm64 | x86_64>` — macOS `<version>`
 - [ ] `chezmoi init --apply` completed; `bootstrap/scripts/check.sh` reported `All checks passed.`
-- [ ] The desktop baseline and Go stack were enabled for the full-stack checks.
+- [ ] The desktop baseline and all three stacks were enabled for the full-stack checks.
 - [ ] Managed XDG status is clean; active mise config sources and effective versions recorded
 - [ ] The ecosystem tool probe printed `[ok]` for every declared tool
 - [ ] macOS smoke passed: `<local Mac | smoke-tests-macos CI run>`

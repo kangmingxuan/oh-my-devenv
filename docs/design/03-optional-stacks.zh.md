@@ -1,6 +1,6 @@
 # 技术设计：可选工具链栈
 
-状态：已接受。阶段 1（Go 栈）已在 v0.6.0 发布。阶段 2 和阶段 3 尚未开始。
+状态：已接受。阶段 1（Go 栈）已在 v0.6.0 发布。阶段 2（第 10 节）已实现，等待评审。阶段 3 尚未开始。
 
 ## 决策与归属
 
@@ -12,6 +12,7 @@
 | 小步交付 | 先做 Go，再做其他栈，最后做安装档位。 |
 | Python 和 uv 属于核心 | 用户表示 Python 和 uv 可以归入核心。设计将两者归入核心。 |
 | 阶段 1 计划 | Claude 提议为 Go 提供一个默认开启的开关，关闭时不卸载。用户表示对该阶段 1 计划没有异议。 |
+| 阶段 2 计划 | Claude 向用户总结了第 10 节的决策。用户表示同意。 |
 
 其余决策（D2–D11 和第 5 节）由 Claude 在上述范围内做出。此前经过 Codex `gpt-6-astra`、Codex `gpt-6.2-astra` 和 agy Gemini 4 Neon 的设计评审。
 
@@ -89,6 +90,8 @@ chezmoi 逐个 apply 条目，并在 apply 某个条目时才渲染它。所以�
 
 会求值 `.chezmoiignore` 的命令都会经过这道检查，包括 `apply` 和 `managed`。`chezmoi execute-template` 会跳过 `.chezmoiignore`；只有当探测模板调用了 partial 时，探测才会触发检查。`uninstall.sh` 和 `uninstall.ps1` 会调用 `chezmoi managed`，所以在当前配置提供合法的 `stacks.go` 布尔值之前，它们也会失败。运行 `chezmoi init` 是恢复这个值的一种方式。
 
+上段描述的是阶段 1 的检查。阶段 2 要求三个工具栈的值都是布尔值。参见 [P7](#p7-升级)。
+
 已有机器的升级只需一条命令：`chezmoi update --init`。它拉取新源码，重新生成配置（提问默认保留 Go），然后 apply。普通的 `chezmoi update` 会先更新源码检出目录，然后在改动任何目标文件之前以 `chezmoi init` 提示失败。阶段 1 在 CHANGELOG 和维护文档中写明这一步。阶段 2 会新增 key，并再重复一次这一步。
 
 ### D4. 在各条目所在之处声明归属
@@ -145,7 +148,7 @@ chezmoi 逐个 apply 条目，并在 apply 某个条目时才渲染它。所以�
 
 ### D8. 托管配置中不为 Go 开启 mise 原生版本文件
 
-mise 只为 `idiomatic_version_file_enable_tools` 中列出的工具读取原生版本文件，默认值是 `[]`。对 `go`，这些文件包括 `go.mod` 和 `go.work`。如果托管配置开启了它们，一个指定了未安装 Go 版本的合格文件，可能在自动安装开启时让 mise 安装 Go，从而绕过 `stacks.go = false`。托管配置中不把 `go` 放进这个列表。用户 overlay 和项目配置按 D7 归用户所有。阶段 2 可能加入 `python`，因为 Python 属于核心。
+mise 只为 `idiomatic_version_file_enable_tools` 中列出的工具读取原生版本文件，默认值是 `[]`。对 `go`，这些文件包括 `go.mod` 和 `go.work`。如果托管配置开启了它们，一个指定了未安装 Go 版本的合格文件，可能在自动安装开启时让 mise 安装 Go，从而绕过 `stacks.go = false`。托管配置中不把 `go` 放进这个列表。用户 overlay 和项目配置按 D7 归用户所有。Python 属于核心。PR #96 已加入 `python`。
 
 ### D9. 检查读取与 apply 相同的开关
 
@@ -226,3 +229,108 @@ mise 只为 `idiomatic_version_file_enable_tools` 中列出的工具读取原生
 ## 9. 待定问题
 
 - CI 是否加一个 `stacks.go = false` 的 Linux apply 作业？第 7 节计划用桩测试切换时的 hook 行为。Go 构建缓存步骤现在只检查事件类型，所以关闭状态的作业还需要一个感知栈的缓存条件。
+
+## 10. 阶段 2 设计
+
+阶段 2 新增 `node` 和 `python-tools` 两个栈，沿用阶段 1 的机制。用户于 2026-11-29 要求按商定的顺序继续。下列决策由 Claude 提出，并向用户做了总结，用户于 2026-11-29 表示同意。Codex `gpt-6.2-astra` 和 agy Gemini 4 Carbon 评审了初稿。Codex `gpt-6.2-sol` 和 agy Gemini 4 Neon 对修订稿做了事实核查。本版纳入了它们的发现，条目中另有说明的除外。
+
+### P1. 键与提示
+
+- 在 `stacks.go` 旁新增 `stacks.node` 和 `stacks.python-tools`。每个键各用一个 `promptBoolOnce`，提示默认值为 `true`。提示文字为 `Install Node.js toolchain stack` 和 `Install Python tools stack`。它们是稳定的 `--promptBool` 键，不含逗号。
+- 保留独立的一次性提示和现有的布尔表。以后重新设计提示（例如改成多选提示）时，必须保留这种存储方式。用 chezmoi v2.73.2 做的测试确认，已保存的 `stacks.go = false` 在新增这两个键的 init 之后仍然保留。
+- Go 模板不能写 `.stacks.python-tools`，因为名字里有连字符。所有读取都通过 P2 的 partial，它使用 `index`。
+
+### P2. 一个通用 partial 和一份栈清单
+
+- 已知的栈名保存在 `bootstrap/manifests/stacks.txt`，每行一个。模板、Bash 和 PowerShell 都要校验归属名，一份清单可以避免三份副本。清单只放名字。提示留在 `.chezmoi.toml.tmpl`，成员关系留在各自的清单里。Carbon 提议改为在 partial 里内联列表。Claude 按 Astra 的建议保留了这个文件，因为 Bash 和 PowerShell 的清单解析器也需要这些名字。
+- 用 `stack-enabled` 替换 `.chezmoitemplates/stack-go`。调用时传入一个 map：`includeTemplate "stack-enabled" (dict "data" . "name" "node")`。遇到未知的名字、缺失的值或非布尔值时它会失败，否则输出 `true` 或 `false`。
+- `.chezmoiignore` 遍历 `stacks.txt`，对每个名字调用该 partial。配置缺少任何一个键时，都会像 D3 那样在 hook 和写入之前失败。
+- `check.sh` 和 `check.ps1` 用 `execute-template` 探测，它会跳过 `.chezmoiignore`。它们的探测会校验清单里的每个栈，而不只是自己用到的栈。
+
+### P3. 选择传到每个安装器和检查器
+
+hash 变化只会让 hook 被调度，hook 运行的命令仍然需要拿到选择。
+
+- 在 Bash 中以空格分隔的参数传递启用集合，在 PowerShell 中以 `[string[]]$EnabledStacks` 传递。传入的空字符串或空数组是有效的全关选择。省略参数绝不能表示“全部工具”或“只装核心”。
+- 只有单独运行的 uv 安装器和直接运行的环境检查器，会在省略参数时从当前 chezmoi 配置解析集合。它们像 `check.sh` 一样，用脚本所在的源码 checkout 探测（`--source`），并另外遵从所选的配置。
+- 补全：把 `install-shell-completions.sh` 中单一的 `go` 值，以及 `install-shell-completions.ps1` 和 `Invoke-PowerShellCompletion` 中的 `-Go` 开关，换成启用集合。`install` 和 `check` 必须显式传入集合，与 D4 目前的要求一致。查找可执行文件之前，先按精确成员关系过滤。`list` 不接收集合，不读取任何栈的值，并为卸载器保持不过滤。
+- uv 工具：
+  - Unix：hook 50 把渲染出的集合传给 `install-uv-tools.sh`。未传入集合参数的单独运行用 `execute-template` 解析集合，并遵从 `--config`。
+  - Windows：hook 50 dot-source `install-uv-tools.ps1` 并调用 `Install-UvTool`，所以 `Install-UvTool` 接收 `-EnabledStacks`。脚本入口从自己的源码 checkout 解析省略的集合，并遵从 `-Config`。`Confirm-EcosystemTool` 也接收 `-EnabledStacks`。
+  - `check.sh` 的修复提示带上当前配置和检查器实际使用的集合（包括显式的空集合），这样修复安装的正是检查所要求的内容。
+- 检查器：
+  - Unix hook 60 把渲染出的集合传给 `check.sh`。这样即使 `--override-data` 与已保存的数据不同，hook 50、55 和 60 也使用同一个选择。直接运行 `check.sh` 时从配置解析集合。
+  - `check.sh` 有两个 uv 消费者：可执行文件检查（`check_manifest_cmds`）和环境检查（`check_uv_tool_envs`）。两者都接收选中的行。
+  - Windows hook 60 把集合传给 `check.ps1`。直接运行时从配置解析。`check.ps1` 先过滤 uv 和补全检查，再构建 profile 探测的预期。
+- Go 专用的消费者保留一个从启用集合推导出的 Go 标志：`Update-HookPath`、`Get-ManagedProfilePathEntry`、`Get-ProfileProbePath`、`Confirm-ManagedProfile` 和 `profile-probe.ps1`。
+
+### P4. Node 栈
+
+- 成员：只有 mise 的 `node` 条目。没有核心工具需要 Node：pre-commit 运行 gitleaks 和 shellcheck，也没有 bootstrap 脚本调用 `npm` 或 `npx`。固定版本的 `basedpyright` 声明并使用 `nodejs-wheel-binaries`，所以关闭 Node、开启 Python 工具是有效组合。
+- `npmrc` 覆盖层仍归用户所有，不属于这个栈。通用的 mise 检查仍会覆盖由覆盖层选择的 Node，与 D7 一致。
+- 切换 Node 会改变渲染出的 mise 工具表。D5 的渲染 hash 随之让 Unix hook 40、50、55、60 和 Windows hook 40、50 重新运行，并改变 Windows 55 的补全 fingerprint。Windows hook 55 和 60 每次 apply 都运行。
+
+### P5. Python 工具栈与 uv 清单
+
+- 成员：`uv-tools.txt` 中的 `ruff` 和 `basedpyright`，以及 `ruff` 的补全。`pre-commit`、uv 和 Python 仍属于核心。
+- `uv-tools.txt` 采用与 `completions.txt` 相同的可选归属列：`<requirement><TAB><stack>`。没有该列的行属于核心。
+- Codex `gpt-6.2-astra` 评审后，Claude 在已批准的阶段 2 范围内收窄了第一列的语法。接受工具名或 `name==version`，精确版本使用规范化的字面值。拒绝 extras、URL、marker、版本范围、通配符版本以及条目内的空白。参见[清单语法](../03-maintenance.md#uv-tool-requirements)。
+- 解析规则：
+  - 跳过纯空白行并去掉以 `#` 开始的注释。先按字面 TAB 拆分其余行，再去除列的首尾空白。
+  - 在过滤或安装之前校验每一行。拒绝无效条目、为空或未知的归属、多余的列，以及跨归属重复的工具名。
+  - 只把 requirement 传给 uv 和版本提取。
+  - 在 Bash 中先确认清单可读，再解析。在使用选中的条目前检查解析器的退出状态。
+- 解析器的位置：
+  - Unix：新增一个无副作用、供 source 的辅助脚本，例如 `bootstrap/scripts/uv-tools.sh`，负责读取并选择 uv 行。`install-uv-tools.sh` 和 `check.sh` source 它。hook 50 和 60 对它做 hash。不要把读取器放进 `install-uv-tools.sh`，因为它在顶层校验参数并执行安装。
+  - Windows：解析器留在 `ecosystem.ps1`，`Read-UvToolManifest` 目前就在那里。
+  - 不要为此修改 `common.sh` 或 `common.ps1`。每个平台上从 20 起渲染出的 `run_onchange` hook 都对它们做 hash。关闭桌面基线时，Unix hook 22 渲染为空，Windows 则把 hook 22 排除在受管源状态之外。Windows 55 的 fingerprint 也包含 `common.ps1`。在每台 v0.6.0 机器上，这类修改之后的下一次受支持的完整 apply 会重新运行系统包 hook 20，以及渲染输入发生变化的下游 hook。
+- 关闭这个栈后，安装和检查都会跳过这些条目。已安装的工具保留，与 D6 一致。用户用 `uv tool uninstall` 删除它们。补全安装器会清理自有的 `ruff` 补全。
+
+### P6. mise 工具表之外的栈的 hook 触发
+
+切换 `python-tools` 不会改变 mise 工具表。通过一个模板 partial，只对 `uv-tools.txt` 和 `completions.txt` 中启用的行做 hash，而不是对原始文件做 hash。
+
+- 该 partial 在输出选中的行之前校验整个清单，遇到格式错误的行就失败。两份清单共用归属列规则。各自按自己的约定校验第一列和重复键：`uv-tools.txt` 使用 P5 的工具名或精确版本语法，`completions.txt` 要求命令名，并跨所有归属不区分大小写地校验重复键。这样，即使选中的行没有变化，一行格式错误的已关闭条目也会让 apply 停止。
+- 在 Unix hook 50、55、60，Windows hook 50，以及 Windows 55 fingerprint 的两个清单输入中使用该 partial。
+- 切换会改变 Unix hook 50、55、60，Windows hook 50，以及 Windows 55 的 fingerprint。hook 40 不变。
+- 已关闭工具的版本升级不会让 hook 重新运行，也不会改变 fingerprint，这保持了 D5 的规则。
+- Windows 55 先收集目标再复用 fingerprint，所以即使 fingerprint 不变，关闭该栈也会清理 `ruff`。
+- smoke 套件的清单 hash 约定检查要识别新的 partial。
+
+### P7. 升级
+
+- 已有的 v0.6.0 机器需要再运行一次 `chezmoi update --init`。它保留已保存的 `stacks.go`，并询问两个新的提示，默认都是“是”。
+- 普通的 `chezmoi update` 拉取源码后会在 `.chezmoiignore` 处停止。在当前配置包含全部三个布尔值之前，`chezmoi managed` 和卸载器也会停止。恢复方法是先运行 `chezmoi init`，再运行 `chezmoi apply`。
+- 在 CHANGELOG、维护指南和两份 README 的命令表中写明这一点。
+
+### P8. 测试
+
+- 在每个传入 chezmoi 数据的 fixture 中设置全部三个布尔值。隔离的模板源复制该 partial 和 `stacks.txt`。每个反向 fixture 只删除或破坏一个键，并断言该键的名字。
+- 把直接调用者和 stub 调用者迁移到新约定：`run-smoke-tests.sh` 中的 Unix uv 修复测试和 `run_uv_installer`，传入字面 `go` 的补全测试包装，`Phase4.Tests.ps1`、`Phase5.Tests.ps1`，以及 `ci-configuration.ps1` 中的直接调用。为 stub 测试提供显式选择。为单独运行的修复用例提供一次性配置。从 fixture 数据和清单推导全栈预期。
+- 覆盖只切换 Python 工具、保持 Go 和 Node 不变的转换：干净关闭、开启、关闭、关闭不变、再次开启。记录选中的 uv requirement、hook 40 的调用和自有的 `ruff` 补全。在每个状态下检查核心的 `pre-commit`，关闭后保留的二进制文件、干净的直接检查，以及未被改动的相邻文件。单独测试 Node 的切换。
+- 覆盖已关闭工具的有效版本升级之后、关闭状态不变的 apply：没有额外的变更触发 hook 运行，Windows 55 的 fingerprint 保持不变，已启用的补全文件不被改动。
+- 分别覆盖一行格式错误的已关闭 uv 条目和一行格式错误的已关闭补全条目。每种情况都会让 apply 失败。
+- 覆盖 `--override-data` 选择与已保存选择不同的 apply，并断言安装和检查一致。
+- 用与所传空集合不同的已保存数据，覆盖全关选择。
+- 用只开 Go、只开 Python 工具、两者都开、两者都关四种情况覆盖补全安装器，且 `ruff` 仍在 `PATH` 上。
+- 用“第一行有效、后面一行是无效的已关闭条目”覆盖 uv 解析器，并断言没有任何安装或重建。
+- 覆盖文档中的 uv 修复命令：Python 工具分别开启和关闭，已保存选择与实际选择不同，以及从不同于默认 chezmoi 源的 checkout 运行。
+- 把新的 uv 辅助脚本加入单独检查器 fixture 的脚本副本。让现有的 uv 清单 smoke 探测改走共享读取器。
+- 在升级测试中包含一个 `stacks.go = false` 的 v0.6.0 配置。
+
+### P9. 需要更新的文档
+
+- `docs/01-onboarding.md`：提示、核心与可选 uv 工具，以及用 `uv tool uninstall` 和 `mise uninstall node` 清理。
+- `docs/03-maintenance.md`：升级步骤、三个键的恢复（包括 `chezmoi managed` 和卸载器），以及 uv 修复命令。
+- `docs/04-macos-preflight.md`：提示的数量、全栈验收时三个栈全部开启，以及清单示例中共享的 uv 行读取器。
+- `docs/02-reference.md`：工具清单。
+- `README.md`、`README.zh.md`：首次运行的提示说明、工具清单和升级命令。
+- `bootstrap/manifests/shell/completions.txt`：约定注释目前写的是 Go 是唯一的归属。改为指向 `stacks.txt`。
+- `bootstrap/scripts/ci-apply.sh`、`docs/assets/demo/Dockerfile`：全栈的回答。
+- `CHANGELOG.md`：新选项、升级步骤、清单新列和 hook 重跑。
+- `docs/design/03-optional-stacks.zh.md`：评审后同步本节。阶段状态变化时，更新两个文件的状态行。
+
+### P10. 范围之外
+
+- mise 对 `python` 的惯用版本文件设置不属于阶段 2。Claude 提议把它作为单独的 PR。用户于 2026-11-29 表示，他们的 uv 项目按各自需要使用不同的 Python 版本。Claude 在 PR #96 中实现了它。
+- 安装档位留在阶段 3。独立保存的布尔值让阶段 3 可以提供首次 init 的默认值。

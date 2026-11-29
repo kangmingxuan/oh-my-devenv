@@ -36,7 +36,7 @@
     <td width="50%" valign="top"><strong>One source for supported platforms</strong><br>macOS (Intel and Apple Silicon), Ubuntu / Debian, and Arch Linux share one templated baseline. Native Windows has its own hooks.</td>
   </tr>
   <tr>
-    <td valign="top"><strong>Pinned runtimes</strong><br>Node and Python through <a href="https://mise.jdx.dev/">mise</a>, plus <code>ruff</code>, <code>basedpyright</code>, and <code>pre-commit</code>. The <a href="docs/01-onboarding.md#go-toolchain-stack">default Go stack</a> adds Go, golangci-lint, <code>gopls</code>, and <code>dlv</code>.</td>
+    <td valign="top"><strong>Pinned runtimes</strong><br>Python and uv through <a href="https://mise.jdx.dev/">mise</a>, plus <code>pre-commit</code>. The default <a href="docs/01-onboarding.md#nodejs-toolchain-and-python-tools">Node.js and Python tools stacks</a> add Node.js, <code>ruff</code>, and <code>basedpyright</code>. The <a href="docs/01-onboarding.md#go-toolchain-stack">Go stack</a> adds Go, golangci-lint, <code>gopls</code>, and <code>dlv</code>.</td>
     <td valign="top"><strong>Shells that feel finished</strong><br>On macOS and Linux: Zsh with oh-my-zsh, autosuggestions, syntax highlighting, and generated completions, plus managed Bash on Linux. On Windows: PowerShell with Oh My Posh and completions.</td>
   </tr>
   <tr>
@@ -114,7 +114,8 @@ chezmoi init --apply https://github.com/kangmingxuan/oh-my-devenv.git
 
 Use `git@github.com:kangmingxuan/oh-my-devenv.git` instead if you clone over SSH.
 chezmoi asks for your Git name and email, then whether to install the desktop
-baseline and the Go toolchain stack. On Linux, the system package step asks
+baseline and the Go, Node.js, and Python tools stacks. All three stacks default
+to yes. On Linux, the system package step asks
 for `sudo`.
 
 **3. Check the result.** Look for `All checks passed.` in the
@@ -214,7 +215,7 @@ run the check command below to verify at any time. The
 | Task | Command |
 | --- | --- |
 | Pull the latest source and reapply | `chezmoi update` |
-| Upgrade from before the Go stack prompt | `chezmoi update --init` |
+| Upgrade from v0.6.0 or earlier to add the stack choices | `chezmoi update --init`. The active config must have all three stack keys as booleans. With a missing or invalid key, a plain `chezmoi update` stops at apply. `chezmoi managed` and both uninstallers also fail. Recover with `chezmoi init`, then `chezmoi apply`. [Upgrade details](docs/03-maintenance.md#release--rollout) |
 | Reapply after you edit the local source | `chezmoi apply` |
 | Check the environment without applying configuration or installing tools (macOS and Linux) | `bash "$(chezmoi source-path)/bootstrap/scripts/check.sh"` |
 

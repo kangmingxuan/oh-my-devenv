@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-if [[ $# -gt 1 ]]; then
-  printf '[error] %s [chezmoi-config-file]\n\n' "$0" >&2
+if [[ $# -gt 2 ]]; then
+  printf '[error] %s [chezmoi-config-file] [enabled-stacks]\n\n' "$0" >&2
   exit 2
 fi
 config_file="${1:-}"
@@ -21,6 +21,10 @@ manifests_dir="$repo_root/bootstrap/manifests"
 
 # shellcheck disable=SC1091
 source "$scripts_dir/common.sh"
+# shellcheck disable=SC1091
+source "$scripts_dir/stack-selection.sh"
+# shellcheck disable=SC1091
+source "$scripts_dir/uv-tools.sh"
 install_error_trap "$0"
 
 inherited_path="$PATH"
@@ -42,12 +46,23 @@ if [[ -n "$config_file" ]]; then
   chezmoi_config_args=(--config="$config_file")
 fi
 
+if [[ $# -eq 2 ]]; then
+  enabled_stacks="$2"
+else
+  enabled_stacks="$(capture_probe read_configured_stacks "$chezmoi_bin" "$repo_root" "$config_file")" || {
+    probe_status=$?
+    log_error "Could not read the chezmoi stack configuration." "$enabled_stacks"
+    exit "$probe_status"
+  }
+fi
+validate_enabled_stacks "$enabled_stacks"
+
 # Resolve platform rules from the root templates and the persisted opt-in.
 # Do not infer desktop selection from this shell's graphical session.
 platform_facts="$(
   # shellcheck disable=SC2016
   capture_probe "$chezmoi_bin" ${chezmoi_config_args[@]+"${chezmoi_config_args[@]}"} --source="$repo_root" execute-template \
-    '{{ $go := includeTemplate "stack-go" . }}{{ if hasKey . "desktopBaseline" }}{{ includeTemplate "system-package-manager" . }}|{{ includeTemplate "desktop-platform-supported" . }}|{{ .desktopBaseline }}|{{ .chezmoi.os }}|{{ $go }}{{ end }}'
+    '{{ if hasKey . "desktopBaseline" }}{{ includeTemplate "system-package-manager" . }}|{{ includeTemplate "desktop-platform-supported" . }}|{{ .desktopBaseline }}|{{ .chezmoi.os }}|{{ .chezmoi.configFile }}{{ end }}'
 )" || {
   probe_status=$?
   log_error "Could not read the chezmoi configuration." "$platform_facts"
@@ -57,10 +72,8 @@ if [[ -z "$platform_facts" ]]; then
   log_error "chezmoi configuration lacks desktopBaseline. Run 'chezmoi init' first."
   exit 1
 fi
-IFS='|' read -r package_manager desktop_platform_supported desktop_baseline platform stack_go <<<"$platform_facts"
-enabled_stacks=""
-if [[ "$stack_go" == true ]]; then
-  enabled_stacks=go
+IFS='|' read -r package_manager desktop_platform_supported desktop_baseline platform config_file <<<"$platform_facts"
+if [[ " $enabled_stacks " == *" go "* ]]; then
   setup_go_env
   PATH="$inherited_path"
   export_tool_path "$GOBIN"
@@ -271,19 +284,13 @@ check_desktop_font_macos() {
 }
 
 check_manifest_cmds() {
-  local manifest="$1"
+  local entries="$1"
   local command_name_parser="$2"
   local owned_bin_dir="$3"
-  local entries=""
   local tool_spec=""
   local command_name=""
   local selected_path=""
   local expected_path=""
-
-  if ! entries="$(manifest_entries "$manifest")"; then
-    errors=$((errors + 1))
-    return 0
-  fi
 
   while IFS= read -r tool_spec; do
     if [[ -z "$tool_spec" ]]; then
@@ -292,7 +299,7 @@ check_manifest_cmds() {
     command_name="$($command_name_parser "$tool_spec")"
 
     if [[ -z "$command_name" ]]; then
-      log_warn "Skipping invalid manifest entry in $manifest: $tool_spec"
+      log_warn "Skipping invalid manifest entry: $tool_spec"
       errors=$((errors + 1))
       continue
     fi
@@ -313,21 +320,18 @@ check_manifest_cmds() {
 # An installed uv tool must match its recorded and mise-selected Python versions.
 check_uv_tool_envs() {
   local manifest="$1"
-  local entries=""
+  local entries="$2"
   local tool_dir=""
   local tool_spec=""
   local name=""
-  local problem=""
+  local problem="" repair=""
 
+  [[ -n "$entries" ]] || return 0
   if ! resolve_mise_python; then
     errors=$((errors + 1))
     return 0
   fi
 
-  if ! entries="$(manifest_entries "$manifest")"; then
-    errors=$((errors + 1))
-    return 0
-  fi
   if ! tool_dir="$(capture_probe uv tool dir)"; then
     log_warn "could not resolve the uv tool directory"
     [[ -z "$tool_dir" ]] || log_detail "$tool_dir"
@@ -341,7 +345,9 @@ check_uv_tool_envs() {
     # check_manifest_cmds reports a tool that is not installed.
     [[ -d "$tool_dir/$name" ]] || continue
     if ! problem="$(uv_tool_env_healthy "$tool_dir" "$name" "$MISE_PYTHON_VERSION")"; then
-      log_warn "uv tool $name: $problem. Run \`bash $scripts_dir/install-uv-tools.sh $manifest\` to rebuild it."
+      printf -v repair 'bash %q --config %q %q %q' \
+        "$scripts_dir/install-uv-tools.sh" "$config_file" "$manifest" "$enabled_stacks"
+      log_warn "uv tool $name: $problem. Run \`$repair\` to rebuild it."
       errors=$((errors + 1))
     fi
   done <<<"$entries"
@@ -392,18 +398,27 @@ esac
 check_mise_toolchain
 
 # Ecosystem tools
-if [[ "$stack_go" == true ]]; then
-  check_manifest_cmds "$manifests_dir/ecosystem/go-tools.txt" go_tool_binary_name "$GOBIN"
+if [[ " $enabled_stacks " == *" go "* ]]; then
+  if go_tools="$(manifest_entries "$manifests_dir/ecosystem/go-tools.txt")"; then
+    check_manifest_cmds "$go_tools" go_tool_binary_name "$GOBIN"
+  else
+    errors=$((errors + 1))
+  fi
 fi
-uv_bin_dir=""
-if ! uv_bin_dir="$(capture_probe uv tool dir --bin)"; then
-  log_warn "could not resolve the uv tool binary directory"
-  [[ -z "$uv_bin_dir" ]] || log_detail "$uv_bin_dir"
+uv_manifest="$manifests_dir/ecosystem/uv-tools.txt"
+if uv_tools="$(read_uv_tool_requirements "$uv_manifest" "$enabled_stacks")"; then
   uv_bin_dir=""
+  if ! uv_bin_dir="$(capture_probe uv tool dir --bin)"; then
+    log_warn "could not resolve the uv tool binary directory"
+    [[ -z "$uv_bin_dir" ]] || log_detail "$uv_bin_dir"
+    uv_bin_dir=""
+    errors=$((errors + 1))
+  fi
+  check_manifest_cmds "$uv_tools" uv_tool_binary_name "$uv_bin_dir"
+  check_uv_tool_envs "$uv_manifest" "$uv_tools"
+else
   errors=$((errors + 1))
 fi
-check_manifest_cmds "$manifests_dir/ecosystem/uv-tools.txt" uv_tool_binary_name "$uv_bin_dir"
-check_uv_tool_envs "$manifests_dir/ecosystem/uv-tools.txt"
 
 # Shell assets
 oh_my_zsh_dir="$(oh_my_devenv_oh_my_zsh_dir)"

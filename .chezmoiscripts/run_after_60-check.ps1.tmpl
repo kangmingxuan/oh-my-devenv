@@ -1,4 +1,4 @@
-{{- $stackGo := includeTemplate "stack-go" . -}}
+{{- $enabled := includeTemplate "enabled-stacks" . -}}
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
@@ -22,7 +22,7 @@ $pathTarget = Get-HookUserPathTarget -Destination $destination -HomeDirectory $h
 & {{ includeTemplate "powershell-literal" (joinPath .chezmoi.sourceDir "bootstrap/windows/check.ps1") }} `
     -Destination $destination -ProfilePath $profilePath -RegistryPath $pathTarget.RegistryPath `
     -ProbeFixtureBin $env:OH_MY_DEVENV_WINDOWS_PROBE_BIN `
-    -Go:${{ $stackGo }} -DesktopBaseline:${{ if (index . "desktopBaseline") }}true{{ else }}false{{ end }}
+    -Config {{ includeTemplate "powershell-literal" .chezmoi.configFile }} -EnabledStacks @('{{ $enabled }}'.Split(' ', [StringSplitOptions]::RemoveEmptyEntries)) -DesktopBaseline:${{ if (index . "desktopBaseline") }}true{{ else }}false{{ end }}
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 Write-LogNext -Message 'Open a new PowerShell session to load the managed profile and Path.'

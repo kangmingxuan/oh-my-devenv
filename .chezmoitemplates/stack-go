@@ -1,9 +1,0 @@
-{{- $stacks := index . "stacks" -}}
-{{- if not (kindIs "map" $stacks) -}}
-{{-   fail "chezmoi configuration requires a boolean stacks.go. Run 'chezmoi init' first." -}}
-{{- end -}}
-{{- $go := index $stacks "go" -}}
-{{- if not (kindIs "bool" $go) -}}
-{{-   fail "chezmoi configuration requires a boolean stacks.go. Run 'chezmoi init' first." -}}
-{{- end -}}
-{{- $go -}}

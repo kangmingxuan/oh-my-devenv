@@ -1,5 +1,5 @@
 # Shell completion inventory: command, optionally followed by a TAB and stack.
-# A command without a stack is core. The supported stack is go.
+# A command without a stack is core. See ../stacks.txt for supported stacks.
 # Use a shipped completion for each command and shell when available.
 # Generate only missing assets. Debian batcat-to-bat wrappers are the adapter
 # exception. Generator adapters live in bootstrap/scripts/install-shell-completions.sh.
@@ -15,7 +15,7 @@ uv
 uvx
 golangci-lint	go
 dlv	go
-ruff
+ruff	python-tools
 chezmoi
 mise
 bat

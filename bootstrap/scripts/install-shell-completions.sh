@@ -5,6 +5,8 @@ set -euo pipefail
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck disable=SC1091
 source "$script_dir/common.sh"
+# shellcheck disable=SC1091
+source "$script_dir/stack-selection.sh"
 
 usage() {
   log_error "${0##*/} <install|check|list> <linux|darwin> <manifest-path> [enabled-stacks]"
@@ -22,10 +24,11 @@ enabled_stacks="${4:-}"
 
 case "$action" in
   install | check)
-    if [[ $# -ne 4 || ( -n "$enabled_stacks" && "$enabled_stacks" != go ) ]]; then
+    if [[ $# -ne 4 ]]; then
       usage
       exit 2
     fi
+    validate_enabled_stacks "$enabled_stacks"
     ;;
   list)
     if [[ $# -ne 3 ]]; then
@@ -110,21 +113,23 @@ trap 'exit 143' TERM
 completion_commands=()
 
 load_completion_manifest() {
-  local entries=""
+  local known=""
   local entry=""
   local command_name=""
   local command_key=""
   local stack=""
   local seen_commands=" "
   local tab=$'\t'
+  local blank=$'^[ \t\r]*$'
 
-  entries="$(manifest_entries "$manifest")" || exit 1
+  known="$(read_known_stacks)" || exit 1
 
-  while IFS= read -r entry; do
-    if [[ -z "$entry" ]]; then
+  while IFS= read -r entry || [[ -n "$entry" ]]; do
+    if [[ "$entry" =~ ^[[:space:]]*# || "$entry" =~ $blank ]]; then
       continue
     fi
 
+    entry="${entry%%#*}"
     if [[ "$entry" == *"$tab"*"$tab"* ]]; then
       log_error "completion manifest entry must be \"<command>\" or \"<command><TAB><stack>\": $entry"
       exit 1
@@ -143,17 +148,17 @@ load_completion_manifest() {
     seen_commands+="$command_key "
     if [[ "$entry" == *"$tab"* ]]; then
       IFS=$' \r' read -r stack <<<"${entry#*"$tab"}"
-      if [[ "$stack" != go ]]; then
+      if [[ -z "$stack" || $'\n'"$known"$'\n' != *$'\n'"$stack"$'\n'* ]]; then
         log_error "unknown completion stack in $manifest: '$stack'"
         exit 1
       fi
-      if [[ "$action" != list && "$stack" != "$enabled_stacks" ]]; then
+      if [[ "$action" != list && " $enabled_stacks " != *" $stack "* ]]; then
         continue
       fi
     fi
 
     completion_commands[${#completion_commands[@]}]="$command_name"
-  done <<<"$entries"
+  done <"$manifest"
 }
 
 # Detect shipped assets independently for each shell.

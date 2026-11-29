@@ -1,11 +1,14 @@
-{{- $stackGo := eq (includeTemplate "stack-go" .) "true" -}}
+{{- $enabled := includeTemplate "enabled-stacks" . -}}
+{{- $stackGo := eq (includeTemplate "stack-enabled" (dict "data" . "name" "go")) "true" -}}
 {{- $bootstrapDir := joinPath .chezmoi.sourceDir "bootstrap" -}}
 #!/bin/bash
 {{ includeTemplate "common-bootstrap-hashes" . -}}
+# Stack selection helper hash: {{ include "bootstrap/scripts/stack-selection.sh" | sha256sum }}
+# uv tool reader hash: {{ include "bootstrap/scripts/uv-tools.sh" | sha256sum }}
 {{ if $stackGo -}}
 # go-tools.txt hash: {{ include "bootstrap/manifests/ecosystem/go-tools.txt" | sha256sum }}
 {{ end -}}
-# uv-tools.txt hash: {{ include "bootstrap/manifests/ecosystem/uv-tools.txt" | sha256sum }}
+# uv-tools.txt hash: {{ includeTemplate "selected-manifest-rows" (dict "path" "bootstrap/manifests/ecosystem/uv-tools.txt" "enabled" $enabled) | sha256sum }}
 {{ if $stackGo -}}
 # Go installer hash: {{ include "bootstrap/scripts/install-go-tools.sh" | sha256sum }}
 {{ end -}}
@@ -34,6 +37,6 @@ log_phase "Syncing ecosystem tools..."
 {{ if $stackGo -}}
 bash "$scripts_dir/install-go-tools.sh" "$manifests_dir/ecosystem/go-tools.txt"
 {{ end -}}
-bash "$scripts_dir/install-uv-tools.sh" "$manifests_dir/ecosystem/uv-tools.txt"
+bash "$scripts_dir/install-uv-tools.sh" "$manifests_dir/ecosystem/uv-tools.txt" '{{ $enabled }}'
 
 log_phase_done

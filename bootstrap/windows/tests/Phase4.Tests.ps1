@@ -142,13 +142,26 @@ Describe 'Windows phase 4 helpers' -Skip:(-not $IsWindows) {
             { Read-GoToolManifest -Path $manifest } | Should -Throw '*must pin an exact module version*'
         }
 
-        It 'reads literal uv extras, exact pins and other requirement forms' {
-            [IO.File]::WriteAllLines($manifest, @('some-tool[extra]==1.2.3', 'other-tool>=2', 'direct-tool @ https://example.invalid/direct.whl'))
-            $tools = @(Read-UvToolManifest -Path $manifest)
-            $tools.Name | Should -BeExactly @('some-tool', 'other-tool', 'direct-tool')
-            $tools[0].Version | Should -BeExactly '1.2.3'
-            $tools[1].Version | Should -BeNullOrEmpty
-            $tools[2].Version | Should -BeNullOrEmpty
+        It 'validates <Case> uv requirement <Requirement>' -ForEach @(
+            foreach ($row in Get-Content -LiteralPath (Join-Path $PSScriptRoot '../../tests/fixtures/uv-tool-requirements.tsv')) {
+                $kind, $entry = $row -csplit "`t", 2
+                @{ Case = $kind; Requirement = $entry }
+            }
+        ) {
+            if ($Case -ceq 'valid') {
+                [IO.File]::WriteAllText($manifest, "core==1.0`r`n `t `r`n$Requirement`tpython-tools # fixture`r`n")
+                $off = @(Read-UvToolManifest -Path $manifest -EnabledStacks @())
+                $on = @(Read-UvToolManifest -Path $manifest -EnabledStacks @('python-tools'))
+                $off.Count | Should -Be 1
+                $off[0].Spec | Should -BeExactly 'core==1.0'
+                $on.Spec | Should -BeExactly @('core==1.0', $Requirement)
+                $name, $version = $Requirement -csplit '==', 2
+                $on[1].Name | Should -BeExactly $name
+                $on[1].Version | Should -BeExactly $version
+            } else {
+                [IO.File]::WriteAllLines($manifest, @('core==1.0', "$Requirement`tpython-tools"))
+                { Read-UvToolManifest -Path $manifest -EnabledStacks @() } | Should -Throw '*Invalid uv tool entry*'
+            }
         }
 
         It 'derives a name for every shared entry' {
@@ -156,7 +169,7 @@ Describe 'Windows phase 4 helpers' -Skip:(-not $IsWindows) {
             foreach ($tool in Read-GoToolManifest -Path (Join-Path $root 'go-tools.txt')) {
                 $tool.Name | Should -Not -BeNullOrEmpty
             }
-            foreach ($tool in Read-UvToolManifest -Path (Join-Path $root 'uv-tools.txt')) {
+            foreach ($tool in Read-UvToolManifest -Path (Join-Path $root 'uv-tools.txt') -EnabledStacks @(Get-KnownStack)) {
                 $tool.Name | Should -Not -BeNullOrEmpty
             }
         }
@@ -297,9 +310,22 @@ Describe 'Windows phase 4 helpers' -Skip:(-not $IsWindows) {
             }
         }
 
+        It 'rejects <Kind> in a disabled uv row before installing or rebuilding tools' -ForEach @(
+            @{ Kind = 'an extra column'; Row = "optional==1.0`tpython-tools`textra"; Diagnostic = 'TAB-separated stack' }
+            @{ Kind = 'an empty owner'; Row = "optional==1.0`t"; Diagnostic = 'Unknown uv tool stack' }
+            @{ Kind = 'an unknown owner'; Row = "optional==1.0`tunknown"; Diagnostic = 'Unknown uv tool stack' }
+            @{ Kind = 'a duplicate tool'; Row = "FIXTURE==1.0`tpython-tools"; Diagnostic = 'Duplicate uv tool' }
+            @{ Kind = 'an invalid requirement'; Row = "optional==`tpython-tools"; Diagnostic = 'Invalid uv tool entry' }
+        ) {
+            [IO.File]::WriteAllLines($manifest, @('fixture==1.2.3', $Row))
+            $env:DOTFILES_FORCE_REINSTALL = '1'
+            { Install-UvTool -ManifestPath $manifest -EnabledStacks @() } | Should -Throw "*$Diagnostic*"
+            Should -Invoke Invoke-NativeCommand -Times 0 -Exactly
+        }
+
         It 'skips an exact uv pin on the selected Python' {
             [IO.File]::WriteAllText($manifest, 'fixture==1.2.3  # pinned for the fixture')
-            Install-UvTool -ManifestPath $manifest
+            Install-UvTool -ManifestPath $manifest -EnabledStacks @()
             Should -Invoke Invoke-NativeCommand -Times 1 -Exactly -ParameterFilter {
                 $Executable -like '*fixture*Scripts*python.exe'
             }
@@ -317,7 +343,7 @@ Describe 'Windows phase 4 helpers' -Skip:(-not $IsWindows) {
             } else {
                 Mock Invoke-NativeCommand { throw 'fixture interpreter missing' } -ParameterFilter { $Executable -like '*Scripts*python.exe' }
             }
-            Install-UvTool -ManifestPath $manifest
+            Install-UvTool -ManifestPath $manifest -EnabledStacks @()
             Should -Invoke Invoke-NativeCommand -Times 1 -Exactly -ParameterFilter {
                 ($Arguments -join ' ') -ceq 'tool uninstall fixture'
             }
@@ -328,7 +354,7 @@ Describe 'Windows phase 4 helpers' -Skip:(-not $IsWindows) {
 
         It 'uses normal uv install for a different pin without uninstalling a healthy environment' {
             [IO.File]::WriteAllText($manifest, 'fixture==2.0.0  # pinned for the fixture')
-            Install-UvTool -ManifestPath $manifest
+            Install-UvTool -ManifestPath $manifest -EnabledStacks @()
             Should -Invoke Invoke-NativeCommand -Times 0 -Exactly -ParameterFilter { $Arguments[1] -eq 'uninstall' }
             Should -Invoke Invoke-NativeCommand -Times 1 -Exactly -ParameterFilter {
                 ($Arguments -join ' ') -ceq 'tool install --python managed-python.exe fixture==2.0.0'
@@ -341,7 +367,7 @@ Describe 'Windows phase 4 helpers' -Skip:(-not $IsWindows) {
             [IO.File]::WriteAllText($manifest, 'fixture==1.2.3  # pinned for the fixture')
             Mock Confirm-ToolBinary { Join-Path $TestDrive 'fixture.exe' }
             Mock Invoke-NativeCommand { @{ Stdout = $TestDrive } } -ParameterFilter { ($Arguments -join ' ') -ceq 'tool dir --bin' }
-            $commands = @(Confirm-EcosystemTool -GoManifest $goManifest -UvManifest $manifest)
+            $commands = @(Confirm-EcosystemTool -GoManifest $goManifest -UvManifest $manifest -EnabledStacks @())
             $commands.Count | Should -Be 1
             $commands[0].Path | Should -BeExactly (Join-Path $TestDrive 'fixture.exe')
         }
@@ -356,7 +382,7 @@ Describe 'Windows phase 4 helpers' -Skip:(-not $IsWindows) {
                 @{ Stdout = "`tpath`t$buildPath`n`tmod`texample.com/module`tv1.2.3" }
             } -ParameterFilter { $Arguments[0] -ceq 'version' }
 
-            $commands = @(Confirm-EcosystemTool -GoManifest $manifest -UvManifest $uvManifest)
+            $commands = @(Confirm-EcosystemTool -GoManifest $manifest -UvManifest $uvManifest -EnabledStacks @('go'))
             $commands.Count | Should -Be 1
             $commands[0].Path | Should -BeExactly (Join-Path $env:GOBIN 'tool.exe')
             Should -Invoke Invoke-NativeCommand -Times 1 -Exactly -ParameterFilter {
@@ -364,7 +390,7 @@ Describe 'Windows phase 4 helpers' -Skip:(-not $IsWindows) {
                 $Environment -and $Environment.ContainsKey('GOROOT') -and $null -eq $Environment.GOROOT
             }
             $buildPath = 'example.com/module/cmd/another-tool'
-            { Confirm-EcosystemTool -GoManifest $manifest -UvManifest $uvManifest } |
+            { Confirm-EcosystemTool -GoManifest $manifest -UvManifest $uvManifest -EnabledStacks @('go') } |
                 Should -Throw "*command path 'example.com/module/cmd/tool'*"
         }
     }

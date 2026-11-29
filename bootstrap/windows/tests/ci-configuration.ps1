@@ -664,7 +664,7 @@ $config = Join-Path $fixture 'chezmoi.json'
 $packageManifestPath = Join-Path $source 'bootstrap/manifests/system/winget-packages.json'
 $fontManifestPath = Join-Path $source 'bootstrap/manifests/desktop/maple-mono-nf-cn.env'
 $fixtureConfig = @{
-    data = @{ name = 'Windows CI'; email = 'smoke@example.invalid'; desktopBaseline = $false; stacks = @{ go = $true } }
+    data = @{ name = 'Windows CI'; email = 'smoke@example.invalid'; desktopBaseline = $false; stacks = @{ go = $true; node = $true; 'python-tools' = $true } }
     persistentState = Join-Path $fixture 'state.boltdb'
     scriptEnv = @{ OH_MY_DEVENV_WINDOWS_BACKUP_ROOT = $backupRoot }
 }
@@ -687,6 +687,7 @@ try {
         $destination = Join-Path $fixture "home with spaces [test] and 'quote’"
         $profilePath = Join-Path $fixture 'redirected Documents/PowerShell/profile.ps1'
         $fixtureConfig.scriptEnv.OH_MY_DEVENV_WINDOWS_PROFILE_PATH = $profilePath
+        $fixtureConfig.data.stacks['python-tools'] = $false
         Initialize-FixtureStub
         $pathTarget = @{
             RegistryPath = "Software/oh-my-devenv-fixture-$([Guid]::NewGuid())".Replace('/', '\')
@@ -831,7 +832,7 @@ function prompt {{ 'overlay prompt> ' }}
         $renderedRoot = Join-Path $fixture 'rendered'
         foreach ($hook in Get-ChildItem -LiteralPath (Join-Path $source '.chezmoiscripts') -Filter '*.ps1.tmpl') {
             $rendered = Invoke-FixtureChezmoi -Arguments @(
-                '--override-data', '{"desktopBaseline":true,"stacks":{"go":true}}', 'execute-template', '--file', $hook.FullName
+                '--override-data', '{"desktopBaseline":true,"stacks":{"go":true,"node":true,"python-tools":true}}', 'execute-template', '--file', $hook.FullName
             )
             Set-FixtureText -Path (Join-Path $renderedRoot $hook.BaseName) -Content $rendered.Stdout
         }
@@ -1097,39 +1098,67 @@ $env:OH_MY_DEVENV_PROFILE_LOADED = '1'
         Assert-FixturePathUnchanged
         $phase4Calls = @(Get-Content -LiteralPath (Join-Path $fixture 'phase4.log'))
         $manifestDirectory = Join-Path $source 'bootstrap/manifests/ecosystem'
+        $enabledStacks = @($fixtureConfig.data.stacks.Keys | Where-Object { $fixtureConfig.data.stacks[$_] })
+        $uvManifest = Join-Path $manifestDirectory 'uv-tools.txt'
+        $allUvTools = @(Read-UvToolManifest -Path $uvManifest -EnabledStacks @(Get-KnownStack))
+        $pythonTools = @($allUvTools | Where-Object { $_.Stack -ceq 'python-tools' })
+        if (-not $pythonTools.Count) {
+            throw 'The Python tools fixture requires at least one uv tool in the python-tools stack.'
+        }
         $expectedCalls = @(
             'mise install'
             Read-GoToolManifest -Path (Join-Path $manifestDirectory 'go-tools.txt') | ForEach-Object { "go install $($_.Spec)" }
-            Read-UvToolManifest -Path (Join-Path $manifestDirectory 'uv-tools.txt') | ForEach-Object { "uv install $($_.Spec)" }
+            $allUvTools | Where-Object { -not $_.Stack -or $_.Stack -cin $enabledStacks } | ForEach-Object { "uv install $($_.Spec)" }
         )
         if (($phase4Calls -join "`n") -cne ($expectedCalls -join "`n")) {
             throw "Unexpected stub install calls across apply and reapply: $phase4Calls"
         }
-        $batCompletion = Join-Path $completionDirectory 'bat.ps1'
-        if ([IO.File]::Exists($batCompletion)) {
-            throw 'The availability fixture requires bat to be absent from the runner.'
+        $completionEntries = @(Read-CompletionManifest -Path $completionManifest)
+        $pythonCompletions = @($completionEntries |
+            Where-Object { $_.Stack -ceq 'python-tools' } |
+            ForEach-Object { Join-Path $completionDirectory "$($_.Name).ps1" })
+        foreach ($file in $pythonCompletions) {
+            if ([IO.File]::Exists($file)) { throw "Clean Python-tools-off apply installed completion '$file'." }
         }
-        $batExecutable = Join-Path $fixture 'stub-bin/bat.exe'
+        foreach ($tool in $pythonTools) {
+            if ([IO.File]::Exists((Join-Path $env:UV_TOOL_BIN_DIR "$($tool.Name).exe")) -or
+                [IO.Directory]::Exists((Join-Path $env:UV_TOOL_DIR $tool.Name))) {
+                throw "Clean Python-tools-off apply installed '$($tool.Name)'."
+            }
+        }
+        $availabilityEntry = $completionEntries | Where-Object {
+            (-not $_.Stack -or $_.Stack -cin $enabledStacks) -and
+                -not (Get-PathApplication -Name $_.Name -Optional) -and
+                -not [IO.File]::Exists((Join-Path $completionLocalData "PowerShell/completions/$($_.Name).ps1"))
+        } | Select-Object -First 1
+        if (-not $availabilityEntry) {
+            throw 'The completion availability fixture requires a selected command with no application on PATH and no shipped completion.'
+        }
+        $name = $availabilityEntry.Name
+        $completion = Join-Path $completionDirectory "$name.ps1"
+        if ([IO.File]::Exists($completion)) { throw "Completion '$completion' exists without its application." }
+        $executable = Join-Path $fixture "stub-bin/$name.exe"
+        $expectedGeneratorCalls = $generatorCalls + "$name`n"
         try {
-            [IO.File]::Copy((Join-Path $fixture 'stub.exe'), $batExecutable)
+            [IO.File]::Copy((Join-Path $fixture 'stub.exe'), $executable)
             Invoke-FixtureApply
-            if (-not (Test-OwnedPowerShellCompletion -Path $batCompletion) -or
-                [IO.File]::ReadAllText($generatorLog) -cne ($generatorCalls + "bat`n")) {
-                throw 'Apply did not generate exactly one completion for the newly available bat.'
+            if (-not (Test-OwnedPowerShellCompletion -Path $completion) -or
+                [IO.File]::ReadAllText($generatorLog) -cne $expectedGeneratorCalls) {
+                throw "Apply did not generate exactly one completion for the newly available '$name'."
             }
         } finally {
-            [IO.File]::Delete($batExecutable)
+            [IO.File]::Delete($executable)
         }
         Invoke-FixtureApply -Reapply
-        if ([IO.File]::Exists($batCompletion) -or [IO.File]::ReadAllText($generatorLog) -cne ($generatorCalls + "bat`n")) {
-            throw 'Apply did not prune the completion for the newly absent bat without generating files.'
+        if ([IO.File]::Exists($completion) -or [IO.File]::ReadAllText($generatorLog) -cne $expectedGeneratorCalls) {
+            throw "Apply did not prune the completion for the newly absent '$name' without generating files."
         }
 
         $checkOptions = @{
             Config = $config; Destination = $destination; ProfilePath = $profilePath
             RegistryPath = $pathTarget.RegistryPath; ProbeFixtureBin = $fixtureConfig.scriptEnv.OH_MY_DEVENV_WINDOWS_PROBE_BIN
         }
-        $goCompletions = @(Read-CompletionManifest -Path $completionManifest |
+        $goCompletions = @($completionEntries |
             Where-Object { $_.Stack -ceq 'go' } |
             ForEach-Object { Join-Path $completionDirectory "$($_.Name).ps1" })
         if (-not $goCompletions.Count -or @($goCompletions | Where-Object { $_ -notin $ownedCompletions }).Count) {
@@ -1172,22 +1201,76 @@ $env:OH_MY_DEVENV_PROFILE_LOADED = '1'
                 $orphanedGoBytes = @($goCompletions | ForEach-Object { ,([IO.File]::ReadAllBytes($_)) })
             }
         }
-        $fixtureConfig.data.stacks.Remove('go')
-        Set-FixtureText -Path $config -Content ($fixtureConfig | ConvertTo-Json -Depth 4)
-        Assert-FixtureCheckFailure -Pattern 'chezmoi init'
-        & (Join-Path $helpers 'check.ps1') @checkOptions -Go:$false -DesktopBaseline:$false
-        if ($LASTEXITCODE -ne 0) { throw 'Direct check did not honor the explicitly bound Go flag.' }
-        $guard = Invoke-FixtureChezmoi -Arguments @('apply', '--force') -AllowFailure
-        if ($guard.ExitCode -eq 0 -or $guard.Stderr -notmatch 'chezmoi init') {
-            throw 'Apply accepted a missing Go stack choice.'
+        $uvBinaries = @($allUvTools | ForEach-Object { Join-Path $env:UV_TOOL_BIN_DIR "$($_.Name).exe" })
+        foreach ($step in @(
+            @{ Enabled = $true; Rebuild = $false }
+            @{ Enabled = $false; Rebuild = $false }
+            @{ Enabled = $false; Rebuild = $false }
+            @{ Enabled = $true; Rebuild = $true }
+        )) {
+            $enabled = $step.Enabled
+            $previous = $fixtureConfig.data.stacks['python-tools']
+            if ($previous -and -not $enabled) {
+                # An erroneous selection must now try to rebuild optional tools.
+                foreach ($tool in $pythonTools) {
+                    $pyvenv = Join-Path $env:UV_TOOL_DIR "$($tool.Name)/pyvenv.cfg"
+                    Set-FixtureText -Path $pyvenv -Content 'version_info = 0.0.0'
+                }
+            }
+            $fixtureConfig.data.stacks['python-tools'] = $enabled
+            Set-FixtureText -Path $config -Content ($fixtureConfig | ConvertTo-Json -Depth 4)
+            $callCount = @(Get-Content -LiteralPath $phase4Log).Count
+            $logLength = $fixtureInstallLog.Length
+            Invoke-FixtureApply -Reapply:($previous -eq $enabled)
+            $applyLog = $fixtureInstallLog.Substring($logLength)
+            if ($applyLog -match 'Syncing mise-managed' -or
+                ($applyLog -match 'Syncing uv tools') -ne ($previous -ne $enabled)) {
+                throw 'The wrong install hooks ran after a Python tools choice.'
+            }
+            $calls = @(Get-Content -LiteralPath $phase4Log | Select-Object -Skip $callCount)
+            $expected = @(if ($enabled) {
+                foreach ($tool in $pythonTools) {
+                    if ($step.Rebuild) { "uv uninstall $($tool.Name)" }
+                    "uv install $($tool.Spec)"
+                }
+            })
+            if (($calls -join "`n") -cne ($expected -join "`n")) {
+                throw "Unexpected stub install calls with Python tools set to ${enabled}: $calls"
+            }
+            foreach ($file in $pythonCompletions) {
+                if ([IO.File]::Exists($file) -ne $enabled) {
+                    throw "Unexpected completion state for '$file' with Python tools set to $enabled."
+                }
+            }
+            foreach ($file in $uvBinaries) {
+                if (-not [IO.File]::Exists($file)) { throw "Python tools toggle removed '$file'." }
+            }
+            if (-not [Linq.Enumerable]::SequenceEqual[byte]([IO.File]::ReadAllBytes($unownedCompletion), $unownedCompletionBytes)) {
+                throw 'Python tools toggle changed the unowned completion.'
+            }
+            & (Join-Path $helpers 'check.ps1') @checkOptions
+            if ($LASTEXITCODE -ne 0) { throw "Direct check failed with Python tools set to $enabled." }
         }
-        $fixtureConfig.data.stacks.go = $false
+        $effectiveStacks = @($fixtureConfig.data.stacks.Keys | Where-Object { $fixtureConfig.data.stacks[$_] })
+        foreach ($stack in Get-KnownStack) {
+            $saved = $fixtureConfig.data.stacks[$stack]
+            $fixtureConfig.data.stacks.Remove($stack)
+            Set-FixtureText -Path $config -Content ($fixtureConfig | ConvertTo-Json -Depth 4)
+            Assert-FixtureCheckFailure -Pattern "stacks\.$stack"
+            $guard = Invoke-FixtureChezmoi -Arguments @('apply', '--force') -AllowFailure
+            if ($guard.ExitCode -eq 0 -or $guard.Stderr -notmatch "stacks\.$stack") {
+                throw "Apply accepted a missing stack choice for '$stack'."
+            }
+            $fixtureConfig.data.stacks[$stack] = $saved
+        }
+        & (Join-Path $helpers 'check.ps1') @checkOptions -EnabledStacks $effectiveStacks -DesktopBaseline:$false
+        if ($LASTEXITCODE -ne 0) { throw 'Direct check did not honor the explicit stack selection.' }
         Set-FixtureText -Path $config -Content ($fixtureConfig | ConvertTo-Json -Depth 4)
         for ($i = 0; $i -lt $goCompletions.Count; $i++) {
             [IO.File]::WriteAllBytes($goCompletions[$i], $orphanedGoBytes[$i])
         }
         Assert-FixturePathUninstall -Options $uninstallOptions
-        Assert-FixtureCompletionUninstall -Owned $ownedCompletions -UserFile $unownedCompletion -UserBytes $unownedCompletionBytes
+        Assert-FixtureCompletionUninstall -Owned ($ownedCompletions + $pythonCompletions) -UserFile $unownedCompletion -UserBytes $unownedCompletionBytes
         return
     }
 
@@ -1268,11 +1351,12 @@ if ($env:OH_MY_DEVENV_PROFILE_LOADED -cne '1' -or $env:OH_MY_DEVENV_POSH_CONFIG 
     }
     Assert-FixturePathUnchanged
     Update-HookPath -Managed -Go
+    $enabledStacks = @($fixtureConfig.data.stacks.Keys | Where-Object { $fixtureConfig.data.stacks[$_] })
     $installedTools = @(
         Get-PathApplication -Name mise.exe | ForEach-Object Source
         Get-MiseProfileCommand -ConfigPath $miseConfig -ShimsDirectory $managedPath[0] | ForEach-Object Path
         Confirm-EcosystemTool -GoManifest (Join-Path $source 'bootstrap/manifests/ecosystem/go-tools.txt') `
-            -UvManifest (Join-Path $source 'bootstrap/manifests/ecosystem/uv-tools.txt') | ForEach-Object Path
+            -UvManifest (Join-Path $source 'bootstrap/manifests/ecosystem/uv-tools.txt') -EnabledStacks $enabledStacks | ForEach-Object Path
     )
     $completionNames = @(Read-CompletionManifest -Path $completionManifest | ForEach-Object { $_.Name })
     foreach ($tool in $installedTools) {

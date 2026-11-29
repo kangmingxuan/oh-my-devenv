@@ -23,8 +23,8 @@ initialization remains in the documented
 ## What you'll be prompted for
 
 `chezmoi` will ask for a **Git author name**, **email address**, and whether to
-install the **desktop baseline** and **Go toolchain stack**. It stores the
-answers in this machine's local chezmoi configuration.
+install the **desktop baseline**, **Go toolchain**, **Node.js toolchain**, and
+**Python tools**. It stores the answers in this machine's local chezmoi configuration.
 
 The desktop choice defaults to yes on macOS and Windows, and on Arch Linux and
 Ubuntu 26.04+ outside WSL when the init process can see a graphical-session signal
@@ -49,7 +49,7 @@ instead of duplicating the machine-wide default in a shared overlay.
 
 The `Install Go toolchain stack` prompt defaults to yes on every supported
 platform. It controls Go, golangci-lint, gopls, Delve, their managed completions,
-and the baseline Go environment. Python, uv, and the uv tools are core.
+and the baseline Go environment.
 For unattended init, pass `--promptBool 'Install Go toolchain stack=false'`
 along with the answers for the other prompts.
 
@@ -79,6 +79,29 @@ You can select Go in the local mise overlay while the stack is off. Set any
 Go variables and add your binary directory to `PATH` in the local `env.sh`
 or `profile.local.ps1` overlay. The environment check still checks the
 effective mise tool inventory.
+
+### Node.js toolchain and Python tools
+
+The `Install Node.js toolchain stack` and `Install Python tools stack` prompts
+default to yes on every supported platform. The Node stack adds Node.js to the
+managed mise configuration. The Python tools stack adds `ruff`,
+`basedpyright`, and the managed `ruff` completion. Python, uv, and
+`pre-commit` are core. You can enable Python tools with Node.js off because
+`basedpyright` brings its own Node.js dependency.
+
+To change either choice, run `chezmoi init --prompt` or change `node` and
+`python-tools` under `[data.stacks]` with `chezmoi edit-config`. Run
+`chezmoi apply` afterward. For unattended init, use
+`--promptBool 'Install Node.js toolchain stack=false,Install Python tools stack=false'`
+to turn off both stacks.
+
+Apply stops installing and checking disabled tools and prunes the owned
+`ruff` completion when Python tools are off. Installed versions and tools
+stay on disk. Run `uv tool uninstall ruff basedpyright` to remove the Python
+tools you no longer use. Run `mise ls node` to list installed Node.js versions
+and `mise uninstall node@<version>` for each version you no longer use.
+The local `npmrc` overlay stays user-owned. The environment check still
+includes Node.js when a local mise overlay selects it.
 
 ### Desktop assets
 
@@ -115,8 +138,8 @@ Windows hooks do not read `bootstrap.env`; see [Native Windows restricted networ
 After a successful first `chezmoi apply`, you should have:
 
 - **Shells**: managed `zsh` and `bash`; `zsh` includes [oh-my-zsh](https://ohmyz.sh/) and the plugins listed in this repo’s manifest.
-- **Runtimes**: `go`, `node`, `python`, and [mise](https://mise.jdx.dev/) as the version manager.
-- **Tooling** includes `git`, `curl`, `uv`, `shellcheck`, `shfmt`, and the core Python CLI tools. The default Go stack adds `golangci-lint` and the CLI tools in `bootstrap/manifests/ecosystem/go-tools.txt`.
+- **Runtimes**: [mise](https://mise.jdx.dev/) manages core Python. The optional Go and Node.js toolchain stacks add their respective runtimes.
+- **Tooling** includes `git`, `curl`, `uv`, `shellcheck`, `shfmt`, and `pre-commit`. The default Python tools stack adds `ruff` and `basedpyright`. The default Go stack adds `golangci-lint` and the CLI tools in `bootstrap/manifests/ecosystem/go-tools.txt`.
 - **Dotfiles**: managed copies of `~/.zshrc`, `~/.bashrc`, `~/.gitconfig`, mise config, and related files — one maintainer's deliberate, opinionated defaults.
 - **Optional desktop baseline**: an all-or-nothing platform bundle with Ghostty and Maple Mono NF CN on supported workstations, plus OrbStack on macOS.
 - **Python workflow**: `uv` as the only documented package / auth / publish path; no pip-era machine-global config in the baseline.
@@ -208,7 +231,7 @@ and deploys the PowerShell profile body. It imports the user-scope packages in
 source and leaves installed versions in place. Update a package separately,
 for example with `winget upgrade --id Git.Git`.
 Apply installs mise with WinGet when it is missing. It also installs the
-runtimes in the shared mise configuration, the enabled Go tools, and the core uv tools in
+runtimes in the shared mise configuration, the selected Go and uv tools in
 `bootstrap/manifests/ecosystem/`.
 
 ### Prompt and completions
@@ -219,9 +242,9 @@ and binds Tab to a completion menu, matching the Unix Oh My Zsh baseline. The lo
 PowerShell overlay runs after initialization and can override the prompt and
 these key settings.
 
-Apply installs PowerShell completions for available commands in the shared
-completion inventory. It logs and skips a known command when its application
-is absent from `PATH`. Each inventory command must have a PowerShell generator
+Apply installs PowerShell completions for available core commands and
+available commands in enabled stacks. It logs and skips a selected command
+when its application is absent from `PATH`. Each inventory command must have a PowerShell generator
 adapter. If no shipped script exists, apply runs the generator and fails if it
 fails or returns empty or invalid PowerShell. Open a new interactive PowerShell
 7.6 or later (`pwsh`) terminal with profile loading enabled to load the scripts

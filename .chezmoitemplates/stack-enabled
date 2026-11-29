@@ -1,0 +1,10 @@
+{{- $name := .name -}}
+{{- $known := splitList "\n" (include "bootstrap/manifests/stacks.txt" | trim) -}}
+{{- if not (has $name $known) -}}
+{{-   fail (printf "unknown stack %q" $name) -}}
+{{- end -}}
+{{- $stacks := index .data "stacks" -}}
+{{- if not (and (kindIs "map" $stacks) (kindIs "bool" (index $stacks $name))) -}}
+{{-   fail (printf "chezmoi configuration requires a boolean stacks.%s. Run 'chezmoi init' first." $name) -}}
+{{- end -}}
+{{- index $stacks $name -}}

@@ -7,7 +7,37 @@ versioning and release policy lives in
 
 ## [Unreleased]
 
+### Added
+
+- Choose whether to install the Node.js toolchain and Python tools per machine.
+  Both prompts default to yes. The Python tools stack includes `ruff` and
+  `basedpyright`. Python, uv, and `pre-commit` remain core. To change a
+  choice, run `chezmoi init --prompt` or edit `node` and `python-tools`
+  under `[data.stacks]`, then apply.
+- Opting out skips installation and checks for that stack. Disabling Python
+  tools also prunes the owned `ruff` completion. Installed tools and runtime
+  versions stay on disk. See the
+  [manual cleanup steps](docs/01-onboarding.md#nodejs-toolchain-and-python-tools).
+
 ### Changed
+
+- Upgrade from v0.6.0 with `chezmoi update --init`. It keeps the saved Go
+  choice and asks for the two new choices. A plain `chezmoi update` pulls the
+  source and stops before managed writes or hooks if any stack choice is
+  missing. The same guard stops `chezmoi managed` and both uninstallers.
+  Run `chezmoi init` and then `chezmoi apply` to recover.
+- The uv tools manifest accepts `name` or `name==version` with a literal
+  normalized pin. An optional tab-separated owner limits the row to a stack.
+  Single-column requirements are core. See the
+  [manifest grammar](docs/03-maintenance.md#uv-tool-requirements). uv and completion
+  manifest hashes cover the selected rows after validating the entire file.
+- The first apply after this upgrade reruns Unix hooks 40, 50, 55, and 60 and
+  Windows hooks 40 and 50 because their rendered inputs changed. Windows
+  hook 55 refreshes completions when its fingerprint changes. Windows hooks
+  55 and 60 run on every apply. After the upgrade, changing Node.js affects
+  these same hook inputs via mise. Changing Python tools affects the Unix
+  ecosystem, completion, and check hooks, the Windows ecosystem hook, and
+  the Windows completion fingerprint.
 
 - mise now reads `.python-version` and `.python-versions` files, in the
   current directory and its parents, as Python version requests. A project
