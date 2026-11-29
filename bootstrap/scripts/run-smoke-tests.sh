@@ -2334,7 +2334,7 @@ for repair_effective in python-tools ""; do
   expect_failure "$check_root/uv-repair.err" run_check_fixture "$darwin_chezmoi_data" \
     bash "$check_root/bootstrap/scripts/check.sh" "$repair_config" "$repair_effective"
   # shellcheck disable=SC2016
-  repair_command="$(sed -n 's/.*Run \`\(.*\)\` to rebuild it[.].*/\1/p' "$check_root/uv-repair.err" | sort -u)"
+  repair_command="$(sed -n 's/.*Run `\(.*\)` to rebuild it[.].*/\1/p' "$check_root/uv-repair.err" | sort -u)"
   [[ -n "$repair_command" ]] || fail_test 'Checker did not print a uv repair command'
   printf -v repair_config_quoted '%q' "$repair_config"
   assert_file_contains "$check_root/uv-repair.err" "--config $repair_config_quoted"
@@ -3515,7 +3515,7 @@ run_uv_installer() {
     cd "$tmp_dir/uv-project"
     PATH="$uv_stub_bin:$PATH" UV_TEST_TOOL_DIR="$uv_tool_dir" UV_TEST_LOG="$uv_log" \
       UV_TEST_PYTHON="$tmp_dir/uv-python/python" \
-      bash "$repo_root/bootstrap/scripts/install-uv-tools.sh" "$uv_manifest" "${1-}" >/dev/null
+      bash "$repo_root/bootstrap/scripts/install-uv-tools.sh" "$uv_manifest" "" >/dev/null
   )
 }
 run_uv_installer || fail_test "uv installer must resolve global Python from /"

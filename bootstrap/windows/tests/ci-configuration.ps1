@@ -1113,8 +1113,13 @@ $env:OH_MY_DEVENV_PROFILE_LOADED = '1'
         if (($phase4Calls -join "`n") -cne ($expectedCalls -join "`n")) {
             throw "Unexpected stub install calls across apply and reapply: $phase4Calls"
         }
-        $ruffCompletion = Join-Path $completionDirectory 'ruff.ps1'
-        if ([IO.File]::Exists($ruffCompletion)) { throw 'Clean Python-tools-off apply installed the ruff completion.' }
+        $completionEntries = @(Read-CompletionManifest -Path $completionManifest)
+        $pythonCompletions = @($completionEntries |
+            Where-Object { $_.Stack -ceq 'python-tools' } |
+            ForEach-Object { Join-Path $completionDirectory "$($_.Name).ps1" })
+        foreach ($file in $pythonCompletions) {
+            if ([IO.File]::Exists($file)) { throw "Clean Python-tools-off apply installed completion '$file'." }
+        }
         foreach ($tool in $pythonTools) {
             if ([IO.File]::Exists((Join-Path $env:UV_TOOL_BIN_DIR "$($tool.Name).exe")) -or
                 [IO.Directory]::Exists((Join-Path $env:UV_TOOL_DIR $tool.Name))) {
@@ -1145,7 +1150,7 @@ $env:OH_MY_DEVENV_PROFILE_LOADED = '1'
             Config = $config; Destination = $destination; ProfilePath = $profilePath
             RegistryPath = $pathTarget.RegistryPath; ProbeFixtureBin = $fixtureConfig.scriptEnv.OH_MY_DEVENV_WINDOWS_PROBE_BIN
         }
-        $goCompletions = @(Read-CompletionManifest -Path $completionManifest |
+        $goCompletions = @($completionEntries |
             Where-Object { $_.Stack -ceq 'go' } |
             ForEach-Object { Join-Path $completionDirectory "$($_.Name).ps1" })
         if (-not $goCompletions.Count -or @($goCompletions | Where-Object { $_ -notin $ownedCompletions }).Count) {
@@ -1224,8 +1229,10 @@ $env:OH_MY_DEVENV_PROFILE_LOADED = '1'
             if (($calls -join "`n") -cne ($expected -join "`n")) {
                 throw "Unexpected stub install calls with Python tools set to ${enabled}: $calls"
             }
-            if ([IO.File]::Exists($ruffCompletion) -ne $enabled) {
-                throw "Unexpected ruff completion state with Python tools set to $enabled."
+            foreach ($file in $pythonCompletions) {
+                if ([IO.File]::Exists($file) -ne $enabled) {
+                    throw "Unexpected completion state for '$file' with Python tools set to $enabled."
+                }
             }
             foreach ($file in $uvBinaries) {
                 if (-not [IO.File]::Exists($file)) { throw "Python tools toggle removed '$file'." }
@@ -1255,7 +1262,7 @@ $env:OH_MY_DEVENV_PROFILE_LOADED = '1'
             [IO.File]::WriteAllBytes($goCompletions[$i], $orphanedGoBytes[$i])
         }
         Assert-FixturePathUninstall -Options $uninstallOptions
-        Assert-FixtureCompletionUninstall -Owned ($ownedCompletions + $ruffCompletion) -UserFile $unownedCompletion -UserBytes $unownedCompletionBytes
+        Assert-FixtureCompletionUninstall -Owned ($ownedCompletions + $pythonCompletions) -UserFile $unownedCompletion -UserBytes $unownedCompletionBytes
         return
     }
 
