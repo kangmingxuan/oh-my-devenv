@@ -1403,7 +1403,12 @@ cp "$script_dir"/{common,install-shell-completions}.sh "$stack_source/bootstrap/
 cat >"$stack_home/.local/bin/mise" <<'EOF'
 #!/bin/bash
 if [[ "$*" == "install --yes" ]]; then
-  printf 'mise install\n' >>"$STACK_CALLS"
+  # The exact 'mise install' line also proves the hook ran it from /.
+  if [[ "$PWD" == / ]]; then
+    printf 'mise install\n' >>"$STACK_CALLS"
+  else
+    printf 'mise install from %s\n' "$PWD" >>"$STACK_CALLS"
+  fi
 else
   printf '#compdef mise\n'
 fi

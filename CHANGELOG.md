@@ -7,6 +7,25 @@ versioning and release policy lives in
 
 ## [Unreleased]
 
+### Changed
+
+- mise now reads `.python-version` and `.python-versions` files, in the
+  current directory and its parents, as Python version requests. A project
+  pin can then select plain `python`, and mise can install a missing version
+  when you invoke its shim. To opt out on one machine, set
+  `idiomatic_version_file_enable_tools = []` in `config.local.toml`. See the
+  [mise reference](docs/02-reference.md#mise). The next apply reruns the Unix
+  runtime, ecosystem, completion, and check hooks and the Windows runtime and
+  ecosystem hooks, because they hash the rendered mise configuration. On
+  Windows, the new fingerprint refreshes completions for available targets.
+  The environment check runs on every apply.
+
+### Fixed
+
+- The Unix runtime hook runs `mise install` from `/` regardless of the apply
+  destination, so a version file there or in its parents below `/` cannot
+  replace the baseline runtime request.
+
 ## [0.6.0] - 2026-11-29
 
 ### Added
