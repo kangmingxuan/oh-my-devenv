@@ -112,7 +112,7 @@ expect_failure() {
 desktop_override_data() {
   local chezmoi_data="$1"
 
-  printf '{"desktopBaseline":true,"chezmoi":%s}' "$chezmoi_data"
+  printf '{"desktopBaseline":true,"stacks":{"go":true},"chezmoi":%s}' "$chezmoi_data"
 }
 
 # Run the completion installer against stubbed generators and a fixture data
@@ -120,6 +120,9 @@ desktop_override_data() {
 run_completion_installer() {
   local data_home="$1"
   shift
+  if [[ $# == 3 && ( "$1" == install || "$1" == check ) ]]; then
+    set -- "$@" go
+  fi
 
   PATH="$completion_stub_bin:/usr/bin:/bin" XDG_DATA_HOME="$data_home" \
     HOMEBREW_PREFIX="$completion_brew_prefix" \
@@ -346,7 +349,28 @@ cat >"$tmp_data_file" <<EOF
 name = "Smoke Tests"
 email = "smoke@example.com"
 desktopBaseline = true
+[stacks]
+go = true
 EOF
+
+# Use the production ignore template in a source with only sentinel writes.
+# Running a broken guard must never reach real bootstrap commands.
+guard_source="$tmp_dir/stack-guard-source"
+guard_home="$tmp_dir/stack-guard-home"
+guard_config="$tmp_dir/stack-guard.toml"
+mkdir -p "$guard_source/.chezmoiscripts" "$guard_home"
+cp "$repo_root/.chezmoiignore" "$guard_source/"
+cp -R "$repo_root/.chezmoitemplates" "$guard_source/"
+printf 'sentinel\n' >"$guard_source/dot_stack-guard"
+printf '#!/bin/bash\ntouch "%s/.hook-ran"\n' "$guard_home" >"$guard_source/.chezmoiscripts/run_before_guard.sh"
+for guard_setting in '' 'go = "false"'; do
+  printf '[data]\ndesktopBaseline = false\n[data.stacks]\n%s\n' "$guard_setting" >"$guard_config"
+  expect_failure "$tmp_dir/stack-guard.err" chezmoi --config="$guard_config" --source="$guard_source" \
+    --destination="$guard_home" --persistent-state="$tmp_dir/stack-guard.boltdb" apply
+  assert_file_contains "$tmp_dir/stack-guard.err" 'chezmoi init'
+  [[ ! -e "$guard_home/.stack-guard" && ! -e "$guard_home/.hook-ran" ]] \
+    || fail_test "invalid stacks.go reached managed writes or a before hook"
+done
 
 # Synthetic chezmoi platform data for boundary renders. --override-data merges
 # into the host data, so every osRelease field the templates read is explicit.
@@ -904,7 +928,73 @@ hook_platforms=(
 )
 for hook_platform in "${hook_platforms[@]}" "windows|$windows_chezmoi_data"; do
   hook_platform_name="${hook_platform%%|*}"
-  platform_override="{\"desktopBaseline\":true,\"chezmoi\":${hook_platform#*|}}"
+  platform_override="{\"desktopBaseline\":true,\"stacks\":{\"go\":true},\"chezmoi\":${hook_platform#*|}}"
+
+  stack_templates=(dot_config/mise/config.toml.tmpl)
+  if [[ "$hook_platform_name" == windows ]]; then
+    stack_templates+=(
+      dot_config/oh-my-devenv/powershell/stack-go.txt.tmpl
+      .chezmoiscripts/run_after_15-profile.ps1.tmpl
+      .chezmoiscripts/run_onchange_after_40-install-runtimes.ps1.tmpl
+      .chezmoiscripts/run_onchange_after_50-sync-ecosystem-tools.ps1.tmpl
+      .chezmoiscripts/run_after_55-install-shell-completions.ps1.tmpl
+      .chezmoiscripts/run_after_60-check.ps1.tmpl
+    )
+  else
+    stack_templates+=(
+      dot_bash/env.bash.tmpl dot_zsh/env.zsh.tmpl
+      .chezmoiscripts/run_onchange_after_40-install-runtimes.sh.tmpl
+      .chezmoiscripts/run_onchange_after_50-sync-ecosystem-tools.sh.tmpl
+      .chezmoiscripts/run_onchange_after_55-install-shell-completions.sh.tmpl
+      .chezmoiscripts/run_onchange_after_60-check.sh.tmpl
+    )
+  fi
+  for stack_template in "${stack_templates[@]}"; do
+    stack_render="$tmp_dir/$hook_platform_name-${stack_template##*/}"
+    for stack_state in true false missing '"false"'; do
+      stack_override="${platform_override/\"go\":true/\"go\":$stack_state}"
+      if [[ "$stack_state" == missing ]]; then
+        stack_override="${platform_override/\"go\":true/}"
+      fi
+      case "$stack_state" in
+        true | false)
+          chezmoi --source="$repo_root" --override-data "$stack_override" execute-template \
+            --file "$repo_root/$stack_template" >"$stack_render.$stack_state"
+          ;;
+        *)
+          expect_failure "$stack_render.err" chezmoi --source="$repo_root" --override-data "$stack_override" \
+            execute-template --file "$repo_root/$stack_template"
+          assert_file_contains "$stack_render.err" 'chezmoi init'
+          ;;
+      esac
+    done
+    if cmp -s "$stack_render.true" "$stack_render.false"; then
+      fail_test "$stack_template rendered identically with Go on and off for $hook_platform_name"
+    fi
+    case "$stack_template" in
+      */config.toml.tmpl)
+        for stack_tool in go golangci-lint; do
+          assert_file_contains "$stack_render.true" "$stack_tool = "
+          assert_file_not_contains "$stack_render.false" "$stack_tool = "
+        done
+        ;;
+      */env.bash.tmpl | */env.zsh.tmpl)
+        stack_shell="${stack_template%.tmpl}"
+        syntax_check "${stack_shell##*.}" "$stack_render.false"
+        assert_file_not_contains "$stack_render.false" GOPATH
+        assert_file_not_contains "$stack_render.false" GOBIN
+        ;;
+      */stack-go.txt.tmpl)
+        [[ "$(<"$stack_render.true")" == true && "$(<"$stack_render.false")" == false ]] \
+          || fail_test 'PowerShell profile stack data must be a single boolean literal'
+        ;;
+      *.sh.tmpl)
+        syntax_check bash "$stack_render.false"
+        shellcheck_rendered_bash "$stack_render.false"
+        ;;
+    esac
+  done
+
   for shared_template in dot_gitconfig.tmpl private_dot_ssh/private_config.tmpl dot_config/mise/config.toml.tmpl; do
     shared_render="$tmp_dir/$hook_platform_name-$(basename "$shared_template" .tmpl)"
     chezmoi --source="$repo_root" --destination="$HOME" \
@@ -983,7 +1073,7 @@ for hook_platform in "${hook_platforms[@]}" "windows|$windows_chezmoi_data"; do
       chezmoi --source="$repo_root" --destination="$windows_desktop_home" \
         --override-data "$platform_override" apply --exclude=scripts "$windows_desktop_home/AppData"
       [[ -s "$windows_desktop_target" ]] || fail_test 'Windows desktop apply did not write its Terminal fragment'
-      windows_minimal_override="{$windows_desktop_setting\"chezmoi\":$windows_chezmoi_data}"
+      windows_minimal_override="{$windows_desktop_setting\"stacks\":{\"go\":true},\"chezmoi\":$windows_chezmoi_data}"
       managed_windows_minimal="$(chezmoi --source="$repo_root" --destination="$windows_desktop_home" \
         --override-data "$windows_minimal_override" managed --format=)"
       if grep -Fxq '.chezmoiscripts/22-install-desktop-assets.ps1' <<<"$managed_windows_minimal"; then
@@ -1034,7 +1124,7 @@ for hook_platform in "${hook_platforms[@]}" "windows|$windows_chezmoi_data"; do
   for hook_template in "$repo_root"/.chezmoiscripts/*.sh.tmpl; do
     rendered_hook="$tmp_dir/hook-$hook_platform_name-$(basename "$hook_template" .tmpl)"
     chezmoi --source="$repo_root" \
-      --override-data "{\"desktopBaseline\":true,\"chezmoi\":${hook_platform#*|}}" \
+      --override-data "{\"desktopBaseline\":true,\"stacks\":{\"go\":true},\"chezmoi\":${hook_platform#*|}}" \
       execute-template --file "$hook_template" >"$rendered_hook"
     syntax_check bash "$rendered_hook"
     shellcheck_rendered_bash "$rendered_hook"
@@ -1052,7 +1142,7 @@ for hook_platform in "${hook_platforms[@]}" "windows|$windows_chezmoi_data"; do
   for config_template in "$repo_root"/dot_config/*/*.tmpl "$repo_root"/dot_config/fontconfig/conf.d/*.tmpl; do
     rendered_config="$tmp_dir/config-$hook_platform_name-$(basename "$config_template" .tmpl)"
     chezmoi --source="$repo_root" \
-      --override-data "{\"desktopBaseline\":true,\"chezmoi\":${hook_platform#*|}}" \
+      --override-data "{\"desktopBaseline\":true,\"stacks\":{\"go\":true},\"chezmoi\":${hook_platform#*|}}" \
       execute-template --file "$config_template" >"$rendered_config"
     if [[ "$config_template" == *.toml.tmpl ]]; then
       # shellcheck disable=SC2016
@@ -1097,7 +1187,7 @@ plain_phase_label="$(output_label stdout phase)"
 while IFS='|' read -r hook_name phase_message child; do
   phase_hook="$phase_source/$hook_name.sh"
   chezmoi --source="$repo_root" \
-    --override-data "{\"chezmoi\":{\"sourceDir\":\"$phase_source\",\"os\":\"linux\"}}" \
+    --override-data "{\"stacks\":{\"go\":true},\"chezmoi\":{\"sourceDir\":\"$phase_source\",\"os\":\"linux\"}}" \
     execute-template --file "$repo_root/.chezmoiscripts/$hook_name.sh.tmpl" >"$phase_hook"
   env -i PATH="$hook_stub_bin" HOME="$tmp_dir/hook-home" NO_COLOR=1 \
     bash "$phase_hook" >"$phase_source/hook.out"
@@ -1227,17 +1317,17 @@ disabled_desktop_hook="$tmp_dir/run_onchange_after_22-install-desktop-assets.dis
 disabled_ghostty_config="$tmp_dir/config.ghostty.disabled"
 disabled_fontconfig_fragment="$tmp_dir/99-oh-my-devenv-maple-mono-nf-cn.disabled.conf"
 chezmoi --source="$repo_root" \
-  --override-data '{"desktopBaseline":false}' \
+  --override-data '{"desktopBaseline":false,"stacks":{"go":true}}' \
   execute-template \
   --file "$repo_root/.chezmoiscripts/run_onchange_after_22-install-desktop-assets.sh.tmpl" \
   >"$disabled_desktop_hook"
 chezmoi --source="$repo_root" \
-  --override-data '{"desktopBaseline":false}' \
+  --override-data '{"desktopBaseline":false,"stacks":{"go":true}}' \
   execute-template \
   --file "$repo_root/dot_config/ghostty/config.ghostty.tmpl" \
   >"$disabled_ghostty_config"
 chezmoi --source="$repo_root" \
-  --override-data '{"desktopBaseline":false}' \
+  --override-data '{"desktopBaseline":false,"stacks":{"go":true}}' \
   execute-template \
   --file "$repo_root/dot_config/fontconfig/conf.d/99-oh-my-devenv-maple-mono-nf-cn.conf.tmpl" \
   >"$disabled_fontconfig_fragment"
@@ -1294,6 +1384,95 @@ fi
 while IFS= read -r completion_command; do
   ln -s completion-generator "$completion_stub_bin/$completion_command"
 done <<<"$production_completion_commands"
+
+smoke_phase "Testing Go stack transitions with stubbed installers..."
+stack_source="$tmp_dir/stack-source"
+stack_home="$tmp_dir/stack-home"
+stack_config="$tmp_dir/stack-config.toml"
+stack_calls="$tmp_dir/stack-calls"
+stack_chezmoi="$(command -v chezmoi)"
+mkdir -p "$stack_source"/{.chezmoiscripts,bootstrap/scripts,dot_config/mise,dot_local/share/oh-my-devenv} \
+  "$stack_home/.local/bin"
+cp "$repo_root/.chezmoiignore" "$stack_source/"
+cp -R "$repo_root/.chezmoitemplates" "$stack_source/"
+cp -R "$repo_root/bootstrap/manifests" "$stack_source/bootstrap/"
+cp "$repo_root"/.chezmoiscripts/run_onchange_after_{40,50,55,60}-*.sh.tmpl "$stack_source/.chezmoiscripts/"
+cp "$repo_root/dot_config/mise/config.toml.tmpl" "$stack_source/dot_config/mise/"
+cp "$repo_root/dot_local/share/oh-my-devenv/xdg.sh" "$stack_source/dot_local/share/oh-my-devenv/"
+cp "$script_dir"/{common,install-shell-completions}.sh "$stack_source/bootstrap/scripts/"
+cat >"$stack_home/.local/bin/mise" <<'EOF'
+#!/bin/bash
+if [[ "$*" == "install --yes" ]]; then
+  printf 'mise install\n' >>"$STACK_CALLS"
+else
+  printf '#compdef mise\n'
+fi
+EOF
+chmod +x "$stack_home/.local/bin/mise"
+cat >"$stack_source/bootstrap/scripts/install-go-tools.sh" <<'EOF'
+#!/bin/bash
+set -euo pipefail
+printf 'go tools\n' >>"$STACK_CALLS"
+printf 'retained binary\n' >"$GOBIN/fixture-tool"
+EOF
+cat >"$stack_source/bootstrap/scripts/install-uv-tools.sh" <<'EOF'
+#!/bin/bash
+printf 'uv tools\n' >>"$STACK_CALLS"
+EOF
+cat >"$stack_source/bootstrap/scripts/check.sh" <<'EOF'
+#!/bin/bash
+printf 'checker\n' >>"$STACK_CALLS"
+EOF
+while IFS= read -r stack_command; do
+  [[ "$stack_command" == mise ]] && continue
+  ln -s "$completion_stub_bin/$stack_command" "$stack_home/.local/bin/$stack_command"
+done <<<"$production_completion_commands"
+
+apply_stack_fixture() {
+  local go_enabled="$1"
+  printf '[data]\ndesktopBaseline = false\n[data.stacks]\ngo = %s\n' "$go_enabled" >"$stack_config"
+  env -i HOME="$stack_home" PATH="/usr/bin:/bin" NO_COLOR=1 STACK_CALLS="$stack_calls" \
+    XDG_DATA_HOME="$stack_home/.local/share" OH_MY_DEVENV_SMOKE_COMPLETION_ROOT="$completion_system_fixture" \
+    "$stack_chezmoi" --config="$stack_config" --source="$stack_source" --destination="$stack_home" \
+    --persistent-state="$stack_home.boltdb" --override-data "{\"chezmoi\":$supported_linux_chezmoi_data}" apply
+}
+
+apply_stack_fixture false >"$tmp_dir/stack-clean-off.log" 2>&1
+[[ ! -e "$stack_home/go/bin" ]] || fail_test 'Go-off apply created GOBIN'
+assert_file_not_contains "$stack_calls" 'go tools'
+apply_stack_fixture true >"$tmp_dir/stack-on.log" 2>&1
+stack_completion_dir="$stack_home/.local/share/zsh/site-functions"
+printf '# user\n' >"$stack_completion_dir/_stack-neighbor"
+apply_stack_fixture false >"$tmp_dir/stack-off.log" 2>&1
+assert_file_contains "$stack_home/go/bin/fixture-tool" 'retained binary'
+assert_file_contains "$stack_completion_dir/_stack-neighbor" '# user'
+while IFS=$'\t' read -r stack_command stack_owner; do
+  if [[ "$stack_owner" == go ]]; then
+    [[ ! -e "$stack_completion_dir/_$stack_command" ]] || fail_test "Go-off apply kept completion for $stack_command"
+  elif [[ -z "$stack_owner" ]]; then
+    [[ -s "$stack_completion_dir/_$stack_command" ]] || fail_test "Go-off apply lost core completion for $stack_command"
+  fi
+done <<<"$(manifest_entries "$completion_manifest")"
+cp "$stack_calls" "$stack_calls.before"
+apply_stack_fixture false >"$tmp_dir/stack-off-unchanged.log" 2>&1
+cmp -s "$stack_calls.before" "$stack_calls" || fail_test 'Unchanged Go-off apply reran an onchange hook'
+# A change to the disabled stack's version, manifest and installer has no effect
+# on the rendered inputs of any hook.
+sed 's/^go = .*/go = "fixture-updated-pin"/' "$stack_source/dot_config/mise/config.toml.tmpl" >"$tmp_dir/stack-updated-mise"
+mv "$tmp_dir/stack-updated-mise" "$stack_source/dot_config/mise/config.toml.tmpl"
+printf '\n# Go-only manifest change\n' >>"$stack_source/bootstrap/manifests/ecosystem/go-tools.txt"
+printf '\n# Go-only installer change\n' >>"$stack_source/bootstrap/scripts/install-go-tools.sh"
+apply_stack_fixture false >"$tmp_dir/stack-off-updated-go.log" 2>&1
+cmp -s "$stack_calls.before" "$stack_calls" || fail_test 'Go-only source updates reran a Go-off hook'
+apply_stack_fixture true >"$tmp_dir/stack-on-again.log" 2>&1
+[[ "$(grep -Fxc 'go tools' "$stack_calls")" == 2 && "$(grep -Fxc 'uv tools' "$stack_calls")" == 4 &&
+  "$(grep -Fxc 'mise install' "$stack_calls")" == 4 && "$(grep -Fxc 'checker' "$stack_calls")" == 4 ]] \
+  || fail_test "Unexpected hook calls after Go stack transitions: $(cat "$stack_calls")"
+while IFS=$'\t' read -r stack_command stack_owner; do
+  [[ "$stack_owner" != go || -s "$stack_completion_dir/_$stack_command" ]] \
+    || fail_test "Go-on apply did not restore completion for $stack_command"
+done <<<"$(manifest_entries "$completion_manifest")"
+smoke_phase "Checking completion ownership and generator adapters..."
 
 # `list` reports existing owned assets, not hypothetical manifest targets.
 completion_list_data="$tmp_dir/completion-list-data"
@@ -1389,7 +1568,7 @@ zsh -fc 'fpath=("$1" ${fpath:#/usr/share/zsh/vendor-completions}); autoload -Uz 
 printf '%s\n' preserved >"$synthetic_completion_data/zsh/site-functions/_uv"
 if HOMEBREW_PREFIX="$completion_brew_prefix" OH_MY_DEVENV_SMOKE_COMPLETION_ROOT="$completion_system_fixture" \
   PATH="$completion_stub_bin:/usr/bin:/bin" XDG_DATA_HOME="$synthetic_completion_data" FAIL_COMPLETION_FOR=uv \
-  bash "$completion_installer" install darwin "$synthetic_completion_manifest" >/dev/null 2>&1; then
+  bash "$completion_installer" install darwin "$synthetic_completion_manifest" go >/dev/null 2>&1; then
   fail_test "completion installation must fail when a generator fails"
 fi
 if [[ "$(<"$synthetic_completion_data/zsh/site-functions/_uv")" != preserved ]]; then
@@ -1422,7 +1601,7 @@ EOF
 chmod +x "$completion_failing_tail_bin/tail"
 if HOMEBREW_PREFIX="$completion_brew_prefix" OH_MY_DEVENV_SMOKE_COMPLETION_ROOT="$completion_system_fixture" \
   PATH="$completion_failing_tail_bin:$completion_stub_bin:/usr/bin:/bin" XDG_DATA_HOME="$synthetic_completion_data" \
-  bash "$completion_installer" install darwin "$synthetic_completion_manifest" >"$completion_marker_failure_log" 2>&1; then
+  bash "$completion_installer" install darwin "$synthetic_completion_manifest" go >"$completion_marker_failure_log" 2>&1; then
   fail_test "completion installation must fail when the marker step fails"
 fi
 assert_file_not_contains "$completion_marker_failure_log" "unexpected tail invocation in marker-failure fixture"
@@ -1445,15 +1624,26 @@ expect_failure "$completion_errors" run_completion_installer "$synthetic_complet
   list darwin "$tmp_dir/missing-completions.txt"
 assert_file_contains "$completion_errors" "completion manifest not found"
 invalid_completion_manifest="$tmp_dir/completions.invalid.txt"
+invalid_completion_data="$tmp_dir/completions-invalid-data"
+invalid_completion_target="$invalid_completion_data/zsh/site-functions/_stale"
+mkdir -p "$(dirname "$invalid_completion_target")"
+printf '# oh-my-devenv: generated by install-shell-completions.sh\n# preserved\n' >"$invalid_completion_target"
 while IFS='|' read -r invalid_rows expected_error; do
-  printf '%b\n' "$invalid_rows" >"$invalid_completion_manifest"
-  expect_failure "$completion_errors" run_completion_installer "$synthetic_completion_data" \
-    list linux "$invalid_completion_manifest"
-  assert_file_contains "$completion_errors" "$expected_error"
+  printf 'ruff\n%b\n' "$invalid_rows" >"$invalid_completion_manifest"
+  for invalid_completion_action in install check list; do
+    expect_failure "$completion_errors" run_completion_installer "$invalid_completion_data" \
+      "$invalid_completion_action" linux "$invalid_completion_manifest"
+    assert_file_contains "$completion_errors" "$expected_error"
+    assert_file_contains "$invalid_completion_target" '# preserved'
+    [[ "$(find "$invalid_completion_data" -type f)" == "$invalid_completion_target" ]] \
+      || fail_test "invalid manifest changed completion files during $invalid_completion_action"
+  done
 done <<'EOF'
-uv linux|must be "<command>"
-uv linux extra|must be "<command>"
-uv\nuv|duplicate completion command
+uv linux|invalid completion command name
+uv\tunknown|unknown completion stack
+uv\tgo\textra|must be "<command>"
+uv\t|unknown completion stack
+uv\tgo\nuv|duplicate completion command
 /bin/uv|invalid completion command name
 EOF
 # A manifest command without a generator adapter lists fine but cannot install.
@@ -1521,7 +1711,7 @@ fi
 # A failing current entry must leave the obsolete files for the next attempt.
 if HOMEBREW_PREFIX="$completion_brew_prefix" OH_MY_DEVENV_SMOKE_COMPLETION_ROOT="$completion_system_fixture" \
   PATH="$completion_stub_bin:/usr/bin:/bin" XDG_DATA_HOME="$reconcile_completion_data" FAIL_COMPLETION_FOR=uv \
-  bash "$completion_installer" install linux "$reconcile_completion_manifest" >/dev/null 2>&1; then
+  bash "$completion_installer" install linux "$reconcile_completion_manifest" go >/dev/null 2>&1; then
   fail_test "completion installation must fail when a generator fails"
 fi
 while IFS= read -r completion_target; do
@@ -1602,7 +1792,7 @@ run_completion_installer "$native_completion_data" install darwin "$tmp_dir/comp
 printf '# native uv\n' >"$completion_system_fixture/brew/share/zsh/site-functions/_uv"
 HOMEBREW_PREFIX='' OH_MY_DEVENV_SMOKE_COMPLETION_ROOT="$completion_system_fixture" \
   PATH="$completion_stub_bin:/usr/bin:/bin" XDG_DATA_HOME="$native_completion_data" FAIL_COMPLETION_FOR=uv \
-  bash "$completion_installer" install darwin "$tmp_dir/completions.native-macos.txt" >/dev/null
+  bash "$completion_installer" install darwin "$tmp_dir/completions.native-macos.txt" go >/dev/null
 [[ ! -e "$native_completion_data/zsh/site-functions/_uv" ]] || fail_test "Homebrew native completion must replace the marked file"
 [[ ! -d "$native_completion_data/bash-completion/completions" || -z "$(find "$native_completion_data/bash-completion/completions" -type f -print)" ]] \
   || fail_test "macOS must not generate Bash assets"
@@ -1730,8 +1920,9 @@ cp "$script_dir/check.sh" "$script_dir/common.sh" "$check_root/bootstrap/scripts
 cp -R "$repo_root/bootstrap/manifests" "$check_root/bootstrap/"
 cp "$repo_root/dot_local/share/oh-my-devenv/xdg.sh" "$check_root/dot_local/share/oh-my-devenv/"
 cp "$repo_root/.chezmoitemplates/system-package-manager" \
-  "$repo_root/.chezmoitemplates/desktop-platform-supported" "$check_root/.chezmoitemplates/"
-printf '[data]\ndesktopBaseline = true\n' >"$check_config"
+  "$repo_root/.chezmoitemplates/desktop-platform-supported" \
+  "$repo_root/.chezmoitemplates/stack-go" "$check_root/.chezmoitemplates/"
+printf '[data]\ndesktopBaseline = true\n[data.stacks]\ngo = true\n' >"$check_config"
 printf '# fixture\n' >"$check_root/home/.config/mise/config.toml"
 printf '# fixture\n' >"$check_root/home/.config/ghostty/config.ghostty"
 printf '%s\n' "$MAPLE_MONO_POSTSCRIPT_NAMES" | tr ' ' '\n' >"$check_root/font-faces"
@@ -1767,6 +1958,9 @@ case "$name" in
           exit 1
         fi
         printf 'fixture mise success diagnostic\n' >&2
+        if [[ "${FAIL_CHECK:-}" == overlay-go ]]; then
+          printf 'go overlay-version\n'
+        fi
         [[ "$PWD" == / ]] || printf 'project-runtime missing\n'
         ;;
       current)
@@ -1829,6 +2023,7 @@ cat >"$check_root/bootstrap/scripts/install-shell-completions.sh" <<'EOF'
 set -euo pipefail
 [[ "$1" == check && "$3" == "$CHECK_ROOT/bootstrap/manifests/shell/completions.txt" ]] || exit 1
 printf 'completions %s\n' "$2" >>"$CHECK_ROOT/calls"
+printf 'completion stacks=%s\n' "$4" >>"$CHECK_ROOT/calls"
 EOF
 run_check_fixture() {
   local platform_data="$1"
@@ -1865,6 +2060,7 @@ for check_platform in "${hook_platforms[@]}"; do
   assert_file_contains "$check_log" 'smoke-runtime'
   assert_file_not_contains "$check_log" "$plain_next_label Reload your shell"
   assert_file_contains "$check_root/calls" "--config=$check_config"
+  assert_file_contains "$check_root/calls" 'completion stacks=go'
   case "$check_platform_name" in
     macos) assert_file_contains "$check_root/calls" 'brew bundle check'; completion_platform=darwin ;;
     arch) assert_file_contains "$check_root/calls" 'pacman -Q'; completion_platform=linux ;;
@@ -1929,10 +2125,13 @@ assert_file_contains "$check_root/uv-python-matched.log" 'All checks passed.'
 # Missing initialization must fail with a direct instruction, before the
 # baseline checks. Cover normal config discovery and an explicit config path.
 mv "$check_config" "$check_config.saved"
-for check_config_state in missing uninitialized; do
-  if [[ "$check_config_state" == uninitialized ]]; then
-    printf '[data]\n' >"$check_config"
-  fi
+for check_config_state in missing uninitialized invalid-go missing-go missing-desktop; do
+  case "$check_config_state" in
+    uninitialized) printf '[data]\n' >"$check_config" ;;
+    invalid-go) printf '[data]\ndesktopBaseline = true\n[data.stacks]\ngo = "false"\n' >"$check_config" ;;
+    missing-go) printf '[data]\ndesktopBaseline = true\n' >"$check_config" ;;
+    missing-desktop) printf '[data.stacks]\ngo = true\n' >"$check_config" ;;
+  esac
   for check_config_mode in default explicit; do
     check_config_args=()
     if [[ "$check_config_mode" == explicit ]]; then
@@ -1967,13 +2166,13 @@ assert_file_contains "$check_root/calls" 'selected-chezmoi --version'
 ln -s check-tool "$check_stub_bin/chezmoi"
 
 # A persisted opt-out suppresses desktop checks even on a supported platform.
-printf '[data]\ndesktopBaseline = false\n' >"$check_config"
+printf '[data]\ndesktopBaseline = false\n[data.stacks]\ngo = true\n' >"$check_config"
 : >"$check_root/calls"
 run_check_fixture "$darwin_chezmoi_data" bash "$check_root/bootstrap/scripts/check.sh" \
   >"$check_root/opt-out.log" 2>&1
 assert_file_contains "$check_root/opt-out.log" 'All checks passed.'
 assert_file_not_contains "$check_root/calls" 'ghostty +validate-config'
-printf '[data]\ndesktopBaseline = true\n' >"$check_config"
+printf '[data]\ndesktopBaseline = true\n[data.stacks]\ngo = true\n' >"$check_config"
 for failed_check in mise ghostty python; do
   if FAIL_CHECK="$failed_check" run_check_fixture "$darwin_chezmoi_data" \
     bash "$check_root/bootstrap/scripts/check.sh" "$check_config" \
@@ -1996,12 +2195,37 @@ expect_failure "$check_root/usage.err" bash "$script_dir/check.sh" extra extra
 assert_file_contains "$check_root/usage.err" "$plain_error_label"
 # Render the actual hook, then run it against the same isolated fixture.
 chezmoi --source="$repo_root" \
-  --override-data "{\"desktopBaseline\":true,\"chezmoi\":{\"os\":\"darwin\",\"sourceDir\":\"$check_root\",\"configFile\":\"$check_config\"}}" \
+  --override-data "{\"desktopBaseline\":true,\"stacks\":{\"go\":true},\"chezmoi\":{\"os\":\"darwin\",\"sourceDir\":\"$check_root\",\"configFile\":\"$check_config\"}}" \
   execute-template --file "$repo_root/.chezmoiscripts/run_onchange_after_60-check.sh.tmpl" \
   >"$check_root/hook.sh"
 run_check_fixture "$darwin_chezmoi_data" bash "$check_root/hook.sh" >"$check_root/hook.log" 2>&1
 assert_file_contains "$check_root/hook.log" 'All checks passed.'
 assert_file_contains "$check_root/hook.log" "$plain_next_label Reload your shell"
+
+# Keep installed Go commands out of the check fixture's normal PATH while off.
+# An overlay selecting Go is still reported by the merged mise inventory.
+mv "$check_root/home/go/bin" "$check_root/home/go/old-bin"
+printf '[data]\ndesktopBaseline = true\n[data.stacks]\ngo = false\n' >"$check_config"
+: >"$check_root/calls"
+run_check_fixture "$darwin_chezmoi_data" bash "$check_root/bootstrap/scripts/check.sh" \
+  >"$check_root/go-off-direct.log" 2>&1
+run_check_fixture "$darwin_chezmoi_data" bash "$check_root/hook.sh" >"$check_root/go-off-hook.log" 2>&1
+assert_file_contains "$check_root/go-off-direct.log" 'All checks passed.'
+assert_file_contains "$check_root/go-off-hook.log" 'All checks passed.'
+assert_file_contains "$check_root/calls" 'completion stacks='
+assert_file_not_contains "$check_root/calls" 'completion stacks=go'
+[[ ! -e "$check_root/home/go/bin" ]] || fail_test "Go-off environment checks created GOBIN"
+if FAIL_CHECK=overlay-go run_check_fixture "$darwin_chezmoi_data" bash "$check_root/bootstrap/scripts/check.sh" \
+  >"$check_root/overlay-go.log" 2>&1; then
+  fail_test 'environment check accepted a missing overlay-selected Go'
+fi
+assert_file_contains "$check_root/overlay-go.log" "$plain_missing_label go overlay-version"
+printf '[data]\ndesktopBaseline = true\n' >"$check_config"
+expect_failure "$check_root/hook-missing-go.err" run_check_fixture "$darwin_chezmoi_data" bash "$check_root/hook.sh"
+assert_file_contains "$check_root/hook-missing-go.err" 'chezmoi init'
+mv "$check_root/home/go/old-bin" "$check_root/home/go/bin"
+printf '[data]\ndesktopBaseline = true\n[data.stacks]\ngo = true\n' >"$check_config"
+
 if FAIL_CHECK=mise run_check_fixture "$darwin_chezmoi_data" bash "$check_root/hook.sh" \
   >"$check_root/hook-failure.log" 2>&1; then
   fail_test "hook must propagate a failed environment check"
@@ -2217,6 +2441,8 @@ cat >"$desktop_config" <<'EOF'
 name = "Config Smoke"
 email = "config@example.com"
 desktopBaseline = true
+[data.stacks]
+go = true
 EOF
 desktop_chezmoi() {
   local destination="$1"
@@ -2330,6 +2556,8 @@ cat >"$backup_config" <<'EOF'
 name = "Backup Smoke"
 email = "backup@example.com"
 desktopBaseline = true
+[data.stacks]
+go = true
 EOF
 for backup_command in git curl brew; do
   printf '#!/bin/sh\nexit 0\n' >"$tmp_dir/backup-bin/$backup_command"
@@ -2366,6 +2594,8 @@ persistentState = "$uninstall_state_home/main.boltdb"
 name = "Uninstall Smoke"
 email = "uninstall@example.com"
 desktopBaseline = false
+[data.stacks]
+go = false
 EOF
 
 # Every command, including every --confirm invocation, uses explicit fixture
@@ -2860,18 +3090,26 @@ chezmoi execute-template --init \
 assert_toml_section_contains "$tmp_chezmoi_toml" "data" 'name = "Smoke Tests"'
 assert_toml_section_contains "$tmp_chezmoi_toml" "data" 'email = "smoke@example.com"'
 assert_toml_section_contains "$tmp_chezmoi_toml" "data" 'desktopBaseline = true'
+assert_toml_section_contains "$tmp_chezmoi_toml" "data.stacks" 'go = true'
 assert_file_not_contains "$tmp_chezmoi_toml" '[interpreters.ps1]'
 
 windows_init_override="{\"name\":\"Smoke Tests\",\"email\":\"smoke@example.com\",\"chezmoi\":$windows_chezmoi_data}"
 chezmoi --source="$repo_root" --override-data "$windows_init_override" \
   execute-template --init --file "$repo_root/.chezmoi.toml.tmpl" >"$tmp_dir/windows-init.toml"
 assert_toml_section_contains "$tmp_dir/windows-init.toml" "data" 'desktopBaseline = true'
+assert_toml_section_contains "$tmp_dir/windows-init.toml" "data.stacks" 'go = true'
 assert_toml_section_contains "$tmp_dir/windows-init.toml" "interpreters.ps1" 'command = "pwsh"'
 assert_toml_section_contains "$tmp_dir/windows-init.toml" "interpreters.ps1" 'args = ["-NoLogo", "-NoProfile", "-File"]'
 chezmoi --source="$repo_root" --override-data "$windows_init_override" \
   execute-template --init --file "$repo_root/.chezmoi.toml.tmpl" \
-  --promptBool 'Install Windows desktop baseline (PowerToys + Windows Terminal settings + Maple Mono NF CN)=false' >"$tmp_dir/windows-init.toml"
+  --promptBool 'Install Windows desktop baseline (PowerToys + Windows Terminal settings + Maple Mono NF CN)=false,Install Go toolchain stack=false' >"$tmp_dir/windows-init.toml"
 assert_toml_section_contains "$tmp_dir/windows-init.toml" "data" 'desktopBaseline = false'
+assert_toml_section_contains "$tmp_dir/windows-init.toml" "data.stacks" 'go = false'
+windows_saved_stack="{\"stacks\":{\"go\":false},${windows_init_override#\{}"
+chezmoi --source="$repo_root" --override-data "$windows_saved_stack" \
+  execute-template --init --file "$repo_root/.chezmoi.toml.tmpl" \
+  --promptBool 'Install Go toolchain stack=true' >"$tmp_dir/windows-init.toml"
+assert_toml_section_contains "$tmp_dir/windows-init.toml" "data.stacks" 'go = false'
 
 smoke_phase "Exercising the pacman installer with a stubbed sudo..."
 pacman_stub_bin="$tmp_dir/pacman-stub-bin"

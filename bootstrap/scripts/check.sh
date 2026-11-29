@@ -23,8 +23,8 @@ manifests_dir="$repo_root/bootstrap/manifests"
 source "$scripts_dir/common.sh"
 install_error_trap "$0"
 
-setup_go_env
-export_tool_path "$GOBIN"
+inherited_path="$PATH"
+export_tool_path
 
 # Hooks use the running chezmoi binary; manual and CI callers use PATH.
 chezmoi_bin="${CHEZMOI_EXECUTABLE:-chezmoi}"
@@ -45,18 +45,26 @@ fi
 # Resolve platform rules from the root templates and the persisted opt-in.
 # Do not infer desktop selection from this shell's graphical session.
 platform_facts="$(
+  # shellcheck disable=SC2016
   capture_probe "$chezmoi_bin" ${chezmoi_config_args[@]+"${chezmoi_config_args[@]}"} --source="$repo_root" execute-template \
-    '{{ if hasKey . "desktopBaseline" }}{{ includeTemplate "system-package-manager" . }}|{{ includeTemplate "desktop-platform-supported" . }}|{{ .desktopBaseline }}|{{ .chezmoi.os }}{{ end }}'
+    '{{ $go := includeTemplate "stack-go" . }}{{ if hasKey . "desktopBaseline" }}{{ includeTemplate "system-package-manager" . }}|{{ includeTemplate "desktop-platform-supported" . }}|{{ .desktopBaseline }}|{{ .chezmoi.os }}|{{ $go }}{{ end }}'
 )" || {
   probe_status=$?
-  _bootstrap_error_handler "$probe_status" "$LINENO" "$0" "$platform_facts"
+  log_error "Could not read the chezmoi configuration." "$platform_facts"
   exit "$probe_status"
 }
 if [[ -z "$platform_facts" ]]; then
   log_error "chezmoi configuration lacks desktopBaseline. Run 'chezmoi init' first."
   exit 1
 fi
-IFS='|' read -r package_manager desktop_platform_supported desktop_baseline platform <<<"$platform_facts"
+IFS='|' read -r package_manager desktop_platform_supported desktop_baseline platform stack_go <<<"$platform_facts"
+enabled_stacks=""
+if [[ "$stack_go" == true ]]; then
+  enabled_stacks=go
+  setup_go_env
+  PATH="$inherited_path"
+  export_tool_path "$GOBIN"
+fi
 
 log_phase "Running environment checks..."
 
@@ -384,7 +392,9 @@ esac
 check_mise_toolchain
 
 # Ecosystem tools
-check_manifest_cmds "$manifests_dir/ecosystem/go-tools.txt" go_tool_binary_name "$GOBIN"
+if [[ "$stack_go" == true ]]; then
+  check_manifest_cmds "$manifests_dir/ecosystem/go-tools.txt" go_tool_binary_name "$GOBIN"
+fi
 uv_bin_dir=""
 if ! uv_bin_dir="$(capture_probe uv tool dir --bin)"; then
   log_warn "could not resolve the uv tool binary directory"
@@ -399,7 +409,7 @@ check_uv_tool_envs "$manifests_dir/ecosystem/uv-tools.txt"
 oh_my_zsh_dir="$(oh_my_devenv_oh_my_zsh_dir)"
 check_path "$oh_my_zsh_dir/oh-my-zsh.sh" "oh-my-zsh"
 check_oh_my_zsh_plugins "$manifests_dir/shell/oh-my-zsh-plugins.txt" "$oh_my_zsh_dir/custom"
-if ! bash "$scripts_dir/install-shell-completions.sh" check "$platform" "$manifests_dir/shell/completions.txt"; then
+if ! bash "$scripts_dir/install-shell-completions.sh" check "$platform" "$manifests_dir/shell/completions.txt" "$enabled_stacks"; then
   errors=$((errors + 1))
 fi
 

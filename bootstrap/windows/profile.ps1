@@ -162,9 +162,9 @@ function Write-ProfileReplacement {
 }
 
 function Get-ProfileProbePath {
-    param([string]$FixtureBin)
+    param([string]$FixtureBin, [switch]$Go)
 
-    $managed = @(Get-ManagedProfilePathEntry | ForEach-Object { ConvertTo-PathKey -Path $_ })
+    $managed = @(Get-ManagedProfilePathEntry -Go:$Go | ForEach-Object { ConvertTo-PathKey -Path $_ })
     $parts = @(
         $FixtureBin
         [Environment]::GetEnvironmentVariable('Path', 'Machine')
@@ -177,7 +177,12 @@ function Get-ProfileProbePath {
 
 function Confirm-ManagedProfile {
     param([string]$ProfilePath, [string]$Destination, [hashtable[]]$Commands = @(), [string]$FixtureBin,
-        [string]$CompletionLocalData)
+        [string]$CompletionLocalData, [switch]$Go)
+
+    $stackPath = Join-Path $Destination '.config/oh-my-devenv/powershell/stack-go.txt'
+    if ((Read-ManagedGoStack -Path $stackPath) -ne [bool]$Go) {
+        throw "The managed Go stack data in '$stackPath' differs from the active configuration. Run chezmoi apply."
+    }
 
     $arguments = @('-NoLogo', '-NonInteractive')
     $fixtureProfile = (ConvertTo-PathKey -Path $ProfilePath) -cne
@@ -187,12 +192,13 @@ function Confirm-ManagedProfile {
     }
     $successMarker = "oh-my-devenv-profile-probe-$(New-Guid)"
     $arguments += @('-File', (Join-Path $PSScriptRoot 'profile-probe.ps1'), '-SuccessMarker', $successMarker)
+    $arguments += '-Go:$' + ([bool]$Go).ToString().ToLowerInvariant()
     $arguments += @('-ExpectedPoshConfig', (Join-Path $Destination '.config/oh-my-devenv/powershell/robbyrussell.omp.json'))
     if ($fixtureProfile) {
         $arguments += @('-FixtureProfilePath', $ProfilePath)
     }
     $probeEnvironment = @{
-        PATH = Get-ProfileProbePath -FixtureBin $FixtureBin
+        PATH = Get-ProfileProbePath -FixtureBin $FixtureBin -Go:$Go
         OH_MY_DEVENV_PROBE_COMMANDS = ConvertTo-Json -InputObject $Commands -Compress
         OH_MY_DEVENV_PROFILE_LOADED = $null
         OH_MY_DEVENV_PROBE_PROMPT = '1'

@@ -93,7 +93,7 @@ function Confirm-ToolBinary {
 function Confirm-EcosystemTool {
     param([string]$GoManifest, [string]$UvManifest)
 
-    $goTools = @(Read-GoToolManifest -Path $GoManifest)
+    $goTools = @(if ($GoManifest) { Read-GoToolManifest -Path $GoManifest })
     $uvTools = @(Read-UvToolManifest -Path $UvManifest)
     if ($goTools.Count) {
         $go = Get-MiseToolExecutable -Name go

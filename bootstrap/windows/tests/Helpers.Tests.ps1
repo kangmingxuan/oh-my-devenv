@@ -243,6 +243,34 @@ Describe 'Verified profile replacement' {
 }
 
 Describe 'Go binary directory' {
+    It 'reads profile stack data and adds the Go path only when enabled' -ForEach @(
+        @{ Text = "true`n"; Enabled = $true }
+        @{ Text = "false`r`n"; Enabled = $false }
+    ) {
+        $stackPath = Join-Path $TestDrive 'stack-go.txt'
+        [IO.File]::WriteAllText($stackPath, $Text)
+        $go = Read-ManagedGoStack -Path $stackPath
+        $go | Should -Be $Enabled
+        $originalGoBin = $env:GOBIN
+        try {
+            $env:GOBIN = Join-Path $TestDrive 'go-bin'
+            $entries = @(Get-ManagedProfilePathEntry -Go:$go)
+            $entries.Count | Should -Be (2 + [int]$Enabled)
+            ($env:GOBIN -in $entries) | Should -Be $Enabled
+        } finally {
+            $env:GOBIN = $originalGoBin
+        }
+    }
+
+    It 'rejects missing or malformed profile stack data' {
+        $stackPath = Join-Path $TestDrive 'malformed-stack-go.txt'
+        { Read-ManagedGoStack -Path $stackPath } | Should -Throw '*Run chezmoi apply*'
+        foreach ($invalid in @('', 'TRUE', '0', ' true', "true`nfalse")) {
+            [IO.File]::WriteAllText($stackPath, $invalid)
+            { Read-ManagedGoStack -Path $stackPath } | Should -Throw '*Run chezmoi apply*'
+        }
+    }
+
     It 'uses the first Windows GOPATH entry when GOBIN is unset' {
         $first = Join-Path $TestDrive 'first Go workspace'
         $second = Join-Path $TestDrive 'second Go workspace'
@@ -269,6 +297,7 @@ Describe 'Fresh profile probe' {
         $body = Join-Path $TestDrive '.config/oh-my-devenv/powershell/profile.ps1'
         [void][IO.Directory]::CreateDirectory((Split-Path -Parent $body))
         [IO.File]::WriteAllText($body, "throw 'The fixture profile body ran.'")
+        [IO.File]::WriteAllText((Join-Path (Split-Path -Parent $body) 'stack-go.txt'), 'false')
         $line = Get-ManagedProfileLine -Destination $TestDrive
         [IO.File]::WriteAllText($profilePath, "$statement`n$line`n")
         { Confirm-ManagedProfile -ProfilePath $profilePath -Destination $TestDrive } | Should -Throw $expected
@@ -305,19 +334,29 @@ Describe 'Fresh profile probe' {
         }
     }
 
-    It 'restores managed entries when mise activation removes them and no overlay exists' {
+    It 'restores enabled managed entries after mise activation with Go set to <Enabled>' -ForEach @(
+        @{ Enabled = $true; Expected = 'fixture-shims;fixture-local-bin;fixture-go-bin;activation-left-this-entry' }
+        @{ Enabled = $false; Expected = 'fixture-shims;fixture-local-bin;activation-left-this-entry' }
+    ) {
         $body = Join-Path $TestDrive 'profile.ps1'
         $source = Join-Path $PSScriptRoot '../../../dot_config/oh-my-devenv/powershell/profile.ps1'
         [IO.File]::Copy($source, $body, $true)
         [IO.File]::WriteAllText((Join-Path $TestDrive 'environment.ps1'), @'
-function Get-ManagedProfilePathEntry { 'fixture-shims'; 'fixture-local-bin'; 'fixture-go-bin' }
-function Get-DefaultGoBin { 'fixture-go-bin' }
+function Read-ManagedGoStack { param([string]$Path) [bool]::Parse([IO.File]::ReadAllText($Path)) }
+function Get-ManagedProfilePathEntry {
+    param([switch]$Go)
+    'fixture-shims'
+    'fixture-local-bin'
+    if ($Go) { 'fixture-go-bin' }
+}
+function Initialize-ManagedGoEnvironment { $env:GOBIN = 'fixture-go-bin' }
 function ConvertTo-PathKey { param([string]$Path) $Path.ToUpperInvariant() }
 function Get-PathApplication {
     param([string]$Name, [switch]$Optional)
     if ($Name -eq 'mise') { @{ Source = Join-Path $PSScriptRoot 'mise.ps1' } }
 }
 '@)
+        [IO.File]::WriteAllText((Join-Path $TestDrive 'stack-go.txt'), $Enabled.ToString())
         [IO.File]::WriteAllText((Join-Path $TestDrive 'mise.ps1'), @'
 $global:LASTEXITCODE = 0
 '$env:PATH = "activation-left-this-entry"'
@@ -329,7 +368,7 @@ $global:LASTEXITCODE = 0
 '@)
         $pwsh = Join-Path $PSHOME $(if ($IsWindows) { 'pwsh.exe' } else { 'pwsh' })
         $result = Invoke-NativeCommand -Executable $pwsh -Arguments @('-NoProfile', '-File', $runner)
-        $result.Stdout | Should -BeExactly 'fixture-shims;fixture-local-bin;fixture-go-bin;activation-left-this-entry'
+        $result.Stdout | Should -BeExactly $Expected
     }
 
     It 'applies the profile PSReadLine settings only when PSReadLine is loaded' -ForEach @(
@@ -364,8 +403,8 @@ $global:LASTEXITCODE = 0
         $body = Join-Path $TestDrive 'profile.ps1'
         [IO.File]::Copy($source, $body, $true)
         [IO.File]::WriteAllText((Join-Path $TestDrive 'environment.ps1'), @'
-function Get-ManagedProfilePathEntry {}
-function Get-DefaultGoBin { 'fixture-go-bin' }
+function Read-ManagedGoStack { param([string]$Path) $false }
+function Get-ManagedProfilePathEntry { param([switch]$Go) }
 function ConvertTo-PathKey { param([string]$Path) $Path.ToUpperInvariant() }
 function Get-PathApplication { param([string]$Name, [switch]$Optional) }
 '@)

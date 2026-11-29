@@ -205,7 +205,7 @@ function Assert-FixtureCheckFailure {
     try {
         [Console]::SetError($diagnostic)
         & (Join-Path $helpers 'check.ps1') -Destination $destination -ProfilePath $profilePath `
-            -DesktopBaseline:$fixtureConfig.data.desktopBaseline -RegistryPath $pathTarget.RegistryPath `
+            -Config $config -DesktopBaseline:$fixtureConfig.data.desktopBaseline -RegistryPath $pathTarget.RegistryPath `
             -ProbeFixtureBin $fixtureConfig.scriptEnv.OH_MY_DEVENV_WINDOWS_PROBE_BIN
         $exitCode = $LASTEXITCODE
         $output = $diagnostic.ToString()
@@ -217,6 +217,18 @@ function Assert-FixtureCheckFailure {
         throw "Expected the checker to fail with '$Pattern'. Exit $exitCode.`n$output"
     }
     Write-Host $output
+}
+
+function Initialize-FixtureMiseInventory {
+    param([hashtable]$Versions)
+
+    $inventory = @{}
+    foreach ($name in $Versions.Keys) {
+        $inventory[$name] = @(@{ version = $Versions[$name]; active = $true; installed = $true; source = @{ path = $miseConfig } })
+    }
+    Set-FixtureText -Path (Join-Path $fixture 'mise-tools.txt') -Content ($Versions.Keys -join "`n")
+    Set-FixtureText -Path (Join-Path $fixture 'mise-inventory.json') -Content ($inventory | ConvertTo-Json -Depth 5)
+    Set-FixtureText -Path (Join-Path $fixture 'mise-python-version') -Content $Versions.python
 }
 
 function Initialize-FixtureStub {
@@ -292,15 +304,16 @@ class Stub
         Copy-Item -LiteralPath $shim -Destination (Join-Path $shimDirectory "$tool.exe")
     }
     # The fresh profile probe uses persistent PATH plus these fixture entries.
-    $fixtureConfig.scriptEnv.OH_MY_DEVENV_WINDOWS_PROBE_BIN = "$shimDirectory;$([IO.Path]::GetDirectoryName($chezmoi.Source))"
     $env:OH_MY_DEVENV_TEST_PHASE4 = $fixture
     $env:GOBIN = Join-Path $fixture 'ecosystem-bin'
-    $env:UV_TOOL_BIN_DIR = $env:GOBIN
+    $env:UV_TOOL_BIN_DIR = Join-Path $fixture 'uv-bin'
+    $fixtureConfig.scriptEnv.OH_MY_DEVENV_WINDOWS_PROBE_BIN =
+        "$shimDirectory;$($env:UV_TOOL_BIN_DIR);$($env:GOBIN);$([IO.Path]::GetDirectoryName($chezmoi.Source))"
     $env:UV_TOOL_DIR = Join-Path $fixture 'uv-tools'
     $env:OH_MY_DEVENV_TEST_HOME = $destination
     $env:OH_MY_DEVENV_TEST_WINGET_LOG = Join-Path $fixture 'winget.log'
     $env:OH_MY_DEVENV_TEST_WINGET_MANIFEST = $packageManifestPath
-    $env:PATH = "$shimDirectory;$(Join-Path $fixture 'runtime-bin');$env:PATH"
+    $env:PATH = "$shimDirectory;$(Join-Path $fixture 'runtime-bin');$($env:UV_TOOL_BIN_DIR);$($env:GOBIN);$env:PATH"
 }
 
 function Assert-FixtureWinGet {
@@ -651,7 +664,7 @@ $config = Join-Path $fixture 'chezmoi.json'
 $packageManifestPath = Join-Path $source 'bootstrap/manifests/system/winget-packages.json'
 $fontManifestPath = Join-Path $source 'bootstrap/manifests/desktop/maple-mono-nf-cn.env'
 $fixtureConfig = @{
-    data = @{ name = 'Windows CI'; email = 'smoke@example.invalid'; desktopBaseline = $false }
+    data = @{ name = 'Windows CI'; email = 'smoke@example.invalid'; desktopBaseline = $false; stacks = @{ go = $true } }
     persistentState = Join-Path $fixture 'state.boltdb'
     scriptEnv = @{ OH_MY_DEVENV_WINDOWS_BACKUP_ROOT = $backupRoot }
 }
@@ -745,19 +758,16 @@ try {
     }
     $gitOverlay = Join-Path $destination '.config/oh-my-devenv/git/config'
     $miseConfig = Join-Path $destination '.config/mise/config.toml'
-    $miseTools = '{{ (include "dot_config/mise/config.toml.tmpl" | fromToml).tools | toJson }}'
-    $miseVersions = (Invoke-FixtureChezmoi -Arguments @('execute-template', $miseTools)).Stdout | ConvertFrom-Json -AsHashtable
+    $miseTools = '{{ (includeTemplate "dot_config/mise/config.toml.tmpl" . | fromToml).tools | toJson }}'
+    $miseVersions = (Invoke-FixtureChezmoi -Arguments @(
+        '--override-data', ($fixtureConfig.data | ConvertTo-Json -Compress), 'execute-template', $miseTools
+    )).Stdout | ConvertFrom-Json -AsHashtable
     if ($Mode -eq 'smoke') {
-        $inventory = @{}
-        foreach ($name in $miseVersions.Keys) {
-            $inventory[$name] = @(@{ version = $miseVersions[$name]; active = $true; installed = $true; source = @{ path = $miseConfig } })
-        }
-        Set-FixtureText -Path (Join-Path $fixture 'mise-tools.txt') -Content ($miseVersions.Keys -join "`n")
-        Set-FixtureText -Path (Join-Path $fixture 'mise-inventory.json') -Content ($inventory | ConvertTo-Json -Depth 5)
-        Set-FixtureText -Path (Join-Path $fixture 'mise-python-version') -Content $miseVersions.python
+        Initialize-FixtureMiseInventory -Versions $miseVersions
     }
     $profileBody = Join-Path $destination '.config/oh-my-devenv/powershell/profile.ps1'
     $profileEnvironment = Join-Path $destination '.config/oh-my-devenv/powershell/environment.ps1'
+    $profileStack = Join-Path $destination '.config/oh-my-devenv/powershell/stack-go.txt'
     $profileCompletionLoader = Join-Path $destination '.config/oh-my-devenv/powershell/completions.ps1'
     $profileOverlay = Join-Path $destination '.config/oh-my-devenv/powershell/profile.local.ps1'
     $poshTheme = Join-Path $destination '.config/oh-my-devenv/powershell/robbyrussell.omp.json'
@@ -821,7 +831,7 @@ function prompt {{ 'overlay prompt> ' }}
         $renderedRoot = Join-Path $fixture 'rendered'
         foreach ($hook in Get-ChildItem -LiteralPath (Join-Path $source '.chezmoiscripts') -Filter '*.ps1.tmpl') {
             $rendered = Invoke-FixtureChezmoi -Arguments @(
-                '--override-data', '{"desktopBaseline":true}', 'execute-template', '--file', $hook.FullName
+                '--override-data', '{"desktopBaseline":true,"stacks":{"go":true}}', 'execute-template', '--file', $hook.FullName
             )
             Set-FixtureText -Path (Join-Path $renderedRoot $hook.BaseName) -Content $rendered.Stdout
         }
@@ -944,13 +954,14 @@ function prompt {{ 'overlay prompt> ' }}
         [IO.Directory]::Move($backupRoot, (Join-Path $fixture 'failed-backup'))
     }
 
-    $managedPath = @(Get-ManagedProfilePathEntry)
+    $managedPath = @(Get-ManagedProfilePathEntry -Go)
     $seedPath = Read-UserPath -RegistryPath $pathTarget.RegistryPath
     # Keep one managed directory as a user-owned entry to check ownership on uninstall.
-    if (@(Get-MissingUserPathEntry -PathValue $seedPath -Entries @($managedPath[-1])).Count) {
+    $preexistingPath = $managedPath[1]
+    if (@(Get-MissingUserPathEntry -PathValue $seedPath -Entries @($preexistingPath)).Count) {
         $key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($pathTarget.RegistryPath)
         try {
-            $seed = if ($seedPath.Value) { "$($seedPath.Value);$($managedPath[-1])" } else { $managedPath[-1] }
+            $seed = if ($seedPath.Value) { "$($seedPath.Value);$preexistingPath" } else { $preexistingPath }
             $key.SetValue('Path', $seed, ($seedPath.Kind ?? [Microsoft.Win32.RegistryValueKind]::ExpandString))
         } finally { $key.Dispose() }
     }
@@ -1113,6 +1124,68 @@ $env:OH_MY_DEVENV_PROFILE_LOADED = '1'
         if ([IO.File]::Exists($batCompletion) -or [IO.File]::ReadAllText($generatorLog) -cne ($generatorCalls + "bat`n")) {
             throw 'Apply did not prune the completion for the newly absent bat without generating files.'
         }
+
+        $checkOptions = @{
+            Config = $config; Destination = $destination; ProfilePath = $profilePath
+            RegistryPath = $pathTarget.RegistryPath; ProbeFixtureBin = $fixtureConfig.scriptEnv.OH_MY_DEVENV_WINDOWS_PROBE_BIN
+        }
+        $goCompletions = @(Read-CompletionManifest -Path $completionManifest |
+            Where-Object { $_.Stack -ceq 'go' } |
+            ForEach-Object { Join-Path $completionDirectory "$($_.Name).ps1" })
+        if (-not $goCompletions.Count -or @($goCompletions | Where-Object { $_ -notin $ownedCompletions }).Count) {
+            throw 'The Go-on fixture did not install all Go completions.'
+        }
+        $coreCompletions = @($ownedCompletions | Where-Object { $_ -notin $goCompletions })
+        $goBinaries = @(Read-GoToolManifest -Path (Join-Path $manifestDirectory 'go-tools.txt') |
+            ForEach-Object { Join-Path $env:GOBIN "$($_.Name).exe" })
+        $phase4Log = Join-Path $fixture 'phase4.log'
+        foreach ($enabled in @($false, $false, $true, $false)) {
+            $previous = $fixtureConfig.data.stacks.go
+            $fixtureConfig.data.stacks.go = $enabled
+            Set-FixtureText -Path $config -Content ($fixtureConfig | ConvertTo-Json -Depth 4)
+            $versions = (Invoke-FixtureChezmoi -Arguments @('execute-template', $miseTools)).Stdout | ConvertFrom-Json -AsHashtable
+            Initialize-FixtureMiseInventory -Versions $versions
+            $callCount = @(Get-Content -LiteralPath $phase4Log).Count
+            $logLength = $fixtureInstallLog.Length
+            Invoke-FixtureApply -Reapply:($previous -eq $enabled)
+            $applyLog = $fixtureInstallLog.Substring($logLength)
+            if (($applyLog -match 'Syncing uv tools') -ne ($previous -ne $enabled)) {
+                throw 'The uv sync did not follow the ecosystem hook transition.'
+            }
+            $calls = @(Get-Content -LiteralPath $phase4Log | Select-Object -Skip $callCount)
+            $expected = @(if ($previous -ne $enabled) {
+                $expectedCalls | Where-Object { $_ -ceq 'mise install' -or ($enabled -and $_ -clike 'go install *') }
+            })
+            if (($calls -join "`n") -cne ($expected -join "`n")) {
+                throw "Unexpected stub install calls with Go set to ${enabled}: $calls"
+            }
+            foreach ($file in $goCompletions) {
+                if ([IO.File]::Exists($file) -ne $enabled) { throw "Unexpected Go completion state for '$file'." }
+            }
+            foreach ($file in ($coreCompletions + $goBinaries)) {
+                if (-not [IO.File]::Exists($file)) { throw "Go toggle removed '$file'." }
+            }
+            Assert-FixturePathUnchanged
+            & (Join-Path $helpers 'check.ps1') @checkOptions
+            if ($LASTEXITCODE -ne 0) { throw "Direct check failed with Go set to $enabled." }
+            if ($enabled) {
+                $orphanedGoBytes = @($goCompletions | ForEach-Object { ,([IO.File]::ReadAllBytes($_)) })
+            }
+        }
+        $fixtureConfig.data.stacks.Remove('go')
+        Set-FixtureText -Path $config -Content ($fixtureConfig | ConvertTo-Json -Depth 4)
+        Assert-FixtureCheckFailure -Pattern 'chezmoi init'
+        & (Join-Path $helpers 'check.ps1') @checkOptions -Go:$false -DesktopBaseline:$false
+        if ($LASTEXITCODE -ne 0) { throw 'Direct check did not honor the explicitly bound Go flag.' }
+        $guard = Invoke-FixtureChezmoi -Arguments @('apply', '--force') -AllowFailure
+        if ($guard.ExitCode -eq 0 -or $guard.Stderr -notmatch 'chezmoi init') {
+            throw 'Apply accepted a missing Go stack choice.'
+        }
+        $fixtureConfig.data.stacks.go = $false
+        Set-FixtureText -Path $config -Content ($fixtureConfig | ConvertTo-Json -Depth 4)
+        for ($i = 0; $i -lt $goCompletions.Count; $i++) {
+            [IO.File]::WriteAllBytes($goCompletions[$i], $orphanedGoBytes[$i])
+        }
         Assert-FixturePathUninstall -Options $uninstallOptions
         Assert-FixtureCompletionUninstall -Owned $ownedCompletions -UserFile $unownedCompletion -UserBytes $unownedCompletionBytes
         return
@@ -1194,14 +1267,14 @@ if ($env:OH_MY_DEVENV_PROFILE_LOADED -cne '1' -or $env:OH_MY_DEVENV_POSH_CONFIG 
         throw 'The uninstall preview changed the destination.'
     }
     Assert-FixturePathUnchanged
-    Update-HookPath -Managed
+    Update-HookPath -Managed -Go
     $installedTools = @(
         Get-PathApplication -Name mise.exe | ForEach-Object Source
         Get-MiseProfileCommand -ConfigPath $miseConfig -ShimsDirectory $managedPath[0] | ForEach-Object Path
         Confirm-EcosystemTool -GoManifest (Join-Path $source 'bootstrap/manifests/ecosystem/go-tools.txt') `
             -UvManifest (Join-Path $source 'bootstrap/manifests/ecosystem/uv-tools.txt') | ForEach-Object Path
     )
-    $completionNames = @(Read-CompletionManifest -Path $completionManifest)
+    $completionNames = @(Read-CompletionManifest -Path $completionManifest | ForEach-Object { $_.Name })
     foreach ($tool in $installedTools) {
         $name = [IO.Path]::GetFileNameWithoutExtension($tool)
         if ($name -in $completionNames -and (Get-PowerShellCompletionArgument -Name $name) -and
@@ -1215,7 +1288,7 @@ if ($env:OH_MY_DEVENV_PROFILE_LOADED -cne '1' -or $env:OH_MY_DEVENV_POSH_CONFIG 
     if ($state.scriptState.Count -or $state.entryState.Count) {
         throw 'Uninstall did not reset the chezmoi script and entry state.'
     }
-    foreach ($target in @($gitConfig, $miseConfig, $profileBody, $profileEnvironment, $profileCompletionLoader, $sshConfig)) {
+    foreach ($target in @($gitConfig, $miseConfig, $profileBody, $profileEnvironment, $profileStack, $profileCompletionLoader, $sshConfig)) {
         if ([IO.File]::Exists($target)) {
             throw "Uninstall kept managed target '$target'."
         }

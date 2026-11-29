@@ -1,12 +1,17 @@
+{{- $stackGo := eq (includeTemplate "stack-go" .) "true" -}}
 {{- $bootstrapDir := joinPath .chezmoi.sourceDir "bootstrap" -}}
 #!/bin/bash
 {{ includeTemplate "common-bootstrap-hashes" . -}}
+{{ if $stackGo -}}
 # go-tools.txt hash: {{ include "bootstrap/manifests/ecosystem/go-tools.txt" | sha256sum }}
+{{ end -}}
 # uv-tools.txt hash: {{ include "bootstrap/manifests/ecosystem/uv-tools.txt" | sha256sum }}
+{{ if $stackGo -}}
 # Go installer hash: {{ include "bootstrap/scripts/install-go-tools.sh" | sha256sum }}
+{{ end -}}
 # uv installer hash: {{ include "bootstrap/scripts/install-uv-tools.sh" | sha256sum }}
 # uv tools run on the mise-managed Python, so a Python change must rebuild them.
-# mise config hash: {{ include "dot_config/mise/config.toml.tmpl" | sha256sum }}
+# mise config hash: {{ includeTemplate "dot_config/mise/config.toml.tmpl" . | sha256sum }}
 
 set -euo pipefail
 
@@ -17,13 +22,18 @@ manifests_dir="$bootstrap_dir/manifests"
 source "$scripts_dir/common.sh"
 install_error_trap "$0"
 
+{{ if $stackGo -}}
 setup_go_env
-
 export_tool_path "$GOBIN"
+{{ else -}}
+export_tool_path
+{{ end -}}
 
 log_phase "Syncing ecosystem tools..."
 
+{{ if $stackGo -}}
 bash "$scripts_dir/install-go-tools.sh" "$manifests_dir/ecosystem/go-tools.txt"
+{{ end -}}
 bash "$scripts_dir/install-uv-tools.sh" "$manifests_dir/ecosystem/uv-tools.txt"
 
 log_phase_done

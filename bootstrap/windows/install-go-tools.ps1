@@ -54,7 +54,7 @@ if ($MyInvocation.InvocationName -ne '.') {
         exit (Get-BootstrapExitCode -Failure $_)
     }
     Write-LogPhase -Message 'Syncing go tools...'
-    Update-HookPath -Managed
+    Update-HookPath -Managed -Go
     Install-GoTool -ManifestPath $ManifestPath
     Write-LogPhaseDone
 }

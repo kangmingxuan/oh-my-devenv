@@ -3,7 +3,8 @@
 param(
     [Parameter(Mandatory)][string]$SuccessMarker,
     [Parameter(Mandatory)][string]$ExpectedPoshConfig,
-    [string]$FixtureProfilePath
+    [string]$FixtureProfilePath,
+    [switch]$Go
 )
 
 Set-StrictMode -Version Latest
@@ -18,7 +19,7 @@ if ($env:OH_MY_DEVENV_PROFILE_LOADED -cne '1') {
 
 . (Join-Path $PSScriptRoot '../../dot_config/oh-my-devenv/powershell/environment.ps1')
 $entries = @($env:PATH -split [IO.Path]::PathSeparator | ForEach-Object { ConvertTo-PathKey -Path $_ })
-foreach ($entry in Get-ManagedProfilePathEntry) {
+foreach ($entry in Get-ManagedProfilePathEntry -Go:$Go) {
     if ((ConvertTo-PathKey -Path $entry) -cnotin $entries) {
         throw "The managed profile did not add '$entry' to PATH."
     }

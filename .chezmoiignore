@@ -1,3 +1,4 @@
+{{- $stackGo := includeTemplate "stack-go" . -}}
 # Repository documentation and metadata. These files belong in the source repo
 # but should not be deployed into $HOME as normal targets.
 README.md

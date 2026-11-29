@@ -2,6 +2,11 @@
     Justification = 'Apply PowerShell initialization emitted by the installed mise and Oh My Posh executables.')]
 param()
 
+$ohMyDevenvGo = & {
+    . (Join-Path $PSScriptRoot 'environment.ps1')
+    Read-ManagedGoStack -Path (Join-Path $PSScriptRoot 'stack-go.txt')
+}
+
 # Interactive hosts import PSReadLine before the profile runs; script hosts skip this.
 # Match the Emacs line editing and menu completion of the Unix Oh My Zsh baseline. Set the edit
 # mode first, because changing it resets key handlers that later initialization adds.
@@ -15,14 +20,9 @@ $ohMyDevenvMiseActivation = & {
     $ErrorActionPreference = 'Stop'
 
     . (Join-Path $PSScriptRoot 'environment.ps1')
-    if (-not $env:GOPATH) {
-        $env:GOPATH = Join-Path $HOME 'go'
-    }
-    if (-not $env:GOBIN) {
-        $env:GOBIN = Get-DefaultGoBin
-    }
+    if ($ohMyDevenvGo) { Initialize-ManagedGoEnvironment }
 
-    $managedPath = @(Get-ManagedProfilePathEntry)
+    $managedPath = @(Get-ManagedProfilePathEntry -Go:$ohMyDevenvGo)
     $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     $env:PATH = ($managedPath + ($env:PATH -split ';') |
         Where-Object { $_ -and $seen.Add($_) }) -join ';'
@@ -116,9 +116,10 @@ Remove-Variable -Name ohMyDevenvLocalProfile
     foreach ($entry in ($env:PATH -split ';')) {
         [void]$pathKeys.Add((ConvertTo-PathKey -Path $entry))
     }
-    $missing = @(Get-ManagedProfilePathEntry | Where-Object { $pathKeys.Add((ConvertTo-PathKey -Path $_)) })
+    $missing = @(Get-ManagedProfilePathEntry -Go:$ohMyDevenvGo | Where-Object { $pathKeys.Add((ConvertTo-PathKey -Path $_)) })
     if ($missing.Count) {
         $env:PATH = ($missing + $env:PATH) -join ';'
     }
 }
+Remove-Variable -Name ohMyDevenvGo
 $env:OH_MY_DEVENV_PROFILE_LOADED = '1'

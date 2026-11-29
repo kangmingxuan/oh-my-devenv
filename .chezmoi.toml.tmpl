@@ -17,6 +17,7 @@
 {{- $desktopBaselinePrompt = "Install Windows desktop baseline (PowerToys + Windows Terminal settings + Maple Mono NF CN)" -}}
 {{- end -}}
 {{- $desktopBaseline := promptBoolOnce . "desktopBaseline" $desktopBaselinePrompt $desktopBaselineDefault -}}
+{{- $stackGo := promptBoolOnce . "stacks.go" "Install Go toolchain stack" true -}}
 
 [status]
     # Keep routine run_* hooks out of `chezmoi status` so the output
@@ -38,3 +39,6 @@
     name = {{ $gitName | quote }}
     email = {{ $gitEmail | quote }}
     desktopBaseline = {{ $desktopBaseline }}
+
+[data.stacks]
+    go = {{ $stackGo }}

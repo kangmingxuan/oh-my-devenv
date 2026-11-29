@@ -1,9 +1,12 @@
+{{- $stackGo := eq (includeTemplate "stack-go" .) "true" -}}
 #!/bin/bash
 {{ includeTemplate "common-bootstrap-hashes" . -}}
 # completion installer hash: {{ include "bootstrap/scripts/install-shell-completions.sh" | sha256sum }}
 # completion manifest hash: {{ include "bootstrap/manifests/shell/completions.txt" | sha256sum }}
-# mise config hash: {{ include "dot_config/mise/config.toml.tmpl" | sha256sum }}
+# mise config hash: {{ includeTemplate "dot_config/mise/config.toml.tmpl" . | sha256sum }}
+{{ if $stackGo -}}
 # go-tools.txt hash: {{ include "bootstrap/manifests/ecosystem/go-tools.txt" | sha256sum }}
+{{ end -}}
 # uv-tools.txt hash: {{ include "bootstrap/manifests/ecosystem/uv-tools.txt" | sha256sum }}
 
 set -euo pipefail
@@ -15,9 +18,14 @@ manifests_dir="$bootstrap_dir/manifests"
 source "$scripts_dir/common.sh"
 install_error_trap "$0"
 
+{{ if $stackGo -}}
 setup_go_env
 export_tool_path "$GOBIN"
+{{ else -}}
+export_tool_path
+{{ end -}}
 
 log_phase "Installing shell completions..."
-bash "$scripts_dir/install-shell-completions.sh" install '{{ .chezmoi.os }}' "$manifests_dir/shell/completions.txt"
+bash "$scripts_dir/install-shell-completions.sh" install '{{ .chezmoi.os }}' "$manifests_dir/shell/completions.txt" \
+  '{{ if $stackGo }}go{{ end }}'
 log_phase_done

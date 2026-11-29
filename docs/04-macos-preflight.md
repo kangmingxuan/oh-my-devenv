@@ -2,7 +2,8 @@
 
 The `smoke-tests-macos` GitHub Actions job runs source-level checks on
 `macos-latest` with the system `/bin/bash` (Bash 3.2). The `apply-macos` job
-runs a full apply with `desktopBaseline=true` on `macos-latest`. It installs and
+runs a full apply with the desktop baseline and Go stack enabled on
+`macos-latest`. It installs and
 checks the system and desktop Brewfiles, mise runtimes, Go/uv tools, Ghostty,
 Maple Mono NF CN, and the OrbStack cask. It does not launch OrbStack. It also
 runs `bootstrap/scripts/check.sh` directly after the apply.
@@ -66,11 +67,10 @@ path end-to-end.
 chezmoi init --prompt --apply --source="$(pwd)"
 ```
 
-Answer the three `chezmoi init` prompts (Git author name, email address, and the
-desktop-baseline choice) with the values you actually use on this machine.
-Select the desktop baseline so this checklist exercises the complete macOS
-bundle: Ghostty, Maple Mono NF CN, and OrbStack. The explicit `--prompt` makes
-this preflight re-exercise all three choices even on an existing setup.
+Enter the Git author name and email address you use on this machine. Select
+the desktop baseline to exercise Ghostty, Maple Mono NF CN, and OrbStack.
+Answer yes to `Install Go toolchain stack` for full-stack signoff. The
+`--prompt` option asks all four questions again on an existing setup.
 
 Run the shared check directly after initialization. Do not rely on hook 60
 rerunning when its hashed inputs are unchanged.
@@ -193,6 +193,7 @@ Copy the template below verbatim into the review description (append to the exis
 - [ ] MR SHA validated: `<git rev-parse HEAD output>`
 - [ ] Hardware / OS: `<arm64 | x86_64>` — macOS `<version>`
 - [ ] `chezmoi init --apply` completed; `bootstrap/scripts/check.sh` reported `All checks passed.`
+- [ ] The desktop baseline and Go stack were enabled for the full-stack checks.
 - [ ] Managed XDG status is clean; active mise config sources and effective versions recorded
 - [ ] The ecosystem tool probe printed `[ok]` for every declared tool
 - [ ] macOS smoke passed: `<local Mac | smoke-tests-macos CI run>`

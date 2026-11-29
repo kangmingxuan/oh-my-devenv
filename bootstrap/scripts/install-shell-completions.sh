@@ -7,10 +7,10 @@ script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$script_dir/common.sh"
 
 usage() {
-  log_error "${0##*/} <install|check|list> <linux|darwin> <manifest-path>"
+  log_error "${0##*/} <install|check|list> <linux|darwin> <manifest-path> [enabled-stacks]"
 }
 
-if [[ $# -ne 3 ]]; then
+if [[ $# -lt 3 ]]; then
   usage
   exit 2
 fi
@@ -18,9 +18,21 @@ fi
 action="$1"
 platform="$2"
 manifest="$3"
+enabled_stacks="${4:-}"
 
 case "$action" in
-  install | check | list) ;;
+  install | check)
+    if [[ $# -ne 4 || ( -n "$enabled_stacks" && "$enabled_stacks" != go ) ]]; then
+      usage
+      exit 2
+    fi
+    ;;
+  list)
+    if [[ $# -ne 3 ]]; then
+      usage
+      exit 2
+    fi
+    ;;
   *)
     usage
     exit 2
@@ -101,8 +113,10 @@ load_completion_manifest() {
   local entries=""
   local entry=""
   local command_name=""
-  local extra=""
+  local command_key=""
+  local stack=""
   local seen_commands=" "
+  local tab=$'\t'
 
   entries="$(manifest_entries "$manifest")" || exit 1
 
@@ -111,20 +125,32 @@ load_completion_manifest() {
       continue
     fi
 
-    read -r command_name extra <<<"$entry"
-    if [[ -z "$command_name" || -n "$extra" ]]; then
-      log_error "completion manifest entry must be \"<command>\": $entry"
+    if [[ "$entry" == *"$tab"*"$tab"* ]]; then
+      log_error "completion manifest entry must be \"<command>\" or \"<command><TAB><stack>\": $entry"
       exit 1
     fi
+    # Trim surrounding spaces and carriage returns without collapsing tabs.
+    IFS=$' \r' read -r command_name <<<"${entry%%"$tab"*}"
     if [[ ! "$command_name" =~ $completion_command_pattern ]]; then
       log_error "invalid completion command name in $manifest: $command_name"
       exit 1
     fi
-    if [[ "$seen_commands" == *" $command_name "* ]]; then
+    command_key="$(printf '%s' "$command_name" | LC_ALL=C tr '[:upper:]' '[:lower:]')"
+    if [[ "$seen_commands" == *" $command_key "* ]]; then
       log_error "duplicate completion command in $manifest: $command_name"
       exit 1
     fi
-    seen_commands+="$command_name "
+    seen_commands+="$command_key "
+    if [[ "$entry" == *"$tab"* ]]; then
+      IFS=$' \r' read -r stack <<<"${entry#*"$tab"}"
+      if [[ "$stack" != go ]]; then
+        log_error "unknown completion stack in $manifest: '$stack'"
+        exit 1
+      fi
+      if [[ "$action" != list && "$stack" != "$enabled_stacks" ]]; then
+        continue
+      fi
+    fi
 
     completion_commands[${#completion_commands[@]}]="$command_name"
   done <<<"$entries"

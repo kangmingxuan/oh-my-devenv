@@ -36,7 +36,7 @@
     <td width="50%" valign="top"><strong>One source for supported platforms</strong><br>macOS (Intel and Apple Silicon), Ubuntu / Debian, and Arch Linux share one templated baseline. Native Windows has its own hooks.</td>
   </tr>
   <tr>
-    <td valign="top"><strong>Pinned runtimes</strong><br>Go, Node, Python, and golangci-lint through <a href="https://mise.jdx.dev/">mise</a>, plus <code>gopls</code>, <code>dlv</code>, <code>ruff</code>, <code>basedpyright</code>, and <code>pre-commit</code>.</td>
+    <td valign="top"><strong>Pinned runtimes</strong><br>Node and Python through <a href="https://mise.jdx.dev/">mise</a>, plus <code>ruff</code>, <code>basedpyright</code>, and <code>pre-commit</code>. The <a href="docs/01-onboarding.md#go-toolchain-stack">default Go stack</a> adds Go, golangci-lint, <code>gopls</code>, and <code>dlv</code>.</td>
     <td valign="top"><strong>Shells that feel finished</strong><br>On macOS and Linux: Zsh with oh-my-zsh, autosuggestions, syntax highlighting, and generated completions, plus managed Bash on Linux. On Windows: PowerShell with Oh My Posh and completions.</td>
   </tr>
   <tr>
@@ -213,6 +213,7 @@ run the check command below to verify at any time. The
 | Task | Command |
 | --- | --- |
 | Pull the latest source and reapply | `chezmoi update` |
+| Upgrade from before the Go stack prompt | `chezmoi update --init` |
 | Reapply after you edit the local source | `chezmoi apply` |
 | Check the environment without applying configuration or installing tools (macOS and Linux) | `bash "$(chezmoi source-path)/bootstrap/scripts/check.sh"` |
 
