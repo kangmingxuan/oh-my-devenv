@@ -1102,6 +1102,9 @@ $env:OH_MY_DEVENV_PROFILE_LOADED = '1'
         $uvManifest = Join-Path $manifestDirectory 'uv-tools.txt'
         $allUvTools = @(Read-UvToolManifest -Path $uvManifest -EnabledStacks @(Get-KnownStack))
         $pythonTools = @($allUvTools | Where-Object { $_.Stack -ceq 'python-tools' })
+        if (-not $pythonTools.Count) {
+            throw 'The Python tools fixture requires at least one uv tool in the python-tools stack.'
+        }
         $expectedCalls = @(
             'mise install'
             Read-GoToolManifest -Path (Join-Path $manifestDirectory 'go-tools.txt') | ForEach-Object { "go install $($_.Spec)" }
