@@ -7,6 +7,8 @@ versioning and release policy lives in
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-11-29
+
 ### Added
 
 - Choose whether to install the Node.js toolchain and Python tools per machine.
@@ -441,7 +443,8 @@ Before the next apply, migrate manually:
   again when the mise configuration changes, and the environment check reports
   stale uv tool environments.
 
-[Unreleased]: https://github.com/kangmingxuan/oh-my-devenv/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/kangmingxuan/oh-my-devenv/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/kangmingxuan/oh-my-devenv/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/kangmingxuan/oh-my-devenv/compare/v0.5.1...v0.6.0
 [0.5.1]: https://github.com/kangmingxuan/oh-my-devenv/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/kangmingxuan/oh-my-devenv/compare/v0.4.1...v0.5.0
