@@ -2778,9 +2778,15 @@ done <<<"$uninstall_preserved_files"
 [[ -d "$repo_root" && -f "$script_dir/uninstall.sh" ]] \
   || fail_test "uninstall removed the source checkout"
 
-# A second confirmed run skips backup while still deleting files and clearing
-# both script buckets. Keep the first run's archives for comparison.
+# Confirm uninstall with Go enabled as well. This run skips backup but must
+# still delete owned files and clear both script buckets.
 find "$uninstall_state_home" -name '*.tgz' | sort >"$tmp_dir/uninstall-backups-before"
+uninstall_config="$uninstall_config_home/chezmoi/chezmoi.toml"
+sed 's/^go = false$/go = true/' "$uninstall_config" >"$tmp_dir/uninstall-go-on.toml"
+mv "$tmp_dir/uninstall-go-on.toml" "$uninstall_config"
+uninstall_data_home="$tmp_dir/uninstall-go-on-data"
+with_uninstall_fixture run_completion_installer "$uninstall_data_home" \
+  install "$uninstall_completion_platform" "$completion_manifest" >/dev/null
 printf 'managed fixture without backup\n' >"$uninstall_main_file"
 for uninstall_bucket in scriptState entryState; do
   with_uninstall_fixture chezmoi --source="$repo_root" state set \
@@ -2790,6 +2796,8 @@ with_uninstall_fixture bash "$script_dir/uninstall.sh" --confirm --no-backup >"$
 assert_file_contains "$uninstall_log" "$plain_skip_label backup (--no-backup)"
 assert_file_not_contains "$uninstall_log" "$plain_ok_label backed-up"
 [[ ! -e "$uninstall_main_file" ]] || fail_test "--no-backup did not remove the managed fixture"
+[[ -z "$(find "$uninstall_data_home" -type f)" ]] \
+  || fail_test "confirmed Go-on uninstall left owned completions"
 find "$uninstall_state_home" -name '*.tgz' | sort >"$tmp_dir/uninstall-backups-after"
 cmp -s "$tmp_dir/uninstall-backups-before" "$tmp_dir/uninstall-backups-after" \
   || fail_test "--no-backup changed the backup inventory"
