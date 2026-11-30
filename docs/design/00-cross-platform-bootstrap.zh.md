@@ -104,7 +104,7 @@
 │   ├── run_onchange_after_40-install-runtimes.sh.tmpl
 │   ├── run_onchange_after_50-sync-ecosystem-tools.sh.tmpl
 │   ├── run_onchange_after_55-install-shell-completions.sh.tmpl
-│   └── run_onchange_after_60-check.sh.tmpl
+│   └── run_after_60-check.sh.tmpl
 ├── bootstrap/
 │   ├── manifests/
 │   │   ├── desktop/
@@ -178,7 +178,7 @@
 7. `run_onchange_after_40-install-runtimes.sh.tmpl`
 8. `run_onchange_after_50-sync-ecosystem-tools.sh.tmpl`
 9. `run_onchange_after_55-install-shell-completions.sh.tmpl`
-10. `run_onchange_after_60-check.sh.tmpl`
+10. `run_after_60-check.sh.tmpl`（每次 apply 都运行）
 
 要求：
 
@@ -330,6 +330,7 @@ bat
 
 - 安装 shell 资产前校验 `zsh` 可用
 - 确保 `oh-my-zsh` 位于 `$HOME/.oh-my-zsh`
+- 复用已有目录。目录可能包含用户文件，因此卸载保留整个目录。
 - 从 `bootstrap/manifests/shell/oh-my-zsh-plugins.txt` 读取插件列表
 - 通过 `git clone` / `git pull --ff-only` 管理插件
 - 对已有本地改动的目录跳过更新，避免覆盖用户修改
@@ -339,8 +340,10 @@ bat
 
 - 读取 `bootstrap/manifests/shell/completions.txt`，每行声明一个命令。在当前机器上按命令和 shell 检测原生文件。macOS 检查 Homebrew site-functions，Linux Zsh 检查系统 site-functions 和 vendor-completions，Linux Bash 检查系统 bash-completion 文件。仅生成缺失的资产
 - 按平台应用统一的 shell 策略：Linux 可生成 Bash 与 Zsh 资产，macOS 只可生成 Zsh 资产，且都只在没有原生文件时生成
+- hook 55 对当前平台的系统包清单和已选中的桌面包清单计算哈希。两者都可能提供原生补全，替换生成的文件。
 - 各命令的生成适配器保留在脚本中，因为各 CLI 通过不同的子命令或参数暴露补全生成。唯一的适配例外是将 Debian 包自带的 `batcat` 补全包装为 `bat`。存在原生 `bat` 文件时（例如 Arch 的包），不生成 `bat` 资产
 - 以原子方式写入每个资产，生成失败时保留先前有效的文件
+- 仅覆盖带归属标记的普通文件。保留补全目标路径上的符号链接。
 - 为每个生成文件写入稳定的归属标记（Zsh 文件放在 `#compdef` 之后）；所有当前条目安装成功后，清理由原生资产替代或不再被清单指向的已标记文件，绝不删除未标记文件，也不跟随符号链接
 - `install`、`check`、`list` 共用同一份清单；`check` 将过时的归属文件报告为 stale，`list` 在当前目标之后附加它们，`uninstall.sh` 通过 `list` 枚举资产
 
@@ -363,18 +366,18 @@ bat
 - `dot_config/mise/config.toml.tmpl` 变化时重新执行，因为这些工具运行在 mise 管理的 Python 上；只在用户的 `config.local.toml` overlay 中修改 Python 版本不会重新运行 hook，此时 `check.sh` 会失败
 - 重复执行必须安全
 
-### `check.sh` 与 `run_onchange_after_60-check`
+### `check.sh` 与 `run_after_60-check`
 
 - 将环境检查保留在 `bootstrap/scripts/check.sh`，让用户、60 号 hook 和 CI 调用同一实现
 - 接受可选的 chezmoi 配置路径；调用方省略该参数时，使用 chezmoi 正常的配置选择
-- 通过根目录模板 partial 解析包管理器和桌面支持，并通过 chezmoi 读取持久化的 `desktopBaseline` 选择
+- 通过根目录模板 partial 解析包管理器和桌面支持。单独运行检查时，通过 chezmoi 读取已保存的桌面和工具栈选择。
 - 复用安装器消费的同一份清单，而不是维护第二份硬编码工具列表
 - 用 `dpkg-query` 校验 apt 清单，用 `pacman -Q` 校验 pacman 清单，用 `brew bundle check` 校验 Brewfile，在 `/` 下运行 `mise ls --current --missing`，校验包含 `config.local.toml` 在内的 mise 全局配置
 - 按二进制名称检查生态工具清单；PATH 选中的可执行文件不是清单条目对应的安装器管理的二进制时，将检查判为失败
 - 对清单中已安装的条目，报告解释器缺失、与环境记录的版本不一致，或与 mise 全局选中的 Python 版本不一致的 uv 工具环境
 - 通过安装器的 `check` 动作检查补全清单，并在 Linux 上通过 Fontconfig、在 macOS 上通过用户字体目录检查字体清单声明的字体族与字面
 - 在 `/` 下运行 `mise current` 输出 mise 管理的工具链，使摘要跟随全局配置，而不是调用方所在项目的配置
-- 60 号 hook 对 `check.sh` 计算哈希，将当前 chezmoi 配置传给脚本，并且只在 hook 中保留下一步指引
+- 每次 apply 都运行 60 号 hook。将当前 chezmoi 配置和本次 apply 生效的桌面及工具栈选择传给脚本。下一步指引由 hook 输出。
 
 ## 11. PATH 与兼容性
 

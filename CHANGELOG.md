@@ -21,13 +21,29 @@ versioning and release policy lives in
   `chezmoi apply`.
 - Enabling agents changes the renders of Unix hooks 50 and 60 and Windows
   hook 50. Unix hook 55 also reruns when its selection changes. Its completion
-  targets stay the same. The updated checker hash reruns Unix hook 60 once on
-  rollout even with agents off. Both environment checks require working agent
-  CLIs when the stack is enabled.
+  targets stay the same. Both environment checks require working agent CLIs
+  when the stack is enabled.
+- Unix hook 60 checks the environment on every apply, including unchanged
+  reapplies. It uses the effective desktop choice from apply. The standalone
+  check uses the saved choice.
+- Unix hook 55 reruns once on existing machines at rollout. It also reruns
+  when the active system package inventory or selected desktop package
+  inventory changes, so it can prune generated files superseded by native
+  completions before hook 60 checks them.
+- Unix hook 25 reruns once because it hashes the Oh My Zsh plugin manifest,
+  whose reader list was corrected.
 - CI uses stub installers in smoke tests. The implementing pull request,
   later pull requests that touch the integration, weekly runs, and manual
   runs enable real agent installs on all apply runners. Other pull requests
   and pushes to `main` leave them off.
+
+### Fixed
+
+- Unix completion installation refuses to overwrite unowned target files,
+  including symlinks. It still refreshes marked regular files.
+- Unix uninstall preserves `~/.oh-my-zsh`, including existing custom plugins
+  and themes. Remove the tree manually after backing up any custom files you
+  want to keep.
 
 ## [0.8.0] - 2026-11-30
 

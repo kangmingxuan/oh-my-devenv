@@ -183,9 +183,10 @@ check, and uninstall.
   `${XDG_STATE_HOME:-$HOME/.local/state}/chezmoi-first-run-backup/<timestamp>/`.
   It follows symlinks and skips dangling ones.
 - **Remove it with one script.** `bash "$(chezmoi source-path)/bootstrap/scripts/uninstall.sh"`
-  previews the files and directories it would remove, including `~/.oh-my-zsh`.
-  Review the whole list, especially if you already use Oh My Zsh. Add
-  `--confirm` to archive and remove them. Installed packages and runtimes stay.
+  previews the files and directories it would remove. Review the list and add
+  `--confirm` to archive and remove them. Installed packages, runtimes, and
+  `~/.oh-my-zsh` stay. To remove Oh My Zsh, back up your custom files first and
+  then run `rm -r -- "$HOME/.oh-my-zsh"`.
   The script does not restore your previous files. To restore files saved on
   the first apply, extract `tree-chezmoi-first-run-backup.tgz` from the
   uninstall backup directory into a separate directory. Then copy the files you
@@ -207,8 +208,8 @@ flowchart LR
 
 chezmoi renders your dotfiles, then runs ordered hooks. The hooks read package
 and tool manifests under `bootstrap/manifests/` and runtimes from the managed
-mise configuration. On macOS and Linux, a later apply can skip the final check;
-run the check command below to verify at any time. The
+mise configuration. The final check runs on every apply. On macOS and Linux,
+you can also run the check command below at any time. The
 [onboarding guide](docs/01-onboarding.md) walks through each hook.
 
 ## Everyday commands

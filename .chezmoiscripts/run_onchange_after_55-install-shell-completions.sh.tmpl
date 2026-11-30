@@ -1,7 +1,15 @@
 {{- $enabled := includeTemplate "enabled-stacks" . -}}
 {{- $stackGo := eq (includeTemplate "stack-enabled" (dict "data" . "name" "go")) "true" -}}
+{{- $packageManager := includeTemplate "system-package-manager" . -}}
+{{- $packageManifest := get (dict "brew" "Brewfile" "apt" "apt-packages.txt" "pacman" "pacman-packages.txt") $packageManager -}}
 #!/bin/bash
 {{ includeTemplate "common-bootstrap-hashes" . -}}
+{{ if $packageManifest -}}
+# System package inventory hash: {{ include (joinPath "bootstrap/manifests/system" $packageManifest) | sha256sum }}
+{{ if and .desktopBaseline (eq (includeTemplate "desktop-platform-supported" .) "true") -}}
+# Desktop package inventory hash: {{ include (joinPath "bootstrap/manifests/desktop" $packageManifest) | sha256sum }}
+{{ end -}}
+{{ end -}}
 # Stack selection helper hash: {{ include "bootstrap/scripts/stack-selection.sh" | sha256sum }}
 # completion installer hash: {{ include "bootstrap/scripts/install-shell-completions.sh" | sha256sum }}
 # completion manifest hash: {{ includeTemplate "selected-manifest-rows" (dict "path" "bootstrap/manifests/shell/completions.txt" "enabled" $enabled) | sha256sum }}

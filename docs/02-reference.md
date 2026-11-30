@@ -24,8 +24,8 @@ installers, and shared bootstrap code, so routine re-applies are cheap.
 | 5 | `run_onchange_after_30-install-mise` | Installs [mise](https://mise.jdx.dev/) (Homebrew on macOS, installer script on Linux). |
 | 6 | `run_onchange_after_40-install-runtimes` | Runs `mise install` to fetch the pinned runtimes. |
 | 7 | `run_onchange_after_50-sync-ecosystem-tools` | Runs `go install` for Go tools when the Go stack is enabled. Runs `uv tool` for core uv tools and uv tools in enabled stacks. Installs missing agent CLIs when the agents stack is enabled. |
-| 8 | `run_onchange_after_55-install-shell-completions` | Generates official CLI completion assets in the standard Bash and Zsh user data directories. |
-| 9 | `run_onchange_after_60-check` | Change-triggered wrapper around `bootstrap/scripts/check.sh`. It passes the active chezmoi config to the shared check and prints the apply-time next-steps block. The shared check prints **`All checks passed.`** and a core-tool version list on success. |
+| 8 | `run_onchange_after_55-install-shell-completions` | Reconciles generated completions in the standard Bash and Zsh user data directories when its inputs change, including the active system and selected desktop package inventories. |
+| 9 | `run_after_60-check` | Runs `bootstrap/scripts/check.sh` on every apply with the active chezmoi config and the effective desktop and stack choices. The shared check prints **`All checks passed.`** and a core-tool version list on success. The hook then prints next steps. |
 
 The main source manages configuration through `dot_config/` at `$HOME/.config`.
 It manages the config directory as 0755 and the three config files as 0644.
@@ -130,11 +130,14 @@ bash bootstrap/scripts/uninstall.sh
 
 The environment check resolves the repository from the script location. Run it
 from any directory. It reads the platform rules and persisted `desktopBaseline`
-and `stacks.go` choices through chezmoi. Omit the config argument to use chezmoi's normal config
-selection. The script exits non-zero and prints diagnostic hints when a check
-fails. Hook 60 uses the same script. Only the hook prints the next-steps block.
+and stack choices through chezmoi. Omit the config argument to use chezmoi's
+normal config selection. The script exits non-zero and prints diagnostic hints
+when a check fails. Hook 60 uses the same script with apply's effective choices.
+Only the hook prints the next-steps block.
 
-Confirmed uninstall keeps the source checkout and local overlays. It backs up
+Confirmed uninstall keeps the source checkout, local overlays, and
+`~/.oh-my-zsh`. See [disposable environment reset](03-maintenance.md#disposable-environment-reset)
+for manual Oh My Zsh removal. Uninstall backs up
 removed files, including dangling symlinks, unless `--no-backup` is passed.
 It clears the main chezmoi `scriptState` and `entryState` buckets after removal
 so a later `chezmoi apply` or `chezmoi init --apply` can rerun the bootstrap hooks.
@@ -185,9 +188,9 @@ line is preserved and the marker follows it; otherwise the marker is the first
 line. When a command leaves the manifest or a native completion replaces a
 generated asset, the next `install` prunes its marked files after the current
 entries install. `check` reports them as missing with a `stale:` detail, and `list` includes existing owned files at
-current and obsolete targets so `uninstall.sh` can remove them. Uninstall
-rechecks ownership before deletion. Uninstall and obsolete-file cleanup leave
-unmarked files and symlinks in those directories untouched.
+current and obsolete targets so `uninstall.sh` can remove them. Install
+refuses to replace unmarked files and symlinks at generated targets. Uninstall
+and obsolete-file cleanup recheck ownership before deletion.
 
 ### Output
 
@@ -223,8 +226,8 @@ Two downloads have no native variable, so the baseline reads its own:
 | `DOTFILES_OH_MY_ZSH_GIT_URL` | `https://github.com/ohmyzsh/ohmyzsh.git` | oh-my-zsh clone URL. Plugin repositories always clone from github.com. |
 
 oh-my-zsh always lives in `~/.oh-my-zsh`, with plugins in its `custom/`
-directory. The installer, the managed `~/.zshrc`, the environment check, and
-`uninstall.sh` ignore inherited `ZSH` and `ZSH_CUSTOM` values.
+directory. The installer, the managed `~/.zshrc`, and the environment check
+ignore inherited `ZSH` and `ZSH_CUSTOM` values.
 
 ### Pinned artifact downloads
 

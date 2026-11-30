@@ -104,7 +104,7 @@ Recommended structure:
 │   ├── run_onchange_after_40-install-runtimes.sh.tmpl
 │   ├── run_onchange_after_50-sync-ecosystem-tools.sh.tmpl
 │   ├── run_onchange_after_55-install-shell-completions.sh.tmpl
-│   └── run_onchange_after_60-check.sh.tmpl
+│   └── run_after_60-check.sh.tmpl
 ├── bootstrap/
 │   ├── manifests/
 │   │   ├── desktop/
@@ -178,7 +178,7 @@ Recommended execution order:
 7. `run_onchange_after_40-install-runtimes.sh.tmpl`
 8. `run_onchange_after_50-sync-ecosystem-tools.sh.tmpl`
 9. `run_onchange_after_55-install-shell-completions.sh.tmpl`
-10. `run_onchange_after_60-check.sh.tmpl`
+10. `run_after_60-check.sh.tmpl` (every apply)
 
 Requirements:
 
@@ -331,6 +331,7 @@ Notes:
 
 - Validate `zsh` is available before installing shell assets
 - Ensure `oh-my-zsh` exists at `$HOME/.oh-my-zsh`
+- Reuse an existing tree. Uninstall preserves the entire tree because it can contain user files.
 - Read plugin entries from `bootstrap/manifests/shell/oh-my-zsh-plugins.txt`
 - Manage plugins with `git clone` / `git pull --ff-only`
 - Skip updates for directories that contain local modifications to avoid overwriting user changes
@@ -340,8 +341,10 @@ Notes:
 
 - Read `bootstrap/manifests/shell/completions.txt`, with one command per line. Detect native files per command and shell on the running machine. Use Homebrew site-functions on macOS, system site-functions and vendor-completions for Linux Zsh, and system bash-completion files for Linux Bash. Generate only missing assets
 - Apply one shell policy per platform: Linux may receive Bash and Zsh assets, macOS Zsh assets only, in each case only where no native file exists
+- Hash the active system package inventory and the selected desktop package inventory in hook 55. Both can deliver native completions that supersede generated files.
 - Keep the command-specific generator adapters in the script, because the CLIs expose completion generation through different subcommands and flags; the one adapter exception wraps Debian package-owned `batcat` completion as `bat`. Where native `bat` files exist, as in the Arch package, no `bat` asset is generated
 - Write each asset atomically so a failing generator leaves the previous valid file in place
+- Refuse to replace an existing generated target unless it is a marked regular file. Preserve symlinks.
 - Stamp each generated file with a stable ownership marker (after `#compdef` in Zsh files); after every current entry installs, prune marked files superseded by native assets or no longer targeted by the manifest, and never delete unmarked files or follow symlinks
 - Serve `install`, `check`, and `list` from the same inventory; `check` reports obsolete owned files as stale, `list` appends them to the current targets, and `uninstall.sh` enumerates the assets through `list`
 
@@ -364,18 +367,18 @@ Notes:
 - Run again when `dot_config/mise/config.toml.tmpl` changes, because the tools run on the mise-managed Python; a Python version change only in the user's `config.local.toml` overlay does not rerun the hook, and `check.sh` then fails
 - Repeated execution must be safe
 
-### `check.sh` and `run_onchange_after_60-check`
+### `check.sh` and `run_after_60-check`
 
 - Keep the environment checks in `bootstrap/scripts/check.sh` so users, hook 60, and CI call the same implementation
 - Accept an optional chezmoi config path; use chezmoi's normal configuration selection when the caller omits it
-- Resolve the package manager and desktop support through the root template partials, and read the persisted `desktopBaseline` choice through chezmoi
+- Resolve the package manager and desktop support through the root template partials. Standalone checks read the saved desktop and stack choices through chezmoi.
 - Consume the same declared inventories as the installers instead of a second hard-coded tool list
 - Validate apt manifests with `dpkg-query`, pacman manifests with `pacman -Q`, Brewfiles with `brew bundle check`, and the global mise configuration, including `config.local.toml`, with `mise ls --current --missing` run from `/`
 - Check ecosystem manifests by binary name and report a failure when PATH selects an executable other than the installer-owned binary for a manifest entry
 - Report installed uv tool environments for manifest entries whose interpreter is missing or differs from the recorded or global mise-selected Python version
 - Check the completion manifest through the installer's `check` action, and check the font manifest's family and faces through Fontconfig on Linux or the user font directory on macOS
 - Print the mise-managed toolchain from `mise current` run from `/`, so the summary follows the global configuration rather than the caller's project
-- Hash `check.sh` in hook 60, pass the active chezmoi config to the script, and keep only the next-steps output in the hook
+- Run hook 60 on every apply. Pass the active chezmoi config and effective desktop and stack choices to the script. Keep the next-steps output in the hook.
 
 ## 11. PATH and Compatibility
 

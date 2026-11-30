@@ -17,6 +17,7 @@ usage() {
   log_info "--confirm: back up and remove the candidates, then clear scriptState and entryState."
   log_info "--no-backup: skip the pre-delete tarball with --confirm."
   log_info "The source checkout and installed packages, mise shims, and Go and uv tools stay in place."
+  log_info "Oh My Zsh stays in ~/.oh-my-zsh."
   log_phase_done
 }
 
@@ -69,8 +70,7 @@ report_uninstall_skip() {
 
 is_whitelist_dir() {
   case "$1" in
-    "$(oh_my_devenv_oh_my_zsh_dir)" | \
-      "$(maple_mono_font_dir)" | \
+    "$(maple_mono_font_dir)" | \
       "$(first_run_backup_root)")
       return 0
       ;;
@@ -116,10 +116,6 @@ completion_candidates="$(list_owned_completions)" || {
 }
 candidates+=$'\n'"$completion_candidates"
 
-if [[ -d "$(oh_my_devenv_oh_my_zsh_dir)" ]]; then
-  candidates+=$'\n'"$(oh_my_devenv_oh_my_zsh_dir)"
-fi
-
 if [[ -f "$(maple_mono_font_marker)" ]]; then
   candidates+=$'\n'"$(maple_mono_font_dir)"
 fi
@@ -164,6 +160,11 @@ while IFS= read -r p; do
   [[ "$overlay_logged" == *$'\n'"$p"$'\n'* ]] && continue
   report_uninstall_skip "overlay-protected: $p"
 done < <(local_overlay_existing_paths)
+
+oh_my_zsh_dir="$(oh_my_devenv_oh_my_zsh_dir)"
+if [[ -e "$oh_my_zsh_dir" || -L "$oh_my_zsh_dir" ]]; then
+  log_info "Oh My Zsh stays in ~/.oh-my-zsh. Back up custom files before running rm -r -- \"\$HOME/.oh-my-zsh\"."
+fi
 
 if (( CONFIRM == 0 )); then
   for bucket in scriptState entryState; do
@@ -231,7 +232,8 @@ for d in ${rem_dirs[@]+"${rem_dirs[@]}"}; do
 done
 
 # Use the same source and default config resolution as the managed inventory.
-# run_once scripts use scriptState; run_onchange scripts use entryState.
+# Reset run_once scriptState and run_onchange entryState for the install hooks.
+# The every-apply hook 60 does not depend on either bucket.
 for bucket in scriptState entryState; do
   chezmoi --source="$repo_root" state delete-bucket --bucket="$bucket"
   log_ok reset "main chezmoi state bucket: $bucket"
