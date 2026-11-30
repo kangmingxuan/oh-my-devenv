@@ -76,10 +76,12 @@ function Invoke-FixtureAgentColdInstall {
     $password = [Security.SecureString]::new()
     foreach ($character in ('Aa1!' + [Guid]::NewGuid().ToString('N')).ToCharArray()) { $password.AppendChar($character) }
     $password.MakeReadOnly()
-    $account = New-LocalUser -Name $id -Password $password
     $stage = Join-Path $env:PUBLIC $id
     $process = $null
+    $account = New-LocalUser -Name $id -Password $password
     try {
+        # Use the built-in Users SID so the group resolves on any locale.
+        Add-LocalGroupMember -SID 'S-1-5-32-545' -Member $account
         foreach ($relativePath in @(
             'bootstrap/windows/common.ps1', 'bootstrap/windows/user-path.ps1', 'bootstrap/windows/install-agent-clis.ps1',
             'bootstrap/windows/tests/agent-acceptance.ps1', 'bootstrap/manifests/ecosystem/agent-clis.txt',
@@ -149,25 +151,24 @@ if ($MyInvocation.InvocationName -ne '.') {
         }
         [void][IO.Directory]::CreateDirectory((Join-Path $HOME 'AppData/Local'))
         $machinePath = [Environment]::GetEnvironmentVariable('Path', 'Machine')
+        $initialUserPath = [Environment]::GetEnvironmentVariable('Path', 'User')
+        $managedPath = @(Get-ManagedProfilePathEntry)
         $env:PATH = $machinePath
-        Update-AgentPath
         # An image can ship a machine-wide copy. Hide only its launcher
         # directories in this fallback process, leaving the registry intact.
         $preinstalled = @(Get-Command -Name $ColdName -CommandType Application -All -ErrorAction SilentlyContinue |
             ForEach-Object { ConvertTo-PathKey -Path (Split-Path -Parent $_.Source) })
         $maskedMachinePath = ($machinePath -split ';' | Where-Object { (ConvertTo-PathKey -Path $_) -notin $preinstalled }) -join ';'
-        $env:PATH = $maskedMachinePath
-        if (Find-AgentCli -Name $ColdName) { throw "Cold $ColdName lookup resolved a launcher before install." }
-        if ((Read-UserPath -RegistryPath Environment).Value) {
-            throw 'The disposable profile already has a user Path.'
-        }
+        $env:PATH = ($managedPath + $maskedMachinePath + $initialUserPath | Where-Object { $_ }) -join ';'
+        $existingLauncher = Find-AgentCli -Name $ColdName
+        if ($existingLauncher) { throw "Cold $ColdName lookup resolved '$existingLauncher' before install." }
         Write-Host "Agent CLI ${ColdName}: cold lookup confirmed. Running official installer in '$HOME'."
         $profileState = @(Get-FixtureAgentProfileState)
         Invoke-AgentDownload -Name $ColdName -Url $row.WindowsUrl
         Assert-FixtureAgentProfileState -State $profileState
         $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
         Write-Host "Disposable user Path after install: $userPath"
-        $env:PATH = (@(Get-ManagedProfilePathEntry) + $maskedMachinePath + $userPath) -join ';'
+        $env:PATH = ($managedPath + $maskedMachinePath + $userPath | Where-Object { $_ }) -join ';'
         $launcher = Find-AgentCli -Name $ColdName
         if (-not $launcher) { throw "Cold $ColdName install did not expose a launcher." }
         if (-not ([IO.Path]::GetFullPath($launcher)).StartsWith($HOME + '\', [StringComparison]::OrdinalIgnoreCase)) {

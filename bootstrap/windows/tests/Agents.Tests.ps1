@@ -75,6 +75,24 @@ Describe 'Agent CLI helpers' {
             Should -Throw '*did not put fixture-agent on Path*'
     }
 
+    It 'links the Windows Path repair when agy is still missing after install' {
+        $manifest = New-FixtureAgentManifest -Rows ((Get-FixtureAgentRow).Replace('fixture-agent', 'agy'))
+        { Install-AgentCli -ManifestPath $manifest } |
+            Should -Throw '*did not put agy on Path.*https://antigravity.google/docs/cli/troubleshooting#configure-your-shell-path*'
+        Should -Invoke Invoke-AgentInstaller -Times 1 -Exactly -ParameterFilter { $Name -ceq 'agy' }
+    }
+
+    It 'prints a repair command with the helper and manifest paths for a missing launcher' {
+        Mock Write-LogNext {}
+        $manifest = New-FixtureAgentManifest -Rows (Get-FixtureAgentRow)
+        $helperPath = [IO.Path]::GetFullPath((Join-Path $bootstrap 'install-agent-clis.ps1')).Replace("'", "''")
+        $manifestArgument = $manifest.Replace("'", "''")
+        $repair = "Run & '$helperPath' '$manifestArgument' to install missing agent CLIs."
+
+        { Confirm-AgentCli -ManifestPath $manifest } | Should -Throw '*fixture-agent*not found*'
+        Should -Invoke Write-LogNext -Times 1 -Exactly -ParameterFilter { $Message -ceq $repair }
+    }
+
     It 'keeps an earlier installation and removes the temporary file after a later failure' {
         $marker = Join-Path $TestDrive 'first-installed'
         $tempLog = Join-Path $TestDrive 'installer-paths'

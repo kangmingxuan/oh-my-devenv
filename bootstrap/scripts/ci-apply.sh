@@ -76,6 +76,26 @@ if [[ "$agents" == true ]]; then
   step "Verify agent CLIs in a fresh managed Bash session"
   # shellcheck source=bootstrap/scripts/install-agent-clis.sh
   source "$script_dir/install-agent-clis.sh"
+  # Let the fresh shell load its own managed and vendor paths. Keep system,
+  # Homebrew, and unrelated runner directories available to its startup files.
+  managed_paths=(
+    "$HOME/bin" "$HOME/.local/bin" "$HOME/go/bin" "${GOBIN:-${GOPATH:-$HOME/go}/bin}"
+    "$HOME/.local/share/mise/shims" "$(oh_my_devenv_mise_shims_dir)"
+    "${CODEX_INSTALL_DIR:-}" "${HERDR_INSTALL_DIR:-}"
+  )
+  probe_path=""
+  IFS=: read -r -a runner_paths <<<"$PATH"
+  for directory in ${runner_paths[@]+"${runner_paths[@]}"}; do
+    [[ -n "$directory" ]] || continue
+    for managed_directory in "${managed_paths[@]}"; do
+      [[ -n "$managed_directory" ]] || continue
+      if [[ "$directory" == "$managed_directory" || "$directory" -ef "$managed_directory" ]]; then
+        continue 2
+      fi
+    done
+    probe_path="${probe_path:+$probe_path:}$directory"
+  done
+
   rows="$(read_agent_manifest "$repo_root/bootstrap/manifests/ecosystem/agent-clis.txt")"
   while IFS=$'\t' read -r name _; do
     [[ -n "$name" ]] || continue
@@ -87,7 +107,7 @@ if [[ "$agents" == true ]]; then
     fi
     # An empty environment keeps credentials out of the version probe.
     # shellcheck disable=SC2016
-    env -i HOME="$HOME" PATH="$PATH" TERM=dumb NO_COLOR=1 bash -lic '
+    env -i HOME="$HOME" PATH="$probe_path" TERM=dumb NO_COLOR=1 bash -lic '
       set -e
       [[ "$(type -t -- "$1")" == file ]]
       launcher="$(type -P -- "$1")"

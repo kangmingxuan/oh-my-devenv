@@ -37,7 +37,10 @@ find_agent_cli() {
 }
 
 run_agent_installer() (
-  local name="$1" url="$2" temp_dir installer status install_dir
+  # The subshell isolates these variables and keeps the temp path in scope for EXIT.
+  name="$1"
+  url="$2"
+  status=0
   temp_dir="$(mktemp -d)" || exit 1
   trap 'rm -rf "$temp_dir"' EXIT
   installer="$temp_dir/install.sh"
@@ -50,11 +53,9 @@ run_agent_installer() (
     mkdir -p "$HOME/.local/bin" "$temp_dir/home" || exit 1
     install_dir="$(cd "$HOME/.local/bin" && pwd -P)" || exit 1
     unset ZDOTDIR XDG_CONFIG_HOME
-    HOME="$temp_dir/home" CODEX_NON_INTERACTIVE=1 bash "$installer" --dir "$install_dir" </dev/null
-    status=$?
+    HOME="$temp_dir/home" CODEX_NON_INTERACTIVE=1 bash "$installer" --dir "$install_dir" </dev/null || status=$?
   else
-    CODEX_NON_INTERACTIVE=1 bash "$installer" </dev/null
-    status=$?
+    CODEX_NON_INTERACTIVE=1 bash "$installer" </dev/null || status=$?
   fi
   if (( status != 0 )); then
     log_error "The $name installer failed with exit $status."

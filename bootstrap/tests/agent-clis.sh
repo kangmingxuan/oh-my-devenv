@@ -62,6 +62,26 @@ run_installer
 [[ ! -e "$root/installer-ran" ]]
 
 printf 'exit 29\n' >"$root/broken"
+# The sourced helper must also report and clean up failures when Bash
+# errexit is active, including when invoked within another subshell.
+for invocation in direct nested; do
+  for name in fixture-agent agy; do
+    status=0
+    bash -euo pipefail -c '
+      source "${1%/*}/common.sh"
+      source "$1"
+      if [[ "$2" == nested ]]; then
+        (run_agent_installer "$3" https://installer.invalid/broken)
+      else
+        run_agent_installer "$3" https://installer.invalid/broken
+      fi
+    ' _ "$helper" "$invocation" "$name" >"$root/direct.log" 2>&1 || status=$?
+    cat "$root/direct.log"
+    [[ "$status" == 29 ]]
+    grep -Fq "The $name installer failed with exit 29." "$root/direct.log"
+    tmp_is_empty
+  done
+done
 printf 'exit 0\n' >"$root/noop"
 row fixture-other unavailable >"$manifest"
 expect_failure 'download' run_installer

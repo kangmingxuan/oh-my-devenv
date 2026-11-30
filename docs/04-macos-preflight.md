@@ -2,11 +2,13 @@
 
 The `smoke-tests-macos` GitHub Actions job runs source-level checks on
 `macos-latest` with the system `/bin/bash` (Bash 3.2). The `apply-macos` job
-runs a full apply with the desktop baseline and all four stacks enabled on
-`macos-latest`. It installs and
-checks the system and desktop Brewfiles, mise runtimes, Go/uv tools, Ghostty,
-Maple Mono NF CN, and the OrbStack cask. It does not launch OrbStack. It also
-runs `bootstrap/scripts/check.sh` directly after the apply.
+runs a full apply with the desktop baseline and the Go, Node.js, and Python
+tools stacks enabled on `macos-latest`. It enables the agents stack on pull
+requests that touch the agent integration, on the weekly schedule, and on
+manual dispatch. It installs and checks the system and desktop Brewfiles,
+mise runtimes, Go/uv tools, Ghostty, Maple Mono NF CN, and the OrbStack cask.
+It leaves OrbStack closed and runs `bootstrap/scripts/check.sh` directly
+after the apply.
 
 Use this manual checklist only for a concrete concern that the hosted runner
 cannot cover. Examples include specific hardware, a different macOS or Xcode CLT
