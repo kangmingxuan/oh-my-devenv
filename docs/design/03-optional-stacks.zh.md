@@ -386,12 +386,12 @@ hash 变化只会让 hook 被调度，hook 运行的命令仍然需要拿到选�
 
 栈开启时，Unix hook 50 和 Windows hook 50 运行 agent helper。helper 只接收清单路径，与 `install-go-tools.{sh,ps1}` 相同，因为整个文件属于这个栈。对每一行：
 
-1. 用共享查找（B5）解析命令。在 Windows 上，先用有效的 Go 标志调用 `Update-HookPath -Managed`，它合并进程、机器和用户的 `Path`。如果解析到符合条件的启动器，就跳过这一行，不管它是由什么安装的。
+1. 用共享查找（B5）解析命令。在 Windows 上，先运行 agent `Path` 刷新（B12）。它合并进程、机器和用户的 `Path`，并按有效的 Go 标志加上受管条目。如果解析到符合条件的启动器，就跳过这一行，不管它是由什么安装的。
 2. 把安装器下载到一个唯一的临时文件，Windows 上使用 `.ps1` 扩展名。不要通过管道交给 shell。成功和失败时都删除这个文件。
 3. 以非交互方式运行：Unix 上用 `bash <file>`，Windows 上用 `pwsh -NoProfile -File <file>`。重定向 stdin 并关闭它。Windows 的运行器需要自己启动进程，因为 `Invoke-NativeCommand`（`bootstrap/windows/common.ps1`）只重定向 stdout 和 stderr。只在安装器子进程中设置 `CODEX_NON_INTERACTIVE=1`，Codex 安装器会因此拒绝它们的提示。在 Windows 上，如果 Codex 安装器需要确认才能替换旧的 standalone bin 目录，它会失败。
    保留有效的执行策略。在 `AllSigned` 下，apply 可能在 helper 启动之前就失败，因为仓库的 hook 没有签名。如果 helper 已经启动而 PowerShell 拒绝了某个厂商脚本，第 4 步会让 hook 失败。在设计期间采集到的安装脚本中，只有 Codex 安装器带签名块。在 `RemoteSigned` 下，下载文件上的 Internet 区域标记可能触发签名要求。入门指南已经写明：策略拦截 hook 或安装器时，停下并联系设备管理员。
 4. 下载出错或退出码非零时，让 hook 失败。
-5. 再次解析命令。在 Windows 上，先再调用一次 `Update-HookPath -Managed`。命令仍然缺失时失败。
+5. 再次解析命令。在 Windows 上，先再运行一次同一个 agent `Path` 刷新。命令仍然缺失时失败。
 
 按成员的例外写在 helper 里，不写进清单：
 
@@ -411,7 +411,8 @@ hash 变化只会让 hook 被调度，hook 运行的命令仍然需要拿到选�
 - 同样只在栈开启时，在 Unix hook 60（`run_onchange`）中对 `agent-clis.txt` 和 agent 读取器做 hash。否则在栈开启时编辑清单，会重跑 hook 50，但不会重跑检查。Windows hook 60 每次 apply 都运行。
 - 当 hook 50 当前的渲染结果与上次成功运行时不同，它就会运行。在一次成功的 apply 之后改用不同的栈设置，会改变这个渲染结果。hook 50 在栈开启时运行，会安装缺失的成员；在栈关闭时运行，会跳过 agent 步骤。重新 apply 一个失败过的渲染结果，只要它仍与上次成功的渲染结果不同，就会重试。回到上次成功的渲染结果时，hook 会被跳过。
 - 切换开关也会改变 Unix hook 55 传给补全安装器的渲染选择，所以 Unix hook 55 会重跑。它的目标集合不变。Windows hook 55 每次 apply 都运行。
-- hook 40 不变，因为这个栈不碰 mise 配置。
+- 切换 agents 开关不会改变 hook 40，因为这个栈不碰 mise 配置。
+- 与切换开关无关的上线影响：Windows hook 20、30、40 和 50，以及桌面基线开启时的 hook 22，都对 `bootstrap/windows/common.ps1` 做 hash。这个文件改动后，下一次受支持的 Windows 完整 apply 会重跑它们，即使栈是关闭的，与第 2 阶段 P5 所述相同。同一改动也会改变 Windows hook 55 的补全指纹，hook 55 每次 apply 都运行。B12 需要一个遵从重定向的用户 `Path` 读取器。实现时如果可行，把它放在 `bootstrap/windows/user-path.ps1` 或 agent helper 里，不放进 `common.ps1`。如果必须改动 `common.ps1`，CHANGELOG 要写明这次一次性的重跑。
 - 厂商发布新版本不改变任何渲染输入，不会重跑任何 hook。
 - 当两个 Unix hook 都与上次成功运行一致时，重新 apply 会跳过它们，察觉不到用户删掉的成员。直接检查能发现。
 
@@ -487,7 +488,7 @@ Windows：
 
 ### B12. CI
 
-- stub 和渲染测试在栈开启和关闭时都运行。smoke job 从不访问厂商 URL，也不写真实的用户 `Path`：它们使用 stub 安装器和现有的注册表重定向。`Get-HookPath` 目前读取真实的用户环境；把它扩展为遵从 `Get-HookUserPathTarget` 已经遵从的同一个重定向（`OH_MY_DEVENV_WINDOWS_PATH_REGISTRY`），让被测的刷新读取 fixture 注册表。
+- 在栈开启和关闭时运行 agent 的 stub 测试和渲染测试。agent smoke 测试使用 stub 下载器和安装器，因此从不访问 agent 厂商的安装器 URL。Windows smoke 已经把用户 `Path` 的写入重定向到 fixture 注册表。B3 使用的 agent `Path` 刷新在 `OH_MY_DEVENV_WINDOWS_PATH_REGISTRY` 设置了重定向时从 fixture 注册表读取用户 `Path`，否则从真实用户环境读取。`Update-HookPath` 不能原样充当这个刷新，因为它调用的 `Get-HookPath` 读取真实用户环境。如果读取器放在 `common.ps1` 之外（B4），就通过 agent 专用的刷新调用它。
 - workflow 向 `ci-apply.sh` 和 `ci-configuration.ps1` 传入单独的 agents 选择。
 - 真实安装在完整的 apply 矩阵中运行（Ubuntu host、Ubuntu desktop、Arch、macOS、Windows x64、Windows ARM64）：
   - 在实现 PR 上；
@@ -524,7 +525,7 @@ Windows：
 - hook 触发：栈开启时只改清单，会重跑 Unix hook 50 和 60；栈关闭时同样的改动两者都不重跑。`--version` 失败会让 apply 失败。
 - 其他栈保持不变时的切换：关、开、无改动的开、关。断言只在切到开时调用安装器，切到关时不删除任何东西，补全目标集合不变。
 - 检查：每个命令都能解析且 `--version` 退出码为 0 时通过；命令缺失时失败并给出修复提示；副本损坏时失败并显示其路径和退出码；Windows 的 `.cmd` 启动器算数，PowerShell 脚本 shim 不算；栈关闭时忽略清单。
-- Windows smoke：stub 安装器写入重定向的注册表。断言只存在于 fixture 注册表中的条目在 `Update-HookPath` 之后可见，并且一个不属于仓库的 `Path` 条目在卸载后保留。
+- Windows smoke：stub 安装器写入重定向的注册表。断言只存在于 fixture 注册表中的条目在 agent `Path` 刷新之后可见，并且一个不属于仓库的 `Path` 条目在卸载后保留。
 
 ### 需要更新的文档
 

@@ -387,12 +387,12 @@ Claude made all other decisions in this section within that scope, including the
 
 Unix hook 50 and Windows hook 50 run the agent helper when the stack is on. The helper takes the manifest path only, like `install-go-tools.{sh,ps1}`, because the whole file belongs to the stack. For each row:
 
-1. Resolve the command with the shared lookup (B5). On Windows, first call `Update-HookPath -Managed` with the effective Go flag. It merges the process, machine, and user `Path`. If an eligible launcher resolves, skip the row, whatever installed it.
+1. Resolve the command with the shared lookup (B5). On Windows, first run the agent `Path` refresh (B12). It merges the process, machine, and user `Path`, with the managed entries for the effective Go flag. If an eligible launcher resolves, skip the row, whatever installed it.
 2. Download the installer to a unique temporary file, with a `.ps1` extension on Windows. Do not pipe it into a shell. Remove the file on success and on failure.
 3. Run it non-interactively: `bash <file>` on Unix, and `pwsh -NoProfile -File <file>` on Windows. Redirect stdin and close it. The Windows runner needs its own process start, because `Invoke-NativeCommand` (`bootstrap/windows/common.ps1`) redirects only stdout and stderr. Set `CODEX_NON_INTERACTIVE=1` in the installer child only. The Codex installers then decline their prompts. On Windows, the Codex installer fails if it needs confirmation to replace an older standalone bin directory.
    Keep the effective execution policy. Under `AllSigned`, apply can fail before the helper starts, because the repository hooks are unsigned. If the helper starts and PowerShell refuses a vendor script, step 4 fails the hook. Only the captured Codex installer has a signature block. Under `RemoteSigned`, an Internet zone mark on the downloaded file can trigger the signature requirement. The onboarding guide already says to stop and contact the device administrator when policy blocks a hook or an installer.
 4. Fail the hook on a download error or a nonzero exit code.
-5. Resolve the command again. On Windows, call `Update-HookPath -Managed` again first. Fail if the command is still missing.
+5. Resolve the command again. On Windows, run the same agent `Path` refresh first. Fail if the command is still missing.
 
 Per-member exceptions in the helper, not in the manifest:
 
@@ -412,7 +412,8 @@ Rationale:
 - Also hash `agent-clis.txt` and the agent reader in Unix hook 60, which is `run_onchange`, only when the stack is on. Without it, a manifest edit with the stack on reruns hook 50 but not the check. Windows hook 60 runs on every apply.
 - Hook 50 runs if its current render differs from its last successful run. Applying a different stack setting after a successful apply changes that render. When hook 50 runs with the stack on, it installs missing members; with the stack off, it skips the agent step. Reapplying a failed render retries it if it still differs from the last successful render. Reverting to the last successful render skips the hook.
 - A toggle also changes the rendered selection that Unix hook 55 passes to the completion installer, so Unix hook 55 reruns. Its target set does not change. Windows hook 55 runs on every apply.
-- Hook 40 does not change, because the stack leaves the mise configuration alone.
+- An agents toggle leaves hook 40 unchanged, because the stack leaves the mise configuration alone.
+- Rollout effect, separate from a toggle: Windows hooks 20, 30, 40, and 50, and hook 22 when the desktop baseline is on, hash `bootstrap/windows/common.ps1`. On the next supported full Windows apply after a change to that file, they rerun, even with the stack off, as P5 notes for phase 2. The same change alters the completion fingerprint of Windows hook 55, which runs on every apply. B12 needs a redirect-aware user `Path` reader. Put it in `bootstrap/windows/user-path.ps1` or the agent helper, not in `common.ps1`, if the implementation can. If `common.ps1` must change, the CHANGELOG states the one-time reruns.
 - A vendor release changes no rendered input and reruns nothing.
 - When both Unix hooks match their last successful runs, a reapply skips them and does not notice a member that the user deleted. The direct check does.
 
@@ -488,7 +489,7 @@ Both reviewers read the Windows scripts and repository code but did not run Wind
 
 ### B12. CI
 
-- Stub and render tests run with the stack on and off. Smoke jobs never call a vendor URL or write the real user `Path`: they use stub installers and the existing registry redirection. `Get-HookPath` reads the real user environment today; extend it to honor the same redirection (`OH_MY_DEVENV_WINDOWS_PATH_REGISTRY`) that `Get-HookUserPathTarget` honors, so the refresh under test reads the fixture registry.
+- Run the agent stub and render tests with the stack on and off. Agent smoke tests use stub downloaders and installers, so they never contact the agent vendors' installer URLs. Windows smoke already redirects user `Path` writes to a fixture registry. The agent `Path` refresh used in B3 reads the user `Path` from the fixture registry when `OH_MY_DEVENV_WINDOWS_PATH_REGISTRY` redirects it, and from the real user environment otherwise. `Update-HookPath` cannot serve as that refresh unchanged, because its `Get-HookPath` reads the real user environment. If the reader stays outside `common.ps1` (B4), call it through an agent-specific refresh.
 - The workflow passes a separate agents selection into `ci-apply.sh` and `ci-configuration.ps1`.
 - Real installs run in the full apply matrix (Ubuntu host, Ubuntu desktop, Arch, macOS, Windows x64, Windows ARM64):
   - on the implementing pull request;
@@ -525,7 +526,7 @@ Each issue has a workaround, but together they mean working against each vendor'
 - Hook triggers: a manifest-only edit with the stack on reruns Unix hooks 50 and 60; the same edit with the stack off reruns neither. A failing `--version` makes apply fail.
 - Transitions with the other stacks held fixed: off, on, unchanged on, off. Assert installer calls only on the on transition, no removal on off, and an unchanged completion target set.
 - Check: passes when every command resolves and its `--version` exits 0; a missing command fails with the repair hint; a broken copy fails with its path and exit status; a Windows `.cmd` launcher qualifies and a PowerShell script shim does not; off ignores the manifest.
-- Windows smoke: stub installers write to the redirected registry. Assert that an entry present only in the fixture registry becomes visible after `Update-HookPath`, and that an unowned `Path` entry survives uninstall.
+- Windows smoke: stub installers write to the redirected registry. Assert that an entry present only in the fixture registry becomes visible after the agent `Path` refresh, and that an unowned `Path` entry survives uninstall.
 
 ### Docs to update
 
