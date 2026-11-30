@@ -37,7 +37,7 @@
   </tr>
   <tr>
     <td valign="top"><strong>锁定版本的运行时</strong><br>通过 <a href="https://mise.jdx.dev/">mise</a> 管理 Python 和 uv，并安装 <code>pre-commit</code>。默认开启的 <a href="docs/01-onboarding.md#nodejs-toolchain-and-python-tools">Node.js 和 Python 工具栈</a>提供 Node.js、<code>ruff</code> 和 <code>basedpyright</code>。<a href="docs/01-onboarding.md#go-toolchain-stack">Go 工具链</a>提供 Go、golangci-lint、<code>gopls</code> 和 <code>dlv</code>。</td>
-    <td valign="top"><strong>顺手的 shell</strong><br>macOS 和 Linux：Zsh 带 oh-my-zsh、自动建议、语法高亮和生成的补全，Linux 上还管理 Bash。Windows：PowerShell 带 Oh My Posh 和补全。</td>
+    <td valign="top"><strong>顺手的 shell</strong><br>macOS 和 Linux：Zsh 带 oh-my-zsh、自动建议、语法高亮和生成的补全，Linux 上还管理 Bash。Windows：PowerShell 带 Oh My Posh、fzf 快捷键、zoxide 目录跳转和补全。</td>
   </tr>
   <tr>
     <td valign="top"><strong>现代 CLI 工具箱</strong><br>macOS 和 Linux：ripgrep、fd、bat、fzf、jq、direnv、tmux、shellcheck、shfmt 等。Windows 安装一套较小的 WinGet 工具。</td>

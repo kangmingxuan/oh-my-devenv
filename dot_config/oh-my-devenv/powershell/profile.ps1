@@ -1,5 +1,5 @@
 [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingInvokeExpression', '',
-    Justification = 'Apply PowerShell initialization emitted by the installed mise and Oh My Posh executables.')]
+    Justification = 'Apply PowerShell initialization emitted by the installed mise, Oh My Posh, and zoxide executables.')]
 param()
 
 $ohMyDevenvGo = & {
@@ -79,6 +79,89 @@ if ($ohMyDevenvPoshActivation) {
 }
 Remove-Variable -Name ohMyDevenvPoshActivation
 
+if (Get-Module -Name PSReadLine) {
+    & {
+        . (Join-Path $PSScriptRoot 'environment.ps1')
+        $fzf = Get-PathApplication -Name fzf -Optional
+        if (-not $fzf) { return }
+
+        $invokeFzf = {
+            param([string[]]$Options, [string[]]$InputLines)
+
+            # Keep fzf fullscreen for non-ASCII keyboard input on Windows (fzf #3799).
+            $Options += '--no-height'
+            $PSNativeCommandUseErrorActionPreference = $false
+            $encoding = [Console]::OutputEncoding
+            $OutputEncoding = [Text.UTF8Encoding]::new($false)
+            $defaultCommand = $env:FZF_DEFAULT_COMMAND
+            try {
+                [Console]::OutputEncoding = $OutputEncoding
+                if ($PSBoundParameters.ContainsKey('InputLines')) {
+                    $selection = $InputLines | & $fzf.Source @Options
+                } else {
+                    # Use the walker with console input, regardless of the standalone fzf command.
+                    $env:FZF_DEFAULT_COMMAND = $null
+                    $selection = & $fzf.Source @Options
+                }
+                if ($LASTEXITCODE -eq 0) { return $selection }
+                if ($LASTEXITCODE -notin 1, 130) {
+                    throw "fzf exited with code $LASTEXITCODE."
+                }
+            } finally {
+                [Console]::OutputEncoding = $encoding
+                $env:FZF_DEFAULT_COMMAND = $defaultCommand
+            }
+        }.GetNewClosure()
+
+        Set-PSReadLineKeyHandler -Chord Ctrl+r -BriefDescription FzfHistory -ScriptBlock {
+            $history = [Microsoft.PowerShell.PSConsoleReadLine]::GetHistoryItems()
+            $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+            $candidates = for ($i = $history.Count - 1; $i -ge 0; $i--) {
+                $command = $history[$i].CommandLine
+                if ($seen.Add($command)) {
+                    # Keep each candidate on one line. Use its index to recover the exact command.
+                    "$i`t$($command -replace '\r?\n', ' ↵ ')"
+                }
+            }
+            if (-not $candidates) { return }
+
+            $line = $null
+            $cursor = 0
+            [Microsoft.PowerShell.PSConsoleReadLine]::GetBufferState([ref]$line, [ref]$cursor)
+            $options = @('--scheme=history', '--delimiter=\t', '--nth=2..', '--multi', '--highlight-line',
+                '--bind=ctrl-r:toggle-sort', "--query=$($line.Substring(0, $cursor))")
+            $commands = foreach ($selection in (& $invokeFzf -Options $options -InputLines $candidates)) {
+                if ($selection -match '^([0-9]+)\t' -and [int]$Matches[1] -lt $history.Count) {
+                    $history[[int]$Matches[1]].CommandLine
+                }
+            }
+            if ($commands) {
+                [Microsoft.PowerShell.PSConsoleReadLine]::Replace(0, $line.Length, ($commands -join "`n"))
+            }
+            [Microsoft.PowerShell.PSConsoleReadLine]::InvokePrompt()
+        }.GetNewClosure()
+
+        Set-PSReadLineKeyHandler -Chord Ctrl+t -BriefDescription FzfPath -ScriptBlock {
+            if ((Get-Location).Provider.Name -ne 'FileSystem') { return }
+            $paths = foreach ($path in (& $invokeFzf -Options @('--reverse', '--scheme=path', '--walker=file,dir,follow,hidden', '--multi'))) {
+                if ($path -cmatch '^[\p{L}_./\\][\p{L}\p{N}_./\\:-]*$') { $path }
+                else { "'" + [Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($path) + "'" }
+            }
+            if ($paths) {
+                [Microsoft.PowerShell.PSConsoleReadLine]::Insert(($paths -join ' ') + ' ')
+            }
+            [Microsoft.PowerShell.PSConsoleReadLine]::InvokePrompt()
+        }.GetNewClosure()
+
+        Set-PSReadLineKeyHandler -Chord Alt+c -BriefDescription FzfDirectory -ScriptBlock {
+            if ((Get-Location).Provider.Name -ne 'FileSystem') { return }
+            $directory = & $invokeFzf -Options @('--reverse', '--scheme=path', '--walker=dir,follow,hidden', '+m')
+            if ($directory) { Set-Location -LiteralPath $directory }
+            [Microsoft.PowerShell.PSConsoleReadLine]::InvokePrompt()
+        }.GetNewClosure()
+    }
+}
+
 $env:OH_MY_DEVENV_COMPLETIONS_LOADED = $null
 if ($env:OH_MY_DEVENV_PROBE_PROMPT -ceq '1' -or
     (-not [Console]::IsInputRedirected -and -not [Console]::IsOutputRedirected)) {
@@ -122,4 +205,38 @@ Remove-Variable -Name ohMyDevenvLocalProfile
     }
 }
 Remove-Variable -Name ohMyDevenvGo
+
+# Wrap the final prompt so that a prompt defined by the local overlay also tracks directories.
+$ohMyDevenvZoxideActivation = & {
+    Set-StrictMode -Version Latest
+    $ErrorActionPreference = 'Stop'
+
+    . (Join-Path $PSScriptRoot 'environment.ps1')
+    $zoxide = Get-PathApplication -Name zoxide -Optional
+    if ($zoxide) {
+        $PSNativeCommandUseErrorActionPreference = $false
+        $activation = & $zoxide.Source init powershell
+        if ($LASTEXITCODE -ne 0) {
+            throw "zoxide init powershell exited with code $LASTEXITCODE."
+        }
+        $activation | Out-String
+    }
+}
+if ($ohMyDevenvZoxideActivation) {
+    # zoxide 0.10.0 leaves its guard set when another initializer replaces prompt.
+    # Its active wrapper ends with a standalone call to __zoxide_hook.
+    if ((Get-Variable -Name __zoxide_hooked -Scope Global -ValueOnly -ErrorAction Ignore) -eq 1 -and
+        [string]$Function:prompt -cnotmatch '(?m)^\s*\$null = __zoxide_hook\s*\z') {
+        Set-Variable -Name __zoxide_hooked -Scope Global -Value 0
+    }
+    Invoke-Expression -Command $ohMyDevenvZoxideActivation
+    if (-not $env:_ZO_FZF_OPTS) {
+        # Keep the zoxide 0.10.0 picker defaults with fullscreen for Windows input.
+        $env:_ZO_FZF_OPTS = @(
+            '--exact', '--no-sort', '--bind=ctrl-z:ignore,btab:up,tab:down', '--cycle', '--keep-right'
+            '--border=sharp', '--no-height', '--info=inline', '--layout=reverse', '--tabstop=1', '--exit-0'
+        ) -join ' '
+    }
+}
+Remove-Variable -Name ohMyDevenvZoxideActivation
 $env:OH_MY_DEVENV_PROFILE_LOADED = '1'

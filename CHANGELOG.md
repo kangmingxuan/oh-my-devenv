@@ -7,6 +7,26 @@ versioning and release policy lives in
 
 ## [Unreleased]
 
+### Added
+
+- On native Windows, install fzf and zoxide through WinGet for the current
+  user. The PowerShell profile adds fzf shortcuts for history, path insertion,
+  and directory selection, plus zoxide's `z` and `zi` commands.
+
+### Changed
+
+- The next Windows apply reruns hook 20 because the system WinGet manifest
+  hash changes. Hook 55 runs on every apply and refreshes the available
+  PowerShell completions because its fingerprint includes that manifest.
+
+### Fixed
+
+- The Windows Ctrl+R picker works with older fzf releases that support line
+  highlighting. The Windows `zi` picker defaults to fullscreen for non-ASCII
+  input and preserves a nonempty `_ZO_FZF_OPTS` value.
+- Reloading the Windows PowerShell profile preserves zoxide directory tracking,
+  with either the managed prompt or a custom overlay prompt.
+
 ## [0.7.0] - 2026-11-29
 
 ### Added

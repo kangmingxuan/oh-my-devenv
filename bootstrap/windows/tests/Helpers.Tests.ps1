@@ -426,6 +426,158 @@ if (Get-Module -Name PSReadLine) {
         $result.Stdout | Should -BeExactly $expected
     }
 
+    It 'loads optional shell tools <Loads> time(s) with PSReadLine=<ReadLine>, fzf=<Fzf>, zoxide=<Zoxide>, overlay init=<OverlayInit>, zi options=<OptionsCase>' -ForEach @(
+        @{ Loads = 1; ReadLine = $true; Fzf = $true; Zoxide = $true; OverlayInit = $false; OptionsCase = 'unset'; ZoxideOptions = $null }
+        @{ Loads = 1; ReadLine = $false; Fzf = $true; Zoxide = $true; OverlayInit = $false; OptionsCase = 'unset'; ZoxideOptions = $null }
+        @{ Loads = 1; ReadLine = $true; Fzf = $false; Zoxide = $false; OverlayInit = $false; OptionsCase = 'unset'; ZoxideOptions = $null }
+        @{ Loads = 1; ReadLine = $true; Fzf = $true; Zoxide = $false; OverlayInit = $false; OptionsCase = 'unset'; ZoxideOptions = $null }
+        @{ Loads = 1; ReadLine = $true; Fzf = $false; Zoxide = $true; OverlayInit = $false; OptionsCase = 'empty'; ZoxideOptions = '' }
+        @{ Loads = 1; ReadLine = $true; Fzf = $false; Zoxide = $true; OverlayInit = $false; OptionsCase = 'custom'; ZoxideOptions = '--height=60% --exact' }
+        @{ Loads = 2; ReadLine = $true; Fzf = $false; Zoxide = $true; OverlayInit = $false; OptionsCase = 'unset'; ZoxideOptions = $null }
+        @{ Loads = 2; ReadLine = $true; Fzf = $false; Zoxide = $true; OverlayInit = $true; OptionsCase = 'unset'; ZoxideOptions = $null }
+    ) {
+        $source = Join-Path $PSScriptRoot '../../../dot_config/oh-my-devenv/powershell'
+        foreach ($file in @('profile.ps1', 'robbyrussell.omp.json', 'completions.ps1')) {
+            [IO.File]::Copy((Join-Path $source $file), (Join-Path $TestDrive $file), $true)
+        }
+        [IO.File]::WriteAllText((Join-Path $TestDrive 'environment.ps1'), @'
+function Read-ManagedGoStack { param([string]$Path) $false }
+function Get-ManagedProfilePathEntry { param([switch]$Go) 'fixture-managed-bin' }
+function ConvertTo-PathKey { param([string]$Path) $Path.ToUpperInvariant() }
+function Get-PathApplication {
+    param([string]$Name, [switch]$Optional)
+    if ($Name -eq 'oh-my-posh' -or
+        ($Name -eq 'fzf' -and $env:PROFILE_FIXTURE_FZF -eq 'True') -or
+        ($Name -eq 'zoxide' -and $env:PROFILE_FIXTURE_ZOXIDE -eq 'True')) {
+        @{ Source = Join-Path $PSScriptRoot "$Name.ps1" }
+    }
+}
+'@)
+        [IO.File]::WriteAllText((Join-Path $TestDrive 'oh-my-posh.ps1'), @'
+param($Init, $Shell, $ConfigFlag, $Theme)
+$global:LASTEXITCODE = 0
+"`$env:POSH_CONFIG = '$Theme'"
+'$env:POSH_SESSION_ID = "fixture"'
+'function prompt { "posh> " }'
+'@)
+        [IO.File]::WriteAllText((Join-Path $TestDrive 'zoxide.ps1'), @'
+if (($args -join ' ') -cne 'init powershell') { throw 'Unexpected zoxide arguments.' }
+if ($env:PATH -ceq 'fixture-overlay-bin') { throw 'zoxide resolved before managed PATH restoration.' }
+$global:LASTEXITCODE = 0
+{
+    $global:fixtureZoxideInitCount++
+    function global:__zoxide_hook {
+        $global:fixtureTrackedDirectory = $PWD.Path
+        $global:fixtureTrackCount++
+    }
+    $global:__zoxide_hooked = Get-Variable -Name __zoxide_hooked -ValueOnly -ErrorAction Ignore
+    if ($global:__zoxide_hooked -ne 1) {
+        $global:__zoxide_hooked = 1
+        $global:__zoxide_prompt_old = $Function:prompt
+        function global:prompt {
+            if ($null -ne $__zoxide_prompt_old) {
+                & $__zoxide_prompt_old
+            }
+            $null = __zoxide_hook
+        }
+    }
+    Set-Alias -Scope Global -Name z -Value Write-Output
+    Set-Alias -Scope Global -Name zi -Value Write-Output
+}.ToString()
+'@)
+        [IO.File]::WriteAllText((Join-Path $TestDrive 'fzf.ps1'), "throw 'fzf must start only after a key press.'")
+        [IO.File]::WriteAllText((Join-Path $TestDrive 'profile.local.ps1'), @'
+$fixturePromptBeforeOverlay = prompt
+$fixtureConfigBeforeOverlay = $env:OH_MY_DEVENV_POSH_CONFIG
+function prompt { 'overlay> ' }
+if ($env:PROFILE_FIXTURE_OVERLAY_INIT -eq 'True') {
+    $fixtureActivation = & (Join-Path $PSScriptRoot 'zoxide.ps1') init powershell
+    Invoke-Expression -Command $fixtureActivation
+}
+$env:PATH = 'fixture-overlay-bin'
+'@)
+        $runner = Join-Path $TestDrive 'run-optional-profile.ps1'
+        [IO.File]::WriteAllText($runner, @'
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+if ($env:PROFILE_FIXTURE_READLINE -eq 'True') {
+    Import-Module PSReadLine
+    Set-PSReadLineOption -EditMode Windows
+}
+$global:fixtureZoxideInitCount = 0
+$global:fixtureTrackedDirectory = $null
+$global:fixtureTrackCount = 0
+$ziOptionsBeforeProfile = $env:_ZO_FZF_OPTS
+$prompts = @(
+    for ($load = 1; $load -le [int]$env:PROFILE_FIXTURE_LOADS; $load++) {
+        . (Join-Path $PSScriptRoot 'profile.ps1')
+        Set-Location -LiteralPath (Join-Path $PSScriptRoot "tracking-target-$load")
+        $previousTrackCount = $global:fixtureTrackCount
+        $text = prompt
+        @{
+            Text = $text
+            TrackCount = $global:fixtureTrackCount - $previousTrackCount
+            TrackedDirectory = $global:fixtureTrackedDirectory
+        }
+    }
+)
+$readLineLoaded = [bool](Get-Module -Name PSReadLine)
+@{
+    ReadLine = $readLineLoaded
+    Fzf = if ($readLineLoaded) { @(Get-PSReadLineKeyHandler -Bound | Where-Object Function -Like 'Fzf*').Count } else { 0 }
+    Z = [bool](Get-Alias -Name z -ErrorAction SilentlyContinue)
+    Zi = [bool](Get-Alias -Name zi -ErrorAction SilentlyContinue)
+    ZiOptionsBeforeProfile = $ziOptionsBeforeProfile
+    ZiOptions = $env:_ZO_FZF_OPTS
+    PromptBeforeOverlay = $fixturePromptBeforeOverlay
+    ConfigBeforeOverlay = $fixtureConfigBeforeOverlay
+    Prompts = $prompts
+    InitCount = $global:fixtureZoxideInitCount
+    Loaded = $env:OH_MY_DEVENV_PROFILE_LOADED
+} | ConvertTo-Json -Depth 3 -Compress
+'@)
+        $targets = @(
+            foreach ($load in 1..$Loads) {
+                [IO.Directory]::CreateDirectory((Join-Path $TestDrive "tracking-target-$load")).FullName
+            }
+        )
+        $pwsh = Join-Path $PSHOME $(if ($IsWindows) { 'pwsh.exe' } else { 'pwsh' })
+        $result = Invoke-NativeCommand -Executable $pwsh -Arguments @('-NoProfile', '-File', $runner) -Environment @{
+            PROFILE_FIXTURE_LOADS = $Loads.ToString()
+            PROFILE_FIXTURE_READLINE = $ReadLine.ToString()
+            PROFILE_FIXTURE_FZF = $Fzf.ToString()
+            PROFILE_FIXTURE_ZOXIDE = $Zoxide.ToString()
+            PROFILE_FIXTURE_OVERLAY_INIT = $OverlayInit.ToString()
+            _ZO_FZF_OPTS = $ZoxideOptions
+            OH_MY_DEVENV_PROBE_PROMPT = '1'
+            OH_MY_DEVENV_PROBE_COMPLETION_LOCAL_DATA = $TestDrive
+            OH_MY_DEVENV_PROFILE_LOADED = $null
+        }
+        $result.Stderr | Should -BeNullOrEmpty
+        $state = ConvertFrom-Json -InputObject $result.Stdout
+        $state.ReadLine | Should -Be $ReadLine
+        $state.Fzf | Should -Be $(if ($ReadLine -and $Fzf) { 3 } else { 0 })
+        $state.Z | Should -Be $Zoxide
+        $state.Zi | Should -Be $Zoxide
+        [object]::Equals($state.ZiOptionsBeforeProfile, $ZoxideOptions) | Should -BeTrue
+        if ($Zoxide -and [string]::IsNullOrEmpty($ZoxideOptions)) {
+            $state.ZiOptions -split ' ' | Should -Contain '--no-height'
+            $state.ZiOptions | Should -Not -Match '(?:^|\s)--height(?:[=\s]|$)'
+        } else {
+            $state.ZiOptions | Should -BeExactly $ZoxideOptions
+        }
+        $state.PromptBeforeOverlay | Should -BeExactly 'posh> '
+        $state.ConfigBeforeOverlay | Should -BeExactly (Join-Path $TestDrive 'robbyrussell.omp.json')
+        $state.InitCount | Should -Be ($Loads * ([int]$Zoxide + [int]$OverlayInit))
+        $state.Prompts.Count | Should -Be $Loads
+        for ($i = 0; $i -lt $Loads; $i++) {
+            $state.Prompts[$i].Text | Should -BeExactly 'overlay> '
+            $state.Prompts[$i].TrackCount | Should -Be ([int]$Zoxide)
+            $state.Prompts[$i].TrackedDirectory | Should -Be $(if ($Zoxide) { $targets[$i] })
+        }
+        $state.Loaded | Should -BeExactly '1'
+    }
+
     It 'rejects a function that shadows the expected application when invoked by its bare name' {
         $probe = Join-Path $PSScriptRoot '../profile-probe.ps1'
         $fixtureProfile = Join-Path $TestDrive 'shadowing-profile.ps1'
