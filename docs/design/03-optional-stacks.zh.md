@@ -126,7 +126,7 @@ chezmoi 逐个 apply 条目，并在 apply 某个条目时才渲染它。所以�
 - 对渲染后的 mise 配置计算 hash。Hook 40 使用完整的渲染结果，hook 50 和 55 省略其中的 Node 条目。Go 关闭时，提高 Go 版本号不会改变这些 hash。
 - 只在栈开启时，对仅属于 Go 的输入（`go-tools.txt`、`install-go-tools.sh`、`install-go-tools.ps1`）计算 hash。
 - 不改变 mise 工具表的栈（例如阶段 2 的 `python-tools`），必须通过每个受影响 hook 实际使用的输入，或通过一个显式渲染的开关值，让这些 hook 发生变化。
-- 切换 Go 会改变 Unix hook 40、50、55 和 Windows hook 40、50。agents 开启时，也会改变 hook 51，因为启动器查找使用依赖 Go 选择的路径。两种平台的 hook 60 每次 apply 都运行，并接收完整的生效栈选择。
+- 切换 Go 会改变两种平台的 hook 40、50、55。在 Windows 上，它会改变 hook 55 的安装器栈参数和补全指纹。agents 开启时，切换 Go 也会改变 hook 51，因为启动器查找使用依赖 Go 选择的路径。两种平台的 hook 60 都接收完整的生效栈选择。
 - Windows 55 和 60 是 `run_after` hook，每次 apply 都会运行。它们通过参数获得开关。Windows 55 先加入每个可用目标，再检查这个目标已存的指纹；收集完所有目标后再清理。在这个循环之前按归属筛选。这样，归属筛选和清理在指纹不变时也能工作。D5 对输入 hash 的修改仍可能在切换时改变指纹。切换测试覆盖这一点。
 
 ### D6. 关闭栈是停止管理，不是卸载

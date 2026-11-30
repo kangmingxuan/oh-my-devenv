@@ -260,10 +260,10 @@ The uv installer and health check resolve `mise which python` from `/` to use
 the global selection, including the user's `config.local.toml` overlay,
 independently of project configuration in the caller's directory.
 The uv installer rebuilds unhealthy environments and uses `--python` with that
-interpreter. The ecosystem hook reruns when the repository's mise configuration
-changes. It does not rerun when you change the Python version only in
-`config.local.toml`. In that case, install the new Python, then rebuild the uv
-tools:
+interpreter. A change to the repository's active Python or uv pin reruns
+hook 50. Its mise hash covers the rendered configuration with the Node entry
+omitted. If you change Python only in `config.local.toml`, install the new
+Python and rebuild the uv tools manually.
 
 ```bash
 (cd / && mise install python)

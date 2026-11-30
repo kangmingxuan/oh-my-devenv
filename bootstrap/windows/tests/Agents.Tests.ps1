@@ -151,6 +151,22 @@ Describe 'Windows agent hook transitions' {
             if ($LASTEXITCODE -ne 0) { throw "Hook $Hook fixture could not render." }
             $render -join "`n"
         }
+
+        function Get-FixtureCompletionFingerprint {
+            param([string]$Render)
+            if ($Render -cnotmatch "(?m)^[ \t]*-Fingerprint '([0-9a-f]{64})'") {
+                throw 'The completion installer fingerprint argument is missing.'
+            }
+            $Matches[1]
+        }
+
+        function Get-FixtureStackArgument {
+            param([string]$Render)
+            if ($Render -cnotmatch "(?m)^[ \t]*(?:-Action install -Platform windows )?-EnabledStacks @\('([a-z -]*)'\.Split\(") {
+                throw 'The installer stack argument is missing.'
+            }
+            $Matches[1]
+        }
     }
 
     BeforeEach {
@@ -159,6 +175,17 @@ Describe 'Windows agent hook transitions' {
         foreach ($directory in '.chezmoiscripts', '.chezmoitemplates', 'bootstrap', 'dot_config') {
             Copy-Item -LiteralPath (Join-Path $repo $directory) -Destination $source -Recurse
         }
+        $manifests = Join-Path $source 'bootstrap/manifests'
+        [IO.File]::WriteAllLines((Join-Path $manifests 'ecosystem/uv-tools.txt'), @(
+            'fixture-core==1.2.3'
+            "fixture-python==1.2.3`tpython-tools"
+        ))
+        [IO.File]::WriteAllText((Join-Path $manifests 'ecosystem/go-tools.txt'), "example.invalid/fixture/tool@v1.2.3`n")
+        # The ownerless tool may come from GOBIN, so Go still affects lookup.
+        [IO.File]::WriteAllLines((Join-Path $manifests 'shell/completions.txt'), @(
+            'tool'
+            "fixture-python`tpython-tools"
+        ))
         $config = Join-Path $source 'fixture.toml'
         [IO.File]::WriteAllText($config, '')
         $stacks = @{ go = $true; node = $true; 'python-tools' = $true; agents = $true }
@@ -188,14 +215,69 @@ Describe 'Windows agent hook transitions' {
     It 'changes only <Expected> when <Path> is edited' -ForEach @(
         @{ Path = 'bootstrap/manifests/ecosystem/agent-clis.txt'; Row = '# fixture edit'; Expected = '51' }
         @{ Path = 'bootstrap/windows/install-agent-clis.ps1'; Row = '# fixture edit'; Expected = '51' }
-        @{ Path = 'bootstrap/manifests/ecosystem/go-tools.txt'; Row = '# fixture edit'; Expected = '50,55' }
-        @{ Path = 'bootstrap/manifests/ecosystem/uv-tools.txt'; Row = 'fixture-package==1.2.3'; Expected = '50,55' }
     ) {
         [IO.File]::AppendAllText((Join-Path $source $Path), "`n$Row`n")
         $changed = @($hooks.Keys | Where-Object {
             (Get-FixtureHookRender -Hook $_ -Stacks $stacks) -cne $before[$_]
         })
         ($changed -join ',') | Should -BeExactly $Expected
+    }
+
+    It 'changes the completion fingerprint only when the <Stack> pin is selected' -ForEach @(
+        @{ Stack = 'go'; Manifest = 'ecosystem/go-tools.txt'; Pin = 'tool@v1.2.3' }
+        @{ Stack = 'python-tools'; Manifest = 'ecosystem/uv-tools.txt'; Pin = 'fixture-python==1.2.3' }
+    ) {
+        $file = Join-Path $manifests $Manifest
+        $original = [IO.File]::ReadAllText($file)
+        $updated = $original.Replace($Pin, $Pin.Replace('1.2.3', '1.2.4'))
+        $updated | Should -Not -BeExactly $original
+        [IO.File]::WriteAllText($file, $updated)
+
+        $after = @{}
+        foreach ($hook in $hooks.Keys) { $after[$hook] = Get-FixtureHookRender -Hook $hook -Stacks $stacks }
+        $changed = @($hooks.Keys | Where-Object { $after[$_] -cne $before[$_] })
+        ($changed -join ',') | Should -BeExactly '50,55'
+        (Get-FixtureCompletionFingerprint $after['55']) | Should -Not -BeExactly (Get-FixtureCompletionFingerprint $before['55'])
+
+        $stacks[$Stack] = $false
+        $disabledAfter = Get-FixtureHookRender -Hook '55' -Stacks $stacks
+        [IO.File]::WriteAllText($file, $original)
+        $disabledBefore = Get-FixtureHookRender -Hook '55' -Stacks $stacks
+        (Get-FixtureCompletionFingerprint $disabledAfter) | Should -BeExactly (Get-FixtureCompletionFingerprint $disabledBefore)
+    }
+
+    It 'passes Go for completion lookup even without a Go-owned row' {
+        (Get-FixtureStackArgument $before['50']) | Should -BeExactly 'python-tools'
+        (Get-FixtureStackArgument $before['55']) | Should -BeExactly 'go python-tools'
+        $stacks.go = $false
+        $goOff = Get-FixtureHookRender -Hook '55' -Stacks $stacks
+        (Get-FixtureStackArgument $goOff) | Should -BeExactly 'python-tools'
+        (Get-FixtureCompletionFingerprint $goOff) | Should -Not -BeExactly (Get-FixtureCompletionFingerprint $before['55'])
+    }
+
+    It 'scopes the installer arguments when Node owns a row in <Manifest>' -ForEach @(
+        @{
+            Manifest = 'ecosystem/uv-tools.txt'; Row = "fixture-node==1.2.3`tnode"; ExpectedHooks = '40,50,55,60'
+            UvStacks = 'node python-tools'; CompletionStacks = 'go python-tools'
+        }
+        @{
+            Manifest = 'shell/completions.txt'; Row = "fixture-node`tnode"; ExpectedHooks = '40,55,60'
+            UvStacks = 'python-tools'; CompletionStacks = 'go node python-tools'
+        }
+    ) {
+        [IO.File]::AppendAllText((Join-Path $manifests $Manifest), "`n$Row`n")
+        $nodeOn = @{}
+        foreach ($hook in $hooks.Keys) { $nodeOn[$hook] = Get-FixtureHookRender -Hook $hook -Stacks $stacks }
+        (Get-FixtureStackArgument $nodeOn['50']) | Should -BeExactly $UvStacks
+        (Get-FixtureStackArgument $nodeOn['55']) | Should -BeExactly $CompletionStacks
+
+        $stacks.node = $false
+        $changed = @($hooks.Keys | Where-Object {
+            (Get-FixtureHookRender -Hook $_ -Stacks $stacks) -cne $nodeOn[$_]
+        })
+        ($changed -join ',') | Should -BeExactly $ExpectedHooks
+        (Get-FixtureStackArgument (Get-FixtureHookRender -Hook '50' -Stacks $stacks)) | Should -BeExactly 'python-tools'
+        (Get-FixtureStackArgument (Get-FixtureHookRender -Hook '55' -Stacks $stacks)) | Should -BeExactly 'go python-tools'
     }
 }
 

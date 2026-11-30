@@ -1450,6 +1450,30 @@ cp "$repo_root"/.chezmoiscripts/run_onchange_after_{40,50,51,55}-*.sh.tmpl \
 cp "$repo_root/dot_config/mise/config.toml.tmpl" "$stack_source/dot_config/mise/"
 cp "$repo_root/dot_local/share/oh-my-devenv/xdg.sh" "$stack_source/dot_local/share/oh-my-devenv/"
 cp "$script_dir"/{common,stack-selection,uv-tools,install-shell-completions,install-agent-clis}.sh "$stack_source/bootstrap/scripts/"
+stack_agent_manifest="$stack_source/bootstrap/manifests/ecosystem/agent-clis.txt"
+printf 'agy\thttps://installer.invalid/unix\thttps://installer.invalid/windows\n' >"$stack_agent_manifest"
+mkdir -p "$stack_home/stubs"
+: >"$stack_calls"
+cat >"$stack_home/stubs/curl" <<'EOF'
+#!/bin/bash
+set -euo pipefail
+printf 'agent download\n' >>"$STACK_CALLS"
+while [[ "$1" != -o ]]; do shift; done
+[[ $# == 3 && "$3" == https://installer.invalid/unix ]] || exit 1
+cat >"$2" <<'INSTALLER'
+#!/bin/bash
+set -euo pipefail
+for rc in .bashrc .bash_profile .profile .zshrc .zprofile; do
+  printf 'vendor wrote profile\n' >>"$HOME/$rc"
+done
+sed '/^alias agy=/d' "$HOME/.zshrc" >"$HOME/.zshrc.cleaned"
+mv "$HOME/.zshrc.cleaned" "$HOME/.zshrc"
+[[ "$1" == --dir ]]
+printf '#!/bin/bash\n[[ "$1" == --version ]]\n' >"$2/agy"
+chmod +x "$2/agy"
+INSTALLER
+EOF
+chmod +x "$stack_home/stubs/curl"
 cat >"$stack_home/.local/bin/mise" <<'EOF'
 #!/bin/bash
 if [[ "$*" == "install --yes" ]]; then
@@ -1499,12 +1523,20 @@ apply_stack_fixture() {
   local go_enabled="$1"
   local node_enabled="${2:-true}" python_tools_enabled="${3:-false}"
   local override_stacks="${4:-}" agents_enabled="${5:-false}"
+  local downloads_before="" apply_status=0
   printf '[data]\ndesktopBaseline = false\n[data.stacks]\ngo = %s\nnode = %s\npython-tools = %s\nagents = %s\n' \
     "$go_enabled" "$node_enabled" "$python_tools_enabled" "$agents_enabled" >"$stack_config"
+  if [[ "$agents_enabled" == false ]]; then
+    downloads_before="$(grep -Fxc 'agent download' "$stack_calls" || true)"
+  fi
   env -i HOME="$stack_home" PATH="$stack_home/stubs:/usr/bin:/bin" NO_COLOR=1 STACK_CALLS="$stack_calls" \
     XDG_DATA_HOME="$stack_home/.local/share" OH_MY_DEVENV_SMOKE_COMPLETION_ROOT="$completion_system_fixture" \
     "$stack_chezmoi" --config="$stack_config" --source="$stack_source" --destination="$stack_home" \
-    --persistent-state="$stack_home.boltdb" --override-data "{\"chezmoi\":$supported_linux_chezmoi_data$override_stacks}" apply
+    --persistent-state="$stack_home.boltdb" --override-data "{\"chezmoi\":$supported_linux_chezmoi_data$override_stacks}" apply || apply_status=$?
+  if [[ "$agents_enabled" == false && "$(grep -Fxc 'agent download' "$stack_calls" || true)" != "$downloads_before" ]]; then
+    fail_test 'An agents-off apply attempted an agent download'
+  fi
+  return "$apply_status"
 }
 
 assert_only_stack_check_ran() {
@@ -1663,28 +1695,6 @@ fi
 assert_python_completions absent 'All-off override'
 
 smoke_phase "Testing agent stack transitions and hook hashes..."
-stack_agent_manifest="$stack_source/bootstrap/manifests/ecosystem/agent-clis.txt"
-printf 'agy\thttps://installer.invalid/unix\thttps://installer.invalid/windows\n' >"$stack_agent_manifest"
-mkdir -p "$stack_home/stubs"
-cat >"$stack_home/stubs/curl" <<'EOF'
-#!/bin/bash
-set -euo pipefail
-while [[ "$1" != -o ]]; do shift; done
-printf 'agent download\n' >>"$STACK_CALLS"
-cat >"$2" <<'INSTALLER'
-#!/bin/bash
-set -euo pipefail
-for rc in .bashrc .bash_profile .profile .zshrc .zprofile; do
-  printf 'vendor wrote profile\n' >>"$HOME/$rc"
-done
-sed '/^alias agy=/d' "$HOME/.zshrc" >"$HOME/.zshrc.cleaned"
-mv "$HOME/.zshrc.cleaned" "$HOME/.zshrc"
-[[ "$1" == --dir ]]
-printf '#!/bin/bash\n[[ "$1" == --version ]]\n' >"$2/agy"
-chmod +x "$2/agy"
-INSTALLER
-EOF
-chmod +x "$stack_home/stubs/curl"
 for rc in bashrc bash_profile profile zshrc zprofile; do
   printf '# managed fixture\nalias agy=fixture\n' >"$stack_source/dot_$rc"
   cp "$stack_source/dot_$rc" "$stack_home/.$rc"
@@ -2726,7 +2736,8 @@ run_check_fixture "$darwin_chezmoi_data" bash "$check_root/bootstrap/scripts/che
 assert_file_contains "$check_root/opt-out.log" 'All checks passed.'
 assert_file_not_contains "$check_root/calls" 'ghostty +validate-config'
 printf '[data]\ndesktopBaseline = true\n[data.stacks]\ngo = true\nnode = true\npython-tools = true\nagents = true\n' >"$check_config"
-for failed_check in mise ghostty python; do
+for failed_check in mise ghostty python uv; do
+  : >"$check_root/calls"
   if FAIL_CHECK="$failed_check" run_check_fixture "$darwin_chezmoi_data" \
     bash "$check_root/bootstrap/scripts/check.sh" "$check_config" \
     >"$check_root/failure.out" 2>"$check_root/failure.err"; then
@@ -2742,6 +2753,11 @@ for failed_check in mise ghostty python; do
       { previous = last; last = $0 }
       END { exit !found }
     ' "$check_root/failure.err" || fail_test "mise probe details must follow their stderr header"
+  elif [[ "$failed_check" == uv ]]; then
+    assert_file_contains "$check_root/failure.err" 'could not resolve the mise-selected uv'
+    assert_file_contains "$check_root/calls" 'completions darwin'
+    assert_file_not_contains "$check_root/calls" 'PATH uv'
+    assert_file_not_contains "$check_root/calls" 'selected-uv tool'
   fi
 done
 expect_failure "$check_root/usage.err" bash "$script_dir/check.sh" extra extra extra extra
