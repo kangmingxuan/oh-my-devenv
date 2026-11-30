@@ -7,6 +7,18 @@ versioning and release policy lives in
 
 ## [Unreleased]
 
+### Added
+
+- On native Windows, install fzf and zoxide through WinGet for the current
+  user. The PowerShell profile adds fzf shortcuts for history, path insertion,
+  and directory selection, plus zoxide's `z` and `zi` commands.
+
+### Changed
+
+- The next Windows apply reruns hook 20 because the system WinGet manifest
+  hash changes. Hook 55 runs on every apply and refreshes the available
+  PowerShell completions because its fingerprint includes that manifest.
+
 ## [0.7.0] - 2026-11-29
 
 ### Added

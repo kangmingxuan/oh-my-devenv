@@ -242,6 +242,15 @@ and binds Tab to a completion menu, matching the Unix Oh My Zsh baseline. The lo
 PowerShell overlay runs after initialization and can override the prompt and
 these key settings.
 
+The system baseline also installs fzf and zoxide through WinGet. In a new
+interactive PowerShell terminal, press Ctrl+R to recall a command into the
+buffer, Ctrl+T to insert selected paths, or Alt+C to switch directories.
+These bindings require PSReadLine and `fzf` on `PATH`. Use `z` to jump to a
+frequently visited directory or `zi` to choose one interactively when
+`zoxide` is on `PATH`. The local overlay can override the fzf bindings and
+define a custom prompt. zoxide wraps the final prompt after the overlay so
+directory tracking continues with that prompt.
+
 Apply installs PowerShell completions for available core commands and
 available commands in enabled stacks. It logs and skips a selected command
 when its application is absent from `PATH`. Each inventory command must have a PowerShell generator

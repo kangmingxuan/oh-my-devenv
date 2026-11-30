@@ -296,11 +296,14 @@ The body mirrors the Unix env templates where they apply on Windows:
 - Activate mise with `(&mise activate pwsh) | Out-String | Invoke-Expression`, only when `mise` is on `PATH`. The Unix rc files guard activation in the same way.
 - After mise activation, resolve the first `oh-my-posh` application on `PATH`. When it exists, initialize it with the managed `~/.config/oh-my-devenv/powershell/robbyrussell.omp.json`. This local theme follows the Unix `robbyrussell` profile. The theme and its MIT notice are from [Oh My Posh v33.0.0](https://github.com/JanDeDobbeleer/oh-my-posh/tree/v33.0.0).
 - The theme disables automatic upgrades and upgrade notices. A device-level `oh-my-posh enable upgrade` or `oh-my-posh enable notice` overrides these theme settings. The theme does not enable `async`. In async mode, Oh My Posh loads its module on the first prompt draw and returns no prompt text, so PowerShell draws its default prompt once. The profile uses `init pwsh`. Oh My Posh loads its rendering module and installs its prompt function during profile startup, so the first prompt uses the theme. The theme loads from disk. Its path and Git segments use local state. The user chose synchronous loading on 2026-11-23 after the first live apply showed the default first prompt. [Feature selection](https://github.com/JanDeDobbeleer/oh-my-posh/blob/v33.0.0/src/config/config.go#L144-L191), [upgrade settings](https://github.com/JanDeDobbeleer/oh-my-posh/blob/v33.0.0/src/config/config.go#L246-L272), [enable command](https://github.com/JanDeDobbeleer/oh-my-posh/blob/v33.0.0/src/cli/enable.go#L17-L54), [PowerShell init generator](https://github.com/JanDeDobbeleer/oh-my-posh/blob/v33.0.0/src/shell/init.go#L46-L63), [source command](https://github.com/JanDeDobbeleer/oh-my-posh/blob/v33.0.0/src/shell/init.go#L229-L291).
-- A script host with redirected console input or output skips prompt initialization. It still loads the rest of the profile and the local overlay. The checker explicitly enables prompt initialization in its fresh PowerShell process so it can verify the same init path.
+- A script host with redirected console input or output skips Oh My Posh initialization. It still loads the rest of the profile and the local overlay. The checker explicitly enables Oh My Posh initialization in its fresh PowerShell process so it can verify the same init path.
 - The init script exports the resolved `POSH_CONFIG` and a `POSH_SESSION_ID`. After the generated script installs the prompt function, the profile records that config path before the overlay runs. The checker clears inherited values in its fresh PowerShell process and requires that recorded path to match the deployed theme. [Session variables](https://github.com/JanDeDobbeleer/oh-my-posh/blob/v33.0.0/src/shell/init.go#L315-L326), [prompt installation](https://github.com/JanDeDobbeleer/oh-my-posh/blob/v33.0.0/src/shell/scripts/omp.ps1#L981-L996).
+- With PSReadLine loaded and `fzf` on `PATH`, the profile binds Ctrl+R, Ctrl+T, and Alt+C after setting Emacs edit mode. Ctrl+R searches PSReadLine history and replaces the buffer without executing it. It preserves multiline entries. Ctrl+T inserts selected paths at the cursor and quotes them as needed. Alt+C changes to the selected directory and redraws the prompt. The path walkers include hidden entries and follow links. fzf reads `FZF_DEFAULT_OPTS` directly. [fzf Zsh key bindings](https://github.com/junegunn/fzf/blob/v0.75.0/shell/key-bindings.zsh)
+- The Unix fzf bindings default to `--height 40%`, and the Windows bindings use fullscreen (`--no-height`) because fzf requires it for non-ASCII input on Windows. [fzf 0.54.2 changelog](https://github.com/junegunn/fzf/blob/v0.54.2/CHANGELOG.md#0542), [issue #3799](https://github.com/junegunn/fzf/issues/3799)
 - Dot-source owned PowerShell completion scripts in the profile's session scope before the overlay. Their helper functions remain available when the completers run. Load them when both console streams are unredirected or when `OH_MY_DEVENV_PROBE_PROMPT=1`. The checker sets that flag in a fresh PowerShell process with redirected streams. After the profile returns, it uses `TabExpansion2` to require subcommand results for `chezmoi` and `uv`.
-- Load the local overlay at `~/.config/oh-my-devenv/powershell/profile.local.ps1` when it exists. It can override the prompt.
+- Load the local overlay at `~/.config/oh-my-devenv/powershell/profile.local.ps1` when it exists. It can rebind keys and choose the prompt that the session displays. The final zoxide step controls the tracking wrapper and defines its default `z` and `zi` aliases after the overlay.
 - After the optional overlay, prepend any missing managed directories, including the effective `GOBIN`, on every profile load. Preserve the existing `PATH` order and entries.
+- If `zoxide` is on `PATH` after that restoration, run `zoxide init powershell` as the last prompt step. The generated script wraps the final prompt and keeps directory tracking active with an overlay prompt. If the overlay installed a zoxide wrapper, the upstream guard preserves it. [zoxide PowerShell template](https://github.com/ajeetdsouza/zoxide/blob/v0.10.0/templates/powershell.txt)
 
 The profile affects PowerShell sessions only. Applications started from the Windows shell, such as an IDE launched from the Start menu, do not load it. The persistent user `Path` entries cover these applications (section 7).
 
@@ -345,6 +348,8 @@ The [system manifest](../../bootstrap/manifests/system/winget-packages.json) hol
 | `BurntSushi.ripgrep.MSVC` | Portable in a ZIP archive |
 | `jqlang.jq` | Portable |
 | `JanDeDobbeleer.OhMyPosh` | MSIX, declared as `appx` in the [catalog](https://github.com/microsoft/winget-pkgs/blob/master/manifests/j/JanDeDobbeleer/OhMyPosh/33.0.0/JanDeDobbeleer.OhMyPosh.installer.yaml) |
+| `junegunn.fzf` | Portable in a ZIP archive. User scope selects it over the machine-scope MSI. [Catalog](https://github.com/microsoft/winget-pkgs/blob/master/manifests/j/junegunn/fzf/0.75.0/junegunn.fzf.installer.yaml) |
+| `ajeetdsouza.zoxide` | Portable in a ZIP archive. [Catalog](https://github.com/microsoft/winget-pkgs/blob/master/manifests/a/ajeetdsouza/zoxide/0.10.0/ajeetdsouza.zoxide.installer.yaml) |
 
 WinGet applies the manifest's user scope to the Oh My Posh MSIX.
 [Installer type mapping](https://github.com/microsoft/winget-cli/blob/v1.11.510/src/AppInstallerCommonCore/Manifest/ManifestCommon.cpp#L144-L151),
@@ -352,13 +357,13 @@ WinGet applies the manifest's user scope to the Oh My Posh MSIX.
 
 | Excluded or deferred tools | Reason |
 | --- | --- |
-| `fd`, `bat`, `fzf` | `Get-ChildItem` and `Get-Content` cover routine file lookup and reading. PowerShell filtering covers routine selection. |
+| `fd`, `bat` | `Get-ChildItem` and `Get-Content` cover routine file lookup and reading. |
 | `yq`, `shellcheck`, `shfmt` | YAML editing and Unix shell maintenance have limited use in this Windows baseline. |
 | Everything | Fast NTFS indexing without elevation uses a service that requires administrator rights to install. [Everything Service](https://www.voidtools.com/support/everything/everything_service/) |
 | 7-Zip | Windows 11 24H2 extracts ordinary 7z and RAR archives in File Explorer. [Microsoft Support](https://support.microsoft.com/en-gb/windows/experience/storage-filemanagement/zip-and-unzip-files) |
 | DevToys | The current DevToys app catalog entry is a 2.0 preview. [WinGet catalog](https://github.com/microsoft/winget-pkgs/tree/master/manifests/d/DevToys-app/DevToys) |
 | `gsudo` | Elevation is outside the baseline. |
-| `zoxide`, `lazygit`, `delta` | Discuss separately in the mise layer. |
+| `lazygit`, `delta` | Discuss separately in the mise layer. |
 | `curl`, `wget`, `tree`, `zip`, `unzip` | Windows supplies `curl.exe` and built-in directory and archive tools. |
 | `ca-certificates`, `bash-completion`, `zsh` | These Unix packages do not apply to the Windows baseline. |
 | `direnv` | It evaluates `.envrc` in Bash. [Upstream implementation](https://github.com/direnv/direnv#how-it-works) |

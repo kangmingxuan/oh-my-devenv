@@ -279,11 +279,14 @@ chezmoi 可以通过 `.chezmoiexternal` 用配置数据计算目标路径。Clau
 - 仅在 `mise` 位于 `PATH` 上时，用 `(&mise activate pwsh) | Out-String | Invoke-Expression` 激活 mise。Unix rc 文件也用同样方式保护激活。
 - 激活 mise 后，查找 `PATH` 上第一个 `oh-my-posh` 应用程序。找到时，使用受管文件 `~/.config/oh-my-devenv/powershell/robbyrussell.omp.json` 初始化。这个本地主题沿用 Unix 的 `robbyrussell` 提示符。主题和 MIT 许可证声明来自 [Oh My Posh v33.0.0](https://github.com/JanDeDobbeleer/oh-my-posh/tree/v33.0.0)。
 - 主题关闭自动升级和升级通知。在设备上运行 `oh-my-posh enable upgrade` 或 `oh-my-posh enable notice` 会覆盖主题中的这两项设置。主题不启用 `async`。在 async 模式下，Oh My Posh 在首次显示提示符时才加载模块，且这一次不返回提示符文本，因此 PowerShell 会先显示一次默认提示符。profile 使用 `init pwsh`。Oh My Posh 在 profile 启动期间加载渲染模块并注册提示符函数，因此第一个提示符就使用主题。主题从磁盘加载，路径和 Git 段读取本地状态。首次实机 apply 显示了默认的第一个提示符，用户于 2026-11-23 选择同步加载。[功能选择](https://github.com/JanDeDobbeleer/oh-my-posh/blob/v33.0.0/src/config/config.go#L144-L191)、[升级设置](https://github.com/JanDeDobbeleer/oh-my-posh/blob/v33.0.0/src/config/config.go#L246-L272)、[enable 命令](https://github.com/JanDeDobbeleer/oh-my-posh/blob/v33.0.0/src/cli/enable.go#L17-L54)、[PowerShell 初始化脚本生成器](https://github.com/JanDeDobbeleer/oh-my-posh/blob/v33.0.0/src/shell/init.go#L46-L63)、[加载命令](https://github.com/JanDeDobbeleer/oh-my-posh/blob/v33.0.0/src/shell/init.go#L229-L291)。
-- 控制台输入或输出被重定向时，脚本宿主跳过提示符初始化，仍加载 profile 的其他部分和本地 overlay。检查器在新 PowerShell 进程中显式启用提示符初始化，以验证同一条初始化路径。
+- 控制台输入或输出被重定向时，脚本宿主跳过 Oh My Posh 初始化，仍加载 profile 的其他部分和本地 overlay。检查器在新 PowerShell 进程中显式启用 Oh My Posh 初始化，以验证同一条初始化路径。
 - 初始化脚本导出解析后的 `POSH_CONFIG` 和 `POSH_SESSION_ID`。生成的脚本注册提示符函数后，profile 在运行 overlay 前记录该配置路径。检查器在新 PowerShell 进程中清除继承值，并要求记录的路径与已部署主题一致。[会话变量](https://github.com/JanDeDobbeleer/oh-my-posh/blob/v33.0.0/src/shell/init.go#L315-L326)、[注册提示符](https://github.com/JanDeDobbeleer/oh-my-posh/blob/v33.0.0/src/shell/scripts/omp.ps1#L981-L996)。
+- 已加载 PSReadLine 且 `fzf` 位于 `PATH` 上时，profile 在设置 Emacs 编辑模式后绑定 Ctrl+R、Ctrl+T 和 Alt+C。Ctrl+R 搜索 PSReadLine 历史记录，用所选命令替换缓冲区，保留多行内容且不执行命令。Ctrl+T 在光标处插入所选路径，按需加引号。Alt+C 切换到所选目录并重绘提示符。路径遍历包含隐藏条目并跟随链接。fzf 直接读取 `FZF_DEFAULT_OPTS`。[fzf Zsh 键位](https://github.com/junegunn/fzf/blob/v0.75.0/shell/key-bindings.zsh)
+- Unix 的 fzf 键位默认使用 `--height 40%`，Windows 的 fzf 键位使用全屏（`--no-height`），因为 fzf 在 Windows 上仅能在全屏模式下读取非 ASCII 输入。[fzf 0.54.2 更新日志](https://github.com/junegunn/fzf/blob/v0.54.2/CHANGELOG.md#0542)、[问题 #3799](https://github.com/junegunn/fzf/issues/3799)
 - 在本地 overlay 之前，将受管 PowerShell 补全脚本 dot-source 到 profile 的会话作用域。补全运行时可以调用脚本定义的辅助函数。控制台输入和输出均未重定向，或 `OH_MY_DEVENV_PROBE_PROMPT=1` 时，加载补全脚本。检查器在有重定向的新 PowerShell 进程中设置此标志。profile 返回后，检查器用 `TabExpansion2` 验证 `chezmoi` 和 `uv` 的子命令补全。
-- 本地 overlay `~/.config/oh-my-devenv/powershell/profile.local.ps1` 存在时加载它。overlay 可以覆盖提示符。
+- 本地 overlay `~/.config/oh-my-devenv/powershell/profile.local.ps1` 存在时加载它。overlay 可以重绑键位，也可以指定会话显示的提示符。最后的 zoxide 步骤负责目录跟踪的包装，并在 overlay 之后定义默认的 `z` 和 `zi` 别名。
 - 每次加载 profile 时，在可选的 overlay 步骤后，把缺失的受管目录放到 `PATH` 最前面，包括实际生效的 `GOBIN`。保留已有的 `PATH` 条目及其顺序。
+- 恢复 `PATH` 后，如果能找到 `zoxide`，在提示符初始化的最后一步运行 `zoxide init powershell`。生成的脚本包装最终的提示符，使 overlay 自定义提示符后仍能跟踪目录切换。如果 overlay 已安装 zoxide 包装，上游的初始化检查会保留它。[zoxide PowerShell 模板](https://github.com/ajeetdsouza/zoxide/blob/v0.10.0/templates/powershell.txt)
 
 profile 只影响 PowerShell 会话。从 Windows shell 启动的应用（例如从开始菜单启动的 IDE）不会加载它。持久化的用户 `Path` 条目覆盖这些应用（第 7 节）。
 
@@ -328,6 +331,8 @@ hook 00 的 XDG 根目录检查仍只用于 Unix。Windows 不导出 `XDG_*` 变
 | `BurntSushi.ripgrep.MSVC` | ZIP 归档中的便携包 |
 | `jqlang.jq` | 便携包 |
 | `JanDeDobbeleer.OhMyPosh` | MSIX，在[目录](https://github.com/microsoft/winget-pkgs/blob/master/manifests/j/JanDeDobbeleer/OhMyPosh/33.0.0/JanDeDobbeleer.OhMyPosh.installer.yaml)中声明为 `appx` |
+| `junegunn.fzf` | ZIP 归档中的便携包。用户范围会选用此包，机器范围的 MSI 不匹配。[目录](https://github.com/microsoft/winget-pkgs/blob/master/manifests/j/junegunn/fzf/0.75.0/junegunn.fzf.installer.yaml) |
+| `ajeetdsouza.zoxide` | ZIP 归档中的便携包。[目录](https://github.com/microsoft/winget-pkgs/blob/master/manifests/a/ajeetdsouza/zoxide/0.10.0/ajeetdsouza.zoxide.installer.yaml) |
 
 WinGet 将清单要求的用户范围应用到 Oh My Posh MSIX。
 [安装器类型映射](https://github.com/microsoft/winget-cli/blob/v1.11.510/src/AppInstallerCommonCore/Manifest/ManifestCommon.cpp#L144-L151)、
@@ -335,13 +340,13 @@ WinGet 将清单要求的用户范围应用到 Oh My Posh MSIX。
 
 | 未纳入或待讨论的工具 | 原因 |
 | --- | --- |
-| `fd`、`bat`、`fzf` | `Get-ChildItem` 和 `Get-Content` 覆盖日常查找和读取文件。PowerShell 筛选覆盖日常选择。 |
+| `fd`、`bat` | `Get-ChildItem` 和 `Get-Content` 覆盖日常查找和读取文件。 |
 | `yq`、`shellcheck`、`shfmt` | YAML 编辑和 Unix shell 维护在此 Windows 基线中的使用较少。 |
 | Everything | 非提升权限下的 NTFS 快速索引依赖一项需要管理员权限才能安装的服务。[Everything 服务](https://www.voidtools.com/support/everything/everything_service/) |
 | 7-Zip | Windows 11 24H2 的文件资源管理器可解压普通 7z 和 RAR 归档。[Microsoft 支持](https://support.microsoft.com/en-gb/windows/experience/storage-filemanagement/zip-and-unzip-files) |
 | DevToys | 当前 DevToys 应用的目录条目是 2.0 预览版。[WinGet 目录](https://github.com/microsoft/winget-pkgs/tree/master/manifests/d/DevToys-app/DevToys) |
 | `gsudo` | 提权超出基线范围。 |
-| `zoxide`、`lazygit`、`delta` | 留待 mise 层单独讨论。 |
+| `lazygit`、`delta` | 留待 mise 层单独讨论。 |
 | `curl`、`wget`、`tree`、`zip`、`unzip` | Windows 提供 `curl.exe` 及内置的目录和归档工具。 |
 | `ca-certificates`、`bash-completion`、`zsh` | 这些 Unix 包不适用于 Windows 基线。 |
 | `direnv` | 它用 Bash 执行 `.envrc`。[上游实现](https://github.com/direnv/direnv#how-it-works) |
