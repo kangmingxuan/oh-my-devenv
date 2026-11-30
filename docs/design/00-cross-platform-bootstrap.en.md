@@ -25,15 +25,20 @@ Use the following layered model:
    - macOS uses `Homebrew`
    - Ubuntu / Debian use `apt`
    - Arch Linux family uses `pacman`
-3. **Desktop asset installer**: when selected, installs the complete platform bundle from a separate manifest: Ghostty and Maple Mono NF CN everywhere supported, plus OrbStack on macOS
+   - Native Windows uses `winget`
+3. **Desktop asset installer**: installs the selected platform bundle from a separate inventory. See the [desktop bundles in the reference](../02-reference.md#what-gets-installed).
 4. **mise**: manages runtime versions and binary-distributed tools such as Go / Node / Python / `golangci-lint` / `uv`
-5. **Ecosystem tool installers**: manage tools built against or run on mise-managed runtimes. This layer owns rebuilding those tools when the baseline runtime configuration changes.
+5. **Language ecosystem tool installers**: manage tools built against or run on mise-managed runtimes. This layer owns rebuilding those tools when the baseline runtime configuration changes.
    - Go: `go install` (for tools such as `gopls` and `dlv`)
    - Python: `uv tool`
    - Node: global install only when truly necessary
 6. **Shell asset installer**: manages shell frameworks and plugins that are explicit runtime dependencies of the dotfiles but are not a good fit for the system package manager
    - install `oh-my-zsh` and selected plugins
-7. **Agent CLI installer**: installs missing launchers through official vendor installers when the agents stack is enabled.
+7. **Agent CLI installer**: installs missing launchers through official vendor installers when the agents stack is enabled. See the [optional stacks design](03-optional-stacks.en.md).
+
+See the [reference hook table](../02-reference.md#bootstrap-hooks) for cadence
+on Unix and native Windows. See the [native Windows design](02-native-windows.en.md)
+for the Windows-specific adapters.
 
 **Constraint: Do not use Homebrew on Linux.**
 

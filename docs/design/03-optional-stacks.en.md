@@ -1,6 +1,6 @@
 # Technical Design: Optional Toolchain Stacks
 
-Status: accepted. Phase 1 (the Go stack) shipped in v0.6.0. Phase 2 (section 10) shipped in v0.7.0. Phase 3 is deferred; see section 6. Phase 4 (section 11, the agents stack) is implemented.
+Status: accepted. Phase 1 (the Go stack) shipped in v0.6.0. Phase 2 (section 10) shipped in v0.7.0. Phase 3 is deferred. See section 6. Phase 4 (section 11, the agents stack) shipped in v0.9.0.
 
 ## Decisions and Ownership
 
@@ -344,7 +344,7 @@ A `python-tools` toggle does not change the mise tool table. Hash only the enabl
 
 ## 11. Agents Stack Design
 
-Status: accepted on 2026-11-30. Implemented. Windows execution acceptance is tracked in B11.
+Status: accepted on 2026-11-30. Shipped in v0.9.0. See B11 for hosted CI results.
 
 Phase 4 adds an `agents` stack for Herdr and the AI agent CLIs that the user uses most. The stack reuses the phase 1 and phase 2 selection mechanism. Its members are installed by the vendors' official installers, not by mise.
 
@@ -474,18 +474,24 @@ As D6: the hook stops installing, and the check stops requiring the members. Ins
 
 ### B10. Upgrade
 
-- Existing machines on v0.7.0 or later (including v0.8.0) run `chezmoi update --init` once more. It keeps the three saved stack values and asks the new prompt, which defaults to yes.
+- When upgrading from v0.8.0 or earlier to v0.9.0 or later, run `chezmoi update --init` once. It keeps existing stack choices and asks the new prompt, which defaults to yes.
 - A plain `chezmoi update` pulls the source and then stops in `.chezmoiignore`. Until the configuration holds a valid `stacks.agents`, `chezmoi managed`, `uninstall.sh`, and `uninstall.ps1` also stop. Recover with `chezmoi init`, then `chezmoi apply`.
 
 ### B11. Windows execution acceptance
 
-Both reviewers read the Windows scripts and repository code but did not run Windows installers. The implementing pull request proves on Windows x64 and Windows ARM64:
+Both reviewers read the Windows scripts and repository code but did not run Windows installers. The Windows x64 and Windows ARM64 apply jobs must cover the following checks.
 
 - Each vendor installer actually runs under `pwsh -NoProfile -File` with stdin closed, for every member on both architectures. When hook 51 skips a member because the runner already provides it, run that installer separately in a disposable user profile, verify that the target is cold there, and capture its execution.
 - The user `Path` readback after install, and the command in a fresh session that starts from the current machine and user `Path`, as the profile probe does.
 - Verify that `agy.exe install` with `--skip-aliases` preserves the current-user PowerShell profiles, including the managed `$PROFILE.CurrentUserAllHosts`. The vendor wrapper forwards the flag.
 - An unchanged reapply, and an uninstall that keeps vendor entries.
 - Herdr's x64 build under emulation on ARM64.
+
+#### Hosted CI results for PR #105
+
+- All six apply jobs passed in both runs. Hook 51 ran the four vendor installers after each launcher lookup missed on Ubuntu host, Ubuntu desktop, Arch, macOS, Windows x64, and Windows ARM64. [Run 46399223927 (`34372fa`)](https://github.com/kangmingxuan/oh-my-devenv/actions/runs/46399223927), [run 46402099820 (`f663d23`)](https://github.com/kangmingxuan/oh-my-devenv/actions/runs/46402099820).
+- Each runner reported Codex CLI 0.172.0, Claude Code 2.1.332, Antigravity CLI 1.5.20, and Herdr 0.9.5 in its fresh-shell `--version` probes.
+- Both Windows architectures recorded the user `Path` after installation and confirmed that PowerShell profile state was preserved. On Windows ARM64, the Herdr x64 binary reported its version under emulation. [Windows x64 job](https://github.com/kangmingxuan/oh-my-devenv/actions/runs/46402099820/job/141790970395), [Windows ARM64 job](https://github.com/kangmingxuan/oh-my-devenv/actions/runs/46402099820/job/141790970369).
 
 ### B12. CI
 

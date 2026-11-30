@@ -111,6 +111,10 @@ Google Antigravity CLI (`agy`), and Herdr TUI (`herdr`) from their official
 installers. An eligible launcher already on PATH is kept with its existing
 update mechanism. The environment check runs each launcher's `--version`.
 
+When upgrading from v0.8.0 or earlier to v0.9.0 or later, run
+`chezmoi update --init` once to save the new choice. See the
+[upgrade steps](03-maintenance.md#release--rollout).
+
 Start `codex`, `claude`, and `agy` in a new terminal and follow their
 first-run sign-in prompts. Herdr needs no account.
 

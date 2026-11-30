@@ -1,6 +1,6 @@
 # 技术设计：可选工具链栈
 
-状态：已接受。阶段 1（Go 栈）已在 v0.6.0 发布。阶段 2（第 10 节）已在 v0.7.0 发布。阶段 3 已推迟，见第 6 节。阶段 4（第 11 节，agents 栈）已实现。
+状态：已接受。阶段 1（Go 栈）已在 v0.6.0 发布。阶段 2（第 10 节）已在 v0.7.0 发布。阶段 3 已推迟，见第 6 节。阶段 4（第 11 节，agents 栈）已在 v0.9.0 发布。
 
 ## 决策与归属
 
@@ -343,7 +343,7 @@ hash 变化只会让 hook 被调度，hook 运行的命令仍然需要拿到选�
 
 ## 11. agents 栈设计
 
-状态：2026-11-30 已接受。已实现。Windows 执行验收见 B11。
+状态：2026-11-30 已接受。已在 v0.9.0 发布。托管 CI 结果见 B11。
 
 阶段 4 新增一个 `agents` 栈，用于 Herdr 和用户最常用的 AI agent CLI。这个栈复用阶段 1 和阶段 2 的选择机制。成员由各厂商的官方安装器安装，不经过 mise。
 
@@ -473,18 +473,24 @@ Windows：
 
 ### B10. 升级
 
-- v0.7.0 及之后版本（包括 v0.8.0）的已有机器再运行一次 `chezmoi update --init`。它保留已存的三个栈值，并询问新的提示，默认回答为是。
+- 从 v0.8.0 或更早版本升级到 v0.9.0 或更高版本时，运行一次 `chezmoi update --init`。它保留已保存的工具栈选项，并询问新选项，默认回答为是。
 - 普通的 `chezmoi update` 会拉取源码，然后在 `.chezmoiignore` 中停止。在配置包含有效的 `stacks.agents` 之前，`chezmoi managed`、`uninstall.sh` 和 `uninstall.ps1` 也会停止。先运行 `chezmoi init`，再运行 `chezmoi apply` 即可恢复。
 
 ### B11. Windows 执行验收
 
-两位评审读了 Windows 脚本和仓库代码，但没有运行 Windows 安装器。实现 PR 要在 Windows x64 和 Windows ARM64 上证明：
+两位评审读了 Windows 脚本和仓库代码，但没有运行 Windows 安装器。Windows x64 和 Windows ARM64 的 apply job 必须覆盖以下检查。
 
 - 每个厂商安装器都在 `pwsh -NoProfile -File` 下、关闭 stdin 的情况下实际运行过，覆盖两种架构上的每个成员。如果 runner 已经提供某个成员、hook 51 跳过了它，就在一个一次性用户 profile 中单独运行那个安装器，确认那里的目标是冷的，并记录它的执行过程。
 - 安装后回读用户 `Path`；在一个从当前机器和用户 `Path` 起步的新会话中解析命令，做法与 profile 探测相同。
 - 验证传入 `--skip-aliases` 后，`agy.exe install` 会保留当前用户的 PowerShell 配置文件，包括受管的 `$PROFILE.CurrentUserAllHosts`。厂商包装脚本会转发这个选项。
 - 一次无改动的重新 apply，以及一次保留厂商条目的卸载。
 - Herdr 的 x64 版本在 ARM64 上通过模拟运行。
+
+#### PR #105 的托管 CI 结果
+
+- 两次运行的六个 apply job 均通过。在 Ubuntu host、Ubuntu desktop、Arch、macOS、Windows x64 和 Windows ARM64 上，hook 51 均未找到四个启动器，并运行了对应的厂商安装器。[运行 46399223927（`34372fa`）](https://github.com/kangmingxuan/oh-my-devenv/actions/runs/46399223927)、[运行 46402099820（`f663d23`）](https://github.com/kangmingxuan/oh-my-devenv/actions/runs/46402099820)。
+- 每个 runner 都在新开的 shell 中运行 `--version`，报告了 Codex CLI 0.172.0、Claude Code 2.1.332、Antigravity CLI 1.5.20 和 Herdr 0.9.5。
+- 两种 Windows 架构均记录了安装后的用户 `Path`，并确认 PowerShell profile 状态得到保留。Herdr 的 x64 二进制文件通过模拟在 Windows ARM64 上报告了版本。[Windows x64 job](https://github.com/kangmingxuan/oh-my-devenv/actions/runs/46402099820/job/141790970395)、[Windows ARM64 job](https://github.com/kangmingxuan/oh-my-devenv/actions/runs/46402099820/job/141790970369)。
 
 ### B12. CI
 

@@ -15,7 +15,7 @@ Need the broader docs map first? Start at [`docs/README.md`](../README.md).
 | [`01-release-and-versioning.en.md`](01-release-and-versioning.en.md) | You need the repository's release, changelog, and tagging policy. English. |
 | [`02-native-windows.en.md`](02-native-windows.en.md) | You need the design for native Windows as a fourth platform: scope, layout, hook mapping, shared data, and phases. Status: accepted; phases 2–5 implemented; live validation passed on a Windows ARM64 client and two Windows x64 clients, including a first apply on a clean client; standard-user accounts are out of scope. English. |
 | [`02-native-windows.zh.md`](02-native-windows.zh.md) | Same document in Chinese. Treat the English version as the source of truth when they diverge. |
-| [`03-optional-stacks.en.md`](03-optional-stacks.en.md) | You need the design for optional toolchain stacks: per-machine opt-out of a toolchain or tool set, starting with Go, and the later stack and profile phases. Status: accepted; phases 1 and 2 shipped in v0.6.0 and v0.7.0; phase 3 deferred; phase 4 implements the agents stack for Herdr and agent CLIs. English. |
+| [`03-optional-stacks.en.md`](03-optional-stacks.en.md) | You need the design for optional toolchain stacks: per-machine opt-out of a toolchain or tool set, starting with Go, and the later stack and profile phases. Accepted. Phases 1 and 2 shipped in v0.6.0 and v0.7.0. Phase 3 is deferred. Phase 4 shipped the agents stack in v0.9.0. English. |
 | [`03-optional-stacks.zh.md`](03-optional-stacks.zh.md) | Same document in Chinese. Treat the English version as the source of truth when they diverge. |
 
 ## When to add a design doc here

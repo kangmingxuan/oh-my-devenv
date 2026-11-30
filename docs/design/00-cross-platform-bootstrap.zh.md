@@ -25,15 +25,19 @@
    - macOS 使用 `Homebrew`
    - Ubuntu / Debian 使用 `apt`
    - Arch Linux 家族使用 `pacman`
-3. **桌面资产安装器**：用户选择后，从独立清单安装完整的平台包：所有受支持平台包含 Ghostty 与 Maple Mono NF CN，macOS 额外包含 OrbStack
+   - 原生 Windows 使用 `winget`
+3. **桌面资产安装器**：从独立清单安装所选平台的桌面套件。参见[参考文档中的桌面套件](../02-reference.md#what-gets-installed)。
 4. **mise**：负责语言运行时与二进制分发工具的版本管理，如 Go / Node / Python / `golangci-lint` / `uv`
-5. **生态工具安装器**：管理使用 mise 运行时构建或运行的工具。baseline 的运行时配置变化后，该层负责重建这些工具。
+5. **语言生态工具安装器**：管理使用 mise 运行时构建或运行的工具。基线的运行时配置变化后，该层负责重建这些工具。
    - Go：`go install`（如 `gopls`、`dlv`）
    - Python：`uv tool`
    - Node：仅在确有必要时使用全局安装
 6. **Shell 资产安装器**：负责 shell 配置显式依赖、但不适合交给系统包管理器的框架与插件
    - 安装 `oh-my-zsh` 与指定插件
-7. **Agent CLI 安装器**：agents 栈开启时，使用厂商的官方安装器安装缺失的启动器。
+7. **Agent CLI 安装器**：agents 栈开启时，使用厂商的官方安装器安装缺失的启动器。参见[可选工具栈设计](03-optional-stacks.zh.md)。
+
+参见[参考文档中的 hook 表](../02-reference.md#bootstrap-hooks)，了解 Unix 和原生 Windows
+的执行频率。Windows 专用适配器见[原生 Windows 设计](02-native-windows.zh.md)。
 
 **约束：Linux 不使用 Homebrew。**
 
