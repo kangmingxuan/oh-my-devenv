@@ -426,13 +426,14 @@ if (Get-Module -Name PSReadLine) {
         $result.Stdout | Should -BeExactly $expected
     }
 
-    It 'loads optional shell tools with PSReadLine=<ReadLine>, fzf=<Fzf>, zoxide=<Zoxide>, overlay init=<OverlayInit>' -ForEach @(
-        @{ ReadLine = $true; Fzf = $true; Zoxide = $true; OverlayInit = $false }
-        @{ ReadLine = $false; Fzf = $true; Zoxide = $true; OverlayInit = $false }
-        @{ ReadLine = $true; Fzf = $false; Zoxide = $false; OverlayInit = $false }
-        @{ ReadLine = $true; Fzf = $true; Zoxide = $false; OverlayInit = $false }
-        @{ ReadLine = $true; Fzf = $false; Zoxide = $true; OverlayInit = $false }
-        @{ ReadLine = $true; Fzf = $false; Zoxide = $true; OverlayInit = $true }
+    It 'loads optional shell tools with PSReadLine=<ReadLine>, fzf=<Fzf>, zoxide=<Zoxide>, overlay init=<OverlayInit>, zi options=<OptionsCase>' -ForEach @(
+        @{ ReadLine = $true; Fzf = $true; Zoxide = $true; OverlayInit = $false; OptionsCase = 'unset'; ZoxideOptions = $null }
+        @{ ReadLine = $false; Fzf = $true; Zoxide = $true; OverlayInit = $false; OptionsCase = 'unset'; ZoxideOptions = $null }
+        @{ ReadLine = $true; Fzf = $false; Zoxide = $false; OverlayInit = $false; OptionsCase = 'unset'; ZoxideOptions = $null }
+        @{ ReadLine = $true; Fzf = $true; Zoxide = $false; OverlayInit = $false; OptionsCase = 'unset'; ZoxideOptions = $null }
+        @{ ReadLine = $true; Fzf = $false; Zoxide = $true; OverlayInit = $false; OptionsCase = 'empty'; ZoxideOptions = '' }
+        @{ ReadLine = $true; Fzf = $false; Zoxide = $true; OverlayInit = $true; OptionsCase = 'unset'; ZoxideOptions = $null }
+        @{ ReadLine = $true; Fzf = $false; Zoxide = $true; OverlayInit = $false; OptionsCase = 'custom'; ZoxideOptions = '--height=60% --exact' }
     ) {
         $source = Join-Path $PSScriptRoot '../../../dot_config/oh-my-devenv/powershell'
         foreach ($file in @('profile.ps1', 'robbyrussell.omp.json', 'completions.ps1')) {
@@ -500,6 +501,7 @@ $global:fixtureZoxideInitCount = 0
 $global:fixtureZoxideHooked = $false
 $global:fixtureTrackedDirectory = $null
 $global:fixtureTrackCount = 0
+$ziOptionsBeforeProfile = $env:_ZO_FZF_OPTS
 . (Join-Path $PSScriptRoot 'profile.ps1')
 $readLineLoaded = [bool](Get-Module -Name PSReadLine)
 Set-Location -LiteralPath (Join-Path $PSScriptRoot 'tracking-target')
@@ -509,6 +511,8 @@ $prompt = prompt
     Fzf = if ($readLineLoaded) { @(Get-PSReadLineKeyHandler -Bound | Where-Object Function -Like 'Fzf*').Count } else { 0 }
     Z = [bool](Get-Alias -Name z -ErrorAction SilentlyContinue)
     Zi = [bool](Get-Alias -Name zi -ErrorAction SilentlyContinue)
+    ZiOptionsBeforeProfile = $ziOptionsBeforeProfile
+    ZiOptions = $env:_ZO_FZF_OPTS
     PromptBeforeOverlay = $fixturePromptBeforeOverlay
     ConfigBeforeOverlay = $fixtureConfigBeforeOverlay
     Prompt = $prompt
@@ -525,6 +529,7 @@ $prompt = prompt
             PROFILE_FIXTURE_FZF = $Fzf.ToString()
             PROFILE_FIXTURE_ZOXIDE = $Zoxide.ToString()
             PROFILE_FIXTURE_OVERLAY_INIT = $OverlayInit.ToString()
+            _ZO_FZF_OPTS = $ZoxideOptions
             OH_MY_DEVENV_PROBE_PROMPT = '1'
             OH_MY_DEVENV_PROBE_COMPLETION_LOCAL_DATA = $TestDrive
             OH_MY_DEVENV_PROFILE_LOADED = $null
@@ -535,6 +540,13 @@ $prompt = prompt
         $state.Fzf | Should -Be $(if ($ReadLine -and $Fzf) { 3 } else { 0 })
         $state.Z | Should -Be $Zoxide
         $state.Zi | Should -Be $Zoxide
+        [object]::Equals($state.ZiOptionsBeforeProfile, $ZoxideOptions) | Should -BeTrue
+        if ($Zoxide -and [string]::IsNullOrEmpty($ZoxideOptions)) {
+            $state.ZiOptions -split ' ' | Should -Contain '--no-height'
+            $state.ZiOptions | Should -Not -Match '(?:^|\s)--height(?:[=\s]|$)'
+        } else {
+            $state.ZiOptions | Should -BeExactly $ZoxideOptions
+        }
         $state.PromptBeforeOverlay | Should -BeExactly 'posh> '
         $state.ConfigBeforeOverlay | Should -BeExactly (Join-Path $TestDrive 'robbyrussell.omp.json')
         $state.Prompt | Should -BeExactly 'overlay> '

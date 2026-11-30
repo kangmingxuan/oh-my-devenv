@@ -19,6 +19,12 @@ versioning and release policy lives in
   hash changes. Hook 55 runs on every apply and refreshes the available
   PowerShell completions because its fingerprint includes that manifest.
 
+### Fixed
+
+- The Windows Ctrl+R picker works with older fzf releases that support line
+  highlighting. The Windows `zi` picker defaults to fullscreen for non-ASCII
+  input and preserves a nonempty `_ZO_FZF_OPTS` value.
+
 ## [0.7.0] - 2026-11-29
 
 ### Added

@@ -129,7 +129,7 @@ if (Get-Module -Name PSReadLine) {
             $cursor = 0
             [Microsoft.PowerShell.PSConsoleReadLine]::GetBufferState([ref]$line, [ref]$cursor)
             $options = @('--scheme=history', '--delimiter=\t', '--nth=2..', '--multi', '--highlight-line',
-                '--bind=ctrl-r:toggle-sort,alt-r:toggle-raw', "--query=$($line.Substring(0, $cursor))")
+                '--bind=ctrl-r:toggle-sort', "--query=$($line.Substring(0, $cursor))")
             $commands = foreach ($selection in (& $invokeFzf -Options $options -InputLines $candidates)) {
                 if ($selection -match '^([0-9]+)\t' -and [int]$Matches[1] -lt $history.Count) {
                     $history[[int]$Matches[1]].CommandLine
@@ -224,6 +224,13 @@ $ohMyDevenvZoxideActivation = & {
 }
 if ($ohMyDevenvZoxideActivation) {
     Invoke-Expression -Command $ohMyDevenvZoxideActivation
+    if (-not $env:_ZO_FZF_OPTS) {
+        # Keep the zoxide 0.10.0 picker defaults with fullscreen for Windows input.
+        $env:_ZO_FZF_OPTS = @(
+            '--exact', '--no-sort', '--bind=ctrl-z:ignore,btab:up,tab:down', '--cycle', '--keep-right'
+            '--border=sharp', '--no-height', '--info=inline', '--layout=reverse', '--tabstop=1', '--exit-0'
+        ) -join ' '
+    }
 }
 Remove-Variable -Name ohMyDevenvZoxideActivation
 $env:OH_MY_DEVENV_PROFILE_LOADED = '1'
