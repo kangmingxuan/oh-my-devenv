@@ -356,7 +356,7 @@ Notes:
 - Hash the active system package inventory and the selected desktop package inventory in hook 55. Both can deliver native completions that supersede generated files.
 - Keep the command-specific generator adapters in the script, because the CLIs expose completion generation through different subcommands and flags; the one adapter exception wraps Debian package-owned `batcat` completion as `bat`. Where native `bat` files exist, as in the Arch package, no `bat` asset is generated
 - Write each asset atomically so a failing generator leaves the previous valid file in place
-- Refuse to replace an existing generated target unless it is a marked regular file. Preserve symlinks.
+- If a completion target already exists, require a marked regular file. Refuse to overwrite any other item, including a symlink, and stop with an error.
 - Stamp each generated file with a stable ownership marker (after `#compdef` in Zsh files); after every current entry installs, prune marked files superseded by native assets or no longer targeted by the manifest, and never delete unmarked files or follow symlinks
 - Serve `install`, `check`, and `list` from the same inventory; `check` reports obsolete owned files as stale, `list` appends them to the current targets, and `uninstall.sh` enumerates the assets through `list`
 

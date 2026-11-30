@@ -47,9 +47,9 @@ versioning and release policy lives in
 - Unix tool sync and checks use the absolute uv executable selected by
   global mise configuration for all `uv tool` operations.
 - Unix hook 55 refreshes marked regular completion files and refuses to
-  overwrite unowned targets, including symlinks. If hook 55 refuses a path,
-  move the reported file or symlink out of the generated location and rerun
-  `chezmoi apply`.
+  overwrite unowned targets, including directories and symlinks. If hook 55
+  refuses a target, inspect the reported path. Move the unowned item out of
+  that path, then rerun `chezmoi apply`.
 - Unix uninstall preserves `~/.oh-my-zsh`, including existing custom plugins
   and themes. To remove Oh My Zsh, back up your custom files and remove the
   tree manually.
