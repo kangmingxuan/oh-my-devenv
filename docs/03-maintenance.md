@@ -241,7 +241,7 @@ and validate every row before selecting tools.
 installers consumed instead of a second tool list: apt manifests through
 `dpkg-query`, pacman manifests through `pacman -Q`, Brewfiles through
 `brew bundle check`, the mise configuration through `mise ls --missing`, the
-ecosystem manifests by binary name, the completion manifest through the
+ecosystem manifests through the checks below, the completion manifest through the
 installer's `check` action, and the font manifest's family and faces through
 Fontconfig on Linux or the user font directory on macOS. Adding an ordinary
 manifest entry therefore extends the check without editing it. Hook 60 calls
@@ -254,6 +254,12 @@ The check fails when PATH selects an executable for a Go or uv manifest entry
 other than the one its installer owns. It evaluates the hook PATH built by `check.sh`: user-local bin
 (`$HOME/.local/bin`), mise shims, Homebrew's executable directory on macOS, then
 `$GOBIN`, all ahead of the inherited PATH.
+For selected Go tools, the checker compares the command path and module version
+in `go version -m` output with the manifest. It resolves the Go executable once
+from `/` with `mise which go`, as the installer does.
+For selected uv tools, the checker reads `uv tool list` once using the global
+mise-selected uv executable. A pinned row requires the listed version to
+match its pin. An unpinned row only requires a listing.
 It also reports installed uv environments for manifest entries with a missing
 interpreter or a Python version that differs from the recorded or global
 mise-selected version.
@@ -276,9 +282,10 @@ bash "$source_dir/bootstrap/scripts/install-uv-tools.sh" \
 The standalone installer reads stack choices from the active chezmoi config
 using the source checkout that contains the script. If you use a different
 config, pass `--config /path/to/chezmoi.toml` before the manifest argument.
-For a check failure, use the repair command printed by `check.sh`. It passes
-the active config and the check's effective stack selection, including an
-explicit empty selection when all stacks are off.
+For an ecosystem version mismatch, use the repair command printed by
+`check.sh`. The uv repair command also covers unhealthy uv environments. It
+passes the active config and the check's effective stack selection, including
+an explicit empty selection when all stacks are off.
 
 Related low-risk dependency updates may share a merge request when they use the
 same validation path and remain easy to review and roll back. Keep major,

@@ -264,10 +264,11 @@ A changed hash schedules a hook, but the command it runs still needs the selecti
 - uv tools:
   - Unix: hook 50 passes its rendered set to `install-uv-tools.sh`. A standalone run without it resolves the set with `execute-template` and honors `--config`.
   - Windows: hook 50 dot-sources `install-uv-tools.ps1` and calls `Install-UvTool`, so `Install-UvTool` takes `-EnabledStacks`. The script entry point resolves an omitted set from its source checkout and honors `-Config`. `Confirm-EcosystemTool` also takes `-EnabledStacks`.
-  - The `check.sh` repair hint carries the active config and the checker's effective set, including an explicit empty set, so the repair installs what the check required.
+  - The `check.sh` uv repair hint for a version mismatch or an unhealthy environment carries the active config and the checker's effective set, including an explicit empty set.
 - Checkers:
   - Unix hook 60 passes its rendered set to `check.sh`. Hooks 50, 55, and 60 derive their selections from the same effective data, even when `--override-data` differs from the saved data. A direct `check.sh` run resolves the set from the configuration.
-  - Both uv checks use the selected rows. `check.sh` resolves uv once by running `mise which uv` from `/`. It passes the binary directory reported by `uv tool dir --bin` to `check_manifest_cmds` and the uv executable to `check_uv_tool_envs`.
+  - When Go is enabled, `check.sh` verifies the selected binaries' command paths and module versions with `go version -m` using the global mise-selected Go.
+  - The uv checks use the selected rows. `check.sh` resolves uv once by running `mise which uv` from `/`. It checks binary ownership with `uv tool dir --bin`, installed versions with one `uv tool list`, and interpreter health in the environments under `uv tool dir`. An unpinned row only requires a listing in the inventory check.
   - Windows hook 60 passes the set to `check.ps1`. A direct run resolves it. `check.ps1` filters the uv and completion checks before it builds the profile probe expectations.
 - Go-specific consumers keep a Go flag derived from the enabled set: `Update-HookPath`, `Get-ManagedProfilePathEntry`, `Get-ProfileProbePath`, `Confirm-ManagedProfile`, and `profile-probe.ps1`.
 

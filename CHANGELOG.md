@@ -7,6 +7,12 @@ versioning and release policy lives in
 
 ## [Unreleased]
 
+### Fixed
+
+- The Unix environment check verifies the command path and module version of
+  selected Go tools and the installed versions of pinned uv tools. It prints
+  installer commands when a version differs from the manifest.
+
 ## [0.9.0] - 2026-11-30
 
 ### Added
