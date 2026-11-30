@@ -7,25 +7,27 @@ versioning and release policy lives in
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-11-30
+
 ### Added
 
 - On native Windows, install fzf and zoxide through WinGet for the current
   user. The PowerShell profile adds fzf shortcuts for history, path insertion,
   and directory selection, plus zoxide's `z` and `zi` commands.
+- The Windows fzf shortcuts require fzf 0.52.0 or later. Apply does not upgrade
+  an older fzf that is already installed.
+- fzf on Windows reads non-ASCII input only in fullscreen mode. The Windows fzf
+  shortcuts always open fullscreen. The `zi` picker opens fullscreen by
+  default; profile load keeps a nonempty `_ZO_FZF_OPTS` value unchanged.
+- On Windows, zoxide tracks directories with either the managed prompt or a
+  custom overlay prompt, including after the PowerShell profile is reloaded in
+  the same session.
 
 ### Changed
 
 - The next Windows apply reruns hook 20 because the system WinGet manifest
   hash changes. Hook 55 runs on every apply and refreshes the available
   PowerShell completions because its fingerprint includes that manifest.
-
-### Fixed
-
-- The Windows Ctrl+R picker works with older fzf releases that support line
-  highlighting. The Windows `zi` picker defaults to fullscreen for non-ASCII
-  input and preserves a nonempty `_ZO_FZF_OPTS` value.
-- Reloading the Windows PowerShell profile preserves zoxide directory tracking,
-  with either the managed prompt or a custom overlay prompt.
 
 ## [0.7.0] - 2026-11-29
 
@@ -463,7 +465,8 @@ Before the next apply, migrate manually:
   again when the mise configuration changes, and the environment check reports
   stale uv tool environments.
 
-[Unreleased]: https://github.com/kangmingxuan/oh-my-devenv/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/kangmingxuan/oh-my-devenv/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/kangmingxuan/oh-my-devenv/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/kangmingxuan/oh-my-devenv/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/kangmingxuan/oh-my-devenv/compare/v0.5.1...v0.6.0
 [0.5.1]: https://github.com/kangmingxuan/oh-my-devenv/compare/v0.5.0...v0.5.1
