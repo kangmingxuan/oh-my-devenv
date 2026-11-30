@@ -155,9 +155,8 @@ Describe 'Agent launchers and redirected User Path on Windows' -Skip:(-not $IsWi
             { Confirm-AgentCli -ManifestPath $manifest } | Should -Throw '*fixture-agent*not found*'
             $env:PATH = $originalPath
 
-            Mock Invoke-WebRequest {
-                param($OutFile)
-                $installer = @'
+            # Bind the rendered script before the installer introduces its own launcher variable.
+            $installerText = @'
 $ErrorActionPreference = 'Stop'
 if ([Console]::Read() -ne -1 -or $env:CODEX_NON_INTERACTIVE -cne '1') { exit 98 }
 $launcher = '__LAUNCHER__'
@@ -166,8 +165,11 @@ $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($env:OH_MY_DEVENV_WIND
 try { $key.SetValue('Path', $key.GetValue('Path') + ';' + [IO.Path]::GetDirectoryName($launcher)) }
 finally { $key.Dispose() }
 '@
-                [IO.File]::WriteAllText($OutFile, $installer.Replace('__LAUNCHER__', $launcher.Replace("'", "''")))
-            }
+            $installerText = $installerText.Replace('__LAUNCHER__', $launcher.Replace("'", "''"))
+            Mock Invoke-WebRequest -MockWith ({
+                param($OutFile)
+                [IO.File]::WriteAllText($OutFile, $installerText)
+            }.GetNewClosure())
             Install-AgentCli -ManifestPath $manifest
             Should -Invoke Invoke-WebRequest -Times 1 -Exactly
             Find-AgentCli -Name fixture-agent | Should -BeExactly $launcher
