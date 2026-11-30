@@ -473,7 +473,7 @@ Windows：
 
 ### B10. 升级
 
-- 已有的 v0.7.0 机器再运行一次 `chezmoi update --init`。它保留已存的三个栈值，并询问新的提示，默认回答为是。
+- v0.7.0 及之后版本（包括 v0.8.0）的已有机器再运行一次 `chezmoi update --init`。它保留已存的三个栈值，并询问新的提示，默认回答为是。
 - 普通的 `chezmoi update` 会拉取源码，然后在 `.chezmoiignore` 中停止。在配置包含有效的 `stacks.agents` 之前，`chezmoi managed`、`uninstall.sh` 和 `uninstall.ps1` 也会停止。先运行 `chezmoi init`，再运行 `chezmoi apply` 即可恢复。
 
 ### B11. Windows 执行验收
@@ -517,7 +517,7 @@ Windows：
   - `docs/assets/demo/Dockerfile`：设为 `false`，让演示录像不变。
 - 把 `bootstrap/scripts/run-smoke-tests.sh` 中写死的栈循环换成读取 `stacks.txt`，与 `ci-configuration.ps1` 已有的做法相同。
 - 把 agent helper 和一份 fixture 清单加入那些复制 helper 列表或为 hook 50 子进程打 stub 的 smoke fixture：phase source、栈切换 source，以及独立的检查器 fixture。检查器 fixture 创建在 `--version` 时退出码为 0 的 stub 命令。
-- init 与升级：默认值，以及用确切提示文字无人值守地显式回答 `false`。保留 v0.6.0 的用例。新增一份 v0.7.0 配置，包含三个旧布尔值（含已存的 `false`），没有 `agents` 键。断言 guard 报出 `stacks.agents`，重新 init 保留三个选择，恢复后 `managed` 正常。
+- init 与升级：默认值，以及用确切提示文字无人值守地显式回答 `false`。保留 v0.6.0 的用例。新增一份 v0.7.0 配置（v0.8.0 没有新增栈的键），包含三个旧布尔值（含已存的 `false`），没有 `agents` 键。断言 guard 报出 `stacks.agents`，重新 init 保留三个选择，恢复后 `managed` 正常。
 - 清单解析器：多一列、重复命令（不区分大小写）、非 `https` URL、无效命令名，都在任何安装之前失败。
 - 安装 helper，使用 stub 下载器和 stub 安装器：已存在的命令跳过安装器；缺失的命令只运行一次安装器；退出码非零时失败；安装器以 0 退出但命令仍缺失时失败；后面某行失败时，前面已装好的行保持不变；stdin 已关闭；`CODEX_NON_INTERACTIVE=1` 只传给子进程；临时文件在成功和失败时都被删除。
 - Unix 上的 `agy`：预置五个配置文件和一个用户 alias，首次 apply 时取消 `XDG_CONFIG_HOME` 或设为 `$HOME/.config`，因为 hook 00 会拒绝其他值。使用一个会改动 `HOME` 下配置文件的 stub `agy` 安装器，在首次 apply 之后立即比较字节。在 helper 边界单独测试非默认的 `ZDOTDIR` 和 `XDG_CONFIG_HOME`，确认调用者的配置文件和 config 文件字节不变。

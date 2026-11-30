@@ -474,7 +474,7 @@ As D6: the hook stops installing, and the check stops requiring the members. Ins
 
 ### B10. Upgrade
 
-- Existing v0.7.0 machines run `chezmoi update --init` once more. It keeps the three saved stack values and asks the new prompt, which defaults to yes.
+- Existing machines on v0.7.0 or later (including v0.8.0) run `chezmoi update --init` once more. It keeps the three saved stack values and asks the new prompt, which defaults to yes.
 - A plain `chezmoi update` pulls the source and then stops in `.chezmoiignore`. Until the configuration holds a valid `stacks.agents`, `chezmoi managed`, `uninstall.sh`, and `uninstall.ps1` also stop. Recover with `chezmoi init`, then `chezmoi apply`.
 
 ### B11. Windows execution acceptance
@@ -518,7 +518,7 @@ Each issue has a workaround, but together they mean working against each vendor'
   - `docs/assets/demo/Dockerfile`: set `false`, so the demo recording does not change.
 - Replace the hard-coded stack loops in `bootstrap/scripts/run-smoke-tests.sh` with reads of `stacks.txt`, as `ci-configuration.ps1` already does.
 - Add the agent helper and a fixture manifest to the smoke fixtures that copy helper lists or stub hook 50 children: the phase source, the stack transition source, and the standalone checker fixture. The checker fixture creates stub commands that exit 0 on `--version`.
-- Init and upgrade: the default and an unattended explicit `false` with the exact prompt text. Keep the v0.6.0 case. Add a v0.7.0 configuration with all three old booleans, including saved `false` values, and no `agents` key. Assert that the guard names `stacks.agents`, that re-init keeps the three choices, and that `managed` works after recovery.
+- Init and upgrade: the default and an unattended explicit `false` with the exact prompt text. Keep the v0.6.0 case. Add a v0.7.0 configuration (v0.8.0 adds no stack key) with all three old booleans, including saved `false` values, and no `agents` key. Assert that the guard names `stacks.agents`, that re-init keeps the three choices, and that `managed` works after recovery.
 - Manifest parser: an extra column, a duplicate command (case-insensitive), a non-`https` URL, and an invalid command name each fail before any install.
 - Installer helper, with a stub downloader and stub installers: a present command skips its installer; a missing command runs it once; a nonzero exit fails; an installer that exits 0 but leaves the command missing fails; a later failing row leaves an earlier installed row in place; stdin is closed; `CODEX_NON_INTERACTIVE=1` reaches only the child; the temporary file is removed on success and on failure.
 - `agy` on Unix: seed the five profiles and a user alias, and run the first apply with `XDG_CONFIG_HOME` unset or set to `$HOME/.config`, because hook 00 rejects other values. Use a stub `agy` installer that edits the profiles under `HOME`, and compare bytes right after the first apply. Test non-default `ZDOTDIR` and `XDG_CONFIG_HOME` separately at the helper boundary, and check that the caller's profile and config files keep their bytes.
