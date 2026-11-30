@@ -365,7 +365,7 @@ bat
 - 通过 `bootstrap/scripts/common.sh` 中的 `setup_go_env` 固定 Go 工具安装路径
 - 在未显式覆盖时，将 `GOBIN` 默认设置为 `$HOME/go/bin`
 - 要求每一项都固定为精确的 `module@vX.Y.Z` 版本，否则在安装任何工具之前直接失败
-- 在 `/` 下运行 `mise which go`，解析全局 Go 可执行文件。每次运行时安装全部工具。hook 在输入变化时重新运行，因此 Go 升级后会重新构建工具。未变化的工具可以复用 Go 构建缓存。
+- 在 `/` 下运行 `mise which go`，解析全局 Go 可执行文件。每次运行时安装全部工具。启用 Go 工具栈时，修改仓库固定的 Go 版本会触发 hook 50 重新构建工具。仅在 `config.local.toml` 中修改 Go 版本不会触发这次构建。未变化的工具可以复用 Go 构建缓存。
 - 工具归属由声明它的清单决定：mise 配置负责 `golangci-lint` 等二进制分发工具，`go-tools.txt` 负责 `go install` 工具
 
 ### `install-uv-tools`

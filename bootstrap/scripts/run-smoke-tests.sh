@@ -2364,6 +2364,8 @@ cp "$script_dir"/{check,common,stack-selection,uv-tools,install-uv-tools,install
 cp -R "$repo_root/bootstrap/manifests" "$check_root/bootstrap/"
 check_go_manifest="$check_root/bootstrap/manifests/ecosystem/go-tools.txt"
 check_uv_manifest="$check_root/bootstrap/manifests/ecosystem/uv-tools.txt"
+printf '%s\n' 'example.invalid/fixture-go/cmd/fixture-first@v1.2.3' \
+  'example.invalid/fixture-go/v2/cmd/fixture-second@v2.3.4' >"$check_go_manifest"
 printf '\n%s\n' 'fixture-unpinned' $'fixture-optional==1.2.3\tpython-tools' >>"$check_uv_manifest"
 check_agent_manifest="$check_root/bootstrap/manifests/ecosystem/agent-clis.txt"
 printf 'fixture-agent\thttps://installer.invalid/unix\thttps://installer.invalid/windows\n' >"$check_agent_manifest"
@@ -2446,11 +2448,15 @@ case "$name" in
   pacman) [[ "$1" == -Q ]] ;;
   selected-go)
     [[ "$#" == 3 && "$1 $2" == 'version -m' && "$3" == "$HOME/go/bin/"* && -x "$3" && -z "${GOROOT+x}" && "$GOTOOLCHAIN" == local ]]
-    if [[ "${FAIL_CHECK:-}" == go-build-info ]]; then
+    if [[ "${FAIL_CHECK:-}" == "go-build-info-${3##*/}" ]]; then
       printf 'fixture could not read build info\n' >&2
       exit 1
     fi
-    cat "$CHECK_ROOT/go-build-info/${3##*/}"
+    if [[ "${GOFLAGS:-}" == -json ]]; then
+      printf '{"GoVersion":"go1-fixture"}\n'
+    else
+      cat "$CHECK_ROOT/go-build-info/${3##*/}"
+    fi
     ;;
   selected-uv)
     case "$1 $2" in
@@ -2461,7 +2467,13 @@ case "$name" in
           printf '%s/uv-tools\n' "$CHECK_ROOT"
         fi
         ;;
-      'tool list') cat "$CHECK_ROOT/uv-tool-list" ;;
+      'tool list')
+        if [[ "${FAIL_CHECK:-}" == uv-tool-list ]]; then
+          printf 'fixture uv tool list failed\n' >&2
+          exit 75
+        fi
+        cat "$CHECK_ROOT/uv-tool-list"
+        ;;
       'tool uninstall') ;;
       'tool install') printf '%s\n' "$5" >>"$CHECK_ROOT/uv-installs" ;;
       *) exit 1 ;;
@@ -2473,10 +2485,17 @@ case "$name" in
     [[ "$1" != --version ]] || printf 'ghostty fixture\n'
     ;;
   git) printf 'git version fixture\n' ;;
+  awk)
+    if [[ "${FAIL_CHECK:-}" == uv-inventory-parser && "${1:-}" == -v && "${2:-}" == name=fixture-unpinned ]]; then
+      printf 'fixture uv inventory parser failed\n' >&2
+      exit 74
+    fi
+    exec "$REAL_AWK" "$@"
+    ;;
 esac
 EOF
 chmod +x "$check_stub_bin/check-tool"
-for fixture_command in chezmoi mise brew dpkg-query pacman fc-list ghostty git; do
+for fixture_command in chezmoi mise brew dpkg-query pacman fc-list ghostty git awk; do
   ln -s check-tool "$check_stub_bin/$fixture_command"
 done
 ln -s "$check_stub_bin/check-tool" "$check_root/selected-go"
@@ -2540,9 +2559,21 @@ run_check_fixture() {
   env -i PATH="$check_stub_bin:$check_root/uv-bin:/usr/bin:/bin" HOME="$check_root/home" OSTYPE=linux \
     XDG_CONFIG_HOME="$check_root/home/.config" XDG_DATA_HOME="$check_root/data" \
     XDG_STATE_HOME="$check_root/state" CHECK_ROOT="$check_root" \
-    REAL_CHEZMOI="$(command -v chezmoi)" \
+    REAL_CHEZMOI="$(command -v chezmoi)" REAL_AWK="$(command -v awk)" \
     CHEZMOI_EXECUTABLE="${CHECK_CHEZMOI_EXECUTABLE-$check_stub_bin/chezmoi}" \
-    CHECK_PLATFORM_DATA="$platform_data" FAIL_CHECK="${FAIL_CHECK:-}" GOROOT=/fixture/stale/go "$@"
+    CHECK_PLATFORM_DATA="$platform_data" FAIL_CHECK="${FAIL_CHECK:-}" \
+    GOFLAGS="${CHECK_GOFLAGS:-}" GOROOT=/fixture/stale/go "$@"
+}
+
+expect_completed_check_failure() {
+  local log="$1" failed_checks="$2" status=0
+  : >"$check_root/calls"
+  run_check_fixture "$darwin_chezmoi_data" bash "$check_root/bootstrap/scripts/check.sh" \
+    "$check_config" >"$log" 2>&1 || status=$?
+  [[ "$status" == 1 ]] || fail_test "Expected checker exit 1, got $status: $(cat "$log")"
+  assert_file_contains "$check_root/calls" 'completions darwin'
+  assert_file_contains "$log" 'Core tools in this environment:'
+  assert_file_contains "$log" "$plain_failed_label Checks failed. ($failed_checks)"
 }
 # Project-local mise configuration must not affect baseline checks or summaries.
 # The stub reports a missing tool and a different summary outside /, and refuses
@@ -2566,7 +2597,7 @@ cp "$check_root/calls" "$check_root/global-toolchain.calls"
 
 # Keep each binary in its installer-owned directory while corrupting its metadata.
 pin_failures=0
-go_spec="$(checker_tool_specs go | sed -n '1p')"
+go_spec="$(checker_tool_specs go | sed -n '2p')"
 go_name="$(go_tool_binary_name "$go_spec")"
 go_path="${go_spec%%@*}"
 go_version="$(go_tool_version "$go_spec")"
@@ -2587,7 +2618,7 @@ for go_problem in version path unreadable malformed; do
       diagnostic="command path '$go_path/wrong', expected '$go_path'"
       ;;
     unreadable)
-      failed_probe=go-build-info
+      failed_probe="go-build-info-$go_name"
       diagnostic='fixture could not read build info'
       ;;
     malformed)
@@ -2626,6 +2657,12 @@ run_check_fixture "$darwin_chezmoi_data" bash "$check_root/bootstrap/scripts/che
   "$check_config" 'go node agents' >"$check_root/uv-optional-off.log" 2>&1
 assert_file_contains "$check_root/uv-optional-off.log" 'All checks passed.'
 
+write_go_build_info "$go_owned_binary" "$go_path" "${go_version}-wrong" >"$go_build_info"
+expect_completed_check_failure "$check_root/go-and-uv-pins.log" '2 failed checks'
+assert_file_contains "$check_root/go-and-uv-pins.log" "Go tool $go_name: module version '${go_version}-wrong', expected '$go_version'"
+assert_file_contains "$check_root/go-and-uv-pins.log" "uv tool $optional_uv_tool: installed version '${optional_uv_version}.1', expected '$optional_uv_version'"
+write_go_build_info "$go_owned_binary" "$go_path" "$go_version" >"$go_build_info"
+
 awk '$1 != "fixture-unpinned"' "$check_root/uv-tool-list.valid" >"$check_root/uv-tool-list"
 if run_check_fixture "$darwin_chezmoi_data" bash "$check_root/bootstrap/scripts/check.sh" \
   "$check_config" >"$check_root/uv-not-listed.log" 2>&1; then
@@ -2638,8 +2675,26 @@ mv "$check_root/uv-tool-list.valid" "$check_root/uv-tool-list"
 [[ "$pin_failures" == 0 ]] || fail_test "$pin_failures ecosystem metadata checks unexpectedly passed"
 [[ "$(grep -Fxc 'mise which go' "$check_root/global-toolchain.calls")" == 1 ]] \
   || fail_test 'Environment check must resolve the global Go once'
+while IFS= read -r tool_spec; do
+  command_name="$(go_tool_binary_name "$tool_spec")"
+  [[ "$(grep -Fxc "selected-go version -m $check_root/home/go/bin/$command_name" "$check_root/global-toolchain.calls")" == 1 ]] \
+    || fail_test "Environment check must read build info for $command_name once"
+done < <(checker_tool_specs go)
 [[ "$(grep -Fxc 'selected-uv tool list' "$check_root/global-toolchain.calls")" == 1 ]] \
   || fail_test 'Environment check must read the selected uv inventory once'
+
+CHECK_GOFLAGS=-json run_check_fixture "$darwin_chezmoi_data" bash "$check_root/bootstrap/scripts/check.sh" \
+  "$check_config" >"$check_root/go-flags.log" 2>&1 \
+  || fail_test "Environment check must read Go build info as text: $(cat "$check_root/go-flags.log")"
+assert_file_contains "$check_root/go-flags.log" 'All checks passed.'
+
+FAIL_CHECK=uv-tool-list expect_completed_check_failure "$check_root/uv-tool-list.log" '1 failed check'
+assert_file_contains "$check_root/uv-tool-list.log" 'could not list installed uv tools (exit 75).'
+assert_file_contains "$check_root/uv-tool-list.log" 'fixture uv tool list failed'
+FAIL_CHECK=uv-inventory-parser expect_completed_check_failure "$check_root/uv-parser.log" '1 failed check'
+assert_file_contains "$check_root/uv-parser.log" 'uv tool fixture-unpinned: could not parse uv tool list.'
+assert_file_contains "$check_root/uv-parser.log" 'fixture uv inventory parser failed'
+
 for check_platform in "${hook_platforms[@]}"; do
   check_platform_name="${check_platform%%|*}"
   [[ "$check_platform_name" != unsupported ]] || continue

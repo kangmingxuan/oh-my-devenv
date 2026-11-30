@@ -334,8 +334,11 @@ check_go_tools() {
     fi
     expected_path="${tool_spec%%@*}"
 
-    # Inspect the binary with the resolved Go without switching toolchains.
-    if ! build_info="$(unset GOROOT; GOTOOLCHAIN=local capture_probe "$go_bin" version -m "$GOBIN/$name")"; then
+    # Use the resolved toolchain and the default text build-info format.
+    if ! build_info="$(
+      unset GOFLAGS GOROOT
+      GOTOOLCHAIN=local capture_probe "$go_bin" version -m "$GOBIN/$name"
+    )"; then
       log_error "Go tool $name: could not read build info. Run \`$repair\` to reinstall it." "$build_info"
       errors=$((errors + 1))
       continue
@@ -383,10 +386,14 @@ check_uv_tools() {
     (( snapshot_status == 0 )) || continue
 
     # uv lists normalized package names as '<name> v<version>'.
-    installed="$(LC_ALL=C awk -v name="$name" '
+    if ! installed="$(LC_ALL=C awk -v name="$name" '
       BEGIN { name = tolower(name); gsub(/[._-]+/, "-", name) }
       /^[^[:space:]]/ && $1 == name && $2 ~ /^v./ { print substr($2, 2); exit }
-    ' <<<"$snapshot")"
+    ' <<<"$snapshot" 2>&1)"; then
+      log_error "uv tool $name: could not parse uv tool list." "$installed"
+      errors=$((errors + 1))
+      continue
+    fi
     problem=""
     if [[ -z "$installed" ]]; then
       problem="not listed by uv tool list"
