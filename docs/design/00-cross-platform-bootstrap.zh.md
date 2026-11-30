@@ -365,7 +365,7 @@ bat
 - 通过 `bootstrap/scripts/common.sh` 中的 `setup_go_env` 固定 Go 工具安装路径
 - 在未显式覆盖时，将 `GOBIN` 默认设置为 `$HOME/go/bin`
 - 要求每一项都固定为精确的 `module@vX.Y.Z` 版本，否则在安装任何工具之前直接失败
-- 每次运行都用 PATH 上的 `go`（hook 会把 mise shims 放在继承的 PATH 之前）安装全部工具：hook 只在输入变化时运行，Go 升级后必须重新构建工具，未变化的工具由 Go 构建缓存保证速度
+- 在 `/` 下运行 `mise which go`，解析全局 Go 可执行文件。每次运行时安装全部工具。启用 Go 工具栈时，修改仓库固定的 Go 版本会触发 hook 50 重新构建工具。仅在 `config.local.toml` 中修改 Go 版本不会触发这次构建。未变化的工具可以复用 Go 构建缓存。
 - 工具归属由声明它的清单决定：mise 配置负责 `golangci-lint` 等二进制分发工具，`go-tools.txt` 负责 `go install` 工具
 
 ### `install-uv-tools`
@@ -385,7 +385,10 @@ bat
 - 通过根目录模板 partial 解析包管理器和桌面支持。单独运行检查时，通过 chezmoi 读取已保存的桌面和工具栈选择。
 - 复用安装器消费的同一份清单，而不是维护第二份硬编码工具列表
 - 用 `dpkg-query` 校验 apt 清单，用 `pacman -Q` 校验 pacman 清单，用 `brew bundle check` 校验 Brewfile，在 `/` 下运行 `mise ls --current --missing`，校验包含 `config.local.toml` 在内的 mise 全局配置
-- 按二进制名称检查生态工具清单；PATH 选中的可执行文件不是清单条目对应的安装器管理的二进制时，将检查判为失败
+- 对选中的 Go 和 uv 清单条目，检查 PATH 是否选中对应安装器管理的可执行文件。
+- 在 `/` 下运行一次 `mise which go`，解析全局 Go。用 `go version -m` 读取每个选中 Go 工具的命令路径和模块版本，并与清单条目比较。
+- 使用 mise 全局选中的 uv 运行一次 `uv tool list`。检查列表是否包含每个选中条目，并验证固定版本是否一致。
+- 已安装的 Go 或 uv 工具版本与清单不一致时，输出对应的安装命令。
 - 对清单中已安装的条目，报告解释器缺失、与环境记录的版本不一致，或与 mise 全局选中的 Python 版本不一致的 uv 工具环境
 - 通过安装器的 `check` 动作检查补全清单，并在 Linux 上通过 Fontconfig、在 macOS 上通过用户字体目录检查字体清单声明的字体族与字面
 - 在 `/` 下运行 `mise current` 输出 mise 管理的工具链，使摘要跟随全局配置，而不是调用方所在项目的配置

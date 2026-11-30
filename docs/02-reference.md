@@ -36,6 +36,9 @@ and installer details.
 Hook 60 delegates to `bootstrap/scripts/check.sh` on Unix and
 `bootstrap/windows/check.ps1` on Windows. Both print **`All checks passed.`**
 and core tool versions on success.
+They verify selected Go tools against the command path and module version in
+the manifest. They verify pinned uv tools against the installed version and
+require unpinned uv tools to be listed by uv.
 
 The main source manages configuration through `dot_config/` at `$HOME/.config`.
 It manages the config directory as 0755 and the three config files as 0644.

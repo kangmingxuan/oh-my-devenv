@@ -263,10 +263,11 @@ hash 变化只会让 hook 被调度，hook 运行的命令仍然需要拿到选�
 - uv 工具：
   - Unix：hook 50 把渲染出的集合传给 `install-uv-tools.sh`。未传入集合参数的单独运行用 `execute-template` 解析集合，并遵从 `--config`。
   - Windows：hook 50 dot-source `install-uv-tools.ps1` 并调用 `Install-UvTool`，所以 `Install-UvTool` 接收 `-EnabledStacks`。脚本入口从自己的源码 checkout 解析省略的集合，并遵从 `-Config`。`Confirm-EcosystemTool` 也接收 `-EnabledStacks`。
-  - `check.sh` 的修复提示带上当前配置和检查器实际使用的集合（包括显式的空集合），这样修复安装的正是检查所要求的内容。
+  - uv 工具版本不匹配或工具环境异常时，`check.sh` 的修复提示带上当前配置和检查器实际使用的集合，包括显式的空集合。
 - 检查器：
   - Unix hook 60 把渲染出的集合传给 `check.sh`。即使 `--override-data` 与已保存的数据不同，hook 50、55 和 60 也从同一份生效数据得到各自的选择。直接运行 `check.sh` 时从配置解析集合。
-  - 两项 uv 检查都使用选中的行。`check.sh` 从 `/` 运行一次 `mise which uv` 来解析 uv。它将 `uv tool dir --bin` 返回的二进制目录传给 `check_manifest_cmds`，并将 uv 可执行文件传给 `check_uv_tool_envs`。
+  - 启用 Go 时，`check.sh` 使用 mise 全局选中的 Go 运行 `go version -m`，验证选中工具的命令路径和模块版本。
+  - uv 检查使用选中的条目。`check.sh` 在 `/` 下运行一次 `mise which uv` 来解析 uv。它用 `uv tool dir --bin` 检查可执行文件归属，用一次 `uv tool list` 检查已安装版本，并检查 `uv tool dir` 下各工具环境的解释器。在核对列表时，未固定版本的条目只需出现在列表中。
   - Windows hook 60 把集合传给 `check.ps1`。直接运行时从配置解析。`check.ps1` 先过滤 uv 和补全检查，再构建 profile 探测的预期。
 - Go 专用的消费者保留一个从启用集合推导出的 Go 标志：`Update-HookPath`、`Get-ManagedProfilePathEntry`、`Get-ProfileProbePath`、`Confirm-ManagedProfile` 和 `profile-probe.ps1`。
 

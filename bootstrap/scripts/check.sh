@@ -94,11 +94,19 @@ errors=0
 ghostty_bin=""
 
 check_cmd() {
-  if command -v "$1" >/dev/null 2>&1; then
-    log_ok "$1"
-  else
-    log_missing "$1"
+  local name="$1" owned_bin_dir="$2" selected_path=""
+
+  if ! selected_path="$(command -v "$name")"; then
+    log_missing "$name"
     errors=$((errors + 1))
+    return 1
+  fi
+  log_ok "$name"
+  # -ef follows symlinks and compares file identity on macOS and Linux.
+  if [[ -n "$owned_bin_dir" && ! "$selected_path" -ef "$owned_bin_dir/$name" ]]; then
+    log_warn "$name is shadowed: PATH selects $selected_path; expected $owned_bin_dir/$name"
+    errors=$((errors + 1))
+    return 1
   fi
 }
 
@@ -292,49 +300,122 @@ check_desktop_font_macos() {
   log_ok "$MAPLE_MONO_FAMILY"
 }
 
-check_manifest_cmds() {
-  local entries="$1"
-  local command_name_parser="$2"
-  local owned_bin_dir="$3"
-  local tool_spec=""
-  local command_name=""
-  local selected_path=""
-  local expected_path=""
+check_go_tools() {
+  local manifest="$1" entries="" go_bin="" repair=""
+  local tool_spec="" name="" expected_path="" expected_version=""
+  local build_info="" metadata="" actual_path="" actual_version="" problem=""
+
+  if ! entries="$(manifest_entries "$manifest")"; then
+    errors=$((errors + 1))
+    return 0
+  fi
+  [[ -n "$entries" ]] || return 0
+  # Resolve Go the same way as the installer, outside project configuration.
+  if ! go_bin="$(cd / 2>&1 && capture_probe mise which go)" ||
+    [[ "$go_bin" != /* || ! -x "$go_bin" ]]; then
+    log_error "could not resolve the mise-selected Go with 'mise which go' from /" "$go_bin"
+    errors=$((errors + 1))
+    go_bin=""
+  fi
+  printf -v repair 'bash %q %q' "$scripts_dir/install-go-tools.sh" "$manifest"
 
   while IFS= read -r tool_spec; do
-    if [[ -z "$tool_spec" ]]; then
-      continue
-    fi
-    command_name="$($command_name_parser "$tool_spec")"
-
-    if [[ -z "$command_name" ]]; then
+    name="$(go_tool_binary_name "$tool_spec")"
+    if [[ -z "$name" ]]; then
       log_warn "Skipping invalid manifest entry: $tool_spec"
       errors=$((errors + 1))
       continue
     fi
+    check_cmd "$name" "$GOBIN" || continue
+    [[ -n "$go_bin" ]] || continue
+    if ! expected_version="$(go_tool_version "$tool_spec")"; then
+      errors=$((errors + 1))
+      continue
+    fi
+    expected_path="${tool_spec%%@*}"
 
-    check_cmd "$command_name"
-    # -ef follows symlinks and compares file identity on macOS and Linux.
-    # Missing commands are reported only by check_cmd above.
-    if [[ -n "$owned_bin_dir" ]] && selected_path="$(command -v "$command_name")"; then
-      expected_path="$owned_bin_dir/$command_name"
-      if [[ ! "$selected_path" -ef "$expected_path" ]]; then
-        log_warn "$command_name is shadowed: PATH selects $selected_path; expected $expected_path"
-        errors=$((errors + 1))
+    # Use the resolved toolchain and the default text build-info format.
+    if ! build_info="$(
+      unset GOFLAGS GOROOT
+      GOTOOLCHAIN=local capture_probe "$go_bin" version -m "$GOBIN/$name"
+    )"; then
+      log_error "Go tool $name: could not read build info. Run \`$repair\` to reinstall it." "$build_info"
+      errors=$((errors + 1))
+      continue
+    fi
+    if ! metadata="$(awk -F '\t' '
+      /^\tpath\t/ { paths++; path = $3 }
+      /^\tmod\t/ { modules++; version = $4 }
+      END {
+        if (paths != 1 || modules != 1 || path == "" || version == "") exit 1
+        print path "\t" version
+      }
+    ' <<<"$build_info")"; then
+      log_error "Go tool $name: could not read build info (expected one command path and one module version). Run \`$repair\` to reinstall it." "$build_info"
+      errors=$((errors + 1))
+      continue
+    fi
+
+    IFS=$'\t' read -r actual_path actual_version <<<"$metadata"
+    problem=""
+    if [[ "$actual_path" != "$expected_path" ]]; then
+      problem="command path '$actual_path', expected '$expected_path'"
+    elif [[ "$actual_version" != "$expected_version" ]]; then
+      problem="module version '$actual_version', expected '$expected_version'"
+    fi
+    [[ -n "$problem" ]] || continue
+    log_error "Go tool $name: $problem. Run \`$repair\` to reinstall it."
+    errors=$((errors + 1))
+  done <<<"$entries"
+}
+
+check_uv_tools() {
+  local entries="$1" uv_bin="$2" uv_bin_dir="$3" repair="$4"
+  local snapshot="" snapshot_status=0 tool_spec="" name="" installed="" expected="" problem=""
+
+  [[ -n "$entries" ]] || return 0
+  snapshot="$(capture_probe "$uv_bin" tool list)" || snapshot_status=$?
+  if (( snapshot_status )); then
+    log_error "could not list installed uv tools (exit $snapshot_status)." "$snapshot"
+    errors=$((errors + 1))
+  fi
+
+  while IFS= read -r tool_spec; do
+    name="$(uv_tool_binary_name "$tool_spec")"
+    check_cmd "$name" "$uv_bin_dir" || continue
+    (( snapshot_status == 0 )) || continue
+
+    # uv lists normalized package names as '<name> v<version>'.
+    if ! installed="$(LC_ALL=C awk -v name="$name" '
+      BEGIN { name = tolower(name); gsub(/[._-]+/, "-", name) }
+      /^[^[:space:]]/ && $1 == name && $2 ~ /^v./ { print substr($2, 2); exit }
+    ' <<<"$snapshot" 2>&1)"; then
+      log_error "uv tool $name: could not parse uv tool list." "$installed"
+      errors=$((errors + 1))
+      continue
+    fi
+    problem=""
+    if [[ -z "$installed" ]]; then
+      problem="not listed by uv tool list"
+    elif [[ "$tool_spec" == *==* ]]; then
+      expected="${tool_spec#*==}"
+      if [[ "$installed" != "$expected" ]]; then
+        problem="installed version '$installed', expected '$expected'"
       fi
     fi
+    [[ -n "$problem" ]] || continue
+    log_error "uv tool $name: $problem. Run \`$repair\` to rebuild it."
+    errors=$((errors + 1))
   done <<<"$entries"
 }
 
 # An installed uv tool must match its recorded and mise-selected Python versions.
 check_uv_tool_envs() {
-  local manifest="$1"
-  local entries="$2"
-  local uv_bin="$3"
+  local entries="$1" uv_bin="$2" repair="$3"
   local tool_dir=""
   local tool_spec=""
   local name=""
-  local problem="" repair=""
+  local problem=""
 
   [[ -n "$entries" ]] || return 0
   if ! resolve_mise_python; then
@@ -352,11 +433,9 @@ check_uv_tool_envs() {
   while IFS= read -r tool_spec; do
     [[ -n "$tool_spec" ]] || continue
     name="$(uv_tool_binary_name "$tool_spec")"
-    # check_manifest_cmds reports a tool that is not installed.
+    # The executable and inventory checks report missing tools.
     [[ -d "$tool_dir/$name" ]] || continue
     if ! problem="$(uv_tool_env_healthy "$tool_dir" "$name" "$MISE_PYTHON_VERSION")"; then
-      printf -v repair 'bash %q --config %q %q %q' \
-        "$scripts_dir/install-uv-tools.sh" "$config_file" "$manifest" "$enabled_stacks"
       log_warn "uv tool $name: $problem. Run \`$repair\` to rebuild it."
       errors=$((errors + 1))
     fi
@@ -409,11 +488,7 @@ check_mise_toolchain
 
 # Ecosystem tools
 if [[ " $enabled_stacks " == *" go "* ]]; then
-  if go_tools="$(manifest_entries "$manifests_dir/ecosystem/go-tools.txt")"; then
-    check_manifest_cmds "$go_tools" go_tool_binary_name "$GOBIN"
-  else
-    errors=$((errors + 1))
-  fi
+  check_go_tools "$manifests_dir/ecosystem/go-tools.txt"
 fi
 uv_manifest="$manifests_dir/ecosystem/uv-tools.txt"
 if uv_tools="$(read_uv_tool_requirements "$uv_manifest" "$enabled_stacks")" && uv_bin="$(resolve_mise_uv)"; then
@@ -424,8 +499,10 @@ if uv_tools="$(read_uv_tool_requirements "$uv_manifest" "$enabled_stacks")" && u
     uv_bin_dir=""
     errors=$((errors + 1))
   fi
-  check_manifest_cmds "$uv_tools" uv_tool_binary_name "$uv_bin_dir"
-  check_uv_tool_envs "$uv_manifest" "$uv_tools" "$uv_bin"
+  printf -v uv_repair 'bash %q --config %q %q %q' \
+    "$scripts_dir/install-uv-tools.sh" "$config_file" "$uv_manifest" "$enabled_stacks"
+  check_uv_tools "$uv_tools" "$uv_bin" "$uv_bin_dir" "$uv_repair"
+  check_uv_tool_envs "$uv_tools" "$uv_bin" "$uv_repair"
 else
   errors=$((errors + 1))
 fi

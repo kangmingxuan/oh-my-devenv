@@ -367,7 +367,7 @@ Notes:
 - Call `setup_go_env` from `bootstrap/scripts/common.sh` to keep Go tools on a stable install path
 - Default `GOBIN` to `$HOME/go/bin` when no override is provided
 - Require every entry to pin an exact `module@vX.Y.Z` version and fail before installing anything otherwise
-- Install every tool on each run with the `go` on PATH (the hook puts mise shims ahead of the inherited PATH); the hook runs only when its inputs change, a Go upgrade must rebuild the tools, and the Go build cache keeps an unchanged tool fast
+- Resolve the global Go executable with `mise which go` from `/`. Install every tool on each run. With the Go stack enabled, a change to the repository's Go pin schedules hook 50 to rebuild the tools. A Go pin change confined to `config.local.toml` does not schedule that rebuild. Go can reuse cached build results for unchanged tools.
 - Tool ownership follows the manifest that declares the tool: the mise configuration owns binary-distributed tools such as `golangci-lint`, and `go-tools.txt` owns `go install` tools
 
 ### `install-uv-tools`
@@ -387,7 +387,10 @@ Notes:
 - Resolve the package manager and desktop support through the root template partials. Standalone checks read the saved desktop and stack choices through chezmoi.
 - Consume the same declared inventories as the installers instead of a second hard-coded tool list
 - Validate apt manifests with `dpkg-query`, pacman manifests with `pacman -Q`, Brewfiles with `brew bundle check`, and the global mise configuration, including `config.local.toml`, with `mise ls --current --missing` run from `/`
-- Check ecosystem manifests by binary name and report a failure when PATH selects an executable other than the installer-owned binary for a manifest entry
+- Check that PATH selects each installer-owned Go and uv binary for the selected rows.
+- Resolve global Go once with `mise which go` from `/`. Use `go version -m` to check each selected Go binary's command path and module version against its manifest row.
+- Read `uv tool list` once with the global mise-selected uv. Require a listing for each selected row and a version match for each pin.
+- Print the corresponding installer command when the installed Go or uv version differs from the manifest.
 - Report installed uv tool environments for manifest entries whose interpreter is missing or differs from the recorded or global mise-selected Python version
 - Check the completion manifest through the installer's `check` action, and check the font manifest's family and faces through Fontconfig on Linux or the user font directory on macOS
 - Print the mise-managed toolchain from `mise current` run from `/`, so the summary follows the global configuration rather than the caller's project
