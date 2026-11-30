@@ -1,0 +1,9 @@
+{{- /* Read the owners from rows already validated by selected-manifest-rows. */ -}}
+{{- $enabled := index . "additional" | default (list) -}}
+{{- range splitList "\n" .rows -}}
+{{-   $columns := splitList "\t" . -}}
+{{-   if eq (len $columns) 2 -}}
+{{-     $enabled = append $enabled (index $columns 1) -}}
+{{-   end -}}
+{{- end -}}
+{{- $enabled | uniq | sortAlpha | join " " -}}

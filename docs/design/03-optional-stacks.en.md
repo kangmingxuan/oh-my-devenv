@@ -120,14 +120,14 @@ A split inventory (one core file plus one file per stack) would also work with o
 
 ### D5. Hook reruns follow the rendered state
 
-The `run_onchange` hooks hash raw source files today. The raw mise config template does not change when a user flips `stacks.go`, so hook 40 would not rerun and `mise install` would not fetch Go.
+Stack choices affect the rendered mise configuration. Hash the render so the trigger follows the effective configuration.
 
 Rules:
 
-- Hash the rendered mise configuration with `includeTemplate "dot_config/mise/config.toml.tmpl" .` instead of `include`. The hooks that hash it then change when a stack toggle changes the mise tool table, and a Go version bump does not rerun hooks on a Go-off machine.
+- Hash the rendered mise configuration. Hook 40 hashes the full render. Hooks 50 and 55 hash the rendered configuration with the Node entry omitted. A Go version bump leaves these hashes unchanged on a Go-off machine.
 - Hash Go-only inputs (`go-tools.txt`, `install-go-tools.sh`, `install-go-tools.ps1`) only when the stack is on.
 - A stack that does not change the mise tool table, such as phase 2 `python-tools`, must change each affected hook through the inputs that hook consumes or through an explicit rendered flag.
-- The current `run_onchange` hooks affected by a Go toggle are Unix 40, 50, and 55, and Windows 40 and 50. The rendered mise template hash changes each of them. Unix hook 60 runs on every apply and receives the effective stack selection as an argument.
+- A Go toggle changes Unix hooks 40, 50, and 55 and Windows hooks 40 and 50. It also changes hook 51 when agents is enabled because launcher lookup uses the Go-dependent path. Hook 60 on both platforms runs on every apply and receives the full effective stack selection.
 - Windows 55 and 60 are `run_after` hooks and run on every apply. They receive the flag as an argument. Windows 55 adds each available target before it tests that target's stored fingerprint, and prunes after it collects all targets. Filter membership before that loop. Membership filtering and pruning then work with an unchanged fingerprint. The D5 input-hash changes can still change the fingerprint on a toggle. The transition test covers this.
 
 ### D6. Turning a stack off stops management; it does not uninstall
@@ -257,16 +257,17 @@ Phase 2 adds the `node` and `python-tools` stacks and reuses the phase 1 mechani
 
 A changed hash schedules a hook, but the command it runs still needs the selection.
 
-- Pass the enabled set as a space-separated argument in Bash and as `[string[]]$EnabledStacks` in PowerShell. A supplied empty string or empty array is a valid all-off selection. Omission must never mean "all tools" or "core only".
+- Pass the enabled set as a space-separated argument in Bash and as `[string[]]$EnabledStacks` in PowerShell. A supplied empty string or empty array is a valid selection with no relevant stacks enabled. Omission must never mean "all tools" or "core only".
 - Only the standalone uv installers and the direct environment checkers resolve an omitted set from the active chezmoi configuration. They probe with the source checkout that contains the script (`--source`), as `check.sh` does, and honor the selected config separately.
 - Completions: replace the single `go` value in `install-shell-completions.sh` and the `-Go` switch in `install-shell-completions.ps1` and `Invoke-PowerShellCompletion` with the enabled set. `install` and `check` require an explicit set, as D4 requires today. Filter by exact membership before executable lookup. `list` takes no set, reads no stack values, and stays unfiltered for the uninstallers.
+- For hooks 50 and 55, derive each installer's enabled stack argument from the owner columns of its selected manifest rows. Windows hook 55 also passes the effective Go option for Path setup.
 - uv tools:
   - Unix: hook 50 passes its rendered set to `install-uv-tools.sh`. A standalone run without it resolves the set with `execute-template` and honors `--config`.
   - Windows: hook 50 dot-sources `install-uv-tools.ps1` and calls `Install-UvTool`, so `Install-UvTool` takes `-EnabledStacks`. The script entry point resolves an omitted set from its source checkout and honors `-Config`. `Confirm-EcosystemTool` also takes `-EnabledStacks`.
   - The `check.sh` repair hint carries the active config and the checker's effective set, including an explicit empty set, so the repair installs what the check required.
 - Checkers:
-  - Unix hook 60 passes its rendered set to `check.sh`. Hooks 50, 55, and 60 then use the same selection, even when `--override-data` differs from the saved data. A direct `check.sh` run resolves the set from the configuration.
-  - `check.sh` has two uv consumers: the executable check (`check_manifest_cmds`) and the environment check (`check_uv_tool_envs`). Both take the selected rows.
+  - Unix hook 60 passes its rendered set to `check.sh`. Hooks 50, 55, and 60 derive their selections from the same effective data, even when `--override-data` differs from the saved data. A direct `check.sh` run resolves the set from the configuration.
+  - `check.sh` has two uv consumers: the executable check (`check_manifest_cmds`) and the environment check (`check_uv_tool_envs`). Both take the selected rows and use the executable resolved once by global `mise which uv`.
   - Windows hook 60 passes the set to `check.ps1`. A direct run resolves it. `check.ps1` filters the uv and completion checks before it builds the profile probe expectations.
 - Go-specific consumers keep a Go flag derived from the enabled set: `Update-HookPath`, `Get-ManagedProfilePathEntry`, `Get-ProfileProbePath`, `Confirm-ManagedProfile`, and `profile-probe.ps1`.
 
@@ -274,7 +275,7 @@ A changed hash schedules a hook, but the command it runs still needs the selecti
 
 - Members: the mise `node` entry only. No core tool needs Node: pre-commit runs gitleaks and shellcheck, and no bootstrap script calls `npm` or `npx`. The pinned `basedpyright` declares and uses `nodejs-wheel-binaries`, so Node off with Python tools on is valid.
 - The `npmrc` overlay stays user-owned and is not part of the stack. The general mise checks still cover an overlay-selected Node, as in D7.
-- A Node toggle changes the rendered mise tool table. The D5 rendered hash then reruns Unix hooks 40, 50, and 55 and Windows hooks 40 and 50. It also changes the Windows 55 completion fingerprint. Unix hook 60 and Windows hooks 55 and 60 run on every apply.
+- A Node toggle changes the mise tool table and reruns hook 40 on both platforms. The current Go, uv, and completion inputs do not depend on Node. Unix hook 60 and Windows hooks 55 and 60 run on every apply.
 
 ### P5. Python tools stack and the uv manifest
 
@@ -297,8 +298,8 @@ A changed hash schedules a hook, but the command it runs still needs the selecti
 A `python-tools` toggle does not change the mise tool table. Hash only the enabled rows of `uv-tools.txt` and `completions.txt` through a template partial, instead of the raw files.
 
 - The partial validates the whole manifest before it emits selected rows, and fails on a malformed row. Both manifests share the owner-column rules. Each validates its first column and duplicate keys by its own contract: the bare name or literal pin grammar from P5 for `uv-tools.txt`, and a command name with case-insensitive duplicates across all owners for `completions.txt`. A malformed disabled row then stops apply, even though the selected rows did not change.
-- Use the partial in Unix hooks 50, 55, and 60, in Windows hook 50, and for both manifest inputs of the Windows 55 fingerprint.
-- A toggle changes Unix hooks 50, 55, and 60, Windows hook 50, and the Windows 55 fingerprint. Hook 40 stays unchanged.
+- Use the partial in both platforms' hook 50 and for the completion and uv manifest inputs of hook 55. Use the selected rows to derive the installer arguments in P3.
+- A toggle changes hooks 50, 55, and 60 on both platforms, including the Windows 55 fingerprint. Hook 40 stays unchanged.
 - A version bump of a disabled tool does not rerun hooks or change the fingerprint, which keeps the D5 rule.
 - Windows 55 collects targets before it reuses fingerprints, so disabling the stack prunes `ruff` even with an unchanged fingerprint.
 - The smoke suite's manifest-hash contract check learns the new partial.
@@ -365,7 +366,7 @@ Claude made all other decisions in this section within that scope, including the
 
 - Add `agents` to `bootstrap/manifests/stacks.txt`. Add `stacks.agents` with `promptBoolOnce`, the prompt default `true`, and the stable prompt text `Install AI agent CLI stack`.
 - Section 3 includes toolchains and tool sets that a machine turns off as a unit.
-- The stack owns one manifest, one installer helper per platform, an agent step in hook 50, and one check. It owns no mise entries, uv tools, completions, environment variables, or `PATH` entries.
+- The stack owns one manifest, one installer helper per platform, a dedicated hook 51, and one check. It owns no mise entries, uv tools, completions, environment variables, or `PATH` entries.
 
 ### B2. Manifest
 
@@ -386,7 +387,7 @@ Claude made all other decisions in this section within that scope, including the
 
 ### B3. Install: run the official installer only when the command is missing
 
-Unix hook 50 and Windows hook 50 run the agent helper when the stack is on. The helper takes the manifest path only, like `install-go-tools.{sh,ps1}`, because the whole file belongs to the stack. For each row:
+Unix and Windows hook 51 run the agent helper when the stack is on. The helper takes the manifest path only, like `install-go-tools.{sh,ps1}`, because the whole file belongs to the stack. For each row:
 
 1. Resolve the command with the shared lookup (B5). On Windows, first run the agent `Path` refresh (B12). It merges the process, machine, and user `Path`, with the managed entries for the effective Go flag. If an eligible launcher resolves, skip the row, whatever installed it.
 2. Download the installer to a unique temporary file, with a `.ps1` extension on Windows. Do not pipe it into a shell. Remove the file on success and on failure.
@@ -409,14 +410,12 @@ Rationale:
 
 ### B4. Hook triggers
 
-- Hash `agent-clis.txt` and the agent helper in Unix hook 50 and Windows hook 50 only when the stack is on, like the Go inputs (D5).
-- Unix and Windows hook 60 run on every apply. When the agents stack is on, the checker reads the agent manifest.
-- Hook 50 runs if its current render differs from its last successful run. Applying a different stack setting after a successful apply changes that render. When hook 50 runs with the stack on, it installs missing members; with the stack off, it skips the agent step. Reapplying a failed render retries it if it still differs from the last successful render. Reverting to the last successful render skips the hook.
-- A toggle also changes the rendered selection that Unix hook 55 passes to the completion installer, so Unix hook 55 reruns. Its target set does not change. Windows hook 55 runs on every apply.
-- An agents toggle leaves hook 40 unchanged, because the stack leaves the mise configuration alone.
-- Rollout effect, separate from a toggle: Windows hooks 20, 30, 40, and 50, and hook 22 when the desktop baseline is on, hash `bootstrap/windows/common.ps1`. On the next supported full Windows apply after a change to that file, they rerun, even with the stack off, as P5 notes for phase 2. The same change alters the completion fingerprint of Windows hook 55, which runs on every apply. B12 needs a redirect-aware user `Path` reader. Put it in `bootstrap/windows/user-path.ps1` or the agent helper, not in `common.ps1`, if the implementation can. If `common.ps1` must change, the CHANGELOG states the one-time reruns.
-- A vendor release leaves the rendered inputs of change-triggered hooks unchanged.
-- When Unix hook 50 matches its last successful run, reapply skips it. With the agents stack on, hook 60 fails apply if a member is missing and prints the repair command.
+- Hook 51 hashes the agent manifest and platform helper when agents is on. The disabled stack renders an empty hook.
+- chezmoi runs a nonempty hook 51 when its render differs from the last successful render. It retries a failed render under the same condition. A disable followed by a re-enable with identical inputs can reuse the earlier successful state.
+- Hooks 40, 50, and 55 have no agents inputs in the current manifests. Hooks 50 and 55 use the selection derived in P3. Windows hook 55 still runs on every apply.
+- Hook 60 on both platforms receives the full effective stack selection and runs on every apply. When agents is on, it checks the agent manifest and prints the repair command for a missing launcher.
+- A vendor release leaves the rendered inputs unchanged.
+- On rollout from the previous hook layout, hook 50 reruns on Unix and Windows and rebuilds Go tools once when Go is on. Unix hook 55 reruns. Windows hook 55 refreshes completions when its fingerprint changes. The new hook 51 runs on agents-on machines and skips available launchers.
 
 ### B5. Lookup and check
 
@@ -482,7 +481,7 @@ As D6: the hook stops installing, and the check stops requiring the members. Ins
 
 Both reviewers read the Windows scripts and repository code but did not run Windows installers. The implementing pull request proves on Windows x64 and Windows ARM64:
 
-- Each vendor installer actually runs under `pwsh -NoProfile -File` with stdin closed, for every member on both architectures. When hook 50 skips a member because the runner already provides it, run that installer separately in a disposable user profile, verify that the target is cold there, and capture its execution.
+- Each vendor installer actually runs under `pwsh -NoProfile -File` with stdin closed, for every member on both architectures. When hook 51 skips a member because the runner already provides it, run that installer separately in a disposable user profile, verify that the target is cold there, and capture its execution.
 - The user `Path` readback after install, and the command in a fresh session that starts from the current machine and user `Path`, as the profile probe does.
 - Verify that `agy.exe install` with `--skip-aliases` preserves the current-user PowerShell profiles, including the managed `$PROFILE.CurrentUserAllHosts`. The vendor wrapper forwards the flag.
 - An unchanged reapply, and an uninstall that keeps vendor entries.
@@ -495,9 +494,9 @@ Both reviewers read the Windows scripts and repository code but did not run Wind
 - Real installs run in the full apply matrix (Ubuntu host, Ubuntu desktop, Arch, macOS, Windows x64, Windows ARM64):
   - on the implementing pull request;
   - on the weekly schedule and manual dispatch;
-  - on pull requests that change the agent manifest or helpers, hook 50 or 60, the checks, stack selection, the managed shell or profile `PATH`, or the CI fixtures.
+  - on pull requests that change the agent manifest or helpers, hooks 50, 51, or 60, the checks, stack selection, the managed shell or profile `PATH`, or the CI fixtures.
 - Other pull requests and pushes to `main` set `agents = false`. Claude chose `false` for `main` pushes so their apply jobs do not depend on the vendor installers. The weekly run exercises vendor drift.
-- A real-install job records, for each member, whether the hook 50 lookup resolved it, whether the hook ran or skipped the installer, and the resolved path. A skip leaves the cold-install item open on that runner, and the report says so. Claude decided that only Windows skips get the B11 fallback run; a Unix skip stays recorded as open.
+- A real-install job records, for each member, whether the hook 51 lookup resolved it, whether the hook ran or skipped the installer, and the resolved path. A skip leaves the cold-install item open on that runner, and the report says so. Claude decided that only Windows skips get the B11 fallback run; a Unix skip stays recorded as open.
 - It runs `--version` in a fresh managed shell without credentials, and records the reported version, the runner architecture, and the binary architecture. Claude decided not to deny network access in CI for this step; the macOS offline evidence in B5 stands, and Linux and Windows offline launch stay unverified.
 
 ### B13. Rejected: mise with aqua backends
@@ -518,14 +517,14 @@ Each issue has a workaround, but together they mean working against each vendor'
   - `bootstrap/windows/tests/ci-configuration.ps1`: the fixture configuration and its separate all-on analyzer render.
   - `docs/assets/demo/Dockerfile`: set `false`, so the demo recording does not change.
 - Replace the hard-coded stack loops in `bootstrap/scripts/run-smoke-tests.sh` with reads of `stacks.txt`, as `ci-configuration.ps1` already does.
-- Add the agent helper and a fixture manifest to the smoke fixtures that copy helper lists or stub hook 50 children: the phase source, the stack transition source, and the standalone checker fixture. The checker fixture creates stub commands that exit 0 on `--version`.
+- Add the agent helper and a fixture manifest to the smoke fixtures that copy helper lists or stub hook 51 children: the phase source, the stack transition source, and the standalone checker fixture. The checker fixture creates stub commands that exit 0 on `--version`.
 - Init and upgrade: the default and an unattended explicit `false` with the exact prompt text. Keep the v0.6.0 case. Add a v0.7.0 configuration (v0.8.0 adds no stack key) with all three old booleans, including saved `false` values, and no `agents` key. Assert that the guard names `stacks.agents`, that re-init keeps the three choices, and that `managed` works after recovery.
 - Manifest parser: an extra column, a duplicate command (case-insensitive), a non-`https` URL, and an invalid command name each fail before any install.
 - Installer helper, with a stub downloader and stub installers: a present command skips its installer; a missing command runs it once; a nonzero exit fails; an installer that exits 0 but leaves the command missing fails; a later failing row leaves an earlier installed row in place; stdin is closed; `CODEX_NON_INTERACTIVE=1` reaches only the child; the temporary file is removed on success and on failure.
 - `agy` on Unix: seed the five profiles and a user alias, and run the first apply with `XDG_CONFIG_HOME` unset or set to `$HOME/.config`, because hook 00 rejects other values. Use a stub `agy` installer that edits the profiles under `HOME`, and compare bytes right after the first apply. Test non-default `ZDOTDIR` and `XDG_CONFIG_HOME` separately at the helper boundary, and check that the caller's profile and config files keep their bytes.
 - Unix lookup: a shell function named like a member does not count as installed.
-- A manifest-only edit reruns Unix hook 50 when the stack is on. Hook 60 runs on every apply in either stack state. A failing `--version` makes apply fail when the stack is on.
-- Transitions with the other stacks held fixed: off, on, unchanged on, off. Assert installer calls only on the on transition, no removal on off, and an unchanged completion target set.
+- An agent manifest or helper edit changes hook 51 on both platforms when the stack is on. A Go or uv manifest edit changes hooks 50 and 55, with no change to hook 51. Hook 60 runs on every apply. A failing `--version` makes apply fail when the stack is on.
+- Transitions with the other stacks held fixed: off, on, unchanged on, off. Assert installation on the first enable, launcher retention on disable, and unchanged hooks 40, 50, and 55. Compare the Windows renders in Pester and run Unix apply transitions with stub installers.
 - Check: passes when every command resolves and its `--version` exits 0; a missing command fails with the repair hint; a broken copy fails with its path and exit status; a Windows `.cmd` launcher qualifies and a PowerShell script shim does not; off ignores the manifest.
 - Windows smoke: stub installers write to the redirected registry. Assert that an entry present only in the fixture registry becomes visible after the agent `Path` refresh, and that an unowned `Path` entry survives uninstall.
 
@@ -538,5 +537,5 @@ Each issue has a workaround, but together they mean working against each vendor'
 - `docs/02-reference.md`, `README.md`, `README.zh.md`: the tool inventories, the prompt, and the upgrade command.
 - `docs/04-macos-preflight.md`: the prompt count and the full-stack answers.
 - `docs/design/README.md` and the status lines of both design files.
-- `CHANGELOG.md`: the new option, the hook 50 and 60 changes, and the upgrade step.
+- `CHANGELOG.md`: the new option, the hook 51 and 60 changes and the rollout reruns, and the upgrade step.
 - `docs/design/03-optional-stacks.zh.md`: sync this section after review.

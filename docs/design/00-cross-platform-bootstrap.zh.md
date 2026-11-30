@@ -33,6 +33,7 @@
    - Node：仅在确有必要时使用全局安装
 6. **Shell 资产安装器**：负责 shell 配置显式依赖、但不适合交给系统包管理器的框架与插件
    - 安装 `oh-my-zsh` 与指定插件
+7. **Agent CLI 安装器**：agents 栈开启时，使用厂商的官方安装器安装缺失的启动器。
 
 **约束：Linux 不使用 Homebrew。**
 
@@ -103,6 +104,7 @@
 │   ├── run_onchange_after_30-install-mise.sh.tmpl
 │   ├── run_onchange_after_40-install-runtimes.sh.tmpl
 │   ├── run_onchange_after_50-sync-ecosystem-tools.sh.tmpl
+│   ├── run_onchange_after_51-install-agent-clis.sh.tmpl
 │   ├── run_onchange_after_55-install-shell-completions.sh.tmpl
 │   └── run_after_60-check.sh.tmpl
 ├── bootstrap/
@@ -160,7 +162,8 @@
    - 安装 shell 资产
    - 安装 `mise`
    - 安装运行时
-   - 安装生态工具
+   - 同步 Go 和 uv 工具
+   - 按选择安装缺失的 agent CLI
    - 执行检查
 
 要求：bootstrap 本身保持轻量，不直接塞入大量安装逻辑。
@@ -177,8 +180,12 @@
 6. `run_onchange_after_30-install-mise.sh.tmpl`
 7. `run_onchange_after_40-install-runtimes.sh.tmpl`
 8. `run_onchange_after_50-sync-ecosystem-tools.sh.tmpl`
-9. `run_onchange_after_55-install-shell-completions.sh.tmpl`
-10. `run_after_60-check.sh.tmpl`（每次 apply 都运行）
+9. `run_onchange_after_51-install-agent-clis.sh.tmpl`
+10. `run_onchange_after_55-install-shell-completions.sh.tmpl`
+11. `run_after_60-check.sh.tmpl`（每次 apply 都运行）
+
+原生 Windows 的 hook 50 和 51 采用相同的分工。参见
+[agents 栈设计](03-optional-stacks.zh.md#11-agents-栈设计)。
 
 要求：
 
@@ -293,7 +300,7 @@ bat
 ### `config.toml.tmpl`
 
 - [`dot_config/mise/config.toml.tmpl`](../../dot_config/mise/config.toml.tmpl) 在 `[tools]` 表中固定每个运行时与二进制分发工具的版本
-- 运行时、生态工具与补全 hook 都包含它的 hash，因此修改它会重新运行这些 hook
+- Hook 40 对完整的渲染配置计算 hash。生态工具与补全的 hash 省略 Node 条目。
 
 ## 10. helper script 职责
 
@@ -360,10 +367,11 @@ bat
 ### `install-uv-tools`
 
 - 从 `bootstrap/manifests/` 中的 source-only manifest 路径读取 `uv-tools.txt` 清单文件
+- 安装器和检查器每次从 `/` 执行一次 `mise which uv`，并用得到的绝对路径执行所有 `uv tool` 操作。
 - 按 manifest 中声明的 requirement 安装工具，并通过 `--python` 指定从 `/` 运行 `mise which python` 选中的全局解释器；全局选择包含用户的 `config.local.toml` overlay，不受调用方项目目录的影响
 - 工具环境健康且已安装版本与固定版本一致时跳过，除非设置 `DOTFILES_FORCE_REINSTALL=1`
 - 已安装工具的解释器缺失、与环境记录的 Python 版本不一致，或与 mise 全局选中的 Python 版本（X.Y.Z）不一致时，重建该工具；先卸载再安装，因为 `uv tool install --reinstall` 会保留过期的环境
-- `dot_config/mise/config.toml.tmpl` 变化时重新执行，因为这些工具运行在 mise 管理的 Python 上；只在用户的 `config.local.toml` overlay 中修改 Python 版本不会重新运行 hook，此时 `check.sh` 会失败
+- 共享 Python 或 uv 版本变化时重跑 hook 50。只修改用户的 `config.local.toml` overlay 中的 Python 版本可能留下过期环境。`check.sh` 会报告该环境。
 - 重复执行必须安全
 
 ### `check.sh` 与 `run_after_60-check`

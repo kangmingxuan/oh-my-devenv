@@ -9,10 +9,10 @@ copy-paste customization, see [`local-overlay-examples/README.md`](local-overlay
 
 ## Bootstrap hooks
 
-`chezmoi apply` renders your dotfiles and then runs ordered hooks from
-`.chezmoiscripts/`. The `run_onchange_*` hooks only re-run when their hashed
-inputs change (chezmoi tracks a content hash), including their manifests,
-installers, and shared bootstrap code, so routine re-applies are cheap.
+`chezmoi apply` runs the before hooks, updates the managed targets, and then
+runs the after hooks from `.chezmoiscripts/`. The `run_onchange_*` hooks rerun
+when their rendered contents change. The contents include hashes of the
+manifests, installers, and shared bootstrap code each hook uses.
 
 | Order | Hook | What it does |
 |-------|------|--------------|
@@ -23,9 +23,15 @@ installers, and shared bootstrap code, so routine re-applies are cheap.
 | 4 | `run_onchange_after_25-install-shell-assets` | Installs oh-my-zsh and the plugins from the shell manifest. |
 | 5 | `run_onchange_after_30-install-mise` | Installs [mise](https://mise.jdx.dev/) (Homebrew on macOS, installer script on Linux). |
 | 6 | `run_onchange_after_40-install-runtimes` | Runs `mise install` to fetch the pinned runtimes. |
-| 7 | `run_onchange_after_50-sync-ecosystem-tools` | Runs `go install` for Go tools when the Go stack is enabled. Runs `uv tool` for core uv tools and uv tools in enabled stacks. Installs missing agent CLIs when the agents stack is enabled. |
-| 8 | `run_onchange_after_55-install-shell-completions` | Reconciles generated completions in the standard Bash and Zsh user data directories when its inputs change, including the active system and selected desktop package inventories. |
-| 9 | `run_after_60-check` | Runs `bootstrap/scripts/check.sh` on every apply with the active chezmoi config and the effective desktop and stack choices. The shared check prints **`All checks passed.`** and a core-tool version list on success. The hook then prints next steps. |
+| 7 | `run_onchange_after_50-sync-ecosystem-tools` | Runs `go install` when the Go stack is enabled. Uses the global mise-selected uv to sync core uv tools and uv tools in enabled stacks. |
+| 8 | `run_onchange_after_51-install-agent-clis` | Uses official installers for missing agent CLIs when the agents stack is enabled. |
+| 9 | `run_onchange_after_55-install-shell-completions` | Reconciles generated completions in the standard Bash and Zsh user data directories when its inputs change, including the active system and selected desktop package inventories. |
+| 10 | `run_after_60-check` | Runs `bootstrap/scripts/check.sh` on every apply with the active chezmoi config and the effective desktop and stack choices. The shared check prints **`All checks passed.`** and a core-tool version list on success. The hook then prints next steps. |
+
+The table shows the Unix hooks. Windows uses PowerShell hooks, including hooks
+50 and 51 for the same tool groups. On Windows, hook 15 reconciles the profile
+and user Path on every apply. Hooks 55 and 60 run on every apply for PowerShell
+completion reconciliation and the environment check.
 
 The main source manages configuration through `dot_config/` at `$HOME/.config`.
 It manages the config directory as 0755 and the three config files as 0644.

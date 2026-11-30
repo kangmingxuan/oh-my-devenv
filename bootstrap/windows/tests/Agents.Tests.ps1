@@ -131,6 +131,74 @@ exit 29
     }
 }
 
+Describe 'Windows agent hook transitions' {
+    BeforeAll {
+        $chezmoi = (Get-Command -Name chezmoi -CommandType Application | Select-Object -First 1).Source
+        $hooks = [ordered]@{
+            '40' = 'run_onchange_after_40-install-runtimes'
+            '50' = 'run_onchange_after_50-sync-ecosystem-tools'
+            '51' = 'run_onchange_after_51-install-agent-clis'
+            '55' = 'run_after_55-install-shell-completions'
+            '60' = 'run_after_60-check'
+        }
+
+        function Get-FixtureHookRender {
+            param([string]$Hook, [hashtable]$Stacks)
+            $path = Join-Path $source ".chezmoiscripts/$($hooks[$Hook]).ps1.tmpl"
+            if (-not [IO.File]::Exists($path)) { return '' }
+            $data = @{ chezmoi = @{ os = 'windows' }; desktopBaseline = $false; stacks = $Stacks } | ConvertTo-Json -Compress
+            $render = & $chezmoi "--source=$source" "--config=$config" --override-data $data execute-template --file $path
+            if ($LASTEXITCODE -ne 0) { throw "Hook $Hook fixture could not render." }
+            $render -join "`n"
+        }
+    }
+
+    BeforeEach {
+        $repo = Join-Path $PSScriptRoot '../../..'
+        $source = [IO.Directory]::CreateDirectory((Join-Path $TestDrive ([Guid]::NewGuid().ToString()))).FullName
+        foreach ($directory in '.chezmoiscripts', '.chezmoitemplates', 'bootstrap', 'dot_config') {
+            Copy-Item -LiteralPath (Join-Path $repo $directory) -Destination $source -Recurse
+        }
+        $config = Join-Path $source 'fixture.toml'
+        [IO.File]::WriteAllText($config, '')
+        $stacks = @{ go = $true; node = $true; 'python-tools' = $true; agents = $true }
+        $before = @{}
+        foreach ($hook in $hooks.Keys) { $before[$hook] = Get-FixtureHookRender -Hook $hook -Stacks $stacks }
+    }
+
+    It 'changes only the agent install hook and checker wrapper when agents is toggled' {
+        $stacks.agents = $false
+        $changed = @($hooks.Keys | Where-Object {
+            (Get-FixtureHookRender -Hook $_ -Stacks $stacks) -cne $before[$_]
+        })
+        ($changed -join ',') | Should -BeExactly '51,60'
+        $before['51'] | Should -Match 'Update-AgentPath -Go:\$true'
+        $before['51'] | Should -Match 'Install-AgentCli'
+        Get-FixtureHookRender -Hook '51' -Stacks $stacks | Should -BeNullOrEmpty
+    }
+
+    It 'changes only the runtime hook and checker wrapper when Node is toggled' {
+        $stacks.node = $false
+        $changed = @($hooks.Keys | Where-Object {
+            (Get-FixtureHookRender -Hook $_ -Stacks $stacks) -cne $before[$_]
+        })
+        ($changed -join ',') | Should -BeExactly '40,60'
+    }
+
+    It 'changes only <Expected> when <Path> is edited' -ForEach @(
+        @{ Path = 'bootstrap/manifests/ecosystem/agent-clis.txt'; Row = '# fixture edit'; Expected = '51' }
+        @{ Path = 'bootstrap/windows/install-agent-clis.ps1'; Row = '# fixture edit'; Expected = '51' }
+        @{ Path = 'bootstrap/manifests/ecosystem/go-tools.txt'; Row = '# fixture edit'; Expected = '50,55' }
+        @{ Path = 'bootstrap/manifests/ecosystem/uv-tools.txt'; Row = 'fixture-package==1.2.3'; Expected = '50,55' }
+    ) {
+        [IO.File]::AppendAllText((Join-Path $source $Path), "`n$Row`n")
+        $changed = @($hooks.Keys | Where-Object {
+            (Get-FixtureHookRender -Hook $_ -Stacks $stacks) -cne $before[$_]
+        })
+        ($changed -join ',') | Should -BeExactly $Expected
+    }
+}
+
 Describe 'Agent launchers and redirected User Path on Windows' -Skip:(-not $IsWindows) {
     BeforeAll {
         . (Join-Path $bootstrap 'user-path.ps1')

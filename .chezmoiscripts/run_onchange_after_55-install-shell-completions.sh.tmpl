@@ -1,5 +1,7 @@
 {{- $enabled := includeTemplate "enabled-stacks" . -}}
 {{- $stackGo := eq (includeTemplate "stack-enabled" (dict "data" . "name" "go")) "true" -}}
+{{- $completionRows := includeTemplate "selected-manifest-rows" (dict "path" "bootstrap/manifests/shell/completions.txt" "enabled" $enabled) -}}
+{{- $uvRows := includeTemplate "selected-manifest-rows" (dict "path" "bootstrap/manifests/ecosystem/uv-tools.txt" "enabled" $enabled) -}}
 {{- $packageManager := includeTemplate "system-package-manager" . -}}
 {{- $packageManifest := get (dict "brew" "Brewfile" "apt" "apt-packages.txt" "pacman" "pacman-packages.txt") $packageManager -}}
 #!/bin/bash
@@ -12,12 +14,12 @@
 {{ end -}}
 # Stack selection helper hash: {{ include "bootstrap/scripts/stack-selection.sh" | sha256sum }}
 # completion installer hash: {{ include "bootstrap/scripts/install-shell-completions.sh" | sha256sum }}
-# completion manifest hash: {{ includeTemplate "selected-manifest-rows" (dict "path" "bootstrap/manifests/shell/completions.txt" "enabled" $enabled) | sha256sum }}
-# mise config hash: {{ includeTemplate "dot_config/mise/config.toml.tmpl" . | sha256sum }}
+# completion manifest hash: {{ $completionRows | sha256sum }}
+# ecosystem mise config hash: {{ includeTemplate "ecosystem-mise-config-hash" . }}
 {{ if $stackGo -}}
 # go-tools.txt hash: {{ include "bootstrap/manifests/ecosystem/go-tools.txt" | sha256sum }}
 {{ end -}}
-# uv-tools.txt hash: {{ includeTemplate "selected-manifest-rows" (dict "path" "bootstrap/manifests/ecosystem/uv-tools.txt" "enabled" $enabled) | sha256sum }}
+# uv-tools.txt hash: {{ $uvRows | sha256sum }}
 
 set -euo pipefail
 
@@ -37,5 +39,5 @@ export_tool_path
 
 log_phase "Installing shell completions..."
 bash "$scripts_dir/install-shell-completions.sh" install '{{ .chezmoi.os }}' "$manifests_dir/shell/completions.txt" \
-  '{{ $enabled }}'
+  '{{ includeTemplate "selected-manifest-stacks" (dict "rows" $completionRows) }}'
 log_phase_done

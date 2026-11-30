@@ -1,25 +1,21 @@
 {{- $enabled := includeTemplate "enabled-stacks" . -}}
-{{- $stackAgents := eq (includeTemplate "stack-enabled" (dict "data" . "name" "agents")) "true" -}}
 {{- $stackGo := eq (includeTemplate "stack-enabled" (dict "data" . "name" "go")) "true" -}}
+{{- $uvRows := includeTemplate "selected-manifest-rows" (dict "path" "bootstrap/manifests/ecosystem/uv-tools.txt" "enabled" $enabled) -}}
 {{- $bootstrapDir := joinPath .chezmoi.sourceDir "bootstrap" -}}
 #!/bin/bash
 {{ includeTemplate "common-bootstrap-hashes" . -}}
 # Stack selection helper hash: {{ include "bootstrap/scripts/stack-selection.sh" | sha256sum }}
 # uv tool reader hash: {{ include "bootstrap/scripts/uv-tools.sh" | sha256sum }}
-{{ if $stackAgents -}}
-# agent-clis.txt hash: {{ include "bootstrap/manifests/ecosystem/agent-clis.txt" | sha256sum }}
-# Agent helper hash: {{ include "bootstrap/scripts/install-agent-clis.sh" | sha256sum }}
-{{ end -}}
 {{ if $stackGo -}}
 # go-tools.txt hash: {{ include "bootstrap/manifests/ecosystem/go-tools.txt" | sha256sum }}
 {{ end -}}
-# uv-tools.txt hash: {{ includeTemplate "selected-manifest-rows" (dict "path" "bootstrap/manifests/ecosystem/uv-tools.txt" "enabled" $enabled) | sha256sum }}
+# uv-tools.txt hash: {{ $uvRows | sha256sum }}
 {{ if $stackGo -}}
 # Go installer hash: {{ include "bootstrap/scripts/install-go-tools.sh" | sha256sum }}
 {{ end -}}
 # uv installer hash: {{ include "bootstrap/scripts/install-uv-tools.sh" | sha256sum }}
 # uv tools run on the mise-managed Python, so a Python change must rebuild them.
-# mise config hash: {{ includeTemplate "dot_config/mise/config.toml.tmpl" . | sha256sum }}
+# ecosystem mise config hash: {{ includeTemplate "ecosystem-mise-config-hash" . }}
 
 set -euo pipefail
 
@@ -42,10 +38,7 @@ log_phase "Syncing ecosystem tools..."
 {{ if $stackGo -}}
 bash "$scripts_dir/install-go-tools.sh" "$manifests_dir/ecosystem/go-tools.txt"
 {{ end -}}
-bash "$scripts_dir/install-uv-tools.sh" "$manifests_dir/ecosystem/uv-tools.txt" '{{ $enabled }}'
-
-{{ if $stackAgents -}}
-bash "$scripts_dir/install-agent-clis.sh" "$manifests_dir/ecosystem/agent-clis.txt"
-{{ end -}}
+bash "$scripts_dir/install-uv-tools.sh" "$manifests_dir/ecosystem/uv-tools.txt" \
+  '{{ includeTemplate "selected-manifest-stacks" (dict "rows" $uvRows) }}'
 
 log_phase_done

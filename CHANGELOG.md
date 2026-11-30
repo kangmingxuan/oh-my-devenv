@@ -10,7 +10,7 @@ versioning and release policy lives in
 ### Added
 
 - Add the default-on AI agent CLI stack on macOS, Linux, and native Windows.
-  Hook 50 uses official installers for missing Codex CLI, Claude Code,
+  Hook 51 uses official installers for missing Codex CLI, Claude Code,
   Antigravity CLI, and Herdr TUI launchers. Disable it with `agents = false`
   under `[data.stacks]`. Installed copies stay on disk.
 
@@ -19,16 +19,21 @@ versioning and release policy lives in
 - Run `chezmoi update --init` once to save the new stack choice. If a plain
   update already stopped on the missing choice, run `chezmoi init`, then
   `chezmoi apply`.
-- Enabling agents changes the renders of Unix hooks 50 and 60 and Windows
-  hook 50. Unix hook 55 also reruns when its selection changes. Its completion
-  targets stay the same. Both environment checks require working agent CLIs
-  when the stack is enabled.
+- Hook 50 syncs Go and uv tools. Hook 55 reconciles completions. These hooks
+  use the stack choices that affect their inputs. A Node toggle changes
+  runtime installation in hook 40. An agents toggle changes the agent
+  installer in hook 51 and the selection passed to the check in hook 60.
+  Both environment checks require working agent CLIs when the stack is enabled.
+- Existing machines run the updated hook 50 once on Unix and Windows,
+  rebuilding the Go tools once when Go is enabled. Unix hook 55 reruns once,
+  and Windows hook 55 refreshes completions on its next run because its
+  fingerprint changes. New hook 51 runs when agents is enabled and skips
+  launchers that are already available.
 - Unix hook 60 checks the environment on every apply, including unchanged
   reapplies. It uses the effective desktop choice from apply. The standalone
   check uses the saved choice.
-- Unix hook 55 reruns once on existing machines at rollout. It also reruns
-  when the active system package inventory or selected desktop package
-  inventory changes, so it can prune generated files superseded by native
+- Unix hook 55 reruns when the active system or selected desktop package
+  inventory changes. It prunes generated files superseded by native
   completions before hook 60 checks them.
 - Unix hook 25 reruns once because it hashes the Oh My Zsh plugin manifest,
   whose reader list was corrected.
@@ -39,6 +44,8 @@ versioning and release policy lives in
 
 ### Fixed
 
+- Unix tool sync and checks use the absolute uv executable selected by
+  global mise configuration for all `uv tool` operations.
 - Unix completion installation refuses to overwrite unowned target files,
   including symlinks. It still refreshes marked regular files.
 - Unix uninstall preserves `~/.oh-my-zsh`, including existing custom plugins

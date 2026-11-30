@@ -33,6 +33,7 @@ Use the following layered model:
    - Node: global install only when truly necessary
 6. **Shell asset installer**: manages shell frameworks and plugins that are explicit runtime dependencies of the dotfiles but are not a good fit for the system package manager
    - install `oh-my-zsh` and selected plugins
+7. **Agent CLI installer**: installs missing launchers through official vendor installers when the agents stack is enabled.
 
 **Constraint: Do not use Homebrew on Linux.**
 
@@ -103,6 +104,7 @@ Recommended structure:
 │   ├── run_onchange_after_30-install-mise.sh.tmpl
 │   ├── run_onchange_after_40-install-runtimes.sh.tmpl
 │   ├── run_onchange_after_50-sync-ecosystem-tools.sh.tmpl
+│   ├── run_onchange_after_51-install-agent-clis.sh.tmpl
 │   ├── run_onchange_after_55-install-shell-completions.sh.tmpl
 │   └── run_after_60-check.sh.tmpl
 ├── bootstrap/
@@ -160,7 +162,8 @@ New machine initialization flow:
    - Install shell assets
    - Install `mise`
    - Install runtimes
-   - Install ecosystem tools
+   - Sync Go and uv tools
+   - Install missing agent CLIs if selected
    - Run checks
 
 Requirement: keep the bootstrap layer lightweight and avoid putting heavy installation logic directly in one place.
@@ -177,8 +180,12 @@ Recommended execution order:
 6. `run_onchange_after_30-install-mise.sh.tmpl`
 7. `run_onchange_after_40-install-runtimes.sh.tmpl`
 8. `run_onchange_after_50-sync-ecosystem-tools.sh.tmpl`
-9. `run_onchange_after_55-install-shell-completions.sh.tmpl`
-10. `run_after_60-check.sh.tmpl` (every apply)
+9. `run_onchange_after_51-install-agent-clis.sh.tmpl`
+10. `run_onchange_after_55-install-shell-completions.sh.tmpl`
+11. `run_after_60-check.sh.tmpl` (every apply)
+
+Native Windows uses the same division between hooks 50 and 51. See the
+[agents stack design](03-optional-stacks.en.md#11-agents-stack-design).
 
 Requirements:
 
@@ -294,7 +301,7 @@ Notes:
 ### `config.toml.tmpl`
 
 - [`dot_config/mise/config.toml.tmpl`](../../dot_config/mise/config.toml.tmpl) pins each runtime and binary-distributed tool in its `[tools]` table
-- The runtime, ecosystem-tool, and completion hooks include its hash, so a change re-runs them
+- Hook 40 hashes the full rendered configuration. The ecosystem-tool and completion hashes omit the Node entry.
 
 ## 10. Helper Script Responsibilities
 
@@ -361,10 +368,11 @@ Notes:
 ### `install-uv-tools`
 
 - Read `uv-tools.txt` from a source-only manifest path under `bootstrap/manifests/`
+- Resolve the absolute uv executable with `mise which uv` from `/` once per invocation. Use it for every `uv tool` operation in the installer and checker.
 - Install tools from the manifest using the declared requirement specifiers and `--python` with the global interpreter selected by `mise which python` from `/`, including the user's `config.local.toml` overlay independently of the caller's project directory
 - Skip healthy tools already installed at the pinned version unless `DOTFILES_FORCE_REINSTALL=1`
 - Rebuild an installed tool when its interpreter is missing, differs from the recorded Python version, or differs from the global mise-selected Python version (X.Y.Z); uninstall it first, because `uv tool install --reinstall` keeps the stale environment
-- Run again when `dot_config/mise/config.toml.tmpl` changes, because the tools run on the mise-managed Python; a Python version change only in the user's `config.local.toml` overlay does not rerun the hook, and `check.sh` then fails
+- Rerun hook 50 when the shared Python or uv pin changes. A Python version change only in the user's `config.local.toml` overlay can leave an environment stale. `check.sh` reports it.
 - Repeated execution must be safe
 
 ### `check.sh` and `run_after_60-check`

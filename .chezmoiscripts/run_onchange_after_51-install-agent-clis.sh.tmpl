@@ -1,0 +1,27 @@
+{{- if eq (includeTemplate "stack-enabled" (dict "data" . "name" "agents")) "true" -}}
+{{- $stackGo := eq (includeTemplate "stack-enabled" (dict "data" . "name" "go")) "true" -}}
+#!/bin/bash
+{{ includeTemplate "common-bootstrap-hashes" . -}}
+# agent-clis.txt hash: {{ include "bootstrap/manifests/ecosystem/agent-clis.txt" | sha256sum }}
+# Agent helper hash: {{ include "bootstrap/scripts/install-agent-clis.sh" | sha256sum }}
+
+set -euo pipefail
+
+bootstrap_dir='{{ joinPath .chezmoi.sourceDir "bootstrap" }}'
+scripts_dir="$bootstrap_dir/scripts"
+manifests_dir="$bootstrap_dir/manifests"
+
+source "$scripts_dir/common.sh"
+install_error_trap "$0"
+
+{{ if $stackGo -}}
+setup_go_env
+export_tool_path "$GOBIN"
+{{ else -}}
+export_tool_path
+{{ end -}}
+
+log_phase "Installing agent CLIs..."
+bash "$scripts_dir/install-agent-clis.sh" "$manifests_dir/ecosystem/agent-clis.txt"
+log_phase_done
+{{ end -}}

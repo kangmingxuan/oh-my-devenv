@@ -51,7 +51,7 @@ function Invoke-FixtureApply {
     Write-Host $result.Stderr
     $script:fixtureInstallLog += $result.Stdout + $result.Stderr
     if ($result.ExitCode -ne 0) { throw "Windows fixture apply exited with code $($result.ExitCode)." }
-    if ($Reapply -and ($result.Stdout + $result.Stderr) -match '(?:Syncing mise-managed|Syncing Go tools|Syncing uv tools|Syncing ecosystem tools|Installing jdx.mise|Installed PowerShell completion:)') {
+    if ($Reapply -and ($result.Stdout + $result.Stderr) -match '(?:Syncing mise-managed|Syncing Go tools|Syncing uv tools|Syncing ecosystem tools|Installing agent CLIs|Installing jdx.mise|Installed PowerShell completion:)') {
         throw 'Reapply ran an unchanged runtime, tool, or completion installer.'
     }
     if ($result.Stdout -notmatch 'All checks passed\.') {
@@ -987,13 +987,13 @@ function prompt {{ 'overlay prompt> ' }}
         foreach ($agent in Read-AgentManifest -Path $agentManifest) {
             $name = $agent.Name
             $launcher = Find-AgentCli -Name $name
-            if (-not $launcher) { throw "Hook 50 did not leave an agent launcher for '$name'." }
+            if (-not $launcher) { throw "Hook 51 did not leave an agent launcher for '$name'." }
             $installedAgents += $launcher
             if ($fixtureInstallLog.Contains("Agent CLI ${name}: skipped installer; launcher ")) {
-                Write-Host "Agent CLI ${name}: hook 50 skipped the installer. Run cold acceptance in a disposable user profile."
+                Write-Host "Agent CLI ${name}: hook 51 skipped the installer. Run cold acceptance in a disposable user profile."
                 Invoke-FixtureAgentColdInstall -Name $name -Source $source -Pwsh $pwsh
             } elseif (-not $fixtureInstallLog.Contains("Agent CLI ${name}: installed; launcher ")) {
-                throw "Hook 50 did not record an install or skip for '$name'."
+                throw "Hook 51 did not record an install or skip for '$name'."
             } elseif ($name -ceq 'herdr' -and $env:RUNNER_ARCH -ceq 'ARM64' -and
                 (Get-FixtureAgentArchitecture -Path $launcher) -ne 'x64') {
                 throw "Expected the Herdr x64 release under emulation. Found '$launcher'."

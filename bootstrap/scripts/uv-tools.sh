@@ -1,6 +1,16 @@
 # shellcheck shell=bash
 # Source after common.sh and stack-selection.sh.
 
+# Resolve from / so project configuration and PATH cannot select another uv.
+resolve_mise_uv() {
+  local uv_path=""
+  if ! uv_path="$(cd / 2>&1 && capture_probe mise which uv)" || [[ "$uv_path" != /* || ! -f "$uv_path" || ! -x "$uv_path" ]]; then
+    log_error "could not resolve the mise-selected uv with 'mise which uv' from /" "$uv_path"
+    return 1
+  fi
+  printf '%s\n' "$uv_path"
+}
+
 read_uv_tool_requirements() {
   local manifest="$1" enabled="$2"
   local known="" row="" spec="" name="" key="" owner="" seen=" "

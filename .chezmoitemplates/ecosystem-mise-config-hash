@@ -1,0 +1,4 @@
+{{- /* Node has no role in Go or uv tool sync or the current completion generators. */ -}}
+{{- $config := includeTemplate "dot_config/mise/config.toml.tmpl" . | fromToml -}}
+{{- $_ := unset $config.tools "node" -}}
+{{- $config | toJson | sha256sum -}}

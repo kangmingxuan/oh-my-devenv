@@ -1,17 +1,12 @@
 {{- $enabled := includeTemplate "enabled-stacks" . -}}
-{{- $stackAgents := eq (includeTemplate "stack-enabled" (dict "data" . "name" "agents")) "true" -}}
 {{- $stackGo := includeTemplate "stack-enabled" (dict "data" . "name" "go") -}}
+{{- $uvRows := includeTemplate "selected-manifest-rows" (dict "path" "bootstrap/manifests/ecosystem/uv-tools.txt" "enabled" $enabled) -}}
 {{ if eq $stackGo "true" -}}
 # go-tools.txt: {{ include "bootstrap/manifests/ecosystem/go-tools.txt" | sha256sum }}
 {{ end -}}
-# uv-tools.txt: {{ includeTemplate "selected-manifest-rows" (dict "path" "bootstrap/manifests/ecosystem/uv-tools.txt" "enabled" $enabled) | sha256sum }}
+# uv-tools.txt: {{ $uvRows | sha256sum }}
 {{ if eq $stackGo "true" -}}
 # install-go-tools.ps1: {{ include "bootstrap/windows/install-go-tools.ps1" | sha256sum }}
-{{ end -}}
-{{ if $stackAgents -}}
-# agent-clis.txt: {{ include "bootstrap/manifests/ecosystem/agent-clis.txt" | sha256sum }}
-# install-agent-clis.ps1: {{ include "bootstrap/windows/install-agent-clis.ps1" | sha256sum }}
-# user-path.ps1: {{ include "bootstrap/windows/user-path.ps1" | sha256sum }}
 {{ end -}}
 # install-uv-tools.ps1: {{ include "bootstrap/windows/install-uv-tools.ps1" | sha256sum }}
 # stack-selection.ps1: {{ include "bootstrap/windows/stack-selection.ps1" | sha256sum }}
@@ -19,7 +14,7 @@
 # common.ps1: {{ include "bootstrap/windows/common.ps1" | sha256sum }}
 # environment.ps1: {{ include "dot_config/oh-my-devenv/powershell/environment.ps1" | sha256sum }}
 # mise.ps1: {{ include "bootstrap/windows/mise.ps1" | sha256sum }}
-# mise config: {{ includeTemplate "dot_config/mise/config.toml.tmpl" . | sha256sum }}
+# ecosystem mise config: {{ includeTemplate "ecosystem-mise-config-hash" . }}
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -46,11 +41,6 @@ $manifests = {{ includeTemplate "powershell-literal" (joinPath .chezmoi.sourceDi
 {{ if eq $stackGo "true" -}}
 Install-GoTool -ManifestPath (Join-Path $manifests 'go-tools.txt')
 {{ end -}}
-Install-UvTool -ManifestPath (Join-Path $manifests 'uv-tools.txt') -EnabledStacks @('{{ $enabled }}'.Split(' ', [StringSplitOptions]::RemoveEmptyEntries))
-{{ if $stackAgents -}}
-. {{ includeTemplate "powershell-literal" (joinPath .chezmoi.sourceDir "bootstrap/windows/user-path.ps1") }}
-. {{ includeTemplate "powershell-literal" (joinPath .chezmoi.sourceDir "bootstrap/windows/install-agent-clis.ps1") }}
-Update-AgentPath -Go:${{ $stackGo }}
-Install-AgentCli -ManifestPath (Join-Path $manifests 'agent-clis.txt')
-{{ end -}}
+Install-UvTool -ManifestPath (Join-Path $manifests 'uv-tools.txt') `
+    -EnabledStacks @('{{ includeTemplate "selected-manifest-stacks" (dict "rows" $uvRows) }}'.Split(' ', [StringSplitOptions]::RemoveEmptyEntries))
 Write-LogPhaseDone

@@ -330,6 +330,7 @@ check_manifest_cmds() {
 check_uv_tool_envs() {
   local manifest="$1"
   local entries="$2"
+  local uv_bin="$3"
   local tool_dir=""
   local tool_spec=""
   local name=""
@@ -341,7 +342,7 @@ check_uv_tool_envs() {
     return 0
   fi
 
-  if ! tool_dir="$(capture_probe uv tool dir)"; then
+  if ! tool_dir="$(capture_probe "$uv_bin" tool dir)"; then
     log_warn "could not resolve the uv tool directory"
     [[ -z "$tool_dir" ]] || log_detail "$tool_dir"
     errors=$((errors + 1))
@@ -415,16 +416,16 @@ if [[ " $enabled_stacks " == *" go "* ]]; then
   fi
 fi
 uv_manifest="$manifests_dir/ecosystem/uv-tools.txt"
-if uv_tools="$(read_uv_tool_requirements "$uv_manifest" "$enabled_stacks")"; then
+if uv_tools="$(read_uv_tool_requirements "$uv_manifest" "$enabled_stacks")" && uv_bin="$(resolve_mise_uv)"; then
   uv_bin_dir=""
-  if ! uv_bin_dir="$(capture_probe uv tool dir --bin)"; then
+  if ! uv_bin_dir="$(capture_probe "$uv_bin" tool dir --bin)"; then
     log_warn "could not resolve the uv tool binary directory"
     [[ -z "$uv_bin_dir" ]] || log_detail "$uv_bin_dir"
     uv_bin_dir=""
     errors=$((errors + 1))
   fi
   check_manifest_cmds "$uv_tools" uv_tool_binary_name "$uv_bin_dir"
-  check_uv_tool_envs "$uv_manifest" "$uv_tools"
+  check_uv_tool_envs "$uv_manifest" "$uv_tools" "$uv_bin"
 else
   errors=$((errors + 1))
 fi
