@@ -28,6 +28,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       needs-checks: ${{ steps.classify.outputs.needs-checks }}
+      agents: ${{ steps.classify.outputs.agents }}
     steps:
       - uses: actions/checkout@v7
         if: github.event_name == 'pull_request'
@@ -38,13 +39,18 @@ jobs:
         shell: bash
         run: |
           needs_checks=true
+          agents=false
           if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
             # --no-renames lists both sides, so moving code into docs/ still counts.
             git diff --no-renames --name-only HEAD^1 HEAD >"$RUNNER_TEMP/changed-paths"
             cat "$RUNNER_TEMP/changed-paths"
             needs_checks="$(bash bootstrap/scripts/ci-needs-checks.sh <"$RUNNER_TEMP/changed-paths")"
+            agents="$(bash bootstrap/scripts/ci-needs-agents.sh <"$RUNNER_TEMP/changed-paths")"
+          elif [[ "$GITHUB_EVENT_NAME" == schedule || "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            agents=true
           fi
           echo "needs-checks=$needs_checks" >>"$GITHUB_OUTPUT"
+          echo "agents=$agents" >>"$GITHUB_OUTPUT"
 
   secret-scan:
     runs-on: ubuntu-latest
@@ -125,6 +131,8 @@ jobs:
     runs-on: ${{ matrix.runner }}
     container: ${{ matrix.container }}
     timeout-minutes: 45
+    env:
+      CI_AGENTS: ${{ needs.changes.outputs.agents }}
     strategy:
       fail-fast: false
       matrix:
@@ -149,6 +157,7 @@ jobs:
               apt-get update
               DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
                 ca-certificates curl git sudo
+              if [ "$CI_AGENTS" = true ]; then apt-get install -y --no-install-recommends file; fi
               mkdir -p "$HOME/.local/bin"
               sh -c "$(curl -fsLS get.chezmoi.io)" -- -b "$HOME/.local/bin"
               echo "$HOME/.local/bin" >> "$GITHUB_PATH"
@@ -159,6 +168,7 @@ jobs:
             go-build-cache: ~/.cache/go-build
             setup: |
               pacman -Syu --needed --noconfirm git curl chezmoi sudo
+              if [ "$CI_AGENTS" = true ]; then pacman -S --needed --noconfirm file; fi
           - platform: macos
             runner: macos-latest
             desktop: true
@@ -172,6 +182,8 @@ jobs:
       - name: Prepare the platform
         run: ${{ matrix.setup }}
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       # gopls and dlv have no official prebuilt binaries, and compiling them is
       # the slowest part of the round trip. Cache only the build output: every run
       # still downloads the pinned modules, so it proves they remain installable.
@@ -183,7 +195,7 @@ jobs:
           path: ${{ matrix.go-build-cache }}
           key: go-tools-${{ matrix.platform }}-${{ hashFiles('bootstrap/manifests/ecosystem/go-tools.txt', 'dot_config/mise/config.toml.tmpl') }}
       - name: Run the clean-machine round trip
-        run: bash bootstrap/scripts/ci-apply.sh "${{ matrix.desktop }}"
+        run: bash bootstrap/scripts/ci-apply.sh "${{ matrix.desktop }}" "${{ needs.changes.outputs.agents }}"
 
   windows:
     name: ${{ matrix.name }}-windows
@@ -210,6 +222,8 @@ jobs:
         shell: pwsh
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       # Install chezmoi with WinGet, as the README does. The ARM64 image also lacks
       # WinGet and the ARM64 Visual C++ runtime that mise needs, and its Windows
       # Terminal package has no wt.exe alias for the runner user.
@@ -272,7 +286,7 @@ jobs:
               Import-Module -Name $name -RequiredVersion $modules[$name]
             }
           }
-          ./bootstrap/windows/tests/ci-configuration.ps1 -Mode '${{ matrix.mode }}'
+          ./bootstrap/windows/tests/ci-configuration.ps1 -Mode '${{ matrix.mode }}' -Agents:('${{ needs.changes.outputs.agents }}' -ceq 'true')
 
   # The one required status check on main. A job skipped by a condition reports
   # success, and a skipped matrix job reports its unexpanded name, so branch

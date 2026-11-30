@@ -5,11 +5,12 @@
 # $HOME, so it runs only in disposable environments that set CI=true.
 set -euo pipefail
 
-if [[ $# -ne 1 || ( "$1" != true && "$1" != false ) ]]; then
-  printf '[error] %s <desktop-baseline: true|false>\n\n' "$0" >&2
+if [[ $# -ne 2 || ( "$1" != true && "$1" != false ) || ( "$2" != true && "$2" != false ) ]]; then
+  printf '[error] %s <desktop-baseline: true|false> <agents: true|false>\n\n' "$0" >&2
   exit 2
 fi
 desktop_baseline="$1"
+agents="$2"
 
 # Require CI=true from the caller before loading the local overlay.
 if [[ "${CI:-}" != true ]]; then
@@ -59,6 +60,7 @@ desktopBaseline = $desktop_baseline
 go = true
 node = true
 python-tools = true
+agents = $agents
 EOF
 chezmoi execute-template --init \
   --source="$repo_root" \
@@ -70,6 +72,54 @@ apply_baseline "$work_dir/apply-first.log"
 assert_hooks_ran "$work_dir/apply-first.log"
 bash "$script_dir/check.sh"
 
+if [[ "$agents" == true ]]; then
+  step "Verify agent CLIs in a fresh managed Bash session"
+  # shellcheck source=bootstrap/scripts/install-agent-clis.sh
+  source "$script_dir/install-agent-clis.sh"
+  # Let the fresh shell load its own managed and vendor paths. Keep system,
+  # Homebrew, and unrelated runner directories available to its startup files.
+  managed_paths=(
+    "$HOME/bin" "$HOME/.local/bin" "$HOME/go/bin" "${GOBIN:-${GOPATH:-$HOME/go}/bin}"
+    "$HOME/.local/share/mise/shims" "$(oh_my_devenv_mise_shims_dir)"
+    "${CODEX_INSTALL_DIR:-}" "${HERDR_INSTALL_DIR:-}"
+  )
+  probe_path=""
+  IFS=: read -r -a runner_paths <<<"$PATH"
+  for directory in ${runner_paths[@]+"${runner_paths[@]}"}; do
+    [[ -n "$directory" ]] || continue
+    for managed_directory in "${managed_paths[@]}"; do
+      [[ -n "$managed_directory" ]] || continue
+      if [[ "$directory" == "$managed_directory" || "$directory" -ef "$managed_directory" ]]; then
+        continue 2
+      fi
+    done
+    probe_path="${probe_path:+$probe_path:}$directory"
+  done
+
+  rows="$(read_agent_manifest "$repo_root/bootstrap/manifests/ecosystem/agent-clis.txt")"
+  while IFS=$'\t' read -r name _; do
+    [[ -n "$name" ]] || continue
+    if grep -Fq "Agent CLI $name: skipped installer; launcher " "$work_dir/apply-first.log"; then
+      log_info "Agent CLI $name: cold install remains open on this runner."
+    elif ! grep -Fq "Agent CLI $name: installed; launcher " "$work_dir/apply-first.log"; then
+      log_error "Hook 50 did not record an install or skip for $name."
+      exit 1
+    fi
+    # An empty environment keeps credentials out of the version probe.
+    # shellcheck disable=SC2016
+    env -i HOME="$HOME" PATH="$probe_path" TERM=dumb NO_COLOR=1 bash -lic '
+      set -e
+      [[ "$(type -t -- "$1")" == file ]]
+      launcher="$(type -P -- "$1")"
+      version="$("$launcher" --version)"
+      runner="$(uname -m)"
+      architecture="$(file -Lb -- "$launcher")"
+      printf "Agent CLI %s: %s\nLauncher: %s\nRunner: %s\nBinary: %s\n" \
+        "$1" "$version" "$launcher" "$runner" "$architecture"
+    ' _ "$name" </dev/null
+  done <<<"$rows"
+fi
+
 step "Check the first-run backup and unmanaged files"
 backup_root="$(first_run_backup_root)"
 grep -Fxq '# pre-existing zshrc' "$backup_root"/*"$HOME/.zshrc"
@@ -78,8 +128,8 @@ grep -Fxq 'unmanaged_sentinel = true' "$backup_root"/*"$default_config_root/mise
 
 step "Reapply without changes"
 apply_baseline "$work_dir/apply-again.log"
-if grep -Fq "All checks passed." "$work_dir/apply-again.log"; then
-  log_error "an unchanged reapply reran the change-triggered final hook."
+if grep -Eq "All checks passed\.|Syncing ecosystem tools\.\.\." "$work_dir/apply-again.log"; then
+  log_error "an unchanged reapply reran hook 50 or 60."
   exit 1
 fi
 bash "$script_dir/check.sh"

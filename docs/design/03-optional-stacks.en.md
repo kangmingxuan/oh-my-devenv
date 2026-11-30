@@ -1,6 +1,6 @@
 # Technical Design: Optional Toolchain Stacks
 
-Status: accepted. Phase 1 (the Go stack) shipped in v0.6.0. Phase 2 (section 10) shipped in v0.7.0. Phase 3 is deferred; see section 6. Phase 4 (section 11, the agents stack) is accepted and not yet implemented.
+Status: accepted. Phase 1 (the Go stack) shipped in v0.6.0. Phase 2 (section 10) shipped in v0.7.0. Phase 3 is deferred; see section 6. Phase 4 (section 11, the agents stack) is implemented.
 
 ## Decisions and Ownership
 
@@ -42,7 +42,7 @@ Non-goals:
 ## 3. Terms
 
 - **Core**: always installed. Core contains the shell setup, Git, mise, Python, uv, and `pre-commit`. This repository's own workflow needs `pre-commit`, so it is core.
-- **Stack**: one language toolchain that a machine can turn off as a unit. A stack owns its baseline mise entries, ecosystem tools, completions, environment variables, `PATH` entries, and checks.
+- **Stack**: one toolchain or tool set that a machine can turn off as a unit. A stack owns its applicable baseline mise entries, ecosystem tools, completions, environment variables, `PATH` entries, and checks.
 - **Desktop baseline**: the existing persisted `desktopBaseline` choice. Its default depends on the platform. This design does not change it.
 
 Planned stacks:
@@ -52,6 +52,7 @@ Planned stacks:
 | `go` | mise `go` and `golangci-lint`; `go-tools.txt` (`gopls`, `dlv`); completions for `golangci-lint` and `dlv`; `GOPATH`, `GOBIN`, the `GOBIN` directory, and the `GOBIN` `PATH` entry; their checks | 1 |
 | `node` | mise `node` | 2 |
 | `python-tools` | `ruff` and `basedpyright` from `uv-tools.txt`, and the `ruff` completion | 2 |
+| `agents` | Codex CLI, Claude Code, Antigravity CLI, and Herdr TUI from `agent-clis.txt` | 4 |
 
 ## 4. Decisions
 
@@ -203,7 +204,7 @@ That probe passes `--config` for a fixture file that is not written yet, so it s
 3. **Install profiles**: named sets of stack and desktop defaults. `promptBoolOnce` keeps a stored answer, so a profile can seed a new configuration but cannot change a saved one through an ordinary prompt. Phase 3 decides how a user switches profile on an existing machine.
    - Status: deferred. The three stack choices and `desktopBaseline` each have a default and are simple to answer at first init. `chezmoi init --prompt` or an edit of the saved values in the chezmoi configuration changes them later. The profile switch on an existing machine would cost more than the prompts it avoids.
    - Revisit when the user sets up several machines with the same opt-outs, or when the number of choices grows enough that one-by-one answers become a burden. Then design the profiles from the actual machine types.
-4. **`agents` stack**: Herdr and the agent CLIs, installed by the vendors' official installers. See section 11. Status: accepted; not yet implemented.
+4. **`agents` stack**: Herdr and the agent CLIs, installed by the vendors' official installers. See section 11. Status: implemented.
 
 ## 7. Validation for Phase 1
 
@@ -342,7 +343,7 @@ A `python-tools` toggle does not change the mise tool table. Hash only the enabl
 
 ## 11. Agents Stack Design
 
-Status: accepted on 2026-11-30; not yet implemented.
+Status: accepted on 2026-11-30. Implemented. Windows execution acceptance is tracked in B11.
 
 Phase 4 adds an `agents` stack for Herdr and the AI agent CLIs that the user uses most. The stack reuses the phase 1 and phase 2 selection mechanism. Its members are installed by the vendors' official installers, not by mise.
 
@@ -363,7 +364,7 @@ Claude made all other decisions in this section within that scope, including the
 ### B1. Stack and prompt
 
 - Add `agents` to `bootstrap/manifests/stacks.txt`. Add `stacks.agents` with `promptBoolOnce`, the prompt default `true`, and the stable prompt text `Install AI agent CLI stack`.
-- Section 3 defines a stack as one language toolchain. Broaden it to one toolchain or one tool set that a machine turns off as a unit.
+- Section 3 includes toolchains and tool sets that a machine turns off as a unit.
 - The stack owns one manifest, one installer helper per platform, an agent step in hook 50, and one check. It owns no mise entries, uv tools, completions, environment variables, or `PATH` entries.
 
 ### B2. Manifest
@@ -398,7 +399,7 @@ Per-member exceptions in the helper, not in the manifest:
 
 - **`agy` on Unix.** After a new copy, the wrapper runs `agy install` and ignores its errors. On macOS, that native setup appended a `PATH` export to `.bashrc`, `.bash_profile`, `.profile`, `.zshrc`, and `.zprofile` even with `~/.local/bin` on `PATH`, and removed a matching alias. chezmoi owns all five files. The wrapper accepts only `--dir` and `--help`, so it cannot forward `--skip-path` or `--skip-aliases`. Run it with a disposable `HOME`, with `ZDOTDIR` and `XDG_CONFIG_HOME` unset or pointed into that home, and with `--dir` set to the real home's absolute `.local/bin`. Astra ran the unmodified wrapper with a disposable setup home and a separate fixture destination: all five seeded profiles kept their bytes, and the installed `agy` ran. That report does not record `ZDOTDIR` or `XDG_CONFIG_HOME`. Neon ran `agy install --dir` from an existing binary in a disposable home: no profile changed.
   If a regular file already exists at the destination, the wrapper exits 0 before setup. Step 5 still fails if that file does not resolve as a command.
-- **`agy` on Windows.** If `agy.exe` already exists in `%LOCALAPPDATA%\agy\bin`, the wrapper returns success before `agy.exe install` runs. After a new copy it runs `agy.exe install`, which registers the user `Path`, and returns success even if that setup fails. In both cases, if the refreshed lookup cannot resolve `agy`, step 5 fails and the error links Google's Windows `Path` repair.
+- **`agy` on Windows.** If `agy.exe` already exists in `%LOCALAPPDATA%\agy\bin`, the wrapper returns success before `agy.exe install` runs. After a new copy it runs `agy.exe install`, which registers the user `Path`, and returns success even if that setup fails. The helper passes `--skip-aliases` to preserve user aliases while allowing the Path setup. In both cases, if the refreshed lookup cannot resolve `agy`, step 5 fails and the error links Google's Windows `Path` repair.
 
 Rationale:
 
@@ -483,7 +484,7 @@ Both reviewers read the Windows scripts and repository code but did not run Wind
 
 - Each vendor installer actually runs under `pwsh -NoProfile -File` with stdin closed, for every member on both architectures. When hook 50 skips a member because the runner already provides it, run that installer separately in a disposable user profile, verify that the target is cold there, and capture its execution.
 - The user `Path` readback after install, and the command in a fresh session that starts from the current machine and user `Path`, as the profile probe does.
-- Whether `agy.exe install` changes the current-user PowerShell profiles, including the managed `$PROFILE.CurrentUserAllHosts`. If its alias cleanup changes them, pass `--skip-aliases`, which `agy.ps1` forwards, and verify again.
+- Verify that `agy.exe install` with `--skip-aliases` preserves the current-user PowerShell profiles, including the managed `$PROFILE.CurrentUserAllHosts`. The vendor wrapper forwards the flag.
 - An unchanged reapply, and an uninstall that keeps vendor entries.
 - Herdr's x64 build under emulation on ARM64.
 

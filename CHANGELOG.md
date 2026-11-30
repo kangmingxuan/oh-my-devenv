@@ -7,6 +7,28 @@ versioning and release policy lives in
 
 ## [Unreleased]
 
+### Added
+
+- Add the default-on AI agent CLI stack on macOS, Linux, and native Windows.
+  Hook 50 uses official installers for missing Codex CLI, Claude Code,
+  Antigravity CLI, and Herdr TUI launchers. Disable it with `agents = false`
+  under `[data.stacks]`. Installed copies stay on disk.
+
+### Changed
+
+- Run `chezmoi update --init` once to save the new stack choice. If a plain
+  update already stopped on the missing choice, run `chezmoi init`, then
+  `chezmoi apply`.
+- Enabling agents changes the renders of Unix hooks 50 and 60 and Windows
+  hook 50. Unix hook 55 also reruns when its selection changes. Its completion
+  targets stay the same. The updated checker hash reruns Unix hook 60 once on
+  rollout even with agents off. Both environment checks require working agent
+  CLIs when the stack is enabled.
+- CI uses stub installers in smoke tests. The implementing pull request,
+  later pull requests that touch the integration, weekly runs, and manual
+  runs enable real agent installs on all apply runners. Other pull requests
+  and pushes to `main` leave them off.
+
 ## [0.8.0] - 2026-11-30
 
 ### Added

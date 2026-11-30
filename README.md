@@ -114,8 +114,9 @@ chezmoi init --apply https://github.com/kangmingxuan/oh-my-devenv.git
 
 Use `git@github.com:kangmingxuan/oh-my-devenv.git` instead if you clone over SSH.
 chezmoi asks for your Git name and email, then whether to install the desktop
-baseline and the Go, Node.js, and Python tools stacks. All three stacks default
-to yes. On Linux, the system package step asks
+baseline and the Go, Node.js, Python tools, and AI agent CLI stacks. All four stacks default
+to yes. `Install AI agent CLI stack` adds Codex CLI, Claude Code, Antigravity
+CLI, and Herdr TUI. On Linux, the system package step asks
 for `sudo`.
 
 **3. Check the result.** Look for `All checks passed.` in the
@@ -215,7 +216,7 @@ run the check command below to verify at any time. The
 | Task | Command |
 | --- | --- |
 | Pull the latest source and reapply | `chezmoi update` |
-| Upgrade from v0.6.0 or earlier to add the stack choices | `chezmoi update --init`. The active config must have all three stack keys as booleans. With a missing or invalid key, a plain `chezmoi update` stops at apply. `chezmoi managed` and both uninstallers also fail. Recover with `chezmoi init`, then `chezmoi apply`. [Upgrade details](docs/03-maintenance.md#release--rollout) |
+| Upgrade an existing configuration to add missing stack choices | `chezmoi update --init`. The active config must have all four stack keys as booleans. With a missing or invalid key, a plain `chezmoi update` stops at apply. `chezmoi managed` and both uninstallers also fail. Recover with `chezmoi init`, then `chezmoi apply`. [Upgrade details](docs/03-maintenance.md#release--rollout) |
 | Reapply after you edit the local source | `chezmoi apply` |
 | Check the environment without applying configuration or installing tools (macOS and Linux) | `bash "$(chezmoi source-path)/bootstrap/scripts/check.sh"` |
 

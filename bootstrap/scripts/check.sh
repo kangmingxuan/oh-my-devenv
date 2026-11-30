@@ -420,6 +420,31 @@ else
   errors=$((errors + 1))
 fi
 
+if [[ " $enabled_stacks " == *" agents "* ]]; then
+  # shellcheck source=bootstrap/scripts/install-agent-clis.sh
+  source "$scripts_dir/install-agent-clis.sh"
+  agent_manifest="$manifests_dir/ecosystem/agent-clis.txt"
+  if agent_rows="$(read_agent_manifest "$agent_manifest")"; then
+    while IFS=$'\t' read -r agent_name _; do
+      [[ -n "$agent_name" ]] || continue
+      if ! agent_path="$(find_agent_cli "$agent_name")"; then
+        log_missing "$agent_name"
+        printf -v agent_repair 'bash %q %q' "$scripts_dir/install-agent-clis.sh" "$agent_manifest"
+        log_next "Run \`$agent_repair\` to install missing agent CLIs."
+        errors=$((errors + 1))
+      elif agent_version="$(capture_probe "$agent_path" --version </dev/null)"; then
+        log_ok "$agent_name" "$agent_version"
+      else
+        agent_status=$?
+        log_error "'$agent_path --version' failed with exit $agent_status. Repair that copy with its installer." "$agent_version"
+        errors=$((errors + 1))
+      fi
+    done <<<"$agent_rows"
+  else
+    errors=$((errors + 1))
+  fi
+fi
+
 # Shell assets
 oh_my_zsh_dir="$(oh_my_devenv_oh_my_zsh_dir)"
 check_path "$oh_my_zsh_dir/oh-my-zsh.sh" "oh-my-zsh"

@@ -117,7 +117,7 @@ expect_failure() {
 desktop_override_data() {
   local chezmoi_data="$1"
 
-  printf '{"desktopBaseline":true,"stacks":{"go":true,"node":true,"python-tools":true},"chezmoi":%s}' "$chezmoi_data"
+  printf '{"desktopBaseline":true,"stacks":{"go":true,"node":true,"python-tools":true,"agents":true},"chezmoi":%s}' "$chezmoi_data"
 }
 
 # Run the completion installer against stubbed generators and a fixture data
@@ -358,6 +358,7 @@ desktopBaseline = true
 go = true
 node = true
 python-tools = true
+agents = true
 EOF
 
 # Use the production ignore template in a source with only sentinel writes.
@@ -372,11 +373,11 @@ printf 'sentinel\n' >"$guard_source/dot_stack-guard"
 printf '#!/bin/bash\ntouch "%s/.hook-ran"\n' "$guard_home" >"$guard_source/.chezmoiscripts/run_before_guard.sh"
 mkdir -p "$guard_source/bootstrap/manifests"
 cp "$repo_root/bootstrap/manifests/stacks.txt" "$guard_source/bootstrap/manifests/"
-for guard_key in go node python-tools; do
+for guard_key in $full_stacks; do
   for guard_value in missing nonboolean; do
     {
       printf '[data]\ndesktopBaseline = false\n[data.stacks]\n'
-      for stack_key in go node python-tools; do
+      for stack_key in $full_stacks; do
         if [[ "$stack_key" != "$guard_key" ]]; then
           printf '%s = true\n' "$stack_key"
         elif [[ "$guard_value" == nonboolean ]]; then
@@ -949,7 +950,7 @@ hook_platforms=(
 )
 for hook_platform in "${hook_platforms[@]}" "windows|$windows_chezmoi_data"; do
   hook_platform_name="${hook_platform%%|*}"
-  platform_override="{\"desktopBaseline\":true,\"stacks\":{\"go\":true,\"node\":true,\"python-tools\":true},\"chezmoi\":${hook_platform#*|}}"
+  platform_override="{\"desktopBaseline\":true,\"stacks\":{\"go\":true,\"node\":true,\"python-tools\":true,\"agents\":true},\"chezmoi\":${hook_platform#*|}}"
 
   stack_templates=(dot_config/mise/config.toml.tmpl)
   if [[ "$hook_platform_name" == windows ]]; then
@@ -1094,7 +1095,7 @@ for hook_platform in "${hook_platforms[@]}" "windows|$windows_chezmoi_data"; do
       chezmoi --source="$repo_root" --destination="$windows_desktop_home" \
         --override-data "$platform_override" apply --exclude=scripts "$windows_desktop_home/AppData"
       [[ -s "$windows_desktop_target" ]] || fail_test 'Windows desktop apply did not write its Terminal fragment'
-      windows_minimal_override="{$windows_desktop_setting\"stacks\":{\"go\":true,\"node\":true,\"python-tools\":true},\"chezmoi\":$windows_chezmoi_data}"
+      windows_minimal_override="{$windows_desktop_setting\"stacks\":{\"go\":true,\"node\":true,\"python-tools\":true,\"agents\":true},\"chezmoi\":$windows_chezmoi_data}"
       managed_windows_minimal="$(chezmoi --source="$repo_root" --destination="$windows_desktop_home" \
         --override-data "$windows_minimal_override" managed --format=)"
       if grep -Fxq '.chezmoiscripts/22-install-desktop-assets.ps1' <<<"$managed_windows_minimal"; then
@@ -1145,7 +1146,7 @@ for hook_platform in "${hook_platforms[@]}" "windows|$windows_chezmoi_data"; do
   for hook_template in "$repo_root"/.chezmoiscripts/*.sh.tmpl; do
     rendered_hook="$tmp_dir/hook-$hook_platform_name-$(basename "$hook_template" .tmpl)"
     chezmoi --source="$repo_root" \
-      --override-data "{\"desktopBaseline\":true,\"stacks\":{\"go\":true,\"node\":true,\"python-tools\":true},\"chezmoi\":${hook_platform#*|}}" \
+      --override-data "{\"desktopBaseline\":true,\"stacks\":{\"go\":true,\"node\":true,\"python-tools\":true,\"agents\":true},\"chezmoi\":${hook_platform#*|}}" \
       execute-template --file "$hook_template" >"$rendered_hook"
     syntax_check bash "$rendered_hook"
     shellcheck_rendered_bash "$rendered_hook"
@@ -1163,7 +1164,7 @@ for hook_platform in "${hook_platforms[@]}" "windows|$windows_chezmoi_data"; do
   for config_template in "$repo_root"/dot_config/*/*.tmpl "$repo_root"/dot_config/fontconfig/conf.d/*.tmpl; do
     rendered_config="$tmp_dir/config-$hook_platform_name-$(basename "$config_template" .tmpl)"
     chezmoi --source="$repo_root" \
-      --override-data "{\"desktopBaseline\":true,\"stacks\":{\"go\":true,\"node\":true,\"python-tools\":true},\"chezmoi\":${hook_platform#*|}}" \
+      --override-data "{\"desktopBaseline\":true,\"stacks\":{\"go\":true,\"node\":true,\"python-tools\":true,\"agents\":true},\"chezmoi\":${hook_platform#*|}}" \
       execute-template --file "$config_template" >"$rendered_config"
     if [[ "$config_template" == *.toml.tmpl ]]; then
       # shellcheck disable=SC2016
@@ -1197,18 +1198,20 @@ assert_file_contains "$tmp_dir/wsl-desktop.err" "Desktop baseline requested"
 
 # Exercise the remaining phase wrappers against stub child installers.
 phase_source="$tmp_dir/phase-output-source"
-mkdir -p "$phase_source/bootstrap/scripts" "$phase_source/dot_local/share/oh-my-devenv"
+mkdir -p "$phase_source/bootstrap/manifests/ecosystem" "$phase_source/bootstrap/scripts" "$phase_source/dot_local/share/oh-my-devenv"
 cp "$script_dir/common.sh" "$phase_source/bootstrap/scripts/"
 cp "$repo_root/dot_local/share/oh-my-devenv/xdg.sh" "$phase_source/dot_local/share/oh-my-devenv/"
-for child in install-oh-my-zsh-assets install-go-tools install-uv-tools install-shell-completions; do
+for child in install-oh-my-zsh-assets install-go-tools install-uv-tools install-agent-clis install-shell-completions; do
   printf '#!/bin/bash\nprintf "%%s\\n" "%s called"\n' "$child" >"$phase_source/bootstrap/scripts/$child.sh"
 done
+printf 'fixture-agent\thttps://installer.invalid/unix\thttps://installer.invalid/windows\n' \
+  >"$phase_source/bootstrap/manifests/ecosystem/agent-clis.txt"
 ln -s "$(command -v mkdir)" "$hook_stub_bin/mkdir"
 plain_phase_label="$(output_label stdout phase)"
 while IFS='|' read -r hook_name phase_message child; do
   phase_hook="$phase_source/$hook_name.sh"
   chezmoi --source="$repo_root" \
-    --override-data "{\"stacks\":{\"go\":true,\"node\":true,\"python-tools\":true},\"chezmoi\":{\"sourceDir\":\"$phase_source\",\"os\":\"linux\"}}" \
+    --override-data "{\"stacks\":{\"go\":true,\"node\":true,\"python-tools\":true,\"agents\":true},\"chezmoi\":{\"sourceDir\":\"$phase_source\",\"os\":\"linux\"}}" \
     execute-template --file "$repo_root/.chezmoiscripts/$hook_name.sh.tmpl" >"$phase_hook"
   env -i PATH="$hook_stub_bin" HOME="$tmp_dir/hook-home" NO_COLOR=1 \
     bash "$phase_hook" >"$phase_source/hook.out"
@@ -1216,7 +1219,7 @@ while IFS='|' read -r hook_name phase_message child; do
   assert_file_contains "$phase_source/hook.out" "$child called"
 done <<'EOF'
 run_onchange_after_25-install-shell-assets|Installing shell assets...|install-oh-my-zsh-assets
-run_onchange_after_50-sync-ecosystem-tools|Syncing ecosystem tools...|install-go-tools
+run_onchange_after_50-sync-ecosystem-tools|Syncing ecosystem tools...|install-agent-clis
 run_onchange_after_55-install-shell-completions|Installing shell completions...|install-shell-completions
 EOF
 
@@ -1270,7 +1273,7 @@ export CI=true
 printf 'loaded\n' >"$HOME/ci-overlay-loaded"
 EOF
 expect_failure "$installer_fixture/ci-guard.err" env -i PATH="$installer_fixture/bin" \
-  HOME="$installer_fixture/home" bash "$script_dir/ci-apply.sh" false
+  HOME="$installer_fixture/home" bash "$script_dir/ci-apply.sh" false false
 assert_file_contains "$installer_fixture/ci-guard.err" "$plain_error_label $script_dir/ci-apply.sh applies to"
 [[ ! -e "$installer_fixture/home/ci-overlay-loaded" ]] || fail_test "CI guard loaded bootstrap.env before refusing"
 
@@ -1338,17 +1341,17 @@ disabled_desktop_hook="$tmp_dir/run_onchange_after_22-install-desktop-assets.dis
 disabled_ghostty_config="$tmp_dir/config.ghostty.disabled"
 disabled_fontconfig_fragment="$tmp_dir/99-oh-my-devenv-maple-mono-nf-cn.disabled.conf"
 chezmoi --source="$repo_root" \
-  --override-data '{"desktopBaseline":false,"stacks":{"go":true,"node":true,"python-tools":true}}' \
+  --override-data '{"desktopBaseline":false,"stacks":{"go":true,"node":true,"python-tools":true,"agents":true}}' \
   execute-template \
   --file "$repo_root/.chezmoiscripts/run_onchange_after_22-install-desktop-assets.sh.tmpl" \
   >"$disabled_desktop_hook"
 chezmoi --source="$repo_root" \
-  --override-data '{"desktopBaseline":false,"stacks":{"go":true,"node":true,"python-tools":true}}' \
+  --override-data '{"desktopBaseline":false,"stacks":{"go":true,"node":true,"python-tools":true,"agents":true}}' \
   execute-template \
   --file "$repo_root/dot_config/ghostty/config.ghostty.tmpl" \
   >"$disabled_ghostty_config"
 chezmoi --source="$repo_root" \
-  --override-data '{"desktopBaseline":false,"stacks":{"go":true,"node":true,"python-tools":true}}' \
+  --override-data '{"desktopBaseline":false,"stacks":{"go":true,"node":true,"python-tools":true,"agents":true}}' \
   execute-template \
   --file "$repo_root/dot_config/fontconfig/conf.d/99-oh-my-devenv-maple-mono-nf-cn.conf.tmpl" \
   >"$disabled_fontconfig_fragment"
@@ -1442,7 +1445,7 @@ cp "$repo_root"/.chezmoiscripts/{run_onchange_after_50-sync-ecosystem-tools,run_
 cp "$repo_root"/.chezmoiscripts/run_onchange_after_{40,50,55,60}-*.sh.tmpl "$stack_source/.chezmoiscripts/"
 cp "$repo_root/dot_config/mise/config.toml.tmpl" "$stack_source/dot_config/mise/"
 cp "$repo_root/dot_local/share/oh-my-devenv/xdg.sh" "$stack_source/dot_local/share/oh-my-devenv/"
-cp "$script_dir"/{common,stack-selection,uv-tools,install-shell-completions}.sh "$stack_source/bootstrap/scripts/"
+cp "$script_dir"/{common,stack-selection,uv-tools,install-shell-completions,install-agent-clis}.sh "$stack_source/bootstrap/scripts/"
 cat >"$stack_home/.local/bin/mise" <<'EOF'
 #!/bin/bash
 if [[ "$*" == "install --yes" ]]; then
@@ -1491,10 +1494,10 @@ done <<<"$production_completion_commands"
 apply_stack_fixture() {
   local go_enabled="$1"
   local node_enabled="${2:-true}" python_tools_enabled="${3:-false}"
-  local override_stacks="${4:-}"
-  printf '[data]\ndesktopBaseline = false\n[data.stacks]\ngo = %s\nnode = %s\npython-tools = %s\n' \
-    "$go_enabled" "$node_enabled" "$python_tools_enabled" >"$stack_config"
-  env -i HOME="$stack_home" PATH="/usr/bin:/bin" NO_COLOR=1 STACK_CALLS="$stack_calls" \
+  local override_stacks="${4:-}" agents_enabled="${5:-false}"
+  printf '[data]\ndesktopBaseline = false\n[data.stacks]\ngo = %s\nnode = %s\npython-tools = %s\nagents = %s\n' \
+    "$go_enabled" "$node_enabled" "$python_tools_enabled" "$agents_enabled" >"$stack_config"
+  env -i HOME="$stack_home" PATH="$stack_home/stubs:/usr/bin:/bin" NO_COLOR=1 STACK_CALLS="$stack_calls" \
     XDG_DATA_HOME="$stack_home/.local/share" OH_MY_DEVENV_SMOKE_COMPLETION_ROOT="$completion_system_fixture" \
     "$stack_chezmoi" --config="$stack_config" --source="$stack_source" --destination="$stack_home" \
     --persistent-state="$stack_home.boltdb" --override-data "{\"chezmoi\":$supported_linux_chezmoi_data$override_stacks}" apply
@@ -1638,13 +1641,76 @@ assert_file_contains "$stack_home/.config/mise/config.toml" 'node = '
 
 # Exercise differing apply and saved values, including an explicit empty set.
 call_start="$(wc -l <"$stack_calls")"
-apply_stack_fixture true true true ',"stacks":{"go":false,"node":false,"python-tools":false}' \
+apply_stack_fixture true true true ',"stacks":{"go":false,"node":false,"python-tools":false,"agents":false}' \
   >"$tmp_dir/stack-override-all-off.log" 2>&1
 assert_uv_sync "$core_uv_specs" "$call_start"
 if ! grep -Fxq 'uv stacks=<>' "$stack_calls" || ! grep -Fxq 'check stacks=<>' "$stack_calls"; then
   fail_test 'Installer and checker disagreed on the explicit all-off override'
 fi
 assert_python_completions absent 'All-off override'
+
+smoke_phase "Testing agent stack transitions and hook hashes..."
+stack_agent_manifest="$stack_source/bootstrap/manifests/ecosystem/agent-clis.txt"
+printf 'agy\thttps://installer.invalid/unix\thttps://installer.invalid/windows\n' >"$stack_agent_manifest"
+mkdir -p "$stack_home/stubs"
+cat >"$stack_home/stubs/curl" <<'EOF'
+#!/bin/bash
+set -euo pipefail
+while [[ "$1" != -o ]]; do shift; done
+printf 'agent download\n' >>"$STACK_CALLS"
+cat >"$2" <<'INSTALLER'
+#!/bin/bash
+set -euo pipefail
+for rc in .bashrc .bash_profile .profile .zshrc .zprofile; do
+  printf 'vendor wrote profile\n' >>"$HOME/$rc"
+done
+sed '/^alias agy=/d' "$HOME/.zshrc" >"$HOME/.zshrc.cleaned"
+mv "$HOME/.zshrc.cleaned" "$HOME/.zshrc"
+[[ "$1" == --dir ]]
+printf '#!/bin/bash\n[[ "$1" == --version ]]\n' >"$2/agy"
+chmod +x "$2/agy"
+INSTALLER
+EOF
+chmod +x "$stack_home/stubs/curl"
+for rc in bashrc bash_profile profile zshrc zprofile; do
+  printf '# managed fixture\nalias agy=fixture\n' >"$stack_source/dot_$rc"
+  cp "$stack_source/dot_$rc" "$stack_home/.$rc"
+done
+apply_stack_fixture true true true >"$tmp_dir/agents-off.log" 2>&1
+render_windows_stack_hook run_onchange_after_50-sync-ecosystem-tools >"$tmp_dir/agents-windows-off.ps1"
+assert_file_not_contains "$tmp_dir/agents-windows-off.ps1" 'Install-AgentCli'
+[[ ! -e "$stack_home/.local/bin/agy" ]] || fail_test 'Agent-off apply installed agy'
+find "$stack_completion_dir" -type f | sort >"$tmp_dir/agents-completions-before"
+mise_calls="$(grep -Fxc 'mise install' "$stack_calls")"
+apply_stack_fixture true true true '' true >"$tmp_dir/agents-on.log" 2>&1
+render_windows_stack_hook run_onchange_after_50-sync-ecosystem-tools >"$tmp_dir/agents-windows-on.ps1"
+assert_file_contains "$tmp_dir/agents-windows-on.ps1" 'Install-AgentCli'
+assert_file_contains "$tmp_dir/agents-windows-on.ps1" '# agent-clis.txt:'
+[[ -x "$stack_home/.local/bin/agy" ]] || fail_test 'Agent-on apply did not install agy'
+for rc in bashrc bash_profile profile zshrc zprofile; do
+  cmp -s "$stack_source/dot_$rc" "$stack_home/.$rc" || fail_test "agy changed .$rc during its first apply"
+done
+cp "$stack_calls" "$stack_calls.before"
+apply_stack_fixture true true true '' true >"$tmp_dir/agents-on-unchanged.log" 2>&1
+cmp -s "$stack_calls.before" "$stack_calls" || fail_test 'Unchanged agent-on apply reran a hook'
+printf '\n# manifest only, stack on\n' >>"$stack_agent_manifest"
+checks_before="$(grep -Fxc checker "$stack_calls")"
+apply_stack_fixture true true true '' true >"$tmp_dir/agents-on-manifest.log" 2>&1
+assert_file_contains "$tmp_dir/agents-on-manifest.log" 'Agent CLI agy: skipped installer'
+[[ "$(grep -Fxc checker "$stack_calls")" == "$((checks_before + 1))" ]] || fail_test 'Agent manifest edit did not rerun hook 60'
+apply_stack_fixture true true true >"$tmp_dir/agents-off-again.log" 2>&1
+[[ -x "$stack_home/.local/bin/agy" ]] || fail_test 'Agent-off apply removed the installed agent'
+cp "$stack_calls" "$stack_calls.before"
+printf '\n# manifest only, stack off\n' >>"$stack_agent_manifest"
+render_windows_stack_hook run_onchange_after_50-sync-ecosystem-tools >"$tmp_dir/agents-windows-off-edited.ps1"
+cmp -s "$tmp_dir/agents-windows-off.ps1" "$tmp_dir/agents-windows-off-edited.ps1" \
+  || fail_test 'Agent manifest edit changed Windows hook 50 with the stack off'
+apply_stack_fixture true true true >"$tmp_dir/agents-off-manifest.log" 2>&1
+cmp -s "$stack_calls.before" "$stack_calls" || fail_test 'Agent manifest edit reran a hook with the stack off'
+[[ "$(grep -Fxc 'agent download' "$stack_calls")" == 1 ]] || fail_test 'Agent installer did not run exactly once'
+[[ "$(grep -Fxc 'mise install' "$stack_calls")" == "$mise_calls" ]] || fail_test 'Agent toggle reran hook 40'
+find "$stack_completion_dir" -type f | sort >"$tmp_dir/agents-completions-after"
+cmp -s "$tmp_dir/agents-completions-before" "$tmp_dir/agents-completions-after" || fail_test 'Agent toggle changed completion targets'
 
 smoke_phase "Checking completion ownership and generator adapters..."
 
@@ -2119,13 +2185,22 @@ check_config="$check_root/home/.config/chezmoi/chezmoi.toml"
 mkdir -p "$check_stub_bin" "$check_root/bootstrap/scripts" "$check_root/.chezmoitemplates" \
   "$check_root/dot_local/share/oh-my-devenv" "$check_root/home/.config/mise" "$check_root/home/.config/chezmoi" \
   "$check_root/home/.config/ghostty" "$check_root/home/Library/Fonts"
-cp "$script_dir"/{check,common,stack-selection,uv-tools,install-uv-tools}.sh "$check_root/bootstrap/scripts/"
+cp "$script_dir"/{check,common,stack-selection,uv-tools,install-uv-tools,install-agent-clis}.sh "$check_root/bootstrap/scripts/"
 cp -R "$repo_root/bootstrap/manifests" "$check_root/bootstrap/"
+check_agent_manifest="$check_root/bootstrap/manifests/ecosystem/agent-clis.txt"
+printf 'fixture-agent\thttps://installer.invalid/unix\thttps://installer.invalid/windows\n' >"$check_agent_manifest"
+cat >"$check_stub_bin/fixture-agent" <<'EOF'
+#!/bin/bash
+[[ "$#" == 1 && "$1" == --version ]] || exit 91
+[[ "${FAIL_CHECK:-}" != agent ]] || exit 29
+printf 'fixture agent version\n'
+EOF
+chmod +x "$check_stub_bin/fixture-agent"
 cp "$repo_root/dot_local/share/oh-my-devenv/xdg.sh" "$check_root/dot_local/share/oh-my-devenv/"
 cp "$repo_root/.chezmoitemplates/system-package-manager" \
   "$repo_root/.chezmoitemplates/desktop-platform-supported" \
   "$repo_root"/.chezmoitemplates/{stack-enabled,enabled-stacks} "$check_root/.chezmoitemplates/"
-printf '[data]\ndesktopBaseline = true\n[data.stacks]\ngo = true\nnode = true\npython-tools = true\n' >"$check_config"
+printf '[data]\ndesktopBaseline = true\n[data.stacks]\ngo = true\nnode = true\npython-tools = true\nagents = true\n' >"$check_config"
 printf '# fixture\n' >"$check_root/home/.config/mise/config.toml"
 printf '# fixture\n' >"$check_root/home/.config/ghostty/config.ghostty"
 printf '%s\n' "$MAPLE_MONO_POSTSCRIPT_NAMES" | tr ' ' '\n' >"$check_root/font-faces"
@@ -2362,7 +2437,7 @@ for repair_tool in "$repair_python_tool" "$repair_core_tool"; do
 done
 for repair_effective in python-tools ""; do
   if [[ -n "$repair_effective" ]]; then repair_saved=false; else repair_saved=true; fi
-  printf 'sourceDir = "%s/wrong-source"\n[data]\ndesktopBaseline = true\n[data.stacks]\ngo = true\nnode = true\npython-tools = %s\n' \
+  printf 'sourceDir = "%s/wrong-source"\n[data]\ndesktopBaseline = true\n[data.stacks]\ngo = true\nnode = true\npython-tools = %s\nagents = false\n' \
     "$check_root" "$repair_saved" >"$repair_config"
   expect_failure "$check_root/uv-repair.err" run_check_fixture "$darwin_chezmoi_data" \
     bash "$check_root/bootstrap/scripts/check.sh" "$repair_config" "$repair_effective"
@@ -2384,7 +2459,7 @@ for repair_effective in python-tools ""; do
     || fail_test 'Standalone uv installer did not use its checkout and selected config'
 done
 # The disabled optional environments may stay stale while the direct check is clean.
-printf '[data]\ndesktopBaseline = true\n[data.stacks]\ngo = true\nnode = true\npython-tools = false\n' >"$repair_config"
+printf '[data]\ndesktopBaseline = true\n[data.stacks]\ngo = true\nnode = true\npython-tools = false\nagents = false\n' >"$repair_config"
 printf 'version_info = 3.13.16.final.0\n' >"$check_root/uv-tools/$repair_core_tool/pyvenv.cfg"
 run_check_fixture "$darwin_chezmoi_data" bash "$check_root/bootstrap/scripts/check.sh" "$repair_config" \
   >"$check_root/python-off-direct.log" 2>&1
@@ -2437,7 +2512,7 @@ printf '[data]\n' >"$check_config"
 assert_direct_check_config_failure uninitialized ""
 sed '/^desktopBaseline =/d' "$check_config.saved" >"$check_config"
 assert_direct_check_config_failure missing-desktop desktopBaseline
-for stack_key in go node python-tools; do
+for stack_key in $full_stacks; do
   sed "/^$stack_key =/d" "$check_config.saved" >"$check_config"
   assert_direct_check_config_failure "missing-$stack_key" "stacks.$stack_key"
   sed "s/^$stack_key =.*/$stack_key = \"false\"/" "$check_config.saved" >"$check_config"
@@ -2463,13 +2538,13 @@ assert_file_contains "$check_root/calls" 'selected-chezmoi --version'
 ln -s check-tool "$check_stub_bin/chezmoi"
 
 # A persisted opt-out suppresses desktop checks even on a supported platform.
-printf '[data]\ndesktopBaseline = false\n[data.stacks]\ngo = true\nnode = true\npython-tools = true\n' >"$check_config"
+printf '[data]\ndesktopBaseline = false\n[data.stacks]\ngo = true\nnode = true\npython-tools = true\nagents = true\n' >"$check_config"
 : >"$check_root/calls"
 run_check_fixture "$darwin_chezmoi_data" bash "$check_root/bootstrap/scripts/check.sh" \
   >"$check_root/opt-out.log" 2>&1
 assert_file_contains "$check_root/opt-out.log" 'All checks passed.'
 assert_file_not_contains "$check_root/calls" 'ghostty +validate-config'
-printf '[data]\ndesktopBaseline = true\n[data.stacks]\ngo = true\nnode = true\npython-tools = true\n' >"$check_config"
+printf '[data]\ndesktopBaseline = true\n[data.stacks]\ngo = true\nnode = true\npython-tools = true\nagents = true\n' >"$check_config"
 for failed_check in mise ghostty python; do
   if FAIL_CHECK="$failed_check" run_check_fixture "$darwin_chezmoi_data" \
     bash "$check_root/bootstrap/scripts/check.sh" "$check_config" \
@@ -2497,21 +2572,40 @@ render_check_fixture_hook() {
     execute-template --file "$repo_root/.chezmoiscripts/run_onchange_after_60-check.sh.tmpl" \
     >"$check_root/hook.sh"
 }
-render_check_fixture_hook '{"go":true,"node":true,"python-tools":true}'
+render_check_fixture_hook '{"go":true,"node":true,"python-tools":true,"agents":true}'
 run_check_fixture "$darwin_chezmoi_data" bash "$check_root/hook.sh" >"$check_root/hook.log" 2>&1
 assert_file_contains "$check_root/hook.log" 'All checks passed.'
 assert_file_contains "$check_root/hook.log" "$plain_next_label Reload your shell"
 
+assert_file_contains "$check_root/hook.log" 'fixture agent version'
+mv "$check_stub_bin/fixture-agent" "$check_root/fixture-agent"
+if run_check_fixture "$darwin_chezmoi_data" bash "$check_root/bootstrap/scripts/check.sh" "$check_config" \
+  >"$check_root/agent-missing.err" 2>&1; then
+  fail_test 'direct check accepted a missing agent'
+fi
+assert_file_contains "$check_root/agent-missing.err" "$check_root/bootstrap/scripts/install-agent-clis.sh $check_agent_manifest"
+mv "$check_root/fixture-agent" "$check_stub_bin/fixture-agent"
+mkdir -p "$check_root/.chezmoiscripts"
+cp "$check_root/hook.sh" "$check_root/.chezmoiscripts/run_after_check.sh"
+if FAIL_CHECK=agent run_check_fixture "$darwin_chezmoi_data" "$(command -v chezmoi)" \
+  --source="$check_root" --config="$check_config" --destination="$check_root/home" \
+  --persistent-state="$check_root/agent-check.boltdb" apply --include=scripts >"$check_root/agent-broken.log" 2>&1; then
+  fail_test 'apply accepted an agent with a failing --version'
+fi
+rm "$check_root/.chezmoiscripts/run_after_check.sh"
+assert_file_contains "$check_root/agent-broken.log" "$check_stub_bin/fixture-agent --version' failed with exit 29"
+mv "$check_agent_manifest" "$check_agent_manifest.saved"
+
 # Leave the Go choice on in the saved config and remove its commands from PATH.
 # The explicitly empty selection must win. A direct check also supports opt-out.
 mv "$check_root/home/go/bin" "$check_root/home/go/old-bin"
-render_check_fixture_hook '{"go":false,"node":false,"python-tools":false}'
+render_check_fixture_hook '{"go":false,"node":false,"python-tools":false,"agents":false}'
 : >"$check_root/calls"
 run_check_fixture "$darwin_chezmoi_data" bash "$check_root/hook.sh" >"$check_root/all-off-hook.log" 2>&1
 assert_file_contains "$check_root/all-off-hook.log" 'All checks passed.'
 grep -Fxq 'completion stacks=' "$check_root/calls" || fail_test 'Hook lost the explicit empty selection'
 
-printf '[data]\ndesktopBaseline = true\n[data.stacks]\ngo = false\nnode = false\npython-tools = false\n' >"$check_config"
+printf '[data]\ndesktopBaseline = true\n[data.stacks]\ngo = false\nnode = false\npython-tools = false\nagents = false\n' >"$check_config"
 run_check_fixture "$darwin_chezmoi_data" bash "$check_root/bootstrap/scripts/check.sh" \
   >"$check_root/all-off-direct.log" 2>&1
 assert_file_contains "$check_root/all-off-direct.log" 'All checks passed.'
@@ -2521,8 +2615,9 @@ if FAIL_CHECK=overlay-go run_check_fixture "$darwin_chezmoi_data" bash "$check_r
   fail_test 'environment check accepted a missing overlay-selected Go'
 fi
 assert_file_contains "$check_root/overlay-go.log" "$plain_missing_label go overlay-version"
+mv "$check_agent_manifest.saved" "$check_agent_manifest"
 mv "$check_root/home/go/old-bin" "$check_root/home/go/bin"
-printf '[data]\ndesktopBaseline = true\n[data.stacks]\ngo = true\nnode = true\npython-tools = true\n' >"$check_config"
+printf '[data]\ndesktopBaseline = true\n[data.stacks]\ngo = true\nnode = true\npython-tools = true\nagents = true\n' >"$check_config"
 
 if FAIL_CHECK=mise run_check_fixture "$darwin_chezmoi_data" bash "$check_root/hook.sh" \
   >"$check_root/hook-failure.log" 2>&1; then
@@ -2743,6 +2838,7 @@ desktopBaseline = true
 go = true
 node = true
 python-tools = true
+agents = true
 EOF
 desktop_chezmoi() {
   local destination="$1"
@@ -2860,6 +2956,7 @@ desktopBaseline = true
 go = true
 node = true
 python-tools = true
+agents = true
 EOF
 for backup_command in git curl brew; do
   printf '#!/bin/sh\nexit 0\n' >"$tmp_dir/backup-bin/$backup_command"
@@ -2900,6 +2997,7 @@ desktopBaseline = false
 go = false
 node = true
 python-tools = true
+agents = true
 EOF
 
 # Every command, including every --confirm invocation, uses explicit fixture
@@ -3411,6 +3509,7 @@ assert_toml_section_contains "$tmp_chezmoi_toml" "data" 'email = "smoke@example.
 assert_toml_section_contains "$tmp_chezmoi_toml" "data" 'desktopBaseline = true'
 assert_toml_section_contains "$tmp_chezmoi_toml" "data.stacks" 'go = true'
 assert_file_not_contains "$tmp_chezmoi_toml" '[interpreters.ps1]'
+assert_toml_section_contains "$tmp_chezmoi_toml" "data.stacks" 'agents = true'
 
 windows_init_override="{\"name\":\"Smoke Tests\",\"email\":\"smoke@example.com\",\"chezmoi\":$windows_chezmoi_data}"
 chezmoi --source="$repo_root" --override-data "$windows_init_override" \
@@ -3419,15 +3518,17 @@ assert_toml_section_contains "$tmp_dir/windows-init.toml" "data" 'desktopBaselin
 assert_toml_section_contains "$tmp_dir/windows-init.toml" "data.stacks" 'go = true'
 assert_toml_section_contains "$tmp_dir/windows-init.toml" "data.stacks" 'node = true'
 assert_toml_section_contains "$tmp_dir/windows-init.toml" "data.stacks" 'python-tools = true'
+assert_toml_section_contains "$tmp_dir/windows-init.toml" "data.stacks" 'agents = true'
 assert_toml_section_contains "$tmp_dir/windows-init.toml" "interpreters.ps1" 'command = "pwsh"'
 assert_toml_section_contains "$tmp_dir/windows-init.toml" "interpreters.ps1" 'args = ["-NoLogo", "-NoProfile", "-File"]'
 chezmoi --source="$repo_root" --override-data "$windows_init_override" \
   execute-template --init --file "$repo_root/.chezmoi.toml.tmpl" \
-  --promptBool 'Install Windows desktop baseline (PowerToys + Windows Terminal settings + Maple Mono NF CN)=false,Install Go toolchain stack=false,Install Node.js toolchain stack=false,Install Python tools stack=false' >"$tmp_dir/windows-init.toml"
+  --promptBool 'Install Windows desktop baseline (PowerToys + Windows Terminal settings + Maple Mono NF CN)=false,Install Go toolchain stack=false,Install Node.js toolchain stack=false,Install Python tools stack=false,Install AI agent CLI stack=false' >"$tmp_dir/windows-init.toml"
 assert_toml_section_contains "$tmp_dir/windows-init.toml" "data" 'desktopBaseline = false'
 assert_toml_section_contains "$tmp_dir/windows-init.toml" "data.stacks" 'go = false'
 assert_toml_section_contains "$tmp_dir/windows-init.toml" "data.stacks" 'node = false'
 assert_toml_section_contains "$tmp_dir/windows-init.toml" "data.stacks" 'python-tools = false'
+assert_toml_section_contains "$tmp_dir/windows-init.toml" "data.stacks" 'agents = false'
 # Upgrade an actual v0.6.0-format config with the old saved choice off.
 upgrade_config="$tmp_dir/upgrade.toml"
 upgrade_source="$tmp_dir/upgrade-source"
@@ -3449,11 +3550,27 @@ upgrade_chezmoi() {
 expect_failure "$tmp_dir/upgrade-managed.err" upgrade_chezmoi managed
 assert_file_contains "$tmp_dir/upgrade-managed.err" 'stacks.node'
 upgrade_chezmoi init --promptBool \
-  'Install Go toolchain stack=true,Install Node.js toolchain stack=true,Install Python tools stack=true'
+  'Install Go toolchain stack=true,Install Node.js toolchain stack=true,Install Python tools stack=true,Install AI agent CLI stack=true'
 assert_toml_section_contains "$upgrade_config" 'data.stacks' 'go = false'
 assert_toml_section_contains "$upgrade_config" 'data.stacks' 'node = true'
 assert_toml_section_contains "$upgrade_config" 'data.stacks' 'python-tools = true'
 upgrade_chezmoi managed >/dev/null
+# Upgrade a v0.7.0/v0.8.0 configuration with all three old keys saved.
+sed -e '/^[[:space:]]*agents =/d' -e 's/^[[:space:]]*node = .*/    node = false/' "$upgrade_config" >"$upgrade_config.old"
+mv "$upgrade_config.old" "$upgrade_config"
+expect_failure "$tmp_dir/upgrade-managed.err" upgrade_chezmoi managed
+assert_file_contains "$tmp_dir/upgrade-managed.err" 'stacks.agents'
+upgrade_chezmoi init --promptBool \
+  'Install Go toolchain stack=true,Install Node.js toolchain stack=true,Install Python tools stack=false,Install AI agent CLI stack=false'
+assert_toml_section_contains "$upgrade_config" 'data.stacks' 'go = false'
+assert_toml_section_contains "$upgrade_config" 'data.stacks' 'node = false'
+assert_toml_section_contains "$upgrade_config" 'data.stacks' 'python-tools = true'
+assert_toml_section_contains "$upgrade_config" 'data.stacks' 'agents = false'
+upgrade_chezmoi managed >/dev/null
+
+smoke_phase "Exercising the agent installer with stub downloads..."
+bash "$bootstrap_dir/tests/agent-clis.sh" "$script_dir/install-agent-clis.sh"
+
 
 smoke_phase "Exercising the pacman installer with a stubbed sudo..."
 pacman_stub_bin="$tmp_dir/pacman-stub-bin"
@@ -3690,6 +3807,14 @@ assert_ci_needs_checks true $'docs/hook.sh\n'
 assert_ci_needs_checks true $'docs/dot_bashrc.md\n'
 assert_ci_needs_checks true $'LICENSE\n'
 assert_ci_needs_checks true ''
+[[ "$(printf '%s\n' README.md bootstrap/manifests/ecosystem/go-tools.txt | bash "$script_dir/ci-needs-agents.sh")" == false ]] \
+  || fail_test 'Unrelated pull request paths enabled real agent installs'
+for agent_ci_path in bootstrap/manifests/ecosystem/agent-clis.txt bootstrap/windows/install-agent-clis.ps1 \
+  .chezmoiscripts/run_onchange_after_60-check.sh.tmpl bootstrap/scripts/check.sh \
+  bootstrap/manifests/stacks.txt dot_bash/env.bash.tmpl bootstrap/windows/tests/ci-configuration.ps1 .github/workflows/ci.yml; do
+  [[ "$(printf '%s\n' README.md "$agent_ci_path" | bash "$script_dir/ci-needs-agents.sh")" == true ]] \
+    || fail_test "Pull request path did not enable real agent installs: $agent_ci_path"
+done
 
 smoke_phase "Checking bootstrap Bash output uses renderer helpers..."
 # Hooks under .chezmoiscripts/ and Bash scripts under bootstrap/scripts/
@@ -3716,7 +3841,7 @@ allow_raw_output "bootstrap/scripts/check.sh" "[error] %s [chezmoi-config-file]"
 # Pre-source XDG_CONFIG_HOME guard before common.sh is loaded.
 allow_raw_output "bootstrap/scripts/check.sh" "unsupported XDG_CONFIG_HOME="
 # Pre-source argument guard before common.sh is loaded.
-allow_raw_output "bootstrap/scripts/ci-apply.sh" "[error] %s <desktop-baseline: true|false>"
+allow_raw_output "bootstrap/scripts/ci-apply.sh" "[error] %s <desktop-baseline: true|false> <agents: true|false>"
 # Pre-source CI=true guard before common.sh is loaded.
 allow_raw_output "bootstrap/scripts/ci-apply.sh" "applies to and uninstalls from the home directory."
 

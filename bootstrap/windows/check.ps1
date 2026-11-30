@@ -93,6 +93,12 @@ try {
     $ecosystem = @{ UvManifest = Join-Path $manifestRoot 'ecosystem/uv-tools.txt'; EnabledStacks = $EnabledStacks }
     if ($Go) { $ecosystem.GoManifest = Join-Path $manifestRoot 'ecosystem/go-tools.txt' }
     $commands = $runtimes + @(Confirm-EcosystemTool @ecosystem)
+    if ('agents' -cin $EnabledStacks) {
+        $checkName = 'Agent CLIs'
+        . (Join-Path $PSScriptRoot 'install-agent-clis.ps1')
+        Update-AgentPath -Go:$Go -RegistryPath $RegistryPath
+        Confirm-AgentCli -ManifestPath (Join-Path $manifestRoot 'ecosystem/agent-clis.txt')
+    }
     $checkName = 'PowerShell completions'
     $completionLocalData = Get-CompletionLocalData -Destination $Destination
     Invoke-PowerShellCompletion -Action check -ManifestPath (Join-Path $manifestRoot 'shell/completions.txt') `

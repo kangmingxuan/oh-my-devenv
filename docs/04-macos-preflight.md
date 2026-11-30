@@ -2,11 +2,13 @@
 
 The `smoke-tests-macos` GitHub Actions job runs source-level checks on
 `macos-latest` with the system `/bin/bash` (Bash 3.2). The `apply-macos` job
-runs a full apply with the desktop baseline and all three stacks enabled on
-`macos-latest`. It installs and
-checks the system and desktop Brewfiles, mise runtimes, Go/uv tools, Ghostty,
-Maple Mono NF CN, and the OrbStack cask. It does not launch OrbStack. It also
-runs `bootstrap/scripts/check.sh` directly after the apply.
+runs a full apply with the desktop baseline and the Go, Node.js, and Python
+tools stacks enabled on `macos-latest`. It enables the agents stack on pull
+requests that touch the agent integration, on the weekly schedule, and on
+manual dispatch. It installs and checks the system and desktop Brewfiles,
+mise runtimes, Go/uv tools, Ghostty, Maple Mono NF CN, and the OrbStack cask.
+It leaves OrbStack closed and runs `bootstrap/scripts/check.sh` directly
+after the apply.
 
 Use this manual checklist only for a concrete concern that the hosted runner
 cannot cover. Examples include specific hardware, a different macOS or Xcode CLT
@@ -70,8 +72,9 @@ chezmoi init --prompt --apply --source="$(pwd)"
 Enter the Git author name and email address you use on this machine. Select
 the desktop baseline to exercise Ghostty, Maple Mono NF CN, and OrbStack.
 For full-stack signoff, answer yes to `Install Go toolchain stack`,
-`Install Node.js toolchain stack`, and `Install Python tools stack`.
-The `--prompt` option asks all six questions again on an existing setup.
+`Install Node.js toolchain stack`, `Install Python tools stack`, and
+`Install AI agent CLI stack`.
+The `--prompt` option asks all seven questions again on an existing setup.
 
 Run the shared check directly after initialization. Do not rely on hook 60
 rerunning when its hashed inputs are unchanged.
@@ -200,7 +203,7 @@ Copy the template below verbatim into the review description (append to the exis
 - [ ] MR SHA validated: `<git rev-parse HEAD output>`
 - [ ] Hardware / OS: `<arm64 | x86_64>` — macOS `<version>`
 - [ ] `chezmoi init --apply` completed; `bootstrap/scripts/check.sh` reported `All checks passed.`
-- [ ] The desktop baseline and all three stacks were enabled for the full-stack checks.
+- [ ] The desktop baseline and all four stacks were enabled for the full-stack checks.
 - [ ] Managed XDG status is clean; active mise config sources and effective versions recorded
 - [ ] The ecosystem tool probe printed `[ok]` for every declared tool
 - [ ] macOS smoke passed: `<local Mac | smoke-tests-macos CI run>`

@@ -1,4 +1,5 @@
 {{- $enabled := includeTemplate "enabled-stacks" . -}}
+{{- $stackAgents := eq (includeTemplate "stack-enabled" (dict "data" . "name" "agents")) "true" -}}
 {{- $stackGo := eq (includeTemplate "stack-enabled" (dict "data" . "name" "go")) "true" -}}
 {{- $packageManager := includeTemplate "system-package-manager" . -}}
 {{- $isSupportedDesktop := eq (includeTemplate "desktop-platform-supported" .) "true" -}}
@@ -6,6 +7,10 @@
 {{ includeTemplate "common-bootstrap-hashes" . -}}
 # Stack selection helper hash: {{ include "bootstrap/scripts/stack-selection.sh" | sha256sum }}
 # uv tool reader hash: {{ include "bootstrap/scripts/uv-tools.sh" | sha256sum }}
+{{ if $stackAgents -}}
+# agent-clis.txt hash: {{ include "bootstrap/manifests/ecosystem/agent-clis.txt" | sha256sum }}
+# Agent helper hash: {{ include "bootstrap/scripts/install-agent-clis.sh" | sha256sum }}
+{{ end -}}
 {{ if eq $packageManager "pacman" -}}
 # pacman-packages.txt hash: {{ include "bootstrap/manifests/system/pacman-packages.txt" | sha256sum }}
 {{ else if eq $packageManager "apt" -}}

@@ -1,6 +1,6 @@
 # 技术设计：可选工具链栈
 
-状态：已接受。阶段 1（Go 栈）已在 v0.6.0 发布。阶段 2（第 10 节）已在 v0.7.0 发布。阶段 3 已推迟，见第 6 节。阶段 4（第 11 节，agents 栈）已接受，尚未实现。
+状态：已接受。阶段 1（Go 栈）已在 v0.6.0 发布。阶段 2（第 10 节）已在 v0.7.0 发布。阶段 3 已推迟，见第 6 节。阶段 4（第 11 节，agents 栈）已实现。
 
 ## 决策与归属
 
@@ -42,7 +42,7 @@
 ## 3. 术语
 
 - **核心**：始终安装。核心包括 shell 设置、Git、mise、Python、uv 和 `pre-commit`。本仓库自己的工作流需要 `pre-commit`，所以它属于核心。
-- **栈**：一个机器可以整体关闭的语言工具链。栈拥有它的基线 mise 条目、生态工具、补全、环境变量、`PATH` 条目和检查。
+- **栈**：一组可以在单台机器上整体关闭的工具链或工具。栈拥有适用的基线 mise 条目、生态工具、补全、环境变量、`PATH` 条目和检查。
 - **桌面基线**：现有的持久化选项 `desktopBaseline`。它的默认值随平台而定。本设计不改变它。
 
 计划中的栈：
@@ -52,6 +52,7 @@
 | `go` | mise 的 `go` 和 `golangci-lint`；`go-tools.txt`（`gopls`、`dlv`）；`golangci-lint` 和 `dlv` 的补全；`GOPATH`、`GOBIN`、`GOBIN` 目录和 `GOBIN` 的 `PATH` 条目；以及它们的检查 | 1 |
 | `node` | mise 的 `node` | 2 |
 | `python-tools` | `uv-tools.txt` 中的 `ruff` 和 `basedpyright`，以及 `ruff` 的补全 | 2 |
+| `agents` | `agent-clis.txt` 中的 Codex CLI、Claude Code、Antigravity CLI 和 Herdr TUI | 4 |
 
 ## 4. 决策
 
@@ -202,7 +203,7 @@ mise 只为 `idiomatic_version_file_enable_tools` 中列出的工具读取原生
 3. **安装档位**：命名的栈默认值和桌面默认值组合。`promptBoolOnce` 会保留已存的答案，所以档位可以为新配置提供初始值，但不能通过普通提问改变已存的值。阶段 3 决定用户如何在已有机器上切换档位。
    - 状态：已推迟。三个栈选项和 `desktopBaseline` 都有默认值，首次 init 时逐个回答并不麻烦。之后可以用 `chezmoi init --prompt` 或编辑 chezmoi 配置中已存的值来修改。在已有机器上切换档位的成本高于它省下的回答。
    - 当用户需要为多台机器设置相同的关闭项，或选项数量增加到逐个回答成为负担时，再重新考虑。届时按实际的机器类型设计档位。
-4. **`agents` 栈**：Herdr 和 agent CLI，由厂商官方安装器安装。见第 11 节。状态：已接受；尚未实现。
+4. **`agents` 栈**：Herdr 和 agent CLI，由厂商官方安装器安装。见第 11 节。状态：已实现。
 
 ## 7. 阶段 1 的验证
 
@@ -341,7 +342,7 @@ hash 变化只会让 hook 被调度，hook 运行的命令仍然需要拿到选�
 
 ## 11. agents 栈设计
 
-状态：2026-11-30 已接受；尚未实现。
+状态：2026-11-30 已接受。已实现。Windows 执行验收见 B11。
 
 阶段 4 新增一个 `agents` 栈，用于 Herdr 和用户最常用的 AI agent CLI。这个栈复用阶段 1 和阶段 2 的选择机制。成员由各厂商的官方安装器安装，不经过 mise。
 
@@ -362,7 +363,7 @@ hash 变化只会让 hook 被调度，hook 运行的命令仍然需要拿到选�
 ### B1. 栈与提示
 
 - 在 `bootstrap/manifests/stacks.txt` 中加入 `agents`。新增 `stacks.agents`，使用 `promptBoolOnce`，提示默认值为 `true`，稳定的提示文字为 `Install AI agent CLI stack`。
-- 第 3 节把栈定义为一条语言工具链。把定义放宽为：机器可以整体关闭的一条工具链或一组工具。
+- 第 3 节包含可以在单台机器上整体关闭的工具链和工具集。
 - 这个栈拥有一份清单、每个平台一个安装 helper、hook 50 中的一个 agent 步骤，以及一项检查。它不拥有 mise 条目、uv 工具、补全、环境变量或 `PATH` 条目。
 
 ### B2. 清单
@@ -397,7 +398,7 @@ hash 变化只会让 hook 被调度，hook 运行的命令仍然需要拿到选�
 
 - **Unix 上的 `agy`。** 复制新文件之后，包装脚本会运行 `agy install` 并忽略它的错误。在 macOS 上，这个原生设置即使在 `~/.local/bin` 已经位于 `PATH` 时，也向 `.bashrc`、`.bash_profile`、`.profile`、`.zshrc` 和 `.zprofile` 追加了一行 `PATH` export，并删除了一个匹配的 alias。这五个文件都由 chezmoi 管理。包装脚本只接受 `--dir` 和 `--help`，所以无法转发 `--skip-path` 或 `--skip-aliases`。运行时使用一个一次性的 `HOME`，取消 `ZDOTDIR` 和 `XDG_CONFIG_HOME` 或让它们指向这个 home，并把 `--dir` 设为真实 home 的 `.local/bin` 绝对路径。Astra 用一次性的设置 home 和单独的 fixture 目标目录运行了未修改的包装脚本：五个预置的配置文件字节不变，装好的 `agy` 能运行。该报告没有记录 `ZDOTDIR` 或 `XDG_CONFIG_HOME`。Neon 在一次性 home 中用已有的二进制运行了 `agy install --dir`：没有配置文件被修改。
   如果目标位置已经存在一个普通文件，包装脚本会在设置之前以 0 退出。如果该文件不能解析为命令，第 5 步仍然失败。
-- **Windows 上的 `agy`。** 如果 `%LOCALAPPDATA%\agy\bin` 中已经有 `agy.exe`，包装脚本会在 `agy.exe install` 运行之前返回成功。复制新文件之后，它会运行 `agy.exe install` 来注册用户 `Path`，即使这一步失败也返回成功。两种情况下，只要刷新后的查找无法解析 `agy`，第 5 步就失败，错误信息附上 Google 的 Windows `Path` 修复说明链接。
+- **Windows 上的 `agy`。** 如果 `%LOCALAPPDATA%\agy\bin` 中已经有 `agy.exe`，包装脚本会在 `agy.exe install` 运行之前返回成功。复制新文件之后，它会运行 `agy.exe install` 来注册用户 `Path`，即使这一步失败也返回成功。helper 传入 `--skip-aliases`，保留用户的 alias，并允许安装器设置 Path。两种情况下，只要刷新后的查找无法解析 `agy`，第 5 步就失败，错误信息附上 Google 的 Windows `Path` 修复说明链接。
 
 理由：
 
@@ -482,7 +483,7 @@ Windows：
 
 - 每个厂商安装器都在 `pwsh -NoProfile -File` 下、关闭 stdin 的情况下实际运行过，覆盖两种架构上的每个成员。如果 runner 已经提供某个成员、hook 50 跳过了它，就在一个一次性用户 profile 中单独运行那个安装器，确认那里的目标是冷的，并记录它的执行过程。
 - 安装后回读用户 `Path`；在一个从当前机器和用户 `Path` 起步的新会话中解析命令，做法与 profile 探测相同。
-- `agy.exe install` 是否改动当前用户的 PowerShell 配置文件，包括受管的 `$PROFILE.CurrentUserAllHosts`。如果它的 alias 清理改动了它们，就传入 `agy.ps1` 会转发的 `--skip-aliases`，并再次核实。
+- 验证传入 `--skip-aliases` 后，`agy.exe install` 会保留当前用户的 PowerShell 配置文件，包括受管的 `$PROFILE.CurrentUserAllHosts`。厂商包装脚本会转发这个选项。
 - 一次无改动的重新 apply，以及一次保留厂商条目的卸载。
 - Herdr 的 x64 版本在 ARM64 上通过模拟运行。
 
