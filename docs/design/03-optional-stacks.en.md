@@ -125,9 +125,9 @@ The `run_onchange` hooks hash raw source files today. The raw mise config templa
 Rules:
 
 - Hash the rendered mise configuration with `includeTemplate "dot_config/mise/config.toml.tmpl" .` instead of `include`. The hooks that hash it then change when a stack toggle changes the mise tool table, and a Go version bump does not rerun hooks on a Go-off machine.
-- Hash Go-only inputs (`go-tools.txt`, `install-go-tools.sh`, `install-go-tools.ps1`) only when the stack is on, like the desktop inputs in hook 60.
+- Hash Go-only inputs (`go-tools.txt`, `install-go-tools.sh`, `install-go-tools.ps1`) only when the stack is on.
 - A stack that does not change the mise tool table, such as phase 2 `python-tools`, must change each affected hook through the inputs that hook consumes or through an explicit rendered flag.
-- The `run_onchange` hooks affected in phase 1 are Unix 40, 50, 55, and 60, and Windows 40 and 50. Each already hashes the mise template, so the rendered hash changes each of them on a Go toggle.
+- The current `run_onchange` hooks affected by a Go toggle are Unix 40, 50, and 55, and Windows 40 and 50. The rendered mise template hash changes each of them. Unix hook 60 runs on every apply and receives the effective stack selection as an argument.
 - Windows 55 and 60 are `run_after` hooks and run on every apply. They receive the flag as an argument. Windows 55 adds each available target before it tests that target's stored fingerprint, and prunes after it collects all targets. Filter membership before that loop. Membership filtering and pruning then work with an unchanged fingerprint. The D5 input-hash changes can still change the fingerprint on a toggle. The transition test covers this.
 
 ### D6. Turning a stack off stops management; it does not uninstall
@@ -274,7 +274,7 @@ A changed hash schedules a hook, but the command it runs still needs the selecti
 
 - Members: the mise `node` entry only. No core tool needs Node: pre-commit runs gitleaks and shellcheck, and no bootstrap script calls `npm` or `npx`. The pinned `basedpyright` declares and uses `nodejs-wheel-binaries`, so Node off with Python tools on is valid.
 - The `npmrc` overlay stays user-owned and is not part of the stack. The general mise checks still cover an overlay-selected Node, as in D7.
-- A Node toggle changes the rendered mise tool table. The D5 rendered hash then reruns Unix hooks 40, 50, 55, and 60 and Windows hooks 40 and 50, and changes the Windows 55 completion fingerprint. Windows hooks 55 and 60 run on every apply.
+- A Node toggle changes the rendered mise tool table. The D5 rendered hash then reruns Unix hooks 40, 50, and 55 and Windows hooks 40 and 50. It also changes the Windows 55 completion fingerprint. Unix hook 60 and Windows hooks 55 and 60 run on every apply.
 
 ### P5. Python tools stack and the uv manifest
 
@@ -287,7 +287,7 @@ A changed hash schedules a hook, but the command it runs still needs the selecti
   - Pass only the requirement to uv and to version extraction.
   - In Bash, check that the manifest can be read before parsing it. Check the parser's exit status before using the selected requirements.
 - Parser homes:
-  - Unix: add a side-effect-free sourced helper, for example `bootstrap/scripts/uv-tools.sh`, that reads and selects uv rows. `install-uv-tools.sh` and `check.sh` source it. Hooks 50 and 60 hash it. Do not put the reader in `install-uv-tools.sh`, which validates arguments and installs at top level.
+  - Unix: add a side-effect-free sourced helper, for example `bootstrap/scripts/uv-tools.sh`, that reads and selects uv rows. `install-uv-tools.sh` and `check.sh` source it. Hook 50 hashes it. Do not put the reader in `install-uv-tools.sh`, which validates arguments and installs at top level.
   - Windows: keep the parser in `ecosystem.ps1`, where `Read-UvToolManifest` lives today.
   - Do not change `common.sh` or `common.ps1` for this. The rendered `run_onchange` hooks from 20 onward hash them on each platform. With the desktop baseline off, Unix hook 22 renders an empty body, and Windows omits hook 22 from the managed source state. The Windows 55 fingerprint also includes `common.ps1`. On each v0.6.0 machine, the next supported full apply after such a change would rerun the system package hook 20 and the downstream hooks whose rendered inputs changed.
 - Turning the stack off skips those entries in install and check. Installed tools stay, as in D6. The user removes them with `uv tool uninstall`. The completion installer prunes the owned `ruff` completion.
@@ -410,13 +410,13 @@ Rationale:
 ### B4. Hook triggers
 
 - Hash `agent-clis.txt` and the agent helper in Unix hook 50 and Windows hook 50 only when the stack is on, like the Go inputs (D5).
-- Also hash `agent-clis.txt` and the agent reader in Unix hook 60, which is `run_onchange`, only when the stack is on. Without it, a manifest edit with the stack on reruns hook 50 but not the check. Windows hook 60 runs on every apply.
+- Unix and Windows hook 60 run on every apply. When the agents stack is on, the checker reads the agent manifest.
 - Hook 50 runs if its current render differs from its last successful run. Applying a different stack setting after a successful apply changes that render. When hook 50 runs with the stack on, it installs missing members; with the stack off, it skips the agent step. Reapplying a failed render retries it if it still differs from the last successful render. Reverting to the last successful render skips the hook.
 - A toggle also changes the rendered selection that Unix hook 55 passes to the completion installer, so Unix hook 55 reruns. Its target set does not change. Windows hook 55 runs on every apply.
 - An agents toggle leaves hook 40 unchanged, because the stack leaves the mise configuration alone.
 - Rollout effect, separate from a toggle: Windows hooks 20, 30, 40, and 50, and hook 22 when the desktop baseline is on, hash `bootstrap/windows/common.ps1`. On the next supported full Windows apply after a change to that file, they rerun, even with the stack off, as P5 notes for phase 2. The same change alters the completion fingerprint of Windows hook 55, which runs on every apply. B12 needs a redirect-aware user `Path` reader. Put it in `bootstrap/windows/user-path.ps1` or the agent helper, not in `common.ps1`, if the implementation can. If `common.ps1` must change, the CHANGELOG states the one-time reruns.
-- A vendor release changes no rendered input and reruns nothing.
-- When both Unix hooks match their last successful runs, a reapply skips them and does not notice a member that the user deleted. The direct check does.
+- A vendor release leaves the rendered inputs of change-triggered hooks unchanged.
+- When Unix hook 50 matches its last successful run, reapply skips it. With the agents stack on, hook 60 fails apply if a member is missing and prints the repair command.
 
 ### B5. Lookup and check
 
@@ -524,7 +524,7 @@ Each issue has a workaround, but together they mean working against each vendor'
 - Installer helper, with a stub downloader and stub installers: a present command skips its installer; a missing command runs it once; a nonzero exit fails; an installer that exits 0 but leaves the command missing fails; a later failing row leaves an earlier installed row in place; stdin is closed; `CODEX_NON_INTERACTIVE=1` reaches only the child; the temporary file is removed on success and on failure.
 - `agy` on Unix: seed the five profiles and a user alias, and run the first apply with `XDG_CONFIG_HOME` unset or set to `$HOME/.config`, because hook 00 rejects other values. Use a stub `agy` installer that edits the profiles under `HOME`, and compare bytes right after the first apply. Test non-default `ZDOTDIR` and `XDG_CONFIG_HOME` separately at the helper boundary, and check that the caller's profile and config files keep their bytes.
 - Unix lookup: a shell function named like a member does not count as installed.
-- Hook triggers: a manifest-only edit with the stack on reruns Unix hooks 50 and 60; the same edit with the stack off reruns neither. A failing `--version` makes apply fail.
+- A manifest-only edit reruns Unix hook 50 when the stack is on. Hook 60 runs on every apply in either stack state. A failing `--version` makes apply fail when the stack is on.
 - Transitions with the other stacks held fixed: off, on, unchanged on, off. Assert installer calls only on the on transition, no removal on off, and an unchanged completion target set.
 - Check: passes when every command resolves and its `--version` exits 0; a missing command fails with the repair hint; a broken copy fails with its path and exit status; a Windows `.cmd` launcher qualifies and a PowerShell script shim does not; off ignores the manifest.
 - Windows smoke: stub installers write to the redirected registry. Assert that an entry present only in the fixture registry becomes visible after the agent `Path` refresh, and that an unowned `Path` entry survives uninstall.

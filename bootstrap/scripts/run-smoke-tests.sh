@@ -968,7 +968,7 @@ for hook_platform in "${hook_platforms[@]}" "windows|$windows_chezmoi_data"; do
       .chezmoiscripts/run_onchange_after_40-install-runtimes.sh.tmpl
       .chezmoiscripts/run_onchange_after_50-sync-ecosystem-tools.sh.tmpl
       .chezmoiscripts/run_onchange_after_55-install-shell-completions.sh.tmpl
-      .chezmoiscripts/run_onchange_after_60-check.sh.tmpl
+      .chezmoiscripts/run_after_60-check.sh.tmpl
     )
   fi
   for stack_template in "${stack_templates[@]}"; do
@@ -1442,7 +1442,8 @@ cp -R "$repo_root/bootstrap/windows" "$stack_source/bootstrap/"
 cp -R "$repo_root/dot_config/oh-my-devenv/powershell" "$stack_source/dot_config/oh-my-devenv/"
 cp "$repo_root"/.chezmoiscripts/{run_onchange_after_50-sync-ecosystem-tools,run_after_55-install-shell-completions}.ps1.tmpl \
   "$stack_source/.chezmoiscripts/"
-cp "$repo_root"/.chezmoiscripts/run_onchange_after_{40,50,55,60}-*.sh.tmpl "$stack_source/.chezmoiscripts/"
+cp "$repo_root"/.chezmoiscripts/run_onchange_after_{40,50,55}-*.sh.tmpl \
+  "$repo_root/.chezmoiscripts/run_after_60-check.sh.tmpl" "$stack_source/.chezmoiscripts/"
 cp "$repo_root/dot_config/mise/config.toml.tmpl" "$stack_source/dot_config/mise/"
 cp "$repo_root/dot_local/share/oh-my-devenv/xdg.sh" "$stack_source/dot_local/share/oh-my-devenv/"
 cp "$script_dir"/{common,stack-selection,uv-tools,install-shell-completions,install-agent-clis}.sh "$stack_source/bootstrap/scripts/"
@@ -1483,7 +1484,7 @@ EOF
 cat >"$stack_source/bootstrap/scripts/check.sh" <<'EOF'
 #!/bin/bash
 set -euo pipefail
-[[ $# == 2 && -f "$1" ]]
+[[ $# == 3 && -f "$1" && "$3" == false ]]
 printf 'checker\ncheck stacks=<%s>\n' "$2" >>"$STACK_CALLS"
 EOF
 while IFS= read -r stack_command; do
@@ -1501,6 +1502,14 @@ apply_stack_fixture() {
     XDG_DATA_HOME="$stack_home/.local/share" OH_MY_DEVENV_SMOKE_COMPLETION_ROOT="$completion_system_fixture" \
     "$stack_chezmoi" --config="$stack_config" --source="$stack_source" --destination="$stack_home" \
     --persistent-state="$stack_home.boltdb" --override-data "{\"chezmoi\":$supported_linux_chezmoi_data$override_stacks}" apply
+}
+
+assert_only_stack_check_ran() {
+  local context="$1"
+  local selection=""
+  selection="$(sed -n 's/^check stacks=<\(.*\)>$/\1/p' "$stack_calls.before" | tail -n 1)"
+  printf 'checker\ncheck stacks=<%s>\n' "$selection" >>"$stack_calls.before"
+  cmp -s "$stack_calls.before" "$stack_calls" || fail_test "$context must run only hook 60"
 }
 
 # The expected calls are fixed to the fixture rows above. Keep them
@@ -1547,7 +1556,7 @@ while IFS=$'\t' read -r stack_command stack_owner; do
 done <<<"$stack_completion_rows"
 cp "$stack_calls" "$stack_calls.before"
 apply_stack_fixture false >"$tmp_dir/stack-off-unchanged.log" 2>&1
-cmp -s "$stack_calls.before" "$stack_calls" || fail_test 'Unchanged Go-off apply reran an onchange hook'
+assert_only_stack_check_ran 'Unchanged Go-off apply'
 # A change to the disabled stack's version, manifest and installer has no effect
 # on the rendered inputs of any hook.
 sed 's/^go = .*/go = "fixture-updated-pin"/' "$stack_source/dot_config/mise/config.toml.tmpl" >"$tmp_dir/stack-updated-mise"
@@ -1555,10 +1564,10 @@ mv "$tmp_dir/stack-updated-mise" "$stack_source/dot_config/mise/config.toml.tmpl
 printf '\n# Go-only manifest change\n' >>"$stack_source/bootstrap/manifests/ecosystem/go-tools.txt"
 printf '\n# Go-only installer change\n' >>"$stack_source/bootstrap/scripts/install-go-tools.sh"
 apply_stack_fixture false >"$tmp_dir/stack-off-updated-go.log" 2>&1
-cmp -s "$stack_calls.before" "$stack_calls" || fail_test 'Go-only source updates reran a Go-off hook'
+assert_only_stack_check_ran 'Go-only source updates with Go off'
 apply_stack_fixture true >"$tmp_dir/stack-on-again.log" 2>&1
 [[ "$(grep -Fxc 'go tools' "$stack_calls")" == 2 && "$(grep -Fxc 'uv tools' "$stack_calls")" == 4 &&
-  "$(grep -Fxc 'mise install' "$stack_calls")" == 4 && "$(grep -Fxc 'checker' "$stack_calls")" == 4 ]] \
+  "$(grep -Fxc 'mise install' "$stack_calls")" == 4 ]] \
   || fail_test "Unexpected hook calls after Go stack transitions: $(cat "$stack_calls")"
 while IFS=$'\t' read -r stack_command stack_owner; do
   [[ "$stack_owner" != go || -s "$stack_completion_dir/_$stack_command" ]] \
@@ -1580,7 +1589,7 @@ for optional_uv_tool in ruff basedpyright; do
 done
 cp "$stack_calls" "$stack_calls.before"
 apply_stack_fixture true true false >"$tmp_dir/stack-python-off-unchanged.log" 2>&1
-cmp -s "$stack_calls.before" "$stack_calls" || fail_test 'Unchanged Python-tools-off apply reran a hook'
+assert_only_stack_check_ran 'Unchanged Python-tools-off apply'
 
 render_windows_stack_hook() {
   "$stack_chezmoi" --source="$stack_source" --config="$stack_config" \
@@ -1600,7 +1609,7 @@ sed 's/^ruff==[^[:space:]]*/ruff==9999.0/' "$stack_uv_manifest.saved" >"$stack_u
 find "$stack_completion_dir" -type f -exec touch -t 200001010000 {} +
 touch -t 200001010000 "$tmp_dir/completion-marker"
 apply_stack_fixture true true false >"$tmp_dir/stack-python-off-pin.log" 2>&1
-cmp -s "$stack_calls.before" "$stack_calls" || fail_test 'Disabled uv pin bump reran a change-triggered hook'
+assert_only_stack_check_ran 'Disabled uv pin bump'
 [[ "$(render_stack_fingerprint)" == "$off_fingerprint" ]] || fail_test 'Disabled uv pin bump changed the Windows fingerprint'
 render_windows_stack_hook run_onchange_after_50-sync-ecosystem-tools >"$tmp_dir/windows-hook-50.after"
 cmp -s "$tmp_dir/windows-hook-50.before" "$tmp_dir/windows-hook-50.after" \
@@ -1692,12 +1701,12 @@ for rc in bashrc bash_profile profile zshrc zprofile; do
 done
 cp "$stack_calls" "$stack_calls.before"
 apply_stack_fixture true true true '' true >"$tmp_dir/agents-on-unchanged.log" 2>&1
-cmp -s "$stack_calls.before" "$stack_calls" || fail_test 'Unchanged agent-on apply reran a hook'
+assert_only_stack_check_ran 'Unchanged agent-on apply'
 printf '\n# manifest only, stack on\n' >>"$stack_agent_manifest"
 checks_before="$(grep -Fxc checker "$stack_calls")"
 apply_stack_fixture true true true '' true >"$tmp_dir/agents-on-manifest.log" 2>&1
 assert_file_contains "$tmp_dir/agents-on-manifest.log" 'Agent CLI agy: skipped installer'
-[[ "$(grep -Fxc checker "$stack_calls")" == "$((checks_before + 1))" ]] || fail_test 'Agent manifest edit did not rerun hook 60'
+[[ "$(grep -Fxc checker "$stack_calls")" == "$((checks_before + 1))" ]] || fail_test 'Agent manifest edit did not run hook 60'
 apply_stack_fixture true true true >"$tmp_dir/agents-off-again.log" 2>&1
 [[ -x "$stack_home/.local/bin/agy" ]] || fail_test 'Agent-off apply removed the installed agent'
 cp "$stack_calls" "$stack_calls.before"
@@ -1706,11 +1715,98 @@ render_windows_stack_hook run_onchange_after_50-sync-ecosystem-tools >"$tmp_dir/
 cmp -s "$tmp_dir/agents-windows-off.ps1" "$tmp_dir/agents-windows-off-edited.ps1" \
   || fail_test 'Agent manifest edit changed Windows hook 50 with the stack off'
 apply_stack_fixture true true true >"$tmp_dir/agents-off-manifest.log" 2>&1
-cmp -s "$stack_calls.before" "$stack_calls" || fail_test 'Agent manifest edit reran a hook with the stack off'
+assert_only_stack_check_ran 'Agent manifest edit with the stack off'
 [[ "$(grep -Fxc 'agent download' "$stack_calls")" == 1 ]] || fail_test 'Agent installer did not run exactly once'
 [[ "$(grep -Fxc 'mise install' "$stack_calls")" == "$mise_calls" ]] || fail_test 'Agent toggle reran hook 40'
 find "$stack_completion_dir" -type f | sort >"$tmp_dir/agents-completions-after"
 cmp -s "$tmp_dir/agents-completions-before" "$tmp_dir/agents-completions-after" || fail_test 'Agent toggle changed completion targets'
+
+smoke_phase "Testing completion reconciliation after a system inventory change..."
+stack_native_command="$(awk -F '\t' 'NF == 1 && $1 != "bat" { print $1; exit }' <<<"$stack_completion_rows")"
+[[ -n "$stack_native_command" ]] || fail_test 'Native replacement fixture needs a core generator'
+stack_generated_completion="$stack_completion_dir/_$stack_native_command"
+stack_native_target="$completion_system_fixture/usr/share/zsh/vendor-completions/_$stack_native_command"
+[[ -s "$stack_generated_completion" && ! -e "$stack_native_target" ]] \
+  || fail_test 'Native replacement fixture needs an existing generated completion'
+cp "$repo_root/.chezmoiscripts/run_onchange_after_20-install-system-packages.sh.tmpl" "$stack_source/.chezmoiscripts/"
+cat >"$stack_source/bootstrap/scripts/install-apt-packages.sh" <<'EOF'
+#!/bin/bash
+set -euo pipefail
+if grep -Fxq fixture-native-completion "$1"; then
+  printf '# native completion\n' >"$OH_MY_DEVENV_SMOKE_COMPLETION_ROOT/usr/share/zsh/vendor-completions/_$(cat "$HOME/native-command")"
+fi
+EOF
+printf '%s\n' "$stack_native_command" >"$stack_home/native-command"
+cat >>"$stack_source/bootstrap/scripts/check.sh" <<'EOF'
+bootstrap_dir="${BASH_SOURCE[0]%/*}/.."
+source "$bootstrap_dir/scripts/common.sh"
+setup_go_env
+export_tool_path "$GOBIN"
+bash "$bootstrap_dir/scripts/install-shell-completions.sh" check linux \
+  "$bootstrap_dir/manifests/shell/completions.txt" "$2"
+EOF
+apply_stack_fixture true true true >"$tmp_dir/stack-before-native.log" 2>&1
+printf '\nfixture-native-completion\n' >>"$stack_source/bootstrap/manifests/system/apt-packages.txt"
+if ! apply_stack_fixture true true true >"$tmp_dir/stack-native.log" 2>&1; then
+  fail_test "System inventory change did not reconcile before hook 60: $(cat "$tmp_dir/stack-native.log")"
+fi
+[[ -s "$stack_native_target" && ! -e "$stack_generated_completion" ]] \
+  || fail_test 'System inventory change left the generated completion in place'
+cp "$stack_calls" "$stack_calls.before"
+apply_stack_fixture true true true >"$tmp_dir/stack-native-unchanged.log" 2>&1
+assert_only_stack_check_ran 'Unchanged apply after the native replacement'
+assert_file_not_contains "$tmp_dir/stack-native-unchanged.log" 'Installing shell completions...'
+rm "$stack_native_target"
+
+smoke_phase "Checking completion hook package inventory triggers..."
+completion_inventory_config="$tmp_dir/completion-inventory.toml"
+: >"$completion_inventory_config"
+render_completion_inventory_hook() {
+  "$stack_chezmoi" --source="$stack_source" --config="$completion_inventory_config" --override-data "$1" \
+    execute-template --file "$stack_source/.chezmoiscripts/run_onchange_after_55-install-shell-completions.sh.tmpl"
+}
+for hook_platform in "${hook_platforms[@]}"; do
+  hook_platform_name="${hook_platform%%|*}"
+  completion_desktop_supported=false
+  case "$hook_platform_name" in
+    macos) completion_system_inventory=Brewfile; completion_desktop_supported=true ;;
+    ubuntu) completion_system_inventory=apt-packages.txt; completion_desktop_supported=true ;;
+    arch) completion_system_inventory=pacman-packages.txt; completion_desktop_supported=true ;;
+    debian | wsl) completion_system_inventory=apt-packages.txt ;;
+    unsupported) completion_system_inventory='' ;;
+  esac
+  completion_desktop_on="$(desktop_override_data "${hook_platform#*|}")"
+  completion_desktop_off="${completion_desktop_on/\"desktopBaseline\":true/\"desktopBaseline\":false}"
+  completion_desktop_omitted="${completion_desktop_on/\"desktopBaseline\":true,/}"
+  completion_render_off="$(render_completion_inventory_hook "$completion_desktop_off")"
+  completion_render_omitted="$(render_completion_inventory_hook "$completion_desktop_omitted")"
+  [[ "$completion_render_omitted" == "$completion_render_off" ]] \
+    || fail_test "$hook_platform_name completion hook must treat an omitted desktop choice as off"
+  for completion_inventory_override in "$completion_desktop_on" "$completion_desktop_off"; do
+    completion_desktop_inventory=''
+    if [[ "$completion_inventory_override" == "$completion_desktop_on" && "$completion_desktop_supported" == true ]]; then
+      completion_desktop_inventory="$completion_system_inventory"
+    fi
+    completion_render_before="$(render_completion_inventory_hook "$completion_inventory_override")"
+    for completion_inventory in "$stack_source"/bootstrap/manifests/{system,desktop}/{Brewfile,*-packages.txt}; do
+      cp "$completion_inventory" "$tmp_dir/completion-inventory.original"
+      printf '\n# smoke inventory change\n' >>"$completion_inventory"
+      completion_render_after="$(render_completion_inventory_hook "$completion_inventory_override")"
+      mv "$tmp_dir/completion-inventory.original" "$completion_inventory"
+      completion_inventory_name="${completion_inventory#"$stack_source/bootstrap/manifests/"}"
+      case "$completion_inventory_name" in
+        "system/$completion_system_inventory" | "desktop/$completion_desktop_inventory")
+          [[ "$completion_render_after" != "$completion_render_before" ]] \
+            || fail_test "$hook_platform_name completion hook ignored active inventory $completion_inventory_name"
+          ;;
+        *)
+          [[ "$completion_render_after" == "$completion_render_before" ]] \
+            || fail_test "$hook_platform_name completion hook hashed inactive inventory $completion_inventory_name"
+          ;;
+      esac
+    done
+  done
+done
 
 smoke_phase "Checking completion ownership and generator adapters..."
 
@@ -1769,6 +1865,29 @@ fi
 # handling independently of the commands the baseline currently selects.
 synthetic_completion_manifest="$tmp_dir/completions.synthetic.txt"
 synthetic_completion_data="$tmp_dir/completion-synthetic-data"
+
+# Each writer must preserve a local file at a generated target.
+completion_conflict_manifest="$tmp_dir/completions.conflict.txt"
+completion_conflict_data="$tmp_dir/completion-conflict"
+expect_completion_refusal() {
+  local target="$1"
+  local error_file="$tmp_dir/completion-conflict.err"
+  expect_failure "$error_file" run_completion_installer "$completion_conflict_data" install linux "$completion_conflict_manifest"
+  assert_file_contains "$error_file" "Refusing to overwrite unowned shell completion: $target"
+}
+mkdir -p "$completion_conflict_data/zsh/site-functions"
+for completion_conflict_command in uv bat; do
+  if [[ "$completion_conflict_command" == uv && ! -e "$completion_stub_bin/uv" ]]; then
+    ln -s completion-generator "$completion_stub_bin/uv"
+  fi
+  printf '%s\n' "$completion_conflict_command" >"$completion_conflict_manifest"
+  completion_conflict_target="$completion_conflict_data/zsh/site-functions/_$completion_conflict_command"
+  printf '# local completion\n' >"$completion_conflict_target"
+  expect_completion_refusal "$completion_conflict_target"
+  [[ "$(<"$completion_conflict_target")" == '# local completion' ]] \
+    || fail_test "Install changed an unowned completion: $completion_conflict_target"
+done
+
 cat >"$synthetic_completion_manifest" <<'EOF'
 # command
 uv
@@ -1783,6 +1902,21 @@ while IFS= read -r completion_command; do
   fi
 done <<<"$(manifest_entries "$synthetic_completion_manifest" | awk '{ print $1 }')"
 run_completion_installer "$synthetic_completion_data" install darwin "$synthetic_completion_manifest"
+printf 'uv\n' >"$completion_conflict_manifest"
+completion_conflict_target="$completion_conflict_data/zsh/site-functions/_uv"
+completion_marked_target="$synthetic_completion_data/zsh/site-functions/_uv"
+cp "$completion_marked_target" "$tmp_dir/completion-marked.original"
+for completion_link_destination in "$completion_marked_target" "$tmp_dir/missing-completion"; do
+  rm "$completion_conflict_target"
+  ln -s "$completion_link_destination" "$completion_conflict_target"
+  expect_completion_refusal "$completion_conflict_target"
+  [[ -L "$completion_conflict_target" && "$(readlink "$completion_conflict_target")" == "$completion_link_destination" ]] \
+    || fail_test "Install changed a symlink at a generated target: $completion_conflict_target"
+done
+cmp -s "$tmp_dir/completion-marked.original" "$completion_marked_target" \
+  || fail_test "Refusing a symlink changed its marked destination"
+[[ ! -e "$tmp_dir/missing-completion" ]] || fail_test "Refusing a dangling symlink created its destination"
+
 synthetic_darwin_listing="$(run_completion_installer "$synthetic_completion_data" list darwin "$synthetic_completion_manifest")"
 expected_darwin_listing="$synthetic_completion_data/zsh/site-functions/_uv
 $synthetic_completion_data/zsh/site-functions/_ruff
@@ -1821,13 +1955,14 @@ zsh -fc 'fpath=("$1" ${fpath:#/usr/share/zsh/vendor-completions}); autoload -Uz 
 
 # A failing generator must not replace the previous valid asset or leave
 # temporary files behind.
-printf '%s\n' preserved >"$synthetic_completion_data/zsh/site-functions/_uv"
+printf '# preserved\n' >>"$synthetic_completion_data/zsh/site-functions/_uv"
+cp "$synthetic_completion_data/zsh/site-functions/_uv" "$tmp_dir/completion-preserved"
 if HOMEBREW_PREFIX="$completion_brew_prefix" OH_MY_DEVENV_SMOKE_COMPLETION_ROOT="$completion_system_fixture" \
   PATH="$completion_stub_bin:/usr/bin:/bin" XDG_DATA_HOME="$synthetic_completion_data" FAIL_COMPLETION_FOR=uv \
   bash "$completion_installer" install darwin "$synthetic_completion_manifest" go >/dev/null 2>&1; then
   fail_test "completion installation must fail when a generator fails"
 fi
-if [[ "$(<"$synthetic_completion_data/zsh/site-functions/_uv")" != preserved ]]; then
+if ! cmp -s "$tmp_dir/completion-preserved" "$synthetic_completion_data/zsh/site-functions/_uv"; then
   fail_test "failed completion generation replaced the previous valid asset"
 fi
 if find "$synthetic_completion_data" -name '*.tmp.*' | grep -q .; then
@@ -1862,12 +1997,14 @@ if HOMEBREW_PREFIX="$completion_brew_prefix" OH_MY_DEVENV_SMOKE_COMPLETION_ROOT=
 fi
 assert_file_not_contains "$completion_marker_failure_log" "unexpected tail invocation in marker-failure fixture"
 assert_file_contains "$completion_marker_failure_log" "smoke-marker-copy-failure"
-if [[ "$(<"$synthetic_completion_data/zsh/site-functions/_uv")" != preserved ]]; then
+if ! cmp -s "$tmp_dir/completion-preserved" "$synthetic_completion_data/zsh/site-functions/_uv"; then
   fail_test "failed completion marker step replaced the previous valid asset"
 fi
 if find "$synthetic_completion_data" -name '*.tmp.*' | grep -q .; then
   fail_test "failed completion marker step left temporary files behind"
 fi
+run_completion_installer "$synthetic_completion_data" install darwin "$synthetic_completion_manifest"
+assert_file_not_contains "$synthetic_completion_data/zsh/site-functions/_uv" '# preserved'
 
 # Argument and manifest validation.
 completion_errors="$tmp_dir/completion.err"
@@ -2563,15 +2700,48 @@ for failed_check in mise ghostty python; do
     ' "$check_root/failure.err" || fail_test "mise probe details must follow their stderr header"
   fi
 done
-expect_failure "$check_root/usage.err" bash "$script_dir/check.sh" extra extra extra
+expect_failure "$check_root/usage.err" bash "$script_dir/check.sh" extra extra extra extra
 assert_file_contains "$check_root/usage.err" "$plain_error_label"
+for invalid_desktop_choice in bogus ''; do
+  desktop_arg_status=0
+  run_check_fixture "$darwin_chezmoi_data" bash "$check_root/bootstrap/scripts/check.sh" \
+    "$check_config" '' "$invalid_desktop_choice" >/dev/null 2>"$check_root/desktop-arg.err" || desktop_arg_status=$?
+  [[ "$desktop_arg_status" -eq 2 ]] || fail_test "Invalid desktop choice '$invalid_desktop_choice' must exit 2"
+  assert_file_contains "$check_root/desktop-arg.err" 'Invalid desktop baseline choice:'
+done
 # Render the hook with explicit selections, independently of the saved config.
 render_check_fixture_hook() {
   chezmoi --source="$repo_root" \
-    --override-data "{\"desktopBaseline\":true,\"stacks\":$1,\"chezmoi\":{\"os\":\"darwin\",\"sourceDir\":\"$check_root\",\"configFile\":\"$check_config\"}}" \
-    execute-template --file "$repo_root/.chezmoiscripts/run_onchange_after_60-check.sh.tmpl" \
+    --override-data "{\"desktopBaseline\":${2:-true},\"stacks\":$1,\"chezmoi\":{\"os\":\"darwin\",\"sourceDir\":\"$check_root\",\"configFile\":\"$check_config\"}}" \
+    execute-template --file "$repo_root/.chezmoiscripts/run_after_60-check.sh.tmpl" \
     >"$check_root/hook.sh"
 }
+for saved_desktop in true false; do
+  effective_desktop=true
+  if [[ "$saved_desktop" == true ]]; then effective_desktop=false; fi
+  sed "s/^desktopBaseline = .*/desktopBaseline = $saved_desktop/" "$check_config" >"$check_config.tmp"
+  mv "$check_config.tmp" "$check_config"
+  render_check_fixture_hook '{"go":true,"node":true,"python-tools":true,"agents":true}' "$effective_desktop"
+  : >"$check_root/calls"
+  run_check_fixture "$darwin_chezmoi_data" bash "$check_root/hook.sh" >"$check_root/desktop-hook.log" 2>&1
+  assert_file_contains "$check_root/desktop-hook.log" 'All checks passed.'
+  if [[ "$effective_desktop" == true ]]; then
+    assert_file_contains "$check_root/calls" 'ghostty +validate-config'
+  else
+    assert_file_not_contains "$check_root/calls" 'ghostty +validate-config'
+  fi
+  : >"$check_root/calls"
+  run_check_fixture "$darwin_chezmoi_data" bash "$check_root/bootstrap/scripts/check.sh" \
+    "$check_config" >"$check_root/desktop-standalone.log" 2>&1
+  assert_file_contains "$check_root/desktop-standalone.log" 'All checks passed.'
+  if [[ "$saved_desktop" == true ]]; then
+    assert_file_contains "$check_root/calls" 'ghostty +validate-config'
+  else
+    assert_file_not_contains "$check_root/calls" 'ghostty +validate-config'
+  fi
+done
+sed 's/^desktopBaseline = .*/desktopBaseline = true/' "$check_config" >"$check_config.tmp"
+mv "$check_config.tmp" "$check_config"
 render_check_fixture_hook '{"go":true,"node":true,"python-tools":true,"agents":true}'
 run_check_fixture "$darwin_chezmoi_data" bash "$check_root/hook.sh" >"$check_root/hook.log" 2>&1
 assert_file_contains "$check_root/hook.log" 'All checks passed.'
@@ -3067,8 +3237,14 @@ uninstall_config_listing="$(while IFS= read -r uninstall_target; do
 done <<<"$uninstall_main_listing")"
 [[ -n "$uninstall_config_listing" ]] || fail_test "main apply created no managed config fixture"
 # shellcheck disable=SC2016
-uninstall_owned_directory="$(with_uninstall_fixture bash -c \
+uninstall_omz_dir="$(with_uninstall_fixture bash -c \
   'source "$1"; oh_my_devenv_oh_my_zsh_dir' _ "$script_dir/common.sh")"
+uninstall_custom_plugin="$uninstall_omz_dir/custom/plugins/smoke/smoke.plugin.zsh"
+mkdir -p "$(dirname "$uninstall_custom_plugin")"
+printf '# keep existing custom plugin\n' >"$uninstall_custom_plugin"
+# shellcheck disable=SC2016
+uninstall_owned_directory="$(with_uninstall_fixture bash -c \
+  'source "$1"; first_run_backup_root' _ "$script_dir/common.sh")"
 mkdir -p "$uninstall_owned_directory"
 printf 'owned tree fixture\n' >"$uninstall_owned_directory/smoke-owned"
 uninstall_sentinel="$uninstall_home/unrelated/sentinel"
@@ -3095,6 +3271,8 @@ for uninstall_bucket in scriptState entryState smokePreserved; do
     --bucket="$uninstall_bucket" --key=smoke --value='{"seeded":true}'
 done
 uninstall_preview="$(with_uninstall_fixture bash "$script_dir/uninstall.sh")"
+assert_file_contains <(printf '%s\n' "$uninstall_preview") "rm -r -- \"\$HOME/.oh-my-zsh\""
+assert_file_not_contains <(printf '%s\n' "$uninstall_preview") "$plain_would_label remove directory (whitelist): $uninstall_omz_dir"
 for uninstall_bucket in scriptState entryState; do
   assert_file_contains <(printf '%s\n' "$uninstall_preview") \
     "$plain_would_label reset main chezmoi state bucket: $uninstall_bucket"
@@ -3146,6 +3324,8 @@ uninstall_log="$tmp_dir/uninstall-confirm.log"
 with_uninstall_fixture env PATH="$uninstall_backup_stub_bin:$PATH" \
   UNINSTALL_TEST_TAR="$uninstall_real_tar" UNINSTALL_TEST_COMPLETION="$uninstall_replaced_completion" \
   bash "$script_dir/uninstall.sh" --confirm >"$uninstall_log"
+assert_file_contains "$uninstall_custom_plugin" '# keep existing custom plugin'
+assert_file_contains "$uninstall_log" "rm -r -- \"\$HOME/.oh-my-zsh\""
 assert_file_contains "$uninstall_log" "$plain_skip_label completion is no longer owned: $uninstall_replaced_completion"
 uninstall_archive="$(awk -v prefix="  $plain_ok_label backed-up " 'index($0,prefix)==1 {print substr($0,length(prefix)+1)}' "$uninstall_log" | sed -n '/\/managed-files\.tgz$/p')"
 [[ -f "$uninstall_archive" ]] || fail_test "confirmed uninstall did not create a file backup"
@@ -3195,6 +3375,7 @@ for uninstall_bucket in scriptState entryState; do
     --bucket="$uninstall_bucket" --key=smoke --value='{"seeded":true}'
 done
 with_uninstall_fixture bash "$script_dir/uninstall.sh" --confirm --no-backup >"$uninstall_log"
+assert_file_contains "$uninstall_custom_plugin" '# keep existing custom plugin'
 assert_file_contains "$uninstall_log" "$plain_skip_label backup (--no-backup)"
 assert_file_not_contains "$uninstall_log" "$plain_ok_label backed-up"
 [[ ! -e "$uninstall_main_file" ]] || fail_test "--no-backup did not remove the managed fixture"
@@ -3810,7 +3991,7 @@ assert_ci_needs_checks true ''
 [[ "$(printf '%s\n' README.md bootstrap/manifests/ecosystem/go-tools.txt | bash "$script_dir/ci-needs-agents.sh")" == false ]] \
   || fail_test 'Unrelated pull request paths enabled real agent installs'
 for agent_ci_path in bootstrap/manifests/ecosystem/agent-clis.txt bootstrap/windows/install-agent-clis.ps1 \
-  .chezmoiscripts/run_onchange_after_60-check.sh.tmpl bootstrap/scripts/check.sh \
+  .chezmoiscripts/run_after_60-check.sh.tmpl bootstrap/scripts/check.sh \
   bootstrap/manifests/stacks.txt dot_bash/env.bash.tmpl bootstrap/windows/tests/ci-configuration.ps1 .github/workflows/ci.yml; do
   [[ "$(printf '%s\n' README.md "$agent_ci_path" | bash "$script_dir/ci-needs-agents.sh")" == true ]] \
     || fail_test "Pull request path did not enable real agent installs: $agent_ci_path"

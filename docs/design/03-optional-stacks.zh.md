@@ -124,9 +124,9 @@ chezmoi 逐个 apply 条目，并在 apply 某个条目时才渲染它。所以�
 规则：
 
 - 用 `includeTemplate "dot_config/mise/config.toml.tmpl" .` 代替 `include`，对渲染后的 mise 配置计算 hash。这样，当栈的切换改变了 mise 工具表时，对它计算 hash 的 hook 就会变化；只提高源模板中的 Go 版本号时，关闭 Go 的机器也不会因此重跑这些 hook。
-- 只在栈开启时，对仅属于 Go 的输入（`go-tools.txt`、`install-go-tools.sh`、`install-go-tools.ps1`）计算 hash，做法与 hook 60 中的桌面输入相同。
+- 只在栈开启时，对仅属于 Go 的输入（`go-tools.txt`、`install-go-tools.sh`、`install-go-tools.ps1`）计算 hash。
 - 不改变 mise 工具表的栈（例如阶段 2 的 `python-tools`），必须通过每个受影响 hook 实际使用的输入，或通过一个显式渲染的开关值，让这些 hook 发生变化。
-- 阶段 1 受影响的 `run_onchange` hook 是 Unix 40、50、55、60，以及 Windows 40、50。它们都已经对 mise 模板计算 hash，所以渲染后的 hash 会在 Go 切换时改变每一个 hook。
+- 目前，切换 Go 会影响 Unix 的 40、50、55 号和 Windows 的 40、50 号 `run_onchange` hook。渲染后的 mise 模板 hash 会改变这些 hook。Unix hook 60 每次 apply 都运行，并通过参数接收本次生效的工具栈选择。
 - Windows 55 和 60 是 `run_after` hook，每次 apply 都会运行。它们通过参数获得开关。Windows 55 先加入每个可用目标，再检查这个目标已存的指纹；收集完所有目标后再清理。在这个循环之前按归属筛选。这样，归属筛选和清理在指纹不变时也能工作。D5 对输入 hash 的修改仍可能在切换时改变指纹。切换测试覆盖这一点。
 
 ### D6. 关闭栈是停止管理，不是卸载
@@ -273,7 +273,7 @@ hash 变化只会让 hook 被调度，hook 运行的命令仍然需要拿到选�
 
 - 成员：只有 mise 的 `node` 条目。没有核心工具需要 Node：pre-commit 运行 gitleaks 和 shellcheck，也没有 bootstrap 脚本调用 `npm` 或 `npx`。固定版本的 `basedpyright` 声明并使用 `nodejs-wheel-binaries`，所以关闭 Node、开启 Python 工具是有效组合。
 - `npmrc` 覆盖层仍归用户所有，不属于这个栈。通用的 mise 检查仍会覆盖由覆盖层选择的 Node，与 D7 一致。
-- 切换 Node 会改变渲染出的 mise 工具表。D5 的渲染 hash 随之让 Unix hook 40、50、55、60 和 Windows hook 40、50 重新运行，并改变 Windows 55 的补全 fingerprint。Windows hook 55 和 60 每次 apply 都运行。
+- 切换 Node 会改变渲染出的 mise 工具表。D5 的渲染 hash 随之让 Unix hook 40、50、55 和 Windows hook 40、50 重跑，并改变 Windows 55 的补全 fingerprint。Unix hook 60 和 Windows hook 55、60 每次 apply 都运行。
 
 ### P5. Python 工具栈与 uv 清单
 
@@ -286,7 +286,7 @@ hash 变化只会让 hook 被调度，hook 运行的命令仍然需要拿到选�
   - 只把 requirement 传给 uv 和版本提取。
   - 在 Bash 中先确认清单可读，再解析。在使用选中的条目前检查解析器的退出状态。
 - 解析器的位置：
-  - Unix：新增一个无副作用、供 source 的辅助脚本，例如 `bootstrap/scripts/uv-tools.sh`，负责读取并选择 uv 行。`install-uv-tools.sh` 和 `check.sh` source 它。hook 50 和 60 对它做 hash。不要把读取器放进 `install-uv-tools.sh`，因为它在顶层校验参数并执行安装。
+  - Unix：新增一个无副作用、供 source 的辅助脚本，例如 `bootstrap/scripts/uv-tools.sh`，负责读取并选择 uv 行。`install-uv-tools.sh` 和 `check.sh` source 它。hook 50 对它做 hash。不要把读取器放进 `install-uv-tools.sh`，因为它在顶层校验参数并执行安装。
   - Windows：解析器留在 `ecosystem.ps1`，`Read-UvToolManifest` 目前就在那里。
   - 不要为此修改 `common.sh` 或 `common.ps1`。每个平台上从 20 起渲染出的 `run_onchange` hook 都对它们做 hash。关闭桌面基线时，Unix hook 22 渲染为空，Windows 则把 hook 22 排除在受管源状态之外。Windows 55 的 fingerprint 也包含 `common.ps1`。在每台 v0.6.0 机器上，这类修改之后的下一次受支持的完整 apply 会重新运行系统包 hook 20，以及渲染输入发生变化的下游 hook。
 - 关闭这个栈后，安装和检查都会跳过这些条目。已安装的工具保留，与 D6 一致。用户用 `uv tool uninstall` 删除它们。补全安装器会清理自有的 `ruff` 补全。
@@ -409,13 +409,13 @@ hash 变化只会让 hook 被调度，hook 运行的命令仍然需要拿到选�
 ### B4. hook 触发
 
 - 只在栈开启时，在 Unix hook 50 和 Windows hook 50 中对 `agent-clis.txt` 和 agent helper 做 hash，与 Go 的输入相同（D5）。
-- 同样只在栈开启时，在 Unix hook 60（`run_onchange`）中对 `agent-clis.txt` 和 agent 读取器做 hash。否则在栈开启时编辑清单，会重跑 hook 50，但不会重跑检查。Windows hook 60 每次 apply 都运行。
+- Unix 和 Windows 的 hook 60 每次 apply 都运行。agents 栈开启时，检查器读取 agent 清单。
 - 当 hook 50 当前的渲染结果与上次成功运行时不同，它就会运行。在一次成功的 apply 之后改用不同的栈设置，会改变这个渲染结果。hook 50 在栈开启时运行，会安装缺失的成员；在栈关闭时运行，会跳过 agent 步骤。重新 apply 一个失败过的渲染结果，只要它仍与上次成功的渲染结果不同，就会重试。回到上次成功的渲染结果时，hook 会被跳过。
 - 切换开关也会改变 Unix hook 55 传给补全安装器的渲染选择，所以 Unix hook 55 会重跑。它的目标集合不变。Windows hook 55 每次 apply 都运行。
 - 切换 agents 开关不会改变 hook 40，因为这个栈不碰 mise 配置。
 - 与切换开关无关的上线影响：Windows hook 20、30、40 和 50，以及桌面基线开启时的 hook 22，都对 `bootstrap/windows/common.ps1` 做 hash。这个文件改动后，下一次受支持的 Windows 完整 apply 会重跑它们，即使栈是关闭的，与第 2 阶段 P5 所述相同。同一改动也会改变 Windows hook 55 的补全指纹，hook 55 每次 apply 都运行。B12 需要一个遵从重定向的用户 `Path` 读取器。实现时如果可行，把它放在 `bootstrap/windows/user-path.ps1` 或 agent helper 里，不放进 `common.ps1`。如果必须改动 `common.ps1`，CHANGELOG 要写明这次一次性的重跑。
-- 厂商发布新版本不改变任何渲染输入，不会重跑任何 hook。
-- 当两个 Unix hook 都与上次成功运行一致时，重新 apply 会跳过它们，察觉不到用户删掉的成员。直接检查能发现。
+- 厂商发布新版本时，按变更触发的 hook 的渲染输入保持不变。
+- Unix hook 50 的渲染结果与上次成功运行一致时，重新 apply 会跳过它。agents 栈开启时，如果有成员缺失，hook 60 会让 apply 失败并显示修复命令。
 
 ### B5. 查找与检查
 
@@ -523,7 +523,7 @@ Windows：
 - 安装 helper，使用 stub 下载器和 stub 安装器：已存在的命令跳过安装器；缺失的命令只运行一次安装器；退出码非零时失败；安装器以 0 退出但命令仍缺失时失败；后面某行失败时，前面已装好的行保持不变；stdin 已关闭；`CODEX_NON_INTERACTIVE=1` 只传给子进程；临时文件在成功和失败时都被删除。
 - Unix 上的 `agy`：预置五个配置文件和一个用户 alias，首次 apply 时取消 `XDG_CONFIG_HOME` 或设为 `$HOME/.config`，因为 hook 00 会拒绝其他值。使用一个会改动 `HOME` 下配置文件的 stub `agy` 安装器，在首次 apply 之后立即比较字节。在 helper 边界单独测试非默认的 `ZDOTDIR` 和 `XDG_CONFIG_HOME`，确认调用者的配置文件和 config 文件字节不变。
 - Unix 查找：与成员同名的 shell 函数不算已安装。
-- hook 触发：栈开启时只改清单，会重跑 Unix hook 50 和 60；栈关闭时同样的改动两者都不重跑。`--version` 失败会让 apply 失败。
+- 只改清单时，Unix hook 50 在栈开启时重跑。两种栈状态下，hook 60 都在每次 apply 时运行。栈开启时，`--version` 失败会让 apply 失败。
 - 其他栈保持不变时的切换：关、开、无改动的开、关。断言只在切到开时调用安装器，切到关时不删除任何东西，补全目标集合不变。
 - 检查：每个命令都能解析且 `--version` 退出码为 0 时通过；命令缺失时失败并给出修复提示；副本损坏时失败并显示其路径和退出码；Windows 的 `.cmd` 启动器算数，PowerShell 脚本 shim 不算；栈关闭时忽略清单。
 - Windows smoke：stub 安装器写入重定向的注册表。断言只存在于 fixture 注册表中的条目在 agent `Path` 刷新之后可见，并且一个不属于仓库的 `Path` 条目在卸载后保留。

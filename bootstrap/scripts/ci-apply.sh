@@ -128,8 +128,9 @@ grep -Fxq 'unmanaged_sentinel = true' "$backup_root"/*"$default_config_root/mise
 
 step "Reapply without changes"
 apply_baseline "$work_dir/apply-again.log"
-if grep -Eq "All checks passed\.|Syncing ecosystem tools\.\.\." "$work_dir/apply-again.log"; then
-  log_error "an unchanged reapply reran hook 50 or 60."
+assert_hooks_ran "$work_dir/apply-again.log"
+if grep -Eq "Installing shell completions\.\.\.|Syncing ecosystem tools\.\.\." "$work_dir/apply-again.log"; then
+  log_error "an unchanged reapply reran hook 50 or 55."
   exit 1
 fi
 bash "$script_dir/check.sh"

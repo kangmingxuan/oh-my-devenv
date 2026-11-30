@@ -14,7 +14,7 @@
 # The four readers that must stay in sync with the shape above:
 #   - dot_zshrc.tmpl                                  (builds plugins=()/fpath)
 #   - bootstrap/scripts/install-oh-my-zsh-assets.sh   (clones each repo)
-#   - .chezmoiscripts/run_onchange_after_60-check.sh.tmpl (verifies clones)
+#   - bootstrap/scripts/check.sh (check_oh_my_zsh_plugins verifies clones)
 #   - bootstrap/scripts/run-smoke-tests.sh            (asserts zshrc matches)
 # Adding a third field or a new special case means updating all four.
 

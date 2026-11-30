@@ -39,7 +39,9 @@ full preflight is not required, use the short signoff template.
 
 ## Prerequisites
 
-A reasonably clean Mac is ideal but not required. The checklist tolerates an already-bootstrapped machine — on a second run, `chezmoi apply` will only re-execute scripts whose dependent manifest hashes changed.
+A reasonably clean Mac is ideal but not required. The checklist tolerates an
+already-bootstrapped machine. On a second apply, the banner and final check run
+again. Change-triggered installers rerun when their rendered inputs change.
 
 ```bash
 xcode-select --install   # if not already installed
@@ -76,8 +78,8 @@ For full-stack signoff, answer yes to `Install Go toolchain stack`,
 `Install AI agent CLI stack`.
 The `--prompt` option asks all seven questions again on an existing setup.
 
-Run the shared check directly after initialization. Do not rely on hook 60
-rerunning when its hashed inputs are unchanged.
+Run the shared check directly after initialization to verify the standalone
+entry point. Hook 60 also runs it on every apply.
 
 ```bash
 bash bootstrap/scripts/check.sh

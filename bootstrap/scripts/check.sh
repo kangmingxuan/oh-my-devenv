@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-if [[ $# -gt 2 ]]; then
-  printf '[error] %s [chezmoi-config-file] [enabled-stacks]\n\n' "$0" >&2
+if [[ $# -gt 3 ]]; then
+  printf '[error] %s [chezmoi-config-file] [enabled-stacks] [desktop-baseline: true|false]\n\n' "$0" >&2
   exit 2
 fi
 config_file="${1:-}"
@@ -46,7 +46,7 @@ if [[ -n "$config_file" ]]; then
   chezmoi_config_args=(--config="$config_file")
 fi
 
-if [[ $# -eq 2 ]]; then
+if [[ $# -ge 2 ]]; then
   enabled_stacks="$2"
 else
   enabled_stacks="$(capture_probe read_configured_stacks "$chezmoi_bin" "$repo_root" "$config_file")" || {
@@ -57,22 +57,31 @@ else
 fi
 validate_enabled_stacks "$enabled_stacks"
 
-# Resolve platform rules from the root templates and the persisted opt-in.
-# Do not infer desktop selection from this shell's graphical session.
+# Use the effective desktop choice from apply, or the saved choice for direct checks.
+desktop_probe='{{ if hasKey . "desktopBaseline" }}{{ .desktopBaseline }}{{ end }}'
+if [[ $# -eq 3 ]]; then
+  case "$3" in
+    true | false) desktop_probe="$3" ;;
+    *)
+      log_error "Invalid desktop baseline choice: $3. Expected true or false."
+      exit 2
+      ;;
+  esac
+fi
 platform_facts="$(
   # shellcheck disable=SC2016
   capture_probe "$chezmoi_bin" ${chezmoi_config_args[@]+"${chezmoi_config_args[@]}"} --source="$repo_root" execute-template \
-    '{{ if hasKey . "desktopBaseline" }}{{ includeTemplate "system-package-manager" . }}|{{ includeTemplate "desktop-platform-supported" . }}|{{ .desktopBaseline }}|{{ .chezmoi.os }}|{{ .chezmoi.configFile }}{{ end }}'
+    '{{ includeTemplate "system-package-manager" . }}|{{ includeTemplate "desktop-platform-supported" . }}|'"$desktop_probe"'|{{ .chezmoi.os }}|{{ .chezmoi.configFile }}'
 )" || {
   probe_status=$?
   log_error "Could not read the chezmoi configuration." "$platform_facts"
   exit "$probe_status"
 }
-if [[ -z "$platform_facts" ]]; then
+IFS='|' read -r package_manager desktop_platform_supported desktop_baseline platform config_file <<<"$platform_facts"
+if [[ -z "$desktop_baseline" ]]; then
   log_error "chezmoi configuration lacks desktopBaseline. Run 'chezmoi init' first."
   exit 1
 fi
-IFS='|' read -r package_manager desktop_platform_supported desktop_baseline platform config_file <<<"$platform_facts"
 if [[ " $enabled_stacks " == *" go "* ]]; then
   setup_go_env
   PATH="$inherited_path"

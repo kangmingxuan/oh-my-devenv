@@ -225,6 +225,15 @@ completion_file_owned() {
   [[ "$first_line" == "$completion_marker" || "$second_line" == "$completion_marker" ]]
 }
 
+require_writable_completion_target() {
+  local target="$1"
+
+  if [[ -e "$target" || -L "$target" ]] && ! completion_file_owned "$target"; then
+    log_error "Refusing to overwrite unowned shell completion: $target"
+    return 1
+  fi
+}
+
 # Insert the ownership marker into a freshly generated file, keeping a leading
 # `#compdef` line first so Zsh autoload semantics are unchanged.
 add_completion_marker() {
@@ -320,6 +329,16 @@ generate_completion() {
   esac
 }
 
+publish_completion() {
+  local temporary="$1"
+  local target="$2"
+
+  add_completion_marker "$temporary"
+  chmod 0644 "$temporary"
+  require_writable_completion_target "$target" || return 1
+  mv -f "$temporary" "$target"
+}
+
 install_generated_completion() {
   local command_name="$1"
   local shell_name="$2"
@@ -349,9 +368,7 @@ install_generated_completion() {
     return 1
   fi
 
-  add_completion_marker "$temporary"
-  chmod 0644 "$temporary"
-  mv -f "$temporary" "$target"
+  publish_completion "$temporary" "$target"
 }
 
 bat_completion_source() {
@@ -411,9 +428,7 @@ install_bat_completion() {
     printf '#compdef bat\n\nautoload -Uz _batcat\n_batcat "$@"\n' >"$temporary"
   fi
 
-  add_completion_marker "$temporary"
-  chmod 0644 "$temporary"
-  mv -f "$temporary" "$target"
+  publish_completion "$temporary" "$target"
 }
 
 install_completion() {
@@ -421,6 +436,7 @@ install_completion() {
   local shell_name="$2"
   local target="$3"
 
+  require_writable_completion_target "$target" || return 1
   case "$command_name" in
     bat)
       install_bat_completion "$shell_name" "$target"

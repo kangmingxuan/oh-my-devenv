@@ -189,12 +189,17 @@ categories:
   `bat`; where native `bat` files exist, as in the Arch package, no `bat` asset
   is generated.
   `install-shell-completions.sh` reads the manifest for install, check, and list;
-  uninstall enumerates assets through `list`. Unix hooks 55 and 60 and the
-  Windows completion fingerprint hash the selected rows after full validation.
+  uninstall enumerates assets through `list`. Unix hook 55 and the Windows
+  completion fingerprint hash the selected rows after full validation. Unix
+  hook 55 also hashes the active system package inventory and the desktop
+  package inventory when selected on a supported platform. Those packages
+  can supply native completions.
   Removing a command or finding a native replacement makes the next install
   prune obsolete marked files. Check reports them as stale; list includes them
-  until pruning. Pruning never removes unmarked files or symlinks; install
-  overwrites its own generated target paths. A user-owned file of the same name
+  until pruning. Install replaces marked regular files and refuses unowned
+  targets, including symlinks. Move an unowned file out of a generated target
+  path before retrying if you want to use the generated version. Pruning
+  preserves unmarked files and symlinks. A user-owned file of the same name
   earlier in `fpath` still takes precedence over a native asset. Generator
   adapters stay in the installer because the CLIs differ; a new command needs
   an adapter only when no existing one fits. Keep `zsh-completions` last in
@@ -239,7 +244,7 @@ ecosystem manifests by binary name, the completion manifest through the
 installer's `check` action, and the font manifest's family and faces through
 Fontconfig on Linux or the user font directory on macOS. Adding an ordinary
 manifest entry therefore extends the check without editing it. Hook 60 calls
-this script during apply.
+this script on every apply and passes the effective desktop and stack choices.
 
 Run `bash bootstrap/scripts/check.sh [config-file]` to check an existing
 installation on demand. The optional argument selects the chezmoi config that
@@ -489,9 +494,9 @@ the pull request cannot merge.
 2. Apply, then require `All checks passed.` from the final hook and a passing
    `bootstrap/scripts/check.sh`. Confirm the first-run backup and the
    preservation of unmanaged files.
-3. Apply again without changes. The change-triggered final hook must not
-   rerun, and the check must still pass.
-4. Run `uninstall.sh --confirm`. The main chezmoi `scriptState` and
+3. Apply again without changes. Hook 60 must report success. Hooks 50 and 55
+   must stay skipped. The standalone check must still pass.
+4. Run `uninstall.sh --confirm --no-backup`. The main chezmoi `scriptState` and
    `entryState` buckets must be empty, and the check must fail.
 5. Apply again. The final hook must rerun, and the check must pass.
 
@@ -522,14 +527,18 @@ intentionally narrow: it does **not** remove apt/Homebrew packages, mise shims,
 or language runtimes the bootstrap installed; it only reverses chezmoi-managed
 destination files, including files under `~/.config`, the completion
 assets enumerated by `install-shell-completions.sh list`, plus a short whitelist
-of bootstrap-owned directories (`~/.oh-my-zsh`,
-`~/.local/state/chezmoi-first-run-backup/`, the marker-owned Maple Mono
+of bootstrap-owned directories (`~/.local/state/chezmoi-first-run-backup/`,
+the marker-owned Maple Mono
 user-font directory). The source checkout always stays in place. The
 `chezmoi managed` call requests plain
 line output explicitly with `--format=`, and a failing producer aborts the run
 rather than shrinking the candidate list. Like the bootstrap hooks, the script
 sources `bootstrap/scripts/common.sh`, so it resolves the XDG directories and
 loads `bootstrap.env` before it computes any path.
+
+Uninstall preserves `~/.oh-my-zsh` because bootstrap can reuse an existing
+tree and the tree can contain custom plugins and themes. To remove Oh My Zsh,
+back up any custom files you want to keep, then run `rm -r -- "$HOME/.oh-my-zsh"`.
 
 On Windows, uninstall keeps the agent binaries and vendor-specific Path
 entries. If the baseline added and recorded `%USERPROFILE%\.local\bin`,
