@@ -248,7 +248,8 @@ buffer, Ctrl+T to insert selected paths, or Alt+C to switch directories.
 These bindings require PSReadLine and fzf 0.52.0 or later on `PATH`. Use `z`
 to jump to a frequently visited directory or `zi` to choose one interactively
 when `zoxide` is on `PATH`. The `zi` picker uses fullscreen by default for
-non-ASCII input. Set `_ZO_FZF_OPTS` to customize it. The local overlay can
+non-ASCII input. Set `_ZO_FZF_OPTS` to customize it; `zi` does not read
+`FZF_DEFAULT_OPTS`. The local overlay can
 override the fzf bindings and define a custom prompt. zoxide wraps the final
 prompt after the overlay so directory tracking continues with that prompt.
 
