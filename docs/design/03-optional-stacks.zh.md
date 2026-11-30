@@ -1,6 +1,6 @@
 # 技术设计：可选工具链栈
 
-状态：已接受。阶段 1（Go 栈）已在 v0.6.0 发布。阶段 2（第 10 节）已在 v0.7.0 发布。阶段 3 已推迟，见第 6 节。
+状态：已接受。阶段 1（Go 栈）已在 v0.6.0 发布。阶段 2（第 10 节）已在 v0.7.0 发布。阶段 3 已推迟，见第 6 节。阶段 4（第 11 节，agents 栈）已接受，尚未实现。
 
 ## 决策与归属
 
@@ -202,6 +202,7 @@ mise 只为 `idiomatic_version_file_enable_tools` 中列出的工具读取原生
 3. **安装档位**：命名的栈默认值和桌面默认值组合。`promptBoolOnce` 会保留已存的答案，所以档位可以为新配置提供初始值，但不能通过普通提问改变已存的值。阶段 3 决定用户如何在已有机器上切换档位。
    - 状态：已推迟。三个栈选项和 `desktopBaseline` 都有默认值，首次 init 时逐个回答并不麻烦。之后可以用 `chezmoi init --prompt` 或编辑 chezmoi 配置中已存的值来修改。在已有机器上切换档位的成本高于它省下的回答。
    - 当用户需要为多台机器设置相同的关闭项，或选项数量增加到逐个回答成为负担时，再重新考虑。届时按实际的机器类型设计档位。
+4. **`agents` 栈**：Herdr 和 agent CLI，由厂商官方安装器安装。见第 11 节。状态：已接受；尚未实现。
 
 ## 7. 阶段 1 的验证
 
@@ -337,3 +338,203 @@ hash 变化只会让 hook 被调度，hook 运行的命令仍然需要拿到选�
 
 - mise 对 `python` 的惯用版本文件设置不属于阶段 2。Claude 提议把它作为单独的 PR。用户于 2026-11-29 表示，他们的 uv 项目按各自需要使用不同的 Python 版本。Claude 在 PR #96 中实现了它。
 - 安装档位留在阶段 3。独立保存的布尔值让阶段 3 可以提供首次 init 的默认值。
+
+## 11. agents 栈设计
+
+状态：2026-11-30 已接受；尚未实现。
+
+阶段 4 新增一个 `agents` 栈，用于 Herdr 和用户最常用的 AI agent CLI。这个栈复用阶段 1 和阶段 2 的选择机制。成员由各厂商的官方安装器安装，不经过 mise。
+
+### 决策与归属
+
+用户于 2026-11-30 做出的决策：
+
+| 决策 | 说明 |
+| --- | --- |
+| 纳管 Herdr 和用户的 agent CLI | 用户提议纳管 Herdr，用户大量使用它。随后用户问是否也安装自己的 agent CLI。Claude 提议把两者放进一个栈，用户选定了成员。 |
+| 成员 | 用户选定 Herdr（TUI）、Codex CLI（`codex`）、Claude Code（`claude`）和 Antigravity CLI（`agy`）。Kimi Code 和 Herdr GUI 不是成员。 |
+| 默认值 | 用户选择默认安装全套，不做按工具的选择。 |
+| 平台 | 用户要求支持原生 Windows。用户说除了 macOS，他们也在 Windows 和 Linux 机器上使用 Herdr。 |
+| 安装路线 | Claude 最初起草了用 mise 安装 `latest` 版本的路线，用户选择了 `latest` 加按需升级。随后用户说更倾向官方安装器。第 1 轮评审之后（见 B13），Claude 建议四个工具都用官方安装器，用户选择了这条路线。按需升级的选择不再适用，见 B6。 |
+
+本节其余决策都由 Claude 在上述范围内做出，包括 B13 中被否决的路线，以及测试和文档的范围。Claude 派 Codex `gpt-6.2-astra` 做第 1、2 轮评审，并让 agy Gemini 4 Neon 用同一份 brief 跟跑对照。Codex `gpt-6.2-sol` 对第 3 轮的稿件做了事实核查，Neon 跟跑对照。Claude 采纳了第 2 轮的发现，条目中另有说明的除外。
+
+### B1. 栈与提示
+
+- 在 `bootstrap/manifests/stacks.txt` 中加入 `agents`。新增 `stacks.agents`，使用 `promptBoolOnce`，提示默认值为 `true`，稳定的提示文字为 `Install AI agent CLI stack`。
+- 第 3 节把栈定义为一条语言工具链。把定义放宽为：机器可以整体关闭的一条工具链或一组工具。
+- 这个栈拥有一份清单、每个平台一个安装 helper、hook 50 中的一个 agent 步骤，以及一项检查。它不拥有 mise 条目、uv 工具、补全、环境变量或 `PATH` 条目。
+
+### B2. 清单
+
+- 新增 `bootstrap/manifests/ecosystem/agent-clis.txt`。整个文件属于 `agents` 栈，与 `go-tools.txt` 相同。
+- 每行三列，用 TAB 分隔：命令名、官方 Unix 安装器 URL、官方 Windows 安装器 URL。
+- 2026-11-30 取自各厂商 README 的 URL：
+
+  | 命令 | Unix | Windows |
+  | --- | --- | --- |
+  | `codex` | `https://chatgpt.com/codex/install.sh` | `https://chatgpt.com/codex/install.ps1` |
+  | `claude` | `https://claude.ai/install.sh` | `https://claude.ai/install.ps1` |
+  | `agy` | `https://antigravity.google/cli/install.sh` | `https://antigravity.google/cli/install.ps1` |
+  | `herdr` | `https://herdr.dev/install.sh` | `https://herdr.dev/install.ps1` |
+
+- 解析器在任何安装之前校验整个文件：恰好三列、URL 为 `https://`、命令不重复。命令列沿用 `completions.txt` 的可移植命令名语法和不区分大小写的重复规则（`.chezmoitemplates/selected-manifest-rows`）。注释和空行的规则与其他清单相同。
+- 每个平台一个读取器，同时服务安装器、直接检查和 hook 检查。
+- 测试使用 fixture 清单，不复制这些行（`AGENTS.md`，设计原则）。
+
+### B3. 安装：只在命令缺失时运行官方安装器
+
+栈开启时，Unix hook 50 和 Windows hook 50 运行 agent helper。helper 只接收清单路径，与 `install-go-tools.{sh,ps1}` 相同，因为整个文件属于这个栈。对每一行：
+
+1. 用共享查找（B5）解析命令。在 Windows 上，先运行 agent `Path` 刷新（B12）。它合并进程、机器和用户的 `Path`，并按有效的 Go 标志加上受管条目。如果解析到符合条件的启动器，就跳过这一行，不管它是由什么安装的。
+2. 把安装器下载到一个唯一的临时文件，Windows 上使用 `.ps1` 扩展名。不要通过管道交给 shell。成功和失败时都删除这个文件。
+3. 以非交互方式运行：Unix 上用 `bash <file>`，Windows 上用 `pwsh -NoProfile -File <file>`。重定向 stdin 并关闭它。Windows 的运行器需要自己启动进程，因为 `Invoke-NativeCommand`（`bootstrap/windows/common.ps1`）只重定向 stdout 和 stderr。只在安装器子进程中设置 `CODEX_NON_INTERACTIVE=1`，Codex 安装器会因此拒绝它们的提示。在 Windows 上，如果 Codex 安装器需要确认才能替换旧的 standalone bin 目录，它会失败。
+   保留有效的执行策略。在 `AllSigned` 下，apply 可能在 helper 启动之前就失败，因为仓库的 hook 没有签名。如果 helper 已经启动而 PowerShell 拒绝了某个厂商脚本，第 4 步会让 hook 失败。在设计期间采集到的安装脚本中，只有 Codex 安装器带签名块。在 `RemoteSigned` 下，下载文件上的 Internet 区域标记可能触发签名要求。入门指南已经写明：策略拦截 hook 或安装器时，停下并联系设备管理员。
+4. 下载出错或退出码非零时，让 hook 失败。
+5. 再次解析命令。在 Windows 上，先再运行一次同一个 agent `Path` 刷新。命令仍然缺失时失败。
+
+按成员的例外写在 helper 里，不写进清单：
+
+- **Unix 上的 `agy`。** 复制新文件之后，包装脚本会运行 `agy install` 并忽略它的错误。在 macOS 上，这个原生设置即使在 `~/.local/bin` 已经位于 `PATH` 时，也向 `.bashrc`、`.bash_profile`、`.profile`、`.zshrc` 和 `.zprofile` 追加了一行 `PATH` export，并删除了一个匹配的 alias。这五个文件都由 chezmoi 管理。包装脚本只接受 `--dir` 和 `--help`，所以无法转发 `--skip-path` 或 `--skip-aliases`。运行时使用一个一次性的 `HOME`，取消 `ZDOTDIR` 和 `XDG_CONFIG_HOME` 或让它们指向这个 home，并把 `--dir` 设为真实 home 的 `.local/bin` 绝对路径。Astra 用一次性的设置 home 和单独的 fixture 目标目录运行了未修改的包装脚本：五个预置的配置文件字节不变，装好的 `agy` 能运行。该报告没有记录 `ZDOTDIR` 或 `XDG_CONFIG_HOME`。Neon 在一次性 home 中用已有的二进制运行了 `agy install --dir`：没有配置文件被修改。
+  如果目标位置已经存在一个普通文件，包装脚本会在设置之前以 0 退出。如果该文件不能解析为命令，第 5 步仍然失败。
+- **Windows 上的 `agy`。** 如果 `%LOCALAPPDATA%\agy\bin` 中已经有 `agy.exe`，包装脚本会在 `agy.exe install` 运行之前返回成功。复制新文件之后，它会运行 `agy.exe install` 来注册用户 `Path`，即使这一步失败也返回成功。两种情况下，只要刷新后的查找无法解析 `agy`，第 5 步就失败，错误信息附上 Google 的 Windows `Path` 修复说明链接。
+
+理由：
+
+- 跳过已有命令，能让用户现有的副本（不论由哪个安装器安装）保持不变。
+- hook 30 已经运行一个远程安装器（`curl -fsSL https://mise.run | sh`），所以远程安装器对这个仓库并不新鲜。厂商的包装脚本会校验下载的内容：`codex` 和 `herdr` 用 SHA-256，`agy` 用 SHA-512。`claude` 的包装脚本用 SHA-256 校验引导可执行文件，然后运行它的原生安装器。包装脚本的 URL 随时间可能提供不同的脚本内容。
+- 安装器不锁版本。每次首次安装都拿到厂商选定的版本。
+
+### B4. hook 触发
+
+- 只在栈开启时，在 Unix hook 50 和 Windows hook 50 中对 `agent-clis.txt` 和 agent helper 做 hash，与 Go 的输入相同（D5）。
+- 同样只在栈开启时，在 Unix hook 60（`run_onchange`）中对 `agent-clis.txt` 和 agent 读取器做 hash。否则在栈开启时编辑清单，会重跑 hook 50，但不会重跑检查。Windows hook 60 每次 apply 都运行。
+- 当 hook 50 当前的渲染结果与上次成功运行时不同，它就会运行。在一次成功的 apply 之后改用不同的栈设置，会改变这个渲染结果。hook 50 在栈开启时运行，会安装缺失的成员；在栈关闭时运行，会跳过 agent 步骤。重新 apply 一个失败过的渲染结果，只要它仍与上次成功的渲染结果不同，就会重试。回到上次成功的渲染结果时，hook 会被跳过。
+- 切换开关也会改变 Unix hook 55 传给补全安装器的渲染选择，所以 Unix hook 55 会重跑。它的目标集合不变。Windows hook 55 每次 apply 都运行。
+- 切换 agents 开关不会改变 hook 40，因为这个栈不碰 mise 配置。
+- 与切换开关无关的上线影响：Windows hook 20、30、40 和 50，以及桌面基线开启时的 hook 22，都对 `bootstrap/windows/common.ps1` 做 hash。这个文件改动后，下一次受支持的 Windows 完整 apply 会重跑它们，即使栈是关闭的，与第 2 阶段 P5 所述相同。同一改动也会改变 Windows hook 55 的补全指纹，hook 55 每次 apply 都运行。B12 需要一个遵从重定向的用户 `Path` 读取器。实现时如果可行，把它放在 `bootstrap/windows/user-path.ps1` 或 agent helper 里，不放进 `common.ps1`。如果必须改动 `common.ps1`，CHANGELOG 要写明这次一次性的重跑。
+- 厂商发布新版本不改变任何渲染输入，不会重跑任何 hook。
+- 当两个 Unix hook 都与上次成功运行一致时，重新 apply 会跳过它们，察觉不到用户删掉的成员。直接检查能发现。
+
+### B5. 查找与检查
+
+- 查找：每个平台一个函数，把清单中的命令解析为启动器路径。安装器、`check.sh` 和 `check.ps1` 都使用它。
+  - Unix：在 hook 或检查器的 `PATH` 上解析一个可执行文件。shell 函数、alias 和内建命令不算；单独用 `command -v` 可能返回函数名。
+  - Windows：`Get-Command -CommandType Application`，它包括 `PATHEXT` 覆盖的 `.exe` 和 `.cmd` 启动器。PowerShell 脚本 shim 不算。只有在解析不到符合条件的启动器时，helper 才运行厂商安装器。这种只查应用程序的查找，可能与普通的 PowerShell 命令解析不同；profile 探测先用普通解析，再检查类型。
+- 查找在 hook 或检查器的环境中运行。Unix hook 的 `PATH` 把 `~/.local/bin` 放在最前。受管的 Bash 和 Zsh 默认把 mise shims 放在最前，overlay 可以改变顺序。所以交互式 shell 可能选到另一个副本。B12 检查一个新开的受管 shell。
+- 栈开启时，`check.sh` 和 `check.ps1` 检查清单中的每个命令：命令能解析，并且用字面参数 `--version` 运行解析到的启动器时退出码为 0。它们不检查版本，也不检查安装方式。
+- 命令缺失会让检查失败。提示会打印 helper 命令，带上源码 checkout 和清单路径。检查器根据有效的栈选择决定是否打印提示。helper 只接收清单路径。Claude 选择用通用的检查 fixture 覆盖这个提示，并省略第 2 轮提议的"已保存为关、渲染为开"的单独修复用例。
+- 命令存在但 `--version` 失败，同样让检查失败。信息中显示解析到的路径和退出码。重跑 helper 修不好它，因为 helper 会跳过已存在的命令。用户用该副本自己的安装器修复它。
+- 证据：在 macOS ARM64 上，Astra 在空的 home 中按绝对路径运行了 Codex 0.172.0、Claude Code 2.1.332、agy 1.5.20 和 Herdr 0.9.5，stdin 为 EOF、没有 TTY、禁止网络访问。四个 `--version` 都以 0 退出。Linux 和 Windows 上的启动是 B12 的验收项。B11 增加了 Windows 的检查。
+
+### B6. 更新归厂商负责
+
+- 仓库从不升级任何成员。
+- 2026-11-30 有文档记载的官方安装行为：
+  - `claude`：原生安装默认在后台更新，除非关闭。默认频道（`autoUpdatesChannel`）是 `latest`。Windows 安装器会显式传入一个频道，可能覆盖用户已有的设置。
+  - `agy`：在后台更新。`AGY_CLI_DISABLE_AUTO_UPDATE=true` 可以关闭。
+  - `codex`：standalone 的 `latest` 安装会在 Codex home（默认 `~/.codex`）下的 `packages/standalone` 中写入 `auto-update-version`。指定版本的安装会删除它。
+  - `herdr`：TUI 会提示，`herdr update` 跟随选定的频道。Unix 包装脚本读取 stable 清单。Windows 包装脚本读取适用的 stable 或 preview 清单。
+- 来自其他安装器（例如 Homebrew 或 npm）的副本，保持那个安装器的更新行为。
+- 仓库不设更新策略。厂商安装器可能写入自己的频道或标记状态。各台机器可以运行不同的版本。
+- 盘点和核实版本，仍然交给本地 AI 工具维护流程。
+
+### B7. 命令之外的副作用
+
+Unix：
+
+- 四个安装器默认都使用 `~/.local/bin`，hook 的 `PATH` 包含它。Codex 和 Herdr 支持覆盖安装目录；B3 为 `agy` 显式设置目标目录。
+- `codex` 把各版本保存在 Codex home 下；在 macOS 上，如果版本中包含 `codex-code-mode-host`，还会链接它。只有在它的安装目录不在 `PATH` 上，或检测到其他包管理器的副本时，它才会编辑 shell 配置文件。B3 只在查找不到 `codex` 时运行它。
+- `claude` 把二进制装在 `~/.local/share/claude` 下，并写入 `~/.claude.json` 和 `~/.claude` 下的目录。在一个干净的一次性 home 中，它没有改动五个 shell 配置文件。
+- `claude install` 还会迁移旧版安装。在 Astra 的 macOS fixture 中，它删除了预置的 `~/.claude/local`，删除了匹配的绝对路径 shell alias，并调用了 `npm uninstall -g @anthropic-ai/claude-code`。含字面 `~` 的 alias 保留了下来。对 Windows 二进制的静态检查也发现了 npm 和 alias 清理。当这样的副本存在、但 `claude` 解析不到时，就可能发生这种迁移。Claude 选择在入门指南中说明这个厂商迁移，不在 helper 中检测。
+- `herdr` 只安装一个可执行文件；目标目录不在 `PATH` 上时，打印提示。
+
+Windows：
+
+| 成员 | 默认安装位置 | 用户 `Path` |
+| --- | --- | --- |
+| `codex` | 各版本位于 `%USERPROFILE%\.codex\packages\standalone`；junction 位于 `%LOCALAPPDATA%\Programs\OpenAI\Codex\bin` | junction 目录缺失时，或需要把它排在检测到的冲突副本之前时，将其加到最前 |
+| `claude` | `%USERPROFILE%\.local\bin\claude.exe` 和一个版本仓库 | 不变；hook 15 已经加入 `%USERPROFILE%\.local\bin` |
+| `agy` | `%LOCALAPPDATA%\agy\bin\agy.exe` | 复制新文件后，`agy.exe install` 尝试加入该目录；B11 核实这个条目 |
+| `herdr` | 各版本位于 `%USERPROFILE%\.herdr\packages\standalone`，带 `current` 和可见的 `bin` junction；两种架构都用 x64 版本 | 把带版本号的 release 目录加到最前，并删除旧的 release 路径和 junction 路径 |
+
+- 默认情况下，`claude.ps1` 把 `latest` 传给 `claude install`。原生安装器会保存这个频道，可能覆盖用户已有的设置。
+- hook 15 只添加并记录受管条目，`uninstall.ps1` 只删除记录过的条目，受管 profile 保留继承来的条目。因此 `codex`、`agy` 和 `herdr` 仅归厂商所有的目录，在 apply 和卸载之后都会保留。`%USERPROFILE%\.local\bin` 是一个受管条目，`claude` 也使用它。如果 hook 15 记录了它，`uninstall.ps1` 会删除其中一个完全匹配的条目。`claude.exe` 仍留在磁盘上，但会离开用户 `Path`，除非另有条目仍然指向它。卸载文档会说明这一点。
+
+### B8. 关闭这个栈
+
+与 D6 相同：hook 停止安装，检查不再要求这些成员。已装的副本保留。入门指南说明如何列出匹配的命令及其优先顺序（`type -a` 或 `Get-Command -All`）。用户先确认所选副本的安装方式，再按对应厂商的卸载说明操作。账号和配置数据默认保留。
+
+### B9. 范围之外
+
+- 登录。入门指南列出 `codex`、`claude` 和 `agy` 首次运行时的登录方式。Herdr 不需要账号。
+- agent 的配置文件，例如 `~/.codex/`、`~/.claude/` 和 `~/.config/herdr/config.toml`。
+- 由 `uninstall.sh` 或 `uninstall.ps1` 卸载成员。仓库不拥有厂商的安装。
+
+### B10. 升级
+
+- v0.7.0 及之后版本（包括 v0.8.0）的已有机器再运行一次 `chezmoi update --init`。它保留已存的三个栈值，并询问新的提示，默认回答为是。
+- 普通的 `chezmoi update` 会拉取源码，然后在 `.chezmoiignore` 中停止。在配置包含有效的 `stacks.agents` 之前，`chezmoi managed`、`uninstall.sh` 和 `uninstall.ps1` 也会停止。先运行 `chezmoi init`，再运行 `chezmoi apply` 即可恢复。
+
+### B11. Windows 执行验收
+
+两位评审读了 Windows 脚本和仓库代码，但没有运行 Windows 安装器。实现 PR 要在 Windows x64 和 Windows ARM64 上证明：
+
+- 每个厂商安装器都在 `pwsh -NoProfile -File` 下、关闭 stdin 的情况下实际运行过，覆盖两种架构上的每个成员。如果 runner 已经提供某个成员、hook 50 跳过了它，就在一个一次性用户 profile 中单独运行那个安装器，确认那里的目标是冷的，并记录它的执行过程。
+- 安装后回读用户 `Path`；在一个从当前机器和用户 `Path` 起步的新会话中解析命令，做法与 profile 探测相同。
+- `agy.exe install` 是否改动当前用户的 PowerShell 配置文件，包括受管的 `$PROFILE.CurrentUserAllHosts`。如果它的 alias 清理改动了它们，就传入 `agy.ps1` 会转发的 `--skip-aliases`，并再次核实。
+- 一次无改动的重新 apply，以及一次保留厂商条目的卸载。
+- Herdr 的 x64 版本在 ARM64 上通过模拟运行。
+
+### B12. CI
+
+- 在栈开启和关闭时运行 agent 的 stub 测试和渲染测试。agent smoke 测试使用 stub 下载器和安装器，因此从不访问 agent 厂商的安装器 URL。Windows smoke 已经把用户 `Path` 的写入重定向到 fixture 注册表。B3 使用的 agent `Path` 刷新在 `OH_MY_DEVENV_WINDOWS_PATH_REGISTRY` 设置了重定向时从 fixture 注册表读取用户 `Path`，否则从真实用户环境读取。`Update-HookPath` 不能原样充当这个刷新，因为它调用的 `Get-HookPath` 读取真实用户环境。如果读取器放在 `common.ps1` 之外（B4），就通过 agent 专用的刷新调用它。
+- workflow 向 `ci-apply.sh` 和 `ci-configuration.ps1` 传入单独的 agents 选择。
+- 真实安装在完整的 apply 矩阵中运行（Ubuntu host、Ubuntu desktop、Arch、macOS、Windows x64、Windows ARM64）：
+  - 在实现 PR 上；
+  - 在每周定时任务和手动触发时；
+  - 在改动 agent 清单或 helper、hook 50 或 60、检查、栈选择、受管 shell 或 profile 的 `PATH`，或 CI fixture 的 PR 上。
+- 其他 PR 和推送到 `main` 时设置 `agents = false`。Claude 为 `main` 推送选择 `false`，让这些 apply job 不依赖厂商安装器。每周运行负责覆盖厂商侧的变化。
+- 真实安装 job 为每个成员记录：hook 50 的查找是否解析到它、hook 运行还是跳过了安装器，以及解析到的路径。跳过意味着该 runner 上的冷安装项仍未验证，报告会写明。Claude 决定只有 Windows 上的跳过会补跑 B11 的单独安装；Unix 上的跳过只记录为未验证。
+- 它在一个新开的受管 shell 中、不带凭据运行 `--version`，并记录报告的版本、runner 架构和二进制架构。Claude 决定 CI 在这一步不禁止网络访问；B5 中 macOS 的离线证据仍然成立，Linux 和 Windows 的离线启动保持未验证。
+
+### B13. 被否决：用 aqua 后端的 mise
+
+第 1 轮草稿把成员作为 mise 条目、版本写 `latest`。评审发现：
+
+- Windows 的 `check.ps1` 把每个生效的受管 mise 键传给 `mise which`（`bootstrap/windows/mise.ps1`），Windows smoke stub 还把原始键当作文件名。在 macOS 上用 mise 2026.10.12 测试，`mise which aqua:herdrdev/herdr` 失败，而 `mise which herdr` 成功。
+- 在一个冷的离线 fixture 中把 Herdr 写成 `latest`，mise 2026.10.12 的 `mise ls --current --missing --no-header` 返回 0、stdout 为空，stderr 中有警告。直接检查可能漏掉这个未解析的工具。首次 `mise install` 会明确失败。
+- 更新行为因成员和目录布局而异。在测试的 macOS aqua 布局中，`agy update` 替换了 mise 版本目录中的可执行文件，`codex update` 以 "Could not detect the Codex installation method" 失败。`herdr update` 针对 mise 安装的保护没有识别测试的 aqua 路径，它的源码检查也排除了 Windows 的 `herdr.exe`。测试的 `claude` 副本在标准路径上识别出 mise，并把更新交给它；自定义的安装根目录可能逃过它基于路径的检测。
+
+每个问题都有绕过办法，但合起来等于和每个厂商的设计对着干。Claude 还否决了 Homebrew、WinGet 和 npm 作为统一路线，因为它们都无法在三类平台上覆盖全部四个工具。Anthropic 的 README 把通过 npm 安装标为已废弃。
+
+### 测试
+
+- 在每个传入 chezmoi 数据的 fixture 中预置 `stacks.agents`。反例 fixture 仍然只在一个键上无效。已知位置：
+  - `bootstrap/scripts/run-smoke-tests.sh`：普通选择、显式的全关覆盖、检查器和修复数据，以及桌面、备份和卸载配置。
+  - `bootstrap/scripts/ci-apply.sh`。
+  - `bootstrap/windows/tests/ci-configuration.ps1`：fixture 配置及其单独的全开分析器渲染。
+  - `docs/assets/demo/Dockerfile`：设为 `false`，让演示录像不变。
+- 把 `bootstrap/scripts/run-smoke-tests.sh` 中写死的栈循环换成读取 `stacks.txt`，与 `ci-configuration.ps1` 已有的做法相同。
+- 把 agent helper 和一份 fixture 清单加入那些复制 helper 列表或为 hook 50 子进程打 stub 的 smoke fixture：phase source、栈切换 source，以及独立的检查器 fixture。检查器 fixture 创建在 `--version` 时退出码为 0 的 stub 命令。
+- init 与升级：默认值，以及用确切提示文字无人值守地显式回答 `false`。保留 v0.6.0 的用例。新增一份 v0.7.0 配置（v0.8.0 没有新增栈的键），包含三个旧布尔值（含已存的 `false`），没有 `agents` 键。断言 guard 报出 `stacks.agents`，重新 init 保留三个选择，恢复后 `managed` 正常。
+- 清单解析器：多一列、重复命令（不区分大小写）、非 `https` URL、无效命令名，都在任何安装之前失败。
+- 安装 helper，使用 stub 下载器和 stub 安装器：已存在的命令跳过安装器；缺失的命令只运行一次安装器；退出码非零时失败；安装器以 0 退出但命令仍缺失时失败；后面某行失败时，前面已装好的行保持不变；stdin 已关闭；`CODEX_NON_INTERACTIVE=1` 只传给子进程；临时文件在成功和失败时都被删除。
+- Unix 上的 `agy`：预置五个配置文件和一个用户 alias，首次 apply 时取消 `XDG_CONFIG_HOME` 或设为 `$HOME/.config`，因为 hook 00 会拒绝其他值。使用一个会改动 `HOME` 下配置文件的 stub `agy` 安装器，在首次 apply 之后立即比较字节。在 helper 边界单独测试非默认的 `ZDOTDIR` 和 `XDG_CONFIG_HOME`，确认调用者的配置文件和 config 文件字节不变。
+- Unix 查找：与成员同名的 shell 函数不算已安装。
+- hook 触发：栈开启时只改清单，会重跑 Unix hook 50 和 60；栈关闭时同样的改动两者都不重跑。`--version` 失败会让 apply 失败。
+- 其他栈保持不变时的切换：关、开、无改动的开、关。断言只在切到开时调用安装器，切到关时不删除任何东西，补全目标集合不变。
+- 检查：每个命令都能解析且 `--version` 退出码为 0 时通过；命令缺失时失败并给出修复提示；副本损坏时失败并显示其路径和退出码；Windows 的 `.cmd` 启动器算数，PowerShell 脚本 shim 不算；栈关闭时忽略清单。
+- Windows smoke：stub 安装器写入重定向的注册表。断言只存在于 fixture 注册表中的条目在 agent `Path` 刷新之后可见，并且一个不属于仓库的 `Path` 条目在卸载后保留。
+
+### 需要更新的文档
+
+- `docs/01-onboarding.md`：提示；`codex`、`claude` 和 `agy` 的登录；如何找到某个副本的归属；厂商卸载链接；Claude 的旧版迁移；关闭后的清理。
+- `docs/03-maintenance.md`：升级步骤与恢复；Windows 卸载对 `%USERPROFILE%\.local\bin` 的影响（B7）；依赖策略。写明 agent CLI 不锁版本、由厂商更新，并让基线刷新流程指向这条规则。
+- `.agents/skills/refresh-devenv-baseline/SKILL.md`：遵循上述维护规则。
+- `CONTRIBUTING.md`：把 `agent-clis.txt` 及其消费者加入清单契约。
+- `docs/02-reference.md`、`README.md`、`README.zh.md`：工具清单、提示和升级命令。
+- `docs/04-macos-preflight.md`：提示数量和全栈回答。
+- `docs/design/README.md` 和两份设计文档的状态行。
+- `CHANGELOG.md`：新选项、hook 50 和 60 的变化，以及升级步骤。
+- `docs/design/03-optional-stacks.zh.md`：评审后同步本节。
