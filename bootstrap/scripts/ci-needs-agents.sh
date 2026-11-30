@@ -5,7 +5,7 @@ set -euo pipefail
 while IFS= read -r path; do
   case "$path" in
     .chezmoi.toml.tmpl | .chezmoiignore | .chezmoitemplates/* | \
-    .chezmoiscripts/*50-* | .chezmoiscripts/*60-* | .chezmoiscripts/*15-* | \
+    .chezmoiscripts/*50-* | .chezmoiscripts/*51-* | .chezmoiscripts/*60-* | .chezmoiscripts/*15-* | \
     bootstrap/manifests/stacks.txt | bootstrap/manifests/ecosystem/agent-clis.txt | \
     bootstrap/scripts/check.sh | \
     bootstrap/scripts/common.sh | \

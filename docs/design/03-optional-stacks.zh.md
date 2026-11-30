@@ -119,14 +119,14 @@ chezmoi 逐个 apply 条目，并在 apply 某个条目时才渲染它。所以�
 
 ### D5. hook 重跑跟随渲染后的状态
 
-现在的 `run_onchange` hook 对原始源文件计算 hash。用户切换 `stacks.go` 时，原始的 mise 配置模板不变，所以 hook 40 不会重跑，`mise install` 也不会获取 Go。
+栈选择会改变渲染后的 mise 配置。对渲染结果计算 hash，让 hook 按生效配置触发。
 
 规则：
 
-- 用 `includeTemplate "dot_config/mise/config.toml.tmpl" .` 代替 `include`，对渲染后的 mise 配置计算 hash。这样，当栈的切换改变了 mise 工具表时，对它计算 hash 的 hook 就会变化；只提高源模板中的 Go 版本号时，关闭 Go 的机器也不会因此重跑这些 hook。
+- 对渲染后的 mise 配置计算 hash。Hook 40 使用完整的渲染结果，hook 50 和 55 省略其中的 Node 条目。Go 关闭时，提高 Go 版本号不会改变这些 hash。
 - 只在栈开启时，对仅属于 Go 的输入（`go-tools.txt`、`install-go-tools.sh`、`install-go-tools.ps1`）计算 hash。
 - 不改变 mise 工具表的栈（例如阶段 2 的 `python-tools`），必须通过每个受影响 hook 实际使用的输入，或通过一个显式渲染的开关值，让这些 hook 发生变化。
-- 目前，切换 Go 会影响 Unix 的 40、50、55 号和 Windows 的 40、50 号 `run_onchange` hook。渲染后的 mise 模板 hash 会改变这些 hook。Unix hook 60 每次 apply 都运行，并通过参数接收本次生效的工具栈选择。
+- 切换 Go 会改变两种平台的 hook 40、50、55。在 Windows 上，它会改变 hook 55 的安装器栈参数和补全指纹。agents 开启时，切换 Go 也会改变 hook 51，因为启动器查找使用依赖 Go 选择的路径。两种平台的 hook 60 都接收完整的生效栈选择。
 - Windows 55 和 60 是 `run_after` hook，每次 apply 都会运行。它们通过参数获得开关。Windows 55 先加入每个可用目标，再检查这个目标已存的指纹；收集完所有目标后再清理。在这个循环之前按归属筛选。这样，归属筛选和清理在指纹不变时也能工作。D5 对输入 hash 的修改仍可能在切换时改变指纹。切换测试覆盖这一点。
 
 ### D6. 关闭栈是停止管理，不是卸载
@@ -256,16 +256,17 @@ mise 只为 `idiomatic_version_file_enable_tools` 中列出的工具读取原生
 
 hash 变化只会让 hook 被调度，hook 运行的命令仍然需要拿到选择。
 
-- 在 Bash 中以空格分隔的参数传递启用集合，在 PowerShell 中以 `[string[]]$EnabledStacks` 传递。传入的空字符串或空数组是有效的全关选择。省略参数绝不能表示“全部工具”或“只装核心”。
+- 在 Bash 中以空格分隔的参数传递启用集合，在 PowerShell 中以 `[string[]]$EnabledStacks` 传递。传入的空字符串或空数组表示没有启用相关的栈。省略参数绝不能表示“全部工具”或“只装核心”。
 - 只有单独运行的 uv 安装器和直接运行的环境检查器，会在省略参数时从当前 chezmoi 配置解析集合。它们像 `check.sh` 一样，用脚本所在的源码 checkout 探测（`--source`），并另外遵从所选的配置。
 - 补全：把 `install-shell-completions.sh` 中单一的 `go` 值，以及 `install-shell-completions.ps1` 和 `Invoke-PowerShellCompletion` 中的 `-Go` 开关，换成启用集合。`install` 和 `check` 必须显式传入集合，与 D4 目前的要求一致。查找可执行文件之前，先按精确成员关系过滤。`list` 不接收集合，不读取任何栈的值，并为卸载器保持不过滤。
+- Hook 50 和 55 从选中清单行的归属列生成各安装器的启用栈参数。Windows hook 55 还传入用于设置 Path 的 Go 选择。
 - uv 工具：
   - Unix：hook 50 把渲染出的集合传给 `install-uv-tools.sh`。未传入集合参数的单独运行用 `execute-template` 解析集合，并遵从 `--config`。
   - Windows：hook 50 dot-source `install-uv-tools.ps1` 并调用 `Install-UvTool`，所以 `Install-UvTool` 接收 `-EnabledStacks`。脚本入口从自己的源码 checkout 解析省略的集合，并遵从 `-Config`。`Confirm-EcosystemTool` 也接收 `-EnabledStacks`。
   - `check.sh` 的修复提示带上当前配置和检查器实际使用的集合（包括显式的空集合），这样修复安装的正是检查所要求的内容。
 - 检查器：
-  - Unix hook 60 把渲染出的集合传给 `check.sh`。这样即使 `--override-data` 与已保存的数据不同，hook 50、55 和 60 也使用同一个选择。直接运行 `check.sh` 时从配置解析集合。
-  - `check.sh` 有两个 uv 消费者：可执行文件检查（`check_manifest_cmds`）和环境检查（`check_uv_tool_envs`）。两者都接收选中的行。
+  - Unix hook 60 把渲染出的集合传给 `check.sh`。即使 `--override-data` 与已保存的数据不同，hook 50、55 和 60 也从同一份生效数据得到各自的选择。直接运行 `check.sh` 时从配置解析集合。
+  - `check.sh` 有两个 uv 消费者：可执行文件检查（`check_manifest_cmds`）和环境检查（`check_uv_tool_envs`）。两者都接收选中的行，并使用全局 `mise which uv` 一次解析得到的可执行文件。
   - Windows hook 60 把集合传给 `check.ps1`。直接运行时从配置解析。`check.ps1` 先过滤 uv 和补全检查，再构建 profile 探测的预期。
 - Go 专用的消费者保留一个从启用集合推导出的 Go 标志：`Update-HookPath`、`Get-ManagedProfilePathEntry`、`Get-ProfileProbePath`、`Confirm-ManagedProfile` 和 `profile-probe.ps1`。
 
@@ -273,7 +274,7 @@ hash 变化只会让 hook 被调度，hook 运行的命令仍然需要拿到选�
 
 - 成员：只有 mise 的 `node` 条目。没有核心工具需要 Node：pre-commit 运行 gitleaks 和 shellcheck，也没有 bootstrap 脚本调用 `npm` 或 `npx`。固定版本的 `basedpyright` 声明并使用 `nodejs-wheel-binaries`，所以关闭 Node、开启 Python 工具是有效组合。
 - `npmrc` 覆盖层仍归用户所有，不属于这个栈。通用的 mise 检查仍会覆盖由覆盖层选择的 Node，与 D7 一致。
-- 切换 Node 会改变渲染出的 mise 工具表。D5 的渲染 hash 随之让 Unix hook 40、50、55 和 Windows hook 40、50 重跑，并改变 Windows 55 的补全 fingerprint。Unix hook 60 和 Windows hook 55、60 每次 apply 都运行。
+- 切换 Node 会改变 mise 工具表，并让两种平台的 hook 40 重跑。当前的 Go、uv 和补全输入不依赖 Node。Unix hook 60 和 Windows hook 55、60 每次 apply 都运行。
 
 ### P5. Python 工具栈与 uv 清单
 
@@ -296,8 +297,8 @@ hash 变化只会让 hook 被调度，hook 运行的命令仍然需要拿到选�
 切换 `python-tools` 不会改变 mise 工具表。通过一个模板 partial，只对 `uv-tools.txt` 和 `completions.txt` 中启用的行做 hash，而不是对原始文件做 hash。
 
 - 该 partial 在输出选中的行之前校验整个清单，遇到格式错误的行就失败。两份清单共用归属列规则。各自按自己的约定校验第一列和重复键：`uv-tools.txt` 使用 P5 的工具名或精确版本语法，`completions.txt` 要求命令名，并跨所有归属不区分大小写地校验重复键。这样，即使选中的行没有变化，一行格式错误的已关闭条目也会让 apply 停止。
-- 在 Unix hook 50、55、60，Windows hook 50，以及 Windows 55 fingerprint 的两个清单输入中使用该 partial。
-- 切换会改变 Unix hook 50、55、60，Windows hook 50，以及 Windows 55 的 fingerprint。hook 40 不变。
+- 在两种平台的 hook 50 中使用该 partial，并在 hook 55 中用它处理补全与 uv 清单输入。按 P3 的规则从选中的行生成安装器参数。
+- 切换会改变两种平台的 hook 50、55、60，包括 Windows 55 的 fingerprint。Hook 40 不变。
 - 已关闭工具的版本升级不会让 hook 重新运行，也不会改变 fingerprint，这保持了 D5 的规则。
 - Windows 55 先收集目标再复用 fingerprint，所以即使 fingerprint 不变，关闭该栈也会清理 `ruff`。
 - smoke 套件的清单 hash 约定检查要识别新的 partial。
@@ -364,7 +365,7 @@ hash 变化只会让 hook 被调度，hook 运行的命令仍然需要拿到选�
 
 - 在 `bootstrap/manifests/stacks.txt` 中加入 `agents`。新增 `stacks.agents`，使用 `promptBoolOnce`，提示默认值为 `true`，稳定的提示文字为 `Install AI agent CLI stack`。
 - 第 3 节包含可以在单台机器上整体关闭的工具链和工具集。
-- 这个栈拥有一份清单、每个平台一个安装 helper、hook 50 中的一个 agent 步骤，以及一项检查。它不拥有 mise 条目、uv 工具、补全、环境变量或 `PATH` 条目。
+- 这个栈拥有一份清单、每个平台一个安装 helper、独立的 hook 51，以及一项检查。它不拥有 mise 条目、uv 工具、补全、环境变量或 `PATH` 条目。
 
 ### B2. 清单
 
@@ -385,7 +386,7 @@ hash 变化只会让 hook 被调度，hook 运行的命令仍然需要拿到选�
 
 ### B3. 安装：只在命令缺失时运行官方安装器
 
-栈开启时，Unix hook 50 和 Windows hook 50 运行 agent helper。helper 只接收清单路径，与 `install-go-tools.{sh,ps1}` 相同，因为整个文件属于这个栈。对每一行：
+栈开启时，Unix 和 Windows 的 hook 51 运行 agent helper。helper 只接收清单路径，与 `install-go-tools.{sh,ps1}` 相同，因为整个文件属于这个栈。对每一行：
 
 1. 用共享查找（B5）解析命令。在 Windows 上，先运行 agent `Path` 刷新（B12）。它合并进程、机器和用户的 `Path`，并按有效的 Go 标志加上受管条目。如果解析到符合条件的启动器，就跳过这一行，不管它是由什么安装的。
 2. 把安装器下载到一个唯一的临时文件，Windows 上使用 `.ps1` 扩展名。不要通过管道交给 shell。成功和失败时都删除这个文件。
@@ -408,14 +409,12 @@ hash 变化只会让 hook 被调度，hook 运行的命令仍然需要拿到选�
 
 ### B4. hook 触发
 
-- 只在栈开启时，在 Unix hook 50 和 Windows hook 50 中对 `agent-clis.txt` 和 agent helper 做 hash，与 Go 的输入相同（D5）。
-- Unix 和 Windows 的 hook 60 每次 apply 都运行。agents 栈开启时，检查器读取 agent 清单。
-- 当 hook 50 当前的渲染结果与上次成功运行时不同，它就会运行。在一次成功的 apply 之后改用不同的栈设置，会改变这个渲染结果。hook 50 在栈开启时运行，会安装缺失的成员；在栈关闭时运行，会跳过 agent 步骤。重新 apply 一个失败过的渲染结果，只要它仍与上次成功的渲染结果不同，就会重试。回到上次成功的渲染结果时，hook 会被跳过。
-- 切换开关也会改变 Unix hook 55 传给补全安装器的渲染选择，所以 Unix hook 55 会重跑。它的目标集合不变。Windows hook 55 每次 apply 都运行。
-- 切换 agents 开关不会改变 hook 40，因为这个栈不碰 mise 配置。
-- 与切换开关无关的上线影响：Windows hook 20、30、40 和 50，以及桌面基线开启时的 hook 22，都对 `bootstrap/windows/common.ps1` 做 hash。这个文件改动后，下一次受支持的 Windows 完整 apply 会重跑它们，即使栈是关闭的，与第 2 阶段 P5 所述相同。同一改动也会改变 Windows hook 55 的补全指纹，hook 55 每次 apply 都运行。B12 需要一个遵从重定向的用户 `Path` 读取器。实现时如果可行，把它放在 `bootstrap/windows/user-path.ps1` 或 agent helper 里，不放进 `common.ps1`。如果必须改动 `common.ps1`，CHANGELOG 要写明这次一次性的重跑。
-- 厂商发布新版本时，按变更触发的 hook 的渲染输入保持不变。
-- Unix hook 50 的渲染结果与上次成功运行一致时，重新 apply 会跳过它。agents 栈开启时，如果有成员缺失，hook 60 会让 apply 失败并显示修复命令。
+- agents 开启时，hook 51 对 agent 清单和对应平台的 helper 计算 hash。栈关闭时，hook 渲染为空。
+- 非空的 hook 51 渲染与上次成功的结果不同时，chezmoi 会运行它。失败后也按相同条件重试。关闭再开启时，如果输入相同，可以复用之前的成功状态。
+- 当前清单中，hook 40、50、55 都没有 agents 输入。Hook 50 和 55 使用按 P3 生成的选择。Windows hook 55 仍在每次 apply 时运行。
+- 两种平台的 hook 60 每次 apply 都运行，并接收完整的生效栈选择。agents 开启时，检查器读取 agent 清单，并为缺失的启动器给出修复命令。
+- 厂商发布新版本时，渲染输入保持不变。
+- 从之前的 hook 布局升级时，Unix 和 Windows 的 hook 50 各重跑一次。Go 开启时会重建 Go 工具。Unix hook 55 重跑一次，Windows hook 55 在指纹变化后刷新补全。agents 开启的机器运行新 hook 51，跳过已有的启动器。
 
 ### B5. 查找与检查
 
@@ -481,7 +480,7 @@ Windows：
 
 两位评审读了 Windows 脚本和仓库代码，但没有运行 Windows 安装器。实现 PR 要在 Windows x64 和 Windows ARM64 上证明：
 
-- 每个厂商安装器都在 `pwsh -NoProfile -File` 下、关闭 stdin 的情况下实际运行过，覆盖两种架构上的每个成员。如果 runner 已经提供某个成员、hook 50 跳过了它，就在一个一次性用户 profile 中单独运行那个安装器，确认那里的目标是冷的，并记录它的执行过程。
+- 每个厂商安装器都在 `pwsh -NoProfile -File` 下、关闭 stdin 的情况下实际运行过，覆盖两种架构上的每个成员。如果 runner 已经提供某个成员、hook 51 跳过了它，就在一个一次性用户 profile 中单独运行那个安装器，确认那里的目标是冷的，并记录它的执行过程。
 - 安装后回读用户 `Path`；在一个从当前机器和用户 `Path` 起步的新会话中解析命令，做法与 profile 探测相同。
 - 验证传入 `--skip-aliases` 后，`agy.exe install` 会保留当前用户的 PowerShell 配置文件，包括受管的 `$PROFILE.CurrentUserAllHosts`。厂商包装脚本会转发这个选项。
 - 一次无改动的重新 apply，以及一次保留厂商条目的卸载。
@@ -494,9 +493,9 @@ Windows：
 - 真实安装在完整的 apply 矩阵中运行（Ubuntu host、Ubuntu desktop、Arch、macOS、Windows x64、Windows ARM64）：
   - 在实现 PR 上；
   - 在每周定时任务和手动触发时；
-  - 在改动 agent 清单或 helper、hook 50 或 60、检查、栈选择、受管 shell 或 profile 的 `PATH`，或 CI fixture 的 PR 上。
+  - 在改动 agent 清单或 helper、hook 50、51 或 60、检查、栈选择、受管 shell 或 profile 的 `PATH`，或 CI fixture 的 PR 上。
 - 其他 PR 和推送到 `main` 时设置 `agents = false`。Claude 为 `main` 推送选择 `false`，让这些 apply job 不依赖厂商安装器。每周运行负责覆盖厂商侧的变化。
-- 真实安装 job 为每个成员记录：hook 50 的查找是否解析到它、hook 运行还是跳过了安装器，以及解析到的路径。跳过意味着该 runner 上的冷安装项仍未验证，报告会写明。Claude 决定只有 Windows 上的跳过会补跑 B11 的单独安装；Unix 上的跳过只记录为未验证。
+- 真实安装 job 为每个成员记录：hook 51 的查找是否解析到它、hook 运行还是跳过了安装器，以及解析到的路径。跳过意味着该 runner 上的冷安装项仍未验证，报告会写明。Claude 决定只有 Windows 上的跳过会补跑 B11 的单独安装；Unix 上的跳过只记录为未验证。
 - 它在一个新开的受管 shell 中、不带凭据运行 `--version`，并记录报告的版本、runner 架构和二进制架构。Claude 决定 CI 在这一步不禁止网络访问；B5 中 macOS 的离线证据仍然成立，Linux 和 Windows 的离线启动保持未验证。
 
 ### B13. 被否决：用 aqua 后端的 mise
@@ -517,14 +516,14 @@ Windows：
   - `bootstrap/windows/tests/ci-configuration.ps1`：fixture 配置及其单独的全开分析器渲染。
   - `docs/assets/demo/Dockerfile`：设为 `false`，让演示录像不变。
 - 把 `bootstrap/scripts/run-smoke-tests.sh` 中写死的栈循环换成读取 `stacks.txt`，与 `ci-configuration.ps1` 已有的做法相同。
-- 把 agent helper 和一份 fixture 清单加入那些复制 helper 列表或为 hook 50 子进程打 stub 的 smoke fixture：phase source、栈切换 source，以及独立的检查器 fixture。检查器 fixture 创建在 `--version` 时退出码为 0 的 stub 命令。
+- 把 agent helper 和一份 fixture 清单加入那些复制 helper 列表或为 hook 51 子进程打 stub 的 smoke fixture：phase source、栈切换 source，以及独立的检查器 fixture。检查器 fixture 创建在 `--version` 时退出码为 0 的 stub 命令。
 - init 与升级：默认值，以及用确切提示文字无人值守地显式回答 `false`。保留 v0.6.0 的用例。新增一份 v0.7.0 配置（v0.8.0 没有新增栈的键），包含三个旧布尔值（含已存的 `false`），没有 `agents` 键。断言 guard 报出 `stacks.agents`，重新 init 保留三个选择，恢复后 `managed` 正常。
 - 清单解析器：多一列、重复命令（不区分大小写）、非 `https` URL、无效命令名，都在任何安装之前失败。
 - 安装 helper，使用 stub 下载器和 stub 安装器：已存在的命令跳过安装器；缺失的命令只运行一次安装器；退出码非零时失败；安装器以 0 退出但命令仍缺失时失败；后面某行失败时，前面已装好的行保持不变；stdin 已关闭；`CODEX_NON_INTERACTIVE=1` 只传给子进程；临时文件在成功和失败时都被删除。
 - Unix 上的 `agy`：预置五个配置文件和一个用户 alias，首次 apply 时取消 `XDG_CONFIG_HOME` 或设为 `$HOME/.config`，因为 hook 00 会拒绝其他值。使用一个会改动 `HOME` 下配置文件的 stub `agy` 安装器，在首次 apply 之后立即比较字节。在 helper 边界单独测试非默认的 `ZDOTDIR` 和 `XDG_CONFIG_HOME`，确认调用者的配置文件和 config 文件字节不变。
 - Unix 查找：与成员同名的 shell 函数不算已安装。
-- 只改清单时，Unix hook 50 在栈开启时重跑。两种栈状态下，hook 60 都在每次 apply 时运行。栈开启时，`--version` 失败会让 apply 失败。
-- 其他栈保持不变时的切换：关、开、无改动的开、关。断言只在切到开时调用安装器，切到关时不删除任何东西，补全目标集合不变。
+- 栈开启时，修改 agent 清单或 helper 会改变两种平台的 hook 51。修改 Go 或 uv 清单会改变 hook 50 和 55，hook 51 保持不变。Hook 60 每次 apply 都运行。栈开启时，`--version` 失败会让 apply 失败。
+- 其他栈保持不变时的切换：关、开、无改动的开、关。断言第一次开启时安装，关闭时保留启动器，且 hook 40、50、55 保持不变。用 Pester 比较 Windows 渲染，并用 stub 安装器运行 Unix apply 切换。
 - 检查：每个命令都能解析且 `--version` 退出码为 0 时通过；命令缺失时失败并给出修复提示；副本损坏时失败并显示其路径和退出码；Windows 的 `.cmd` 启动器算数，PowerShell 脚本 shim 不算；栈关闭时忽略清单。
 - Windows smoke：stub 安装器写入重定向的注册表。断言只存在于 fixture 注册表中的条目在 agent `Path` 刷新之后可见，并且一个不属于仓库的 `Path` 条目在卸载后保留。
 
@@ -537,5 +536,5 @@ Windows：
 - `docs/02-reference.md`、`README.md`、`README.zh.md`：工具清单、提示和升级命令。
 - `docs/04-macos-preflight.md`：提示数量和全栈回答。
 - `docs/design/README.md` 和两份设计文档的状态行。
-- `CHANGELOG.md`：新选项、hook 50 和 60 的变化，以及升级步骤。
+- `CHANGELOG.md`：新选项、hook 51 和 60 的变化、上线时的重跑，以及升级步骤。
 - `docs/design/03-optional-stacks.zh.md`：评审后同步本节。

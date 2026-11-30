@@ -102,7 +102,7 @@ if [[ "$agents" == true ]]; then
     if grep -Fq "Agent CLI $name: skipped installer; launcher " "$work_dir/apply-first.log"; then
       log_info "Agent CLI $name: cold install remains open on this runner."
     elif ! grep -Fq "Agent CLI $name: installed; launcher " "$work_dir/apply-first.log"; then
-      log_error "Hook 50 did not record an install or skip for $name."
+      log_error "Hook 51 did not record an install or skip for $name."
       exit 1
     fi
     # An empty environment keeps credentials out of the version probe.
@@ -129,8 +129,8 @@ grep -Fxq 'unmanaged_sentinel = true' "$backup_root"/*"$default_config_root/mise
 step "Reapply without changes"
 apply_baseline "$work_dir/apply-again.log"
 assert_hooks_ran "$work_dir/apply-again.log"
-if grep -Eq "Installing shell completions\.\.\.|Syncing ecosystem tools\.\.\." "$work_dir/apply-again.log"; then
-  log_error "an unchanged reapply reran hook 50 or 55."
+if grep -Eq "Installing shell completions\.\.\.|Syncing ecosystem tools\.\.\.|Installing agent CLIs\.\.\." "$work_dir/apply-again.log"; then
+  log_error "an unchanged reapply reran hook 50, 51, or 55."
   exit 1
 fi
 bash "$script_dir/check.sh"

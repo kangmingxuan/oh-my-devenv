@@ -260,10 +260,10 @@ The uv installer and health check resolve `mise which python` from `/` to use
 the global selection, including the user's `config.local.toml` overlay,
 independently of project configuration in the caller's directory.
 The uv installer rebuilds unhealthy environments and uses `--python` with that
-interpreter. The ecosystem hook reruns when the repository's mise configuration
-changes. It does not rerun when you change the Python version only in
-`config.local.toml`. In that case, install the new Python, then rebuild the uv
-tools:
+interpreter. A change to the repository's active Python or uv pin reruns
+hook 50. Its mise hash covers the rendered configuration with the Node entry
+omitted. If you change Python only in `config.local.toml`, install the new
+Python and rebuild the uv tools manually.
 
 ```bash
 (cd / && mise install python)
@@ -494,7 +494,7 @@ the pull request cannot merge.
 2. Apply, then require `All checks passed.` from the final hook and a passing
    `bootstrap/scripts/check.sh`. Confirm the first-run backup and the
    preservation of unmanaged files.
-3. Apply again without changes. Hook 60 must report success. Hooks 50 and 55
+3. Apply again without changes. Hook 60 must report success. Hooks 50, 51, and 55
    must stay skipped. The standalone check must still pass.
 4. Run `uninstall.sh --confirm --no-backup`. The main chezmoi `scriptState` and
    `entryState` buckets must be empty, and the check must fail.
@@ -502,7 +502,7 @@ the pull request cannot merge.
 
 The script refuses to run unless `CI=true`, because it uninstalls from `$HOME`.
 
-Agent-enabled full apply jobs log each hook 50 install or skip, then capture
+Agent-enabled full apply jobs log each hook 51 install or skip, then capture
 the version, launcher, and architecture from a fresh managed shell. A
 preinstalled Unix launcher leaves that runner's cold install unverified.
 Windows retries preinstalled members in disposable user profiles and verifies

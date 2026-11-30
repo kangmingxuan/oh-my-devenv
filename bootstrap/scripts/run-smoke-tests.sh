@@ -959,6 +959,7 @@ for hook_platform in "${hook_platforms[@]}" "windows|$windows_chezmoi_data"; do
       .chezmoiscripts/run_after_15-profile.ps1.tmpl
       .chezmoiscripts/run_onchange_after_40-install-runtimes.ps1.tmpl
       .chezmoiscripts/run_onchange_after_50-sync-ecosystem-tools.ps1.tmpl
+      .chezmoiscripts/run_onchange_after_51-install-agent-clis.ps1.tmpl
       .chezmoiscripts/run_after_55-install-shell-completions.ps1.tmpl
       .chezmoiscripts/run_after_60-check.ps1.tmpl
     )
@@ -967,6 +968,7 @@ for hook_platform in "${hook_platforms[@]}" "windows|$windows_chezmoi_data"; do
       dot_bash/env.bash.tmpl dot_zsh/env.zsh.tmpl
       .chezmoiscripts/run_onchange_after_40-install-runtimes.sh.tmpl
       .chezmoiscripts/run_onchange_after_50-sync-ecosystem-tools.sh.tmpl
+      .chezmoiscripts/run_onchange_after_51-install-agent-clis.sh.tmpl
       .chezmoiscripts/run_onchange_after_55-install-shell-completions.sh.tmpl
       .chezmoiscripts/run_after_60-check.sh.tmpl
     )
@@ -1219,7 +1221,8 @@ while IFS='|' read -r hook_name phase_message child; do
   assert_file_contains "$phase_source/hook.out" "$child called"
 done <<'EOF'
 run_onchange_after_25-install-shell-assets|Installing shell assets...|install-oh-my-zsh-assets
-run_onchange_after_50-sync-ecosystem-tools|Syncing ecosystem tools...|install-agent-clis
+run_onchange_after_50-sync-ecosystem-tools|Syncing ecosystem tools...|install-uv-tools
+run_onchange_after_51-install-agent-clis|Installing agent CLIs...|install-agent-clis
 run_onchange_after_55-install-shell-completions|Installing shell completions...|install-shell-completions
 EOF
 
@@ -1440,13 +1443,37 @@ pre-commit==3.4.5
 EOF
 cp -R "$repo_root/bootstrap/windows" "$stack_source/bootstrap/"
 cp -R "$repo_root/dot_config/oh-my-devenv/powershell" "$stack_source/dot_config/oh-my-devenv/"
-cp "$repo_root"/.chezmoiscripts/{run_onchange_after_50-sync-ecosystem-tools,run_after_55-install-shell-completions}.ps1.tmpl \
+cp "$repo_root"/.chezmoiscripts/{run_onchange_after_50-sync-ecosystem-tools,run_onchange_after_51-install-agent-clis,run_after_55-install-shell-completions}.ps1.tmpl \
   "$stack_source/.chezmoiscripts/"
-cp "$repo_root"/.chezmoiscripts/run_onchange_after_{40,50,55}-*.sh.tmpl \
+cp "$repo_root"/.chezmoiscripts/run_onchange_after_{40,50,51,55}-*.sh.tmpl \
   "$repo_root/.chezmoiscripts/run_after_60-check.sh.tmpl" "$stack_source/.chezmoiscripts/"
 cp "$repo_root/dot_config/mise/config.toml.tmpl" "$stack_source/dot_config/mise/"
 cp "$repo_root/dot_local/share/oh-my-devenv/xdg.sh" "$stack_source/dot_local/share/oh-my-devenv/"
 cp "$script_dir"/{common,stack-selection,uv-tools,install-shell-completions,install-agent-clis}.sh "$stack_source/bootstrap/scripts/"
+stack_agent_manifest="$stack_source/bootstrap/manifests/ecosystem/agent-clis.txt"
+printf 'agy\thttps://installer.invalid/unix\thttps://installer.invalid/windows\n' >"$stack_agent_manifest"
+mkdir -p "$stack_home/stubs"
+: >"$stack_calls"
+cat >"$stack_home/stubs/curl" <<'EOF'
+#!/bin/bash
+set -euo pipefail
+printf 'agent download\n' >>"$STACK_CALLS"
+while [[ "$1" != -o ]]; do shift; done
+[[ $# == 3 && "$3" == https://installer.invalid/unix ]] || exit 1
+cat >"$2" <<'INSTALLER'
+#!/bin/bash
+set -euo pipefail
+for rc in .bashrc .bash_profile .profile .zshrc .zprofile; do
+  printf 'vendor wrote profile\n' >>"$HOME/$rc"
+done
+sed '/^alias agy=/d' "$HOME/.zshrc" >"$HOME/.zshrc.cleaned"
+mv "$HOME/.zshrc.cleaned" "$HOME/.zshrc"
+[[ "$1" == --dir ]]
+printf '#!/bin/bash\n[[ "$1" == --version ]]\n' >"$2/agy"
+chmod +x "$2/agy"
+INSTALLER
+EOF
+chmod +x "$stack_home/stubs/curl"
 cat >"$stack_home/.local/bin/mise" <<'EOF'
 #!/bin/bash
 if [[ "$*" == "install --yes" ]]; then
@@ -1496,12 +1523,20 @@ apply_stack_fixture() {
   local go_enabled="$1"
   local node_enabled="${2:-true}" python_tools_enabled="${3:-false}"
   local override_stacks="${4:-}" agents_enabled="${5:-false}"
+  local downloads_before="" apply_status=0
   printf '[data]\ndesktopBaseline = false\n[data.stacks]\ngo = %s\nnode = %s\npython-tools = %s\nagents = %s\n' \
     "$go_enabled" "$node_enabled" "$python_tools_enabled" "$agents_enabled" >"$stack_config"
+  if [[ "$agents_enabled" == false ]]; then
+    downloads_before="$(grep -Fxc 'agent download' "$stack_calls" || true)"
+  fi
   env -i HOME="$stack_home" PATH="$stack_home/stubs:/usr/bin:/bin" NO_COLOR=1 STACK_CALLS="$stack_calls" \
     XDG_DATA_HOME="$stack_home/.local/share" OH_MY_DEVENV_SMOKE_COMPLETION_ROOT="$completion_system_fixture" \
     "$stack_chezmoi" --config="$stack_config" --source="$stack_source" --destination="$stack_home" \
-    --persistent-state="$stack_home.boltdb" --override-data "{\"chezmoi\":$supported_linux_chezmoi_data$override_stacks}" apply
+    --persistent-state="$stack_home.boltdb" --override-data "{\"chezmoi\":$supported_linux_chezmoi_data$override_stacks}" apply || apply_status=$?
+  if [[ "$agents_enabled" == false && "$(grep -Fxc 'agent download' "$stack_calls" || true)" != "$downloads_before" ]]; then
+    fail_test 'An agents-off apply attempted an agent download'
+  fi
+  return "$apply_status"
 }
 
 assert_only_stack_check_ran() {
@@ -1639,12 +1674,13 @@ assert_file_contains "$stack_completion_dir/_stack-neighbor" '# user'
 [[ "$(render_stack_fingerprint)" != "$off_fingerprint" ]] || fail_test 'Python tools toggle did not change the Windows fingerprint'
 
 # Hold Go and Python tools fixed while changing only Node.
-call_start="$(wc -l <"$stack_calls")"
 apply_stack_fixture true false true >"$tmp_dir/stack-node-off.log" 2>&1
 assert_file_not_contains "$stack_home/.config/mise/config.toml" 'node = '
 assert_file_contains "$stack_home/.config/mise/config.toml" 'python = '
-assert_uv_sync "$all_uv_specs" "$call_start"
 [[ "$(grep -Fxc 'mise install' "$stack_calls")" == "$((mise_calls + 1))" ]] || fail_test 'Node toggle did not rerun hook 40'
+assert_file_not_contains "$tmp_dir/stack-node-off.log" 'Syncing ecosystem tools...'
+assert_file_not_contains "$tmp_dir/stack-node-off.log" 'Installing shell completions...'
+assert_file_contains "$stack_calls" 'uv stacks=<python-tools>'
 apply_stack_fixture true true true >"$tmp_dir/stack-node-on.log" 2>&1
 assert_file_contains "$stack_home/.config/mise/config.toml" 'node = '
 
@@ -1659,42 +1695,23 @@ fi
 assert_python_completions absent 'All-off override'
 
 smoke_phase "Testing agent stack transitions and hook hashes..."
-stack_agent_manifest="$stack_source/bootstrap/manifests/ecosystem/agent-clis.txt"
-printf 'agy\thttps://installer.invalid/unix\thttps://installer.invalid/windows\n' >"$stack_agent_manifest"
-mkdir -p "$stack_home/stubs"
-cat >"$stack_home/stubs/curl" <<'EOF'
-#!/bin/bash
-set -euo pipefail
-while [[ "$1" != -o ]]; do shift; done
-printf 'agent download\n' >>"$STACK_CALLS"
-cat >"$2" <<'INSTALLER'
-#!/bin/bash
-set -euo pipefail
-for rc in .bashrc .bash_profile .profile .zshrc .zprofile; do
-  printf 'vendor wrote profile\n' >>"$HOME/$rc"
-done
-sed '/^alias agy=/d' "$HOME/.zshrc" >"$HOME/.zshrc.cleaned"
-mv "$HOME/.zshrc.cleaned" "$HOME/.zshrc"
-[[ "$1" == --dir ]]
-printf '#!/bin/bash\n[[ "$1" == --version ]]\n' >"$2/agy"
-chmod +x "$2/agy"
-INSTALLER
-EOF
-chmod +x "$stack_home/stubs/curl"
 for rc in bashrc bash_profile profile zshrc zprofile; do
   printf '# managed fixture\nalias agy=fixture\n' >"$stack_source/dot_$rc"
   cp "$stack_source/dot_$rc" "$stack_home/.$rc"
 done
 apply_stack_fixture true true true >"$tmp_dir/agents-off.log" 2>&1
-render_windows_stack_hook run_onchange_after_50-sync-ecosystem-tools >"$tmp_dir/agents-windows-off.ps1"
-assert_file_not_contains "$tmp_dir/agents-windows-off.ps1" 'Install-AgentCli'
+render_windows_stack_hook run_onchange_after_51-install-agent-clis >"$tmp_dir/agents-windows-off.ps1"
+[[ ! -s "$tmp_dir/agents-windows-off.ps1" ]] || fail_test 'Agent-off Windows hook must render empty'
 [[ ! -e "$stack_home/.local/bin/agy" ]] || fail_test 'Agent-off apply installed agy'
 find "$stack_completion_dir" -type f | sort >"$tmp_dir/agents-completions-before"
 mise_calls="$(grep -Fxc 'mise install' "$stack_calls")"
 apply_stack_fixture true true true '' true >"$tmp_dir/agents-on.log" 2>&1
-render_windows_stack_hook run_onchange_after_50-sync-ecosystem-tools >"$tmp_dir/agents-windows-on.ps1"
+render_windows_stack_hook run_onchange_after_51-install-agent-clis >"$tmp_dir/agents-windows-on.ps1"
 assert_file_contains "$tmp_dir/agents-windows-on.ps1" 'Install-AgentCli'
 assert_file_contains "$tmp_dir/agents-windows-on.ps1" '# agent-clis.txt:'
+assert_file_contains "$tmp_dir/agents-on.log" 'Installing agent CLIs...'
+assert_file_not_contains "$tmp_dir/agents-on.log" 'Syncing ecosystem tools...'
+assert_file_not_contains "$tmp_dir/agents-on.log" 'Installing shell completions...'
 [[ -x "$stack_home/.local/bin/agy" ]] || fail_test 'Agent-on apply did not install agy'
 for rc in bashrc bash_profile profile zshrc zprofile; do
   cmp -s "$stack_source/dot_$rc" "$stack_home/.$rc" || fail_test "agy changed .$rc during its first apply"
@@ -1702,18 +1719,37 @@ done
 cp "$stack_calls" "$stack_calls.before"
 apply_stack_fixture true true true '' true >"$tmp_dir/agents-on-unchanged.log" 2>&1
 assert_only_stack_check_ran 'Unchanged agent-on apply'
-printf '\n# manifest only, stack on\n' >>"$stack_agent_manifest"
-checks_before="$(grep -Fxc checker "$stack_calls")"
-apply_stack_fixture true true true '' true >"$tmp_dir/agents-on-manifest.log" 2>&1
-assert_file_contains "$tmp_dir/agents-on-manifest.log" 'Agent CLI agy: skipped installer'
-[[ "$(grep -Fxc checker "$stack_calls")" == "$((checks_before + 1))" ]] || fail_test 'Agent manifest edit did not run hook 60'
+assert_file_not_contains "$tmp_dir/agents-on-unchanged.log" 'Installing agent CLIs...'
+for agent_input in "$stack_agent_manifest" "$stack_source/bootstrap/scripts/install-agent-clis.sh"; do
+  printf '\n# Agent-only edit\n' >>"$agent_input"
+  cp "$stack_calls" "$stack_calls.before"
+  apply_stack_fixture true true true '' true >"$tmp_dir/agents-on-edit.log" 2>&1
+  assert_file_contains "$tmp_dir/agents-on-edit.log" 'Agent CLI agy: skipped installer'
+  assert_file_not_contains "$tmp_dir/agents-on-edit.log" 'Installing shell completions...'
+  assert_only_stack_check_ran "Agent-only edit to ${agent_input##*/}"
+done
+for tool_manifest in "$stack_source/bootstrap/manifests/ecosystem/go-tools.txt" "$stack_uv_manifest"; do
+  case "$tool_manifest" in
+    */go-tools.txt) printf '\n# Go-only edit\n' >>"$tool_manifest" ;;
+    *) printf '\nfixture-package==1.2.3\n' >>"$tool_manifest" ;;
+  esac
+  apply_stack_fixture true true true '' true >"$tmp_dir/agents-on-ecosystem-edit.log" 2>&1
+  assert_file_contains "$tmp_dir/agents-on-ecosystem-edit.log" 'Syncing ecosystem tools...'
+  assert_file_not_contains "$tmp_dir/agents-on-ecosystem-edit.log" 'Installing agent CLIs...'
+done
 apply_stack_fixture true true true >"$tmp_dir/agents-off-again.log" 2>&1
+assert_file_not_contains "$tmp_dir/agents-off-again.log" 'Installing agent CLIs...'
+assert_file_not_contains "$tmp_dir/agents-off-again.log" 'Syncing ecosystem tools...'
+assert_file_not_contains "$tmp_dir/agents-off-again.log" 'Installing shell completions...'
 [[ -x "$stack_home/.local/bin/agy" ]] || fail_test 'Agent-off apply removed the installed agent'
+apply_stack_fixture true true true '' true >"$tmp_dir/agents-reenabled.log" 2>&1
+assert_file_not_contains "$tmp_dir/agents-reenabled.log" 'Installing agent CLIs...'
+apply_stack_fixture true true true >"$tmp_dir/agents-off-for-edit.log" 2>&1
 cp "$stack_calls" "$stack_calls.before"
 printf '\n# manifest only, stack off\n' >>"$stack_agent_manifest"
-render_windows_stack_hook run_onchange_after_50-sync-ecosystem-tools >"$tmp_dir/agents-windows-off-edited.ps1"
+render_windows_stack_hook run_onchange_after_51-install-agent-clis >"$tmp_dir/agents-windows-off-edited.ps1"
 cmp -s "$tmp_dir/agents-windows-off.ps1" "$tmp_dir/agents-windows-off-edited.ps1" \
-  || fail_test 'Agent manifest edit changed Windows hook 50 with the stack off'
+  || fail_test 'Agent manifest edit changed Windows hook 51 with the stack off'
 apply_stack_fixture true true true >"$tmp_dir/agents-off-manifest.log" 2>&1
 assert_only_stack_check_ran 'Agent manifest edit with the stack off'
 [[ "$(grep -Fxc 'agent download' "$stack_calls")" == 1 ]] || fail_test 'Agent installer did not run exactly once'
@@ -2386,8 +2422,12 @@ case "$name" in
         fi
         ;;
       which)
-        [[ "$2" == python && "$PWD" == / && "${FAIL_CHECK:-}" != python ]] || exit 1
-        printf '%s/python\n' "$CHECK_ROOT"
+        [[ "$PWD" == / && "${FAIL_CHECK:-}" != "$2" ]] || exit 1
+        case "$2" in
+          python) printf '%s/python\n' "$CHECK_ROOT" ;;
+          uv) printf '%s/selected-uv\n' "$CHECK_ROOT" ;;
+          *) exit 1 ;;
+        esac
         ;;
       --version) printf 'fixture\n' ;;
       *) exit 1 ;;
@@ -2398,7 +2438,7 @@ case "$name" in
     ;;
   dpkg-query) printf 'install ok installed\n' ;;
   pacman) [[ "$1" == -Q ]] ;;
-  uv)
+  selected-uv)
     case "$1 $2" in
       'tool dir')
         if [[ "${3:-}" == --bin ]]; then
@@ -2421,9 +2461,18 @@ case "$name" in
 esac
 EOF
 chmod +x "$check_stub_bin/check-tool"
-for fixture_command in chezmoi mise brew dpkg-query pacman uv fc-list ghostty git; do
+for fixture_command in chezmoi mise brew dpkg-query pacman fc-list ghostty git; do
   ln -s check-tool "$check_stub_bin/$fixture_command"
 done
+ln -s "$check_stub_bin/check-tool" "$check_root/selected-uv"
+mkdir -p "$check_root/home/.local/bin" "$check_root/data/mise/shims"
+cat >"$check_root/home/.local/bin/uv" <<'EOF'
+#!/bin/sh
+printf 'PATH uv %s\n' "$*" >>"$CHECK_ROOT/calls"
+exit 99
+EOF
+chmod +x "$check_root/home/.local/bin/uv"
+ln -s "$check_root/selected-uv" "$check_root/data/mise/shims/uv"
 printf '#!/bin/sh\necho 3.13.16\n' >"$check_root/python"
 chmod +x "$check_root/python"
 checker_tool_specs() {
@@ -2473,6 +2522,11 @@ mkdir -p "$check_root/project"
     "$check_config" >"$check_root/global-toolchain.log" 2>&1
 ) || fail_test "standalone check must inspect the global toolchain from /: $(cat "$check_root/global-toolchain.log")"
 assert_file_contains "$check_root/global-toolchain.log" 'All checks passed.'
+[[ "$(grep -Fxc 'mise which uv' "$check_root/calls")" == 1 ]] \
+  || fail_test 'Environment check must resolve the global uv once'
+assert_file_contains "$check_root/calls" 'selected-uv tool dir --bin'
+grep -Fxq 'selected-uv tool dir' "$check_root/calls" || fail_test 'Environment check must probe the selected uv tool directory'
+assert_file_not_contains "$check_root/calls" 'PATH uv'
 assert_file_contains "$check_root/global-toolchain.log" 'smoke-runtime'
 assert_file_not_contains "$check_root/global-toolchain.log" 'project-runtime'
 assert_file_not_contains "$check_root/global-toolchain.log" 'fixture mise success diagnostic'
@@ -2617,7 +2671,7 @@ if [[ "$(id -u)" != 0 ]]; then
   assert_file_contains "$check_root/unreadable-uv.log" "could not read uv tool manifest: $repair_manifest"
   assert_file_contains "$check_root/unreadable-uv.log" "$plain_failed_label Checks failed. (1 failed check)"
   assert_file_not_contains "$check_root/unreadable-uv.log" "[ok] $uv_check_name"
-  if grep -Eq '^uv tool dir( --bin)?$' "$check_root/calls"; then
+  if grep -Eq '^(selected-uv|PATH uv) tool dir( --bin)?$' "$check_root/calls"; then
     fail_test 'An unreadable manifest reached a uv directory probe'
   fi
 fi
@@ -2682,7 +2736,8 @@ run_check_fixture "$darwin_chezmoi_data" bash "$check_root/bootstrap/scripts/che
 assert_file_contains "$check_root/opt-out.log" 'All checks passed.'
 assert_file_not_contains "$check_root/calls" 'ghostty +validate-config'
 printf '[data]\ndesktopBaseline = true\n[data.stacks]\ngo = true\nnode = true\npython-tools = true\nagents = true\n' >"$check_config"
-for failed_check in mise ghostty python; do
+for failed_check in mise ghostty python uv; do
+  : >"$check_root/calls"
   if FAIL_CHECK="$failed_check" run_check_fixture "$darwin_chezmoi_data" \
     bash "$check_root/bootstrap/scripts/check.sh" "$check_config" \
     >"$check_root/failure.out" 2>"$check_root/failure.err"; then
@@ -2698,6 +2753,11 @@ for failed_check in mise ghostty python; do
       { previous = last; last = $0 }
       END { exit !found }
     ' "$check_root/failure.err" || fail_test "mise probe details must follow their stderr header"
+  elif [[ "$failed_check" == uv ]]; then
+    assert_file_contains "$check_root/failure.err" 'could not resolve the mise-selected uv'
+    assert_file_contains "$check_root/calls" 'completions darwin'
+    assert_file_not_contains "$check_root/calls" 'PATH uv'
+    assert_file_not_contains "$check_root/calls" 'selected-uv tool'
   fi
 done
 expect_failure "$check_root/usage.err" bash "$script_dir/check.sh" extra extra extra extra
@@ -3422,10 +3482,17 @@ for hook_template in "$repo_root"/.chezmoiscripts/run_onchange_*.sh.tmpl; do
     [[ -n "$hook_input" ]] || continue
     if [[ "$hook_input" == bootstrap/scripts/common.sh ]]; then
       assert_file_contains "$hook_template" 'includeTemplate "common-bootstrap-hashes" .'
-    elif [[ "$hook_input" == */uv-tools.txt || "$hook_input" == */completions.txt ]]; then
-      assert_file_contains "$hook_template" "includeTemplate \"selected-manifest-rows\" (dict \"path\" \"$hook_input\" \"enabled\" \$enabled) | sha256sum"
     else
-      assert_file_contains "$hook_template" "include \"$hook_input\" | sha256sum"
+      case "$hook_input" in
+        */uv-tools.txt) manifest_rows=uvRows ;;
+        */completions.txt) manifest_rows=completionRows ;;
+        *)
+          assert_file_contains "$hook_template" "include \"$hook_input\" | sha256sum"
+          continue
+          ;;
+      esac
+      assert_file_contains "$hook_template" "\$$manifest_rows := includeTemplate \"selected-manifest-rows\" (dict \"path\" \"$hook_input\" \"enabled\" \$enabled)"
+      assert_file_contains "$hook_template" "{{ \$$manifest_rows | sha256sum }}"
     fi
   done <<<"$hook_inputs"
 done
@@ -3788,8 +3855,8 @@ uv_stub_bin="$tmp_dir/uv-stub-bin"
 uv_tool_dir="$tmp_dir/uv-tools"
 uv_manifest="$tmp_dir/uv-tools.txt"
 uv_log="$tmp_dir/uv-args"
-mkdir -p "$uv_stub_bin" "$tmp_dir/uv-python" "$tmp_dir/uv-project"
-cat >"$uv_stub_bin/uv" <<'STUB'
+mkdir -p "$uv_stub_bin" "$tmp_dir/uv-shims" "$tmp_dir/uv-python" "$tmp_dir/uv-project"
+cat >"$tmp_dir/selected uv" <<'STUB'
 #!/usr/bin/env bash
 if [[ -n "${UV_TEST_TRACE:-}" ]]; then
   printf '%s\n' "$*" >>"$UV_TEST_TRACE"
@@ -3807,15 +3874,29 @@ case "$1 $2" in
   *) printf '%s\n' "$*" >>"$UV_TEST_LOG" ;;
 esac
 STUB
+cat >"$uv_stub_bin/uv" <<'STUB'
+#!/bin/sh
+printf '%s\n' "$*" >>"$UV_TEST_DECOY_LOG"
+exit 99
+STUB
+ln -s "$tmp_dir/selected uv" "$tmp_dir/uv-shims/uv"
 cat >"$uv_stub_bin/mise" <<'STUB'
 #!/usr/bin/env bash
 set -euo pipefail
-[[ "$*" == 'which python' && "$PWD" == / && "${UV_TEST_MISE_FAIL:-0}" != 1 ]] || exit 1
-printf '%s\n' "$UV_TEST_PYTHON"
+[[ "$1" == which && "$PWD" == / ]] || exit 1
+case "$2" in
+  python)
+    [[ "${UV_TEST_MISE_FAIL:-0}" != 1 ]] || exit 1
+    printf '%s\n' "$UV_TEST_PYTHON"
+    ;;
+  uv) printf '%s\n' "$*" >>"$UV_TEST_MISE_LOG"; printf '%s\n' "$UV_TEST_EXECUTABLE" ;;
+  *) exit 1 ;;
+esac
 STUB
 printf '#!/bin/sh\necho 3.13.16\n' >"$tmp_dir/uv-python/python"
 printf '#!/bin/sh\necho 3.12.9\n' >"$tmp_dir/uv-python/old-python"
-chmod +x "$uv_stub_bin/uv" "$uv_stub_bin/mise" "$tmp_dir/uv-python/python" "$tmp_dir/uv-python/old-python"
+chmod +x "$uv_stub_bin/uv" "$uv_stub_bin/mise" "$tmp_dir/selected uv" "$tmp_dir/uv-python/python" "$tmp_dir/uv-python/old-python"
+export UV_TEST_DECOY_LOG="$tmp_dir/uv-decoy" UV_TEST_MISE_LOG="$tmp_dir/uv-mise" UV_TEST_EXECUTABLE="$tmp_dir/selected uv"
 make_uv_tool_env() {
   mkdir -p "$uv_tool_dir/$1/bin"
   printf 'home = %s\nversion_info = %s\n' "$tmp_dir/uv-python" "$2" >"$uv_tool_dir/$1/pyvenv.cfg"
@@ -3844,12 +3925,15 @@ run_uv_installer() {
   : >"$uv_log"
   (
     cd "$tmp_dir/uv-project"
-    PATH="$uv_stub_bin:$PATH" UV_TEST_TOOL_DIR="$uv_tool_dir" UV_TEST_LOG="$uv_log" \
+    PATH="$uv_stub_bin:$tmp_dir/uv-shims:$PATH" UV_TEST_TOOL_DIR="$uv_tool_dir" UV_TEST_LOG="$uv_log" \
       UV_TEST_PYTHON="$tmp_dir/uv-python/python" \
       bash "$repo_root/bootstrap/scripts/install-uv-tools.sh" "$uv_manifest" "" >/dev/null
   )
 }
-run_uv_installer || fail_test "uv installer must resolve global Python from /"
+UV_TEST_TRACE="$tmp_dir/uv-selected-ops" run_uv_installer \
+  || fail_test "uv installer must resolve global uv and Python from /"
+[[ ! -s "$UV_TEST_DECOY_LOG" && "$(<"$UV_TEST_MISE_LOG")" == 'which uv' ]] \
+  || fail_test 'uv installer must resolve uv once without invoking the PATH decoy'
 printf '%s\n' 'tool uninstall drifted' "tool install --python $tmp_dir/uv-python/python drifted==1.0" \
   'tool uninstall orphaned' "tool install --python $tmp_dir/uv-python/python orphaned==1.0" \
   'tool uninstall old-python' "tool install --python $tmp_dir/uv-python/python old-python==1.0" \
@@ -3857,6 +3941,9 @@ printf '%s\n' 'tool uninstall drifted' "tool install --python $tmp_dir/uv-python
   "tool install --python $tmp_dir/uv-python/python absent==1.0" >"$tmp_dir/uv-expected"
 cmp -s "$tmp_dir/uv-expected" "$uv_log" \
   || fail_test "uv installer must rebuild only stale tool environments: $(<"$uv_log")"
+{ printf '%s\n' 'tool list' 'tool dir'; cat "$tmp_dir/uv-expected"; } >"$tmp_dir/uv-selected-expected"
+cmp -s "$tmp_dir/uv-selected-expected" "$tmp_dir/uv-selected-ops" \
+  || fail_test 'The mise-selected uv must receive every tool operation'
 uv_force_home="$tmp_dir/uv-force-home"
 mkdir -p "$uv_force_home/.config/oh-my-devenv"
 printf '%s\n' 'DOTFILES_FORCE_REINSTALL=1' >"$uv_force_home/.config/oh-my-devenv/bootstrap.env"
@@ -3937,11 +4024,10 @@ UV_TEST_LIST_EXIT=42 run_uv_installer 2>"$tmp_dir/uv-list.err" || uv_probe_statu
 printf '%s\n' "  $plain_error_label could not list installed uv tools (exit 42)." \
   '    uv partial output' '    uv probe diagnostic' '' >"$tmp_dir/uv-list.expected"
 assert_output_exact "$tmp_dir/uv-list.expected" "$tmp_dir/uv-list.err"
-expect_failure "$tmp_dir/uv-mise.err" env UV_TEST_MISE_FAIL=1 \
-  PATH="$uv_stub_bin:$PATH" UV_TEST_TOOL_DIR="$uv_tool_dir" UV_TEST_LOG="$uv_log" \
-  UV_TEST_PYTHON="$tmp_dir/uv-python/python" \
-  bash "$repo_root/bootstrap/scripts/install-uv-tools.sh" "$uv_manifest" ""
+UV_TEST_MISE_FAIL=1 expect_failure "$tmp_dir/uv-mise.err" run_uv_installer
 assert_file_contains "$tmp_dir/uv-mise.err" 'could not resolve the mise-selected Python'
+UV_TEST_EXECUTABLE="$tmp_dir/missing-uv" expect_failure "$tmp_dir/uv-mise.err" run_uv_installer
+assert_file_contains "$tmp_dir/uv-mise.err" 'could not resolve the mise-selected uv'
 
 smoke_phase "Checking Bash 3.2 compatibility..."
 # All Bash code must run on macOS /bin/bash 3.2. Bash sources are discovered:
@@ -3991,6 +4077,8 @@ assert_ci_needs_checks true ''
 [[ "$(printf '%s\n' README.md bootstrap/manifests/ecosystem/go-tools.txt | bash "$script_dir/ci-needs-agents.sh")" == false ]] \
   || fail_test 'Unrelated pull request paths enabled real agent installs'
 for agent_ci_path in bootstrap/manifests/ecosystem/agent-clis.txt bootstrap/windows/install-agent-clis.ps1 \
+  bootstrap/scripts/install-agent-clis.sh .chezmoiscripts/run_onchange_after_51-install-agent-clis.sh.tmpl \
+  .chezmoiscripts/run_onchange_after_51-install-agent-clis.ps1.tmpl \
   .chezmoiscripts/run_after_60-check.sh.tmpl bootstrap/scripts/check.sh \
   bootstrap/manifests/stacks.txt dot_bash/env.bash.tmpl bootstrap/windows/tests/ci-configuration.ps1 .github/workflows/ci.yml; do
   [[ "$(printf '%s\n' README.md "$agent_ci_path" | bash "$script_dir/ci-needs-agents.sh")" == true ]] \

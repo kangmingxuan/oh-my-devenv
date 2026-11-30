@@ -36,10 +36,7 @@ if [[ -z "$tools" ]]; then
   exit 0
 fi
 
-if ! command -v uv >/dev/null 2>&1; then
-  log_error "uv not found in PATH"
-  exit 1
-fi
+uv_bin="$(resolve_mise_uv)" || exit 1
 
 # When DOTFILES_FORCE_REINSTALL=1 the script skips the idempotency probe and
 # rebuilds every installed tool. Useful for recovering from a partially broken
@@ -54,7 +51,7 @@ log_info "Syncing uv tools from $manifest"
 
 # Snapshot the current `uv tool list` once. Output format is stable as
 # "<package> v<version>" lines followed by indented binary entries.
-installed_snapshot="$(capture_probe uv tool list)" || {
+installed_snapshot="$(capture_probe "$uv_bin" tool list)" || {
   probe_status=$?
   log_error "could not list installed uv tools (exit $probe_status)." "$installed_snapshot"
   exit "$probe_status"
@@ -72,7 +69,7 @@ installed_version_for() {
   ' <<<"$installed_snapshot"
 }
 
-tool_dir="$(capture_probe uv tool dir)" || {
+tool_dir="$(capture_probe "$uv_bin" tool dir)" || {
   probe_status=$?
   log_error "could not resolve the uv tool directory (exit $probe_status)." "$tool_dir"
   exit "$probe_status"
@@ -81,8 +78,8 @@ tool_dir="$(capture_probe uv tool dir)" || {
 # `uv tool install --reinstall` keeps the environment's pyvenv.cfg, so an
 # environment built on another Python must be removed and created again.
 rebuild_tool() {
-  uv tool uninstall "$1"
-  uv tool install --python "$MISE_PYTHON" "$2"
+  "$uv_bin" tool uninstall "$1"
+  "$uv_bin" tool install --python "$MISE_PYTHON" "$2"
 }
 
 while IFS= read -r tool; do
@@ -115,7 +112,7 @@ while IFS= read -r tool; do
   fi
 
   log_info "Installing $tool"
-  uv tool install --python "$MISE_PYTHON" "$tool"
+  "$uv_bin" tool install --python "$MISE_PYTHON" "$tool"
 done <<<"$tools"
 
 log_ok uv "Tools synced."
