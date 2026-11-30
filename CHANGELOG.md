@@ -24,6 +24,8 @@ versioning and release policy lives in
 - The Windows Ctrl+R picker works with older fzf releases that support line
   highlighting. The Windows `zi` picker defaults to fullscreen for non-ASCII
   input and preserves a nonempty `_ZO_FZF_OPTS` value.
+- Reloading the Windows PowerShell profile preserves zoxide directory tracking
+  with a custom overlay prompt.
 
 ## [0.7.0] - 2026-11-29
 

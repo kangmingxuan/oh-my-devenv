@@ -251,7 +251,8 @@ when `zoxide` is on `PATH`. The `zi` picker uses fullscreen by default for
 non-ASCII input. Set `_ZO_FZF_OPTS` to customize it; `zi` does not read
 `FZF_DEFAULT_OPTS`. The local overlay can
 override the fzf bindings and define a custom prompt. zoxide wraps the final
-prompt after the overlay so directory tracking continues with that prompt.
+prompt after the overlay. Directory tracking continues when you reload the
+profile in the same PowerShell session.
 
 Apply installs PowerShell completions for available core commands and
 available commands in enabled stacks. It logs and skips a selected command

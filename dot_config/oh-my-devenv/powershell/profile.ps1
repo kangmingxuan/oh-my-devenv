@@ -223,6 +223,12 @@ $ohMyDevenvZoxideActivation = & {
     }
 }
 if ($ohMyDevenvZoxideActivation) {
+    # zoxide 0.10.0 leaves its guard set when another initializer replaces prompt.
+    # Its active wrapper ends with a standalone call to __zoxide_hook.
+    if ((Get-Variable -Name __zoxide_hooked -Scope Global -ValueOnly -ErrorAction Ignore) -eq 1 -and
+        [string]$Function:prompt -cnotmatch '(?m)^\s*\$null = __zoxide_hook\s*\z') {
+        Set-Variable -Name __zoxide_hooked -Scope Global -Value 0
+    }
     Invoke-Expression -Command $ohMyDevenvZoxideActivation
     if (-not $env:_ZO_FZF_OPTS) {
         # Keep the zoxide 0.10.0 picker defaults with fullscreen for Windows input.

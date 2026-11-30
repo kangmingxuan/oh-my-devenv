@@ -286,7 +286,7 @@ chezmoi 可以通过 `.chezmoiexternal` 用配置数据计算目标路径。Clau
 - 在本地 overlay 之前，将受管 PowerShell 补全脚本 dot-source 到 profile 的会话作用域。补全运行时可以调用脚本定义的辅助函数。控制台输入和输出均未重定向，或 `OH_MY_DEVENV_PROBE_PROMPT=1` 时，加载补全脚本。检查器在有重定向的新 PowerShell 进程中设置此标志。profile 返回后，检查器用 `TabExpansion2` 验证 `chezmoi` 和 `uv` 的子命令补全。
 - 本地 overlay `~/.config/oh-my-devenv/powershell/profile.local.ps1` 存在时加载它。overlay 可以重绑键位，也可以指定会话显示的提示符。最后的 zoxide 步骤负责目录跟踪的包装，并在 overlay 之后定义默认的 `z` 和 `zi` 别名。
 - 每次加载 profile 时，在可选的 overlay 步骤后，把缺失的受管目录放到 `PATH` 最前面，包括实际生效的 `GOBIN`。保留已有的 `PATH` 条目及其顺序。
-- 恢复 `PATH` 后，如果能找到 `zoxide`，在提示符初始化的最后一步运行 `zoxide init powershell`。生成的脚本包装最终的提示符，使 overlay 自定义提示符后仍能跟踪目录切换。如果 overlay 已安装 zoxide 包装，上游的初始化检查会保留它。[zoxide PowerShell 模板](https://github.com/ajeetdsouza/zoxide/blob/v0.10.0/templates/powershell.txt)
+- 恢复 `PATH` 后，如果能找到 `zoxide`，在提示符初始化的最后一步运行 `zoxide init powershell`。生成的脚本包装最终的提示符以跟踪目录切换。重新加载 profile 时，如果前面的步骤已替换该包装，则重置 zoxide 的初始化标志。现有包装仍生效时，初始化标志会保留它，包括由 overlay 安装的包装。[zoxide PowerShell 模板](https://github.com/ajeetdsouza/zoxide/blob/v0.10.0/templates/powershell.txt#L86-L98)
 - `zoxide` 位于 `PATH` 上且 `_ZO_FZF_OPTS` 未设置或为空时，在当前会话中为 `zi` 使用 zoxide 0.10.0 的默认选项，并启用全屏以支持非 ASCII 输入。保留现有的非空 `_ZO_FZF_OPTS` 值。zoxide 把 `_ZO_FZF_OPTS` 作为 `FZF_DEFAULT_OPTS` 传给 fzf，因此 `zi` 不读取用户的 `FZF_DEFAULT_OPTS`。zoxide 在 Windows 上不添加预览。[zoxide 选择器默认选项](https://github.com/ajeetdsouza/zoxide/blob/v0.10.0/src/cmd/query.rs#L93-L119)、[预览](https://github.com/ajeetdsouza/zoxide/blob/v0.10.0/src/util.rs#L54-L58)
 
 profile 只影响 PowerShell 会话。从 Windows shell 启动的应用（例如从开始菜单启动的 IDE）不会加载它。持久化的用户 `Path` 条目覆盖这些应用（第 7 节）。

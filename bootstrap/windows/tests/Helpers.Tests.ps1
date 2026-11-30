@@ -426,14 +426,15 @@ if (Get-Module -Name PSReadLine) {
         $result.Stdout | Should -BeExactly $expected
     }
 
-    It 'loads optional shell tools with PSReadLine=<ReadLine>, fzf=<Fzf>, zoxide=<Zoxide>, overlay init=<OverlayInit>, zi options=<OptionsCase>' -ForEach @(
-        @{ ReadLine = $true; Fzf = $true; Zoxide = $true; OverlayInit = $false; OptionsCase = 'unset'; ZoxideOptions = $null }
-        @{ ReadLine = $false; Fzf = $true; Zoxide = $true; OverlayInit = $false; OptionsCase = 'unset'; ZoxideOptions = $null }
-        @{ ReadLine = $true; Fzf = $false; Zoxide = $false; OverlayInit = $false; OptionsCase = 'unset'; ZoxideOptions = $null }
-        @{ ReadLine = $true; Fzf = $true; Zoxide = $false; OverlayInit = $false; OptionsCase = 'unset'; ZoxideOptions = $null }
-        @{ ReadLine = $true; Fzf = $false; Zoxide = $true; OverlayInit = $false; OptionsCase = 'empty'; ZoxideOptions = '' }
-        @{ ReadLine = $true; Fzf = $false; Zoxide = $true; OverlayInit = $true; OptionsCase = 'unset'; ZoxideOptions = $null }
-        @{ ReadLine = $true; Fzf = $false; Zoxide = $true; OverlayInit = $false; OptionsCase = 'custom'; ZoxideOptions = '--height=60% --exact' }
+    It 'loads optional shell tools <Loads> time(s) with PSReadLine=<ReadLine>, fzf=<Fzf>, zoxide=<Zoxide>, overlay init=<OverlayInit>, zi options=<OptionsCase>' -ForEach @(
+        @{ Loads = 1; ReadLine = $true; Fzf = $true; Zoxide = $true; OverlayInit = $false; OptionsCase = 'unset'; ZoxideOptions = $null }
+        @{ Loads = 1; ReadLine = $false; Fzf = $true; Zoxide = $true; OverlayInit = $false; OptionsCase = 'unset'; ZoxideOptions = $null }
+        @{ Loads = 1; ReadLine = $true; Fzf = $false; Zoxide = $false; OverlayInit = $false; OptionsCase = 'unset'; ZoxideOptions = $null }
+        @{ Loads = 1; ReadLine = $true; Fzf = $true; Zoxide = $false; OverlayInit = $false; OptionsCase = 'unset'; ZoxideOptions = $null }
+        @{ Loads = 1; ReadLine = $true; Fzf = $false; Zoxide = $true; OverlayInit = $false; OptionsCase = 'empty'; ZoxideOptions = '' }
+        @{ Loads = 1; ReadLine = $true; Fzf = $false; Zoxide = $true; OverlayInit = $false; OptionsCase = 'custom'; ZoxideOptions = '--height=60% --exact' }
+        @{ Loads = 2; ReadLine = $true; Fzf = $false; Zoxide = $true; OverlayInit = $false; OptionsCase = 'unset'; ZoxideOptions = $null }
+        @{ Loads = 2; ReadLine = $true; Fzf = $false; Zoxide = $true; OverlayInit = $true; OptionsCase = 'unset'; ZoxideOptions = $null }
     ) {
         $source = Join-Path $PSScriptRoot '../../../dot_config/oh-my-devenv/powershell'
         foreach ($file in @('profile.ps1', 'robbyrussell.omp.json', 'completions.ps1')) {
@@ -465,13 +466,19 @@ if ($env:PATH -ceq 'fixture-overlay-bin') { throw 'zoxide resolved before manage
 $global:LASTEXITCODE = 0
 {
     $global:fixtureZoxideInitCount++
-    if (-not $global:fixtureZoxideHooked) {
-        $global:fixtureZoxideHooked = $true
-        $global:fixturePreviousPrompt = $Function:prompt
+    function global:__zoxide_hook {
+        $global:fixtureTrackedDirectory = $PWD.Path
+        $global:fixtureTrackCount++
+    }
+    $global:__zoxide_hooked = Get-Variable -Name __zoxide_hooked -ValueOnly -ErrorAction Ignore
+    if ($global:__zoxide_hooked -ne 1) {
+        $global:__zoxide_hooked = 1
+        $global:__zoxide_prompt_old = $Function:prompt
         function global:prompt {
-            & $global:fixturePreviousPrompt
-            $global:fixtureTrackedDirectory = $PWD.Path
-            $global:fixtureTrackCount++
+            if ($null -ne $__zoxide_prompt_old) {
+                & $__zoxide_prompt_old
+            }
+            $null = __zoxide_hook
         }
     }
     Set-Alias -Scope Global -Name z -Value Write-Output
@@ -498,14 +505,23 @@ if ($env:PROFILE_FIXTURE_READLINE -eq 'True') {
     Set-PSReadLineOption -EditMode Windows
 }
 $global:fixtureZoxideInitCount = 0
-$global:fixtureZoxideHooked = $false
 $global:fixtureTrackedDirectory = $null
 $global:fixtureTrackCount = 0
 $ziOptionsBeforeProfile = $env:_ZO_FZF_OPTS
-. (Join-Path $PSScriptRoot 'profile.ps1')
+$prompts = @(
+    for ($load = 1; $load -le [int]$env:PROFILE_FIXTURE_LOADS; $load++) {
+        . (Join-Path $PSScriptRoot 'profile.ps1')
+        Set-Location -LiteralPath (Join-Path $PSScriptRoot "tracking-target-$load")
+        $previousTrackCount = $global:fixtureTrackCount
+        $text = prompt
+        @{
+            Text = $text
+            TrackCount = $global:fixtureTrackCount - $previousTrackCount
+            TrackedDirectory = $global:fixtureTrackedDirectory
+        }
+    }
+)
 $readLineLoaded = [bool](Get-Module -Name PSReadLine)
-Set-Location -LiteralPath (Join-Path $PSScriptRoot 'tracking-target')
-$prompt = prompt
 @{
     ReadLine = $readLineLoaded
     Fzf = if ($readLineLoaded) { @(Get-PSReadLineKeyHandler -Bound | Where-Object Function -Like 'Fzf*').Count } else { 0 }
@@ -515,16 +531,19 @@ $prompt = prompt
     ZiOptions = $env:_ZO_FZF_OPTS
     PromptBeforeOverlay = $fixturePromptBeforeOverlay
     ConfigBeforeOverlay = $fixtureConfigBeforeOverlay
-    Prompt = $prompt
+    Prompts = $prompts
     InitCount = $global:fixtureZoxideInitCount
-    TrackCount = $global:fixtureTrackCount
-    TrackedDirectory = $global:fixtureTrackedDirectory
     Loaded = $env:OH_MY_DEVENV_PROFILE_LOADED
-} | ConvertTo-Json -Compress
+} | ConvertTo-Json -Depth 3 -Compress
 '@)
-        $target = [IO.Directory]::CreateDirectory((Join-Path $TestDrive 'tracking-target')).FullName
+        $targets = @(
+            foreach ($load in 1..$Loads) {
+                [IO.Directory]::CreateDirectory((Join-Path $TestDrive "tracking-target-$load")).FullName
+            }
+        )
         $pwsh = Join-Path $PSHOME $(if ($IsWindows) { 'pwsh.exe' } else { 'pwsh' })
         $result = Invoke-NativeCommand -Executable $pwsh -Arguments @('-NoProfile', '-File', $runner) -Environment @{
+            PROFILE_FIXTURE_LOADS = $Loads.ToString()
             PROFILE_FIXTURE_READLINE = $ReadLine.ToString()
             PROFILE_FIXTURE_FZF = $Fzf.ToString()
             PROFILE_FIXTURE_ZOXIDE = $Zoxide.ToString()
@@ -549,10 +568,13 @@ $prompt = prompt
         }
         $state.PromptBeforeOverlay | Should -BeExactly 'posh> '
         $state.ConfigBeforeOverlay | Should -BeExactly (Join-Path $TestDrive 'robbyrussell.omp.json')
-        $state.Prompt | Should -BeExactly 'overlay> '
-        $state.InitCount | Should -Be ([int]$Zoxide + [int]$OverlayInit)
-        $state.TrackCount | Should -Be ([int]$Zoxide)
-        $state.TrackedDirectory | Should -Be $(if ($Zoxide) { $target })
+        $state.InitCount | Should -Be ($Loads * ([int]$Zoxide + [int]$OverlayInit))
+        $state.Prompts.Count | Should -Be $Loads
+        for ($i = 0; $i -lt $Loads; $i++) {
+            $state.Prompts[$i].Text | Should -BeExactly 'overlay> '
+            $state.Prompts[$i].TrackCount | Should -Be ([int]$Zoxide)
+            $state.Prompts[$i].TrackedDirectory | Should -Be $(if ($Zoxide) { $targets[$i] })
+        }
         $state.Loaded | Should -BeExactly '1'
     }
 
