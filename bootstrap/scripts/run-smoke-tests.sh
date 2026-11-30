@@ -1758,6 +1758,56 @@ assert_only_stack_check_ran 'Unchanged apply after the native replacement'
 assert_file_not_contains "$tmp_dir/stack-native-unchanged.log" 'Installing shell completions...'
 rm "$stack_native_target"
 
+smoke_phase "Checking completion hook package inventory triggers..."
+completion_inventory_config="$tmp_dir/completion-inventory.toml"
+: >"$completion_inventory_config"
+render_completion_inventory_hook() {
+  "$stack_chezmoi" --source="$stack_source" --config="$completion_inventory_config" --override-data "$1" \
+    execute-template --file "$stack_source/.chezmoiscripts/run_onchange_after_55-install-shell-completions.sh.tmpl"
+}
+for hook_platform in "${hook_platforms[@]}"; do
+  hook_platform_name="${hook_platform%%|*}"
+  completion_desktop_supported=false
+  case "$hook_platform_name" in
+    macos) completion_system_inventory=Brewfile; completion_desktop_supported=true ;;
+    ubuntu) completion_system_inventory=apt-packages.txt; completion_desktop_supported=true ;;
+    arch) completion_system_inventory=pacman-packages.txt; completion_desktop_supported=true ;;
+    debian | wsl) completion_system_inventory=apt-packages.txt ;;
+    unsupported) completion_system_inventory='' ;;
+  esac
+  completion_desktop_on="$(desktop_override_data "${hook_platform#*|}")"
+  completion_desktop_off="${completion_desktop_on/\"desktopBaseline\":true/\"desktopBaseline\":false}"
+  completion_desktop_omitted="${completion_desktop_on/\"desktopBaseline\":true,/}"
+  completion_render_off="$(render_completion_inventory_hook "$completion_desktop_off")"
+  completion_render_omitted="$(render_completion_inventory_hook "$completion_desktop_omitted")"
+  [[ "$completion_render_omitted" == "$completion_render_off" ]] \
+    || fail_test "$hook_platform_name completion hook must treat an omitted desktop choice as off"
+  for completion_inventory_override in "$completion_desktop_on" "$completion_desktop_off"; do
+    completion_desktop_inventory=''
+    if [[ "$completion_inventory_override" == "$completion_desktop_on" && "$completion_desktop_supported" == true ]]; then
+      completion_desktop_inventory="$completion_system_inventory"
+    fi
+    completion_render_before="$(render_completion_inventory_hook "$completion_inventory_override")"
+    for completion_inventory in "$stack_source"/bootstrap/manifests/{system,desktop}/{Brewfile,*-packages.txt}; do
+      cp "$completion_inventory" "$tmp_dir/completion-inventory.original"
+      printf '\n# smoke inventory change\n' >>"$completion_inventory"
+      completion_render_after="$(render_completion_inventory_hook "$completion_inventory_override")"
+      mv "$tmp_dir/completion-inventory.original" "$completion_inventory"
+      completion_inventory_name="${completion_inventory#"$stack_source/bootstrap/manifests/"}"
+      case "$completion_inventory_name" in
+        "system/$completion_system_inventory" | "desktop/$completion_desktop_inventory")
+          [[ "$completion_render_after" != "$completion_render_before" ]] \
+            || fail_test "$hook_platform_name completion hook ignored active inventory $completion_inventory_name"
+          ;;
+        *)
+          [[ "$completion_render_after" == "$completion_render_before" ]] \
+            || fail_test "$hook_platform_name completion hook hashed inactive inventory $completion_inventory_name"
+          ;;
+      esac
+    done
+  done
+done
+
 smoke_phase "Checking completion ownership and generator adapters..."
 
 # The generators stay on PATH for every selection.
@@ -1819,6 +1869,12 @@ synthetic_completion_data="$tmp_dir/completion-synthetic-data"
 # Each writer must preserve a local file at a generated target.
 completion_conflict_manifest="$tmp_dir/completions.conflict.txt"
 completion_conflict_data="$tmp_dir/completion-conflict"
+expect_completion_refusal() {
+  local target="$1"
+  local error_file="$tmp_dir/completion-conflict.err"
+  expect_failure "$error_file" run_completion_installer "$completion_conflict_data" install linux "$completion_conflict_manifest"
+  assert_file_contains "$error_file" "Refusing to overwrite unowned shell completion: $target"
+}
 mkdir -p "$completion_conflict_data/zsh/site-functions"
 for completion_conflict_command in uv bat; do
   if [[ "$completion_conflict_command" == uv && ! -e "$completion_stub_bin/uv" ]]; then
@@ -1827,9 +1883,7 @@ for completion_conflict_command in uv bat; do
   printf '%s\n' "$completion_conflict_command" >"$completion_conflict_manifest"
   completion_conflict_target="$completion_conflict_data/zsh/site-functions/_$completion_conflict_command"
   printf '# local completion\n' >"$completion_conflict_target"
-  expect_failure "$tmp_dir/completion-conflict.err" run_completion_installer "$completion_conflict_data" \
-    install linux "$completion_conflict_manifest"
-  assert_file_contains "$tmp_dir/completion-conflict.err" "Refusing to overwrite unowned shell completion: $completion_conflict_target"
+  expect_completion_refusal "$completion_conflict_target"
   [[ "$(<"$completion_conflict_target")" == '# local completion' ]] \
     || fail_test "Install changed an unowned completion: $completion_conflict_target"
 done
@@ -1848,6 +1902,21 @@ while IFS= read -r completion_command; do
   fi
 done <<<"$(manifest_entries "$synthetic_completion_manifest" | awk '{ print $1 }')"
 run_completion_installer "$synthetic_completion_data" install darwin "$synthetic_completion_manifest"
+printf 'uv\n' >"$completion_conflict_manifest"
+completion_conflict_target="$completion_conflict_data/zsh/site-functions/_uv"
+completion_marked_target="$synthetic_completion_data/zsh/site-functions/_uv"
+cp "$completion_marked_target" "$tmp_dir/completion-marked.original"
+for completion_link_destination in "$completion_marked_target" "$tmp_dir/missing-completion"; do
+  rm "$completion_conflict_target"
+  ln -s "$completion_link_destination" "$completion_conflict_target"
+  expect_completion_refusal "$completion_conflict_target"
+  [[ -L "$completion_conflict_target" && "$(readlink "$completion_conflict_target")" == "$completion_link_destination" ]] \
+    || fail_test "Install changed a symlink at a generated target: $completion_conflict_target"
+done
+cmp -s "$tmp_dir/completion-marked.original" "$completion_marked_target" \
+  || fail_test "Refusing a symlink changed its marked destination"
+[[ ! -e "$tmp_dir/missing-completion" ]] || fail_test "Refusing a dangling symlink created its destination"
+
 synthetic_darwin_listing="$(run_completion_installer "$synthetic_completion_data" list darwin "$synthetic_completion_manifest")"
 expected_darwin_listing="$synthetic_completion_data/zsh/site-functions/_uv
 $synthetic_completion_data/zsh/site-functions/_ruff
@@ -2633,6 +2702,13 @@ for failed_check in mise ghostty python; do
 done
 expect_failure "$check_root/usage.err" bash "$script_dir/check.sh" extra extra extra extra
 assert_file_contains "$check_root/usage.err" "$plain_error_label"
+for invalid_desktop_choice in bogus ''; do
+  desktop_arg_status=0
+  run_check_fixture "$darwin_chezmoi_data" bash "$check_root/bootstrap/scripts/check.sh" \
+    "$check_config" '' "$invalid_desktop_choice" >/dev/null 2>"$check_root/desktop-arg.err" || desktop_arg_status=$?
+  [[ "$desktop_arg_status" -eq 2 ]] || fail_test "Invalid desktop choice '$invalid_desktop_choice' must exit 2"
+  assert_file_contains "$check_root/desktop-arg.err" 'Invalid desktop baseline choice:'
+done
 # Render the hook with explicit selections, independently of the saved config.
 render_check_fixture_hook() {
   chezmoi --source="$repo_root" \

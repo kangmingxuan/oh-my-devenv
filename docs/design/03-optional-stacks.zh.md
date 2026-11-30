@@ -415,7 +415,7 @@ hash 变化只会让 hook 被调度，hook 运行的命令仍然需要拿到选�
 - 切换 agents 开关不会改变 hook 40，因为这个栈不碰 mise 配置。
 - 与切换开关无关的上线影响：Windows hook 20、30、40 和 50，以及桌面基线开启时的 hook 22，都对 `bootstrap/windows/common.ps1` 做 hash。这个文件改动后，下一次受支持的 Windows 完整 apply 会重跑它们，即使栈是关闭的，与第 2 阶段 P5 所述相同。同一改动也会改变 Windows hook 55 的补全指纹，hook 55 每次 apply 都运行。B12 需要一个遵从重定向的用户 `Path` 读取器。实现时如果可行，把它放在 `bootstrap/windows/user-path.ps1` 或 agent helper 里，不放进 `common.ps1`。如果必须改动 `common.ps1`，CHANGELOG 要写明这次一次性的重跑。
 - 厂商发布新版本时，按变更触发的 hook 的渲染输入保持不变。
-- 当两个 Unix hook 都与上次成功运行一致时，重新 apply 会跳过它们，察觉不到用户删掉的成员。直接检查能发现。
+- Unix hook 50 的渲染结果与上次成功运行一致时，重新 apply 会跳过它。agents 栈开启时，如果有成员缺失，hook 60 会让 apply 失败并显示修复命令。
 
 ### B5. 查找与检查
 

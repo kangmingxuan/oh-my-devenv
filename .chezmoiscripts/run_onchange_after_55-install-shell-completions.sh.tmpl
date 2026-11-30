@@ -6,7 +6,7 @@
 {{ includeTemplate "common-bootstrap-hashes" . -}}
 {{ if $packageManifest -}}
 # System package inventory hash: {{ include (joinPath "bootstrap/manifests/system" $packageManifest) | sha256sum }}
-{{ if and .desktopBaseline (eq (includeTemplate "desktop-platform-supported" .) "true") -}}
+{{ if and (index . "desktopBaseline") (eq (includeTemplate "desktop-platform-supported" .) "true") -}}
 # Desktop package inventory hash: {{ include (joinPath "bootstrap/manifests/desktop" $packageManifest) | sha256sum }}
 {{ end -}}
 {{ end -}}

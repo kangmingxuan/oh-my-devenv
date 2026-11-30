@@ -416,7 +416,7 @@ Rationale:
 - An agents toggle leaves hook 40 unchanged, because the stack leaves the mise configuration alone.
 - Rollout effect, separate from a toggle: Windows hooks 20, 30, 40, and 50, and hook 22 when the desktop baseline is on, hash `bootstrap/windows/common.ps1`. On the next supported full Windows apply after a change to that file, they rerun, even with the stack off, as P5 notes for phase 2. The same change alters the completion fingerprint of Windows hook 55, which runs on every apply. B12 needs a redirect-aware user `Path` reader. Put it in `bootstrap/windows/user-path.ps1` or the agent helper, not in `common.ps1`, if the implementation can. If `common.ps1` must change, the CHANGELOG states the one-time reruns.
 - A vendor release leaves the rendered inputs of change-triggered hooks unchanged.
-- When both Unix hooks match their last successful runs, a reapply skips them and does not notice a member that the user deleted. The direct check does.
+- When Unix hook 50 matches its last successful run, reapply skips it. With the agents stack on, hook 60 fails apply if a member is missing and prints the repair command.
 
 ### B5. Lookup and check
 
