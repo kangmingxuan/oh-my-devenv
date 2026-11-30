@@ -109,7 +109,7 @@ apply 之前请先把 Arch 完整升级。引导过程不会刷新软件包数�
 chezmoi init --apply https://github.com/kangmingxuan/oh-my-devenv.git
 ```
 
-如果你通过 SSH 克隆，改用 `git@github.com:kangmingxuan/oh-my-devenv.git`。chezmoi 会询问你的 Git 姓名和邮箱，再询问是否安装桌面基线、Go 工具链、Node.js 工具链和 Python 工具。三个工具栈默认开启。在 Linux 上，安装系统软件包的步骤会请求 `sudo`。
+如果你通过 SSH 克隆，改用 `git@github.com:kangmingxuan/oh-my-devenv.git`。chezmoi 会询问你的 Git 姓名和邮箱，再询问是否安装桌面基线、Go 工具链、Node.js 工具链、Python 工具和 AI agent CLI。四个工具栈默认开启。`Install AI agent CLI stack` 安装 Codex CLI、Claude Code、Antigravity CLI 和 Herdr TUI。在 Linux 上，安装系统软件包的步骤会请求 `sudo`。
 
 **3. 看到成功信号。** 在环境检查的汇总里找到 `All checks passed.`。打开一个新终端，让 shell 加载新安装的工具。
 
@@ -172,7 +172,7 @@ chezmoi 先渲染 dotfiles，再运行有序 hook。hook 从 `bootstrap/manifest
 | 任务 | 命令 |
 | --- | --- |
 | 拉取最新源码并重新应用 | `chezmoi update` |
-| 从 v0.6.0 或更早版本升级并添加工具栈选项 | `chezmoi update --init`。当前配置中的三个工具栈键都必须是布尔值。键缺失或类型无效时，普通 `chezmoi update` 会在 apply 阶段停止，`chezmoi managed` 和两个卸载脚本也会失败。先运行 `chezmoi init`，再运行 `chezmoi apply` 恢复。[升级说明](docs/03-maintenance.md#release--rollout) |
+| 升级现有配置并补齐工具栈选项 | `chezmoi update --init`。当前配置中的四个工具栈键都必须是布尔值。键缺失或类型无效时，普通 `chezmoi update` 会在 apply 阶段停止，`chezmoi managed` 和两个卸载脚本也会失败。先运行 `chezmoi init`，再运行 `chezmoi apply` 恢复。[升级说明](docs/03-maintenance.md#release--rollout) |
 | 编辑本地源码后重新应用 | `chezmoi apply` |
 | 检查环境，不应用配置也不安装工具（macOS 和 Linux） | `bash "$(chezmoi source-path)/bootstrap/scripts/check.sh"` |
 

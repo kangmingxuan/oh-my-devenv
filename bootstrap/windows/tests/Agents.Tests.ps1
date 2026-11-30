@@ -1,0 +1,169 @@
+BeforeAll {
+    $bootstrap = Join-Path $PSScriptRoot '..'
+    . (Join-Path $bootstrap 'common.ps1')
+    . (Join-Path $bootstrap 'install-agent-clis.ps1')
+
+    function New-FixtureAgentManifest {
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '',
+            Justification = 'Writes only a manifest in the temporary Pester drive.')]
+        param([string[]]$Rows)
+        $file = Join-Path $TestDrive 'agents.txt'
+        [IO.File]::WriteAllLines($file, $Rows)
+        $file
+    }
+
+    function Get-FixtureAgentRow {
+        "fixture-agent`thttps://installer.invalid/sh`thttps://installer.invalid/ps1"
+    }
+}
+
+Describe 'Agent CLI helpers' {
+    BeforeEach {
+        Mock Update-AgentPath {}
+        Mock Find-AgentCli {}
+        Mock Invoke-WebRequest {}
+        Mock Invoke-AgentInstaller {}
+    }
+
+    It 'validates <Kind> before installing any row' -ForEach @(
+        @{ Kind = 'an extra column'; Row = "other`thttps://installer.invalid/a`thttps://installer.invalid/b`textra" }
+        @{ Kind = 'a case-insensitive duplicate'; Row = "FIXTURE-AGENT`thttps://installer.invalid/a`thttps://installer.invalid/b" }
+        @{ Kind = 'a non-HTTPS URL'; Row = "other`thttp://installer.invalid/a`thttps://installer.invalid/b" }
+        @{ Kind = 'an invalid command'; Row = "--other`thttps://installer.invalid/a`thttps://installer.invalid/b" }
+    ) {
+        $manifest = New-FixtureAgentManifest -Rows @((Get-FixtureAgentRow), $Row)
+        { Install-AgentCli -ManifestPath $manifest } | Should -Throw '*agent manifest*'
+        Should -Invoke Invoke-WebRequest -Times 0 -Exactly
+    }
+
+    It 'skips a present launcher' {
+        Mock Find-AgentCli { 'fixture-agent.cmd' }
+        Install-AgentCli -ManifestPath (New-FixtureAgentManifest -Rows (Get-FixtureAgentRow))
+        Should -Invoke Invoke-WebRequest -Times 0 -Exactly
+    }
+
+    It 'refreshes Path after install and removes the script' {
+        $marker = Join-Path $TestDrive 'installed'
+        Mock Find-AgentCli { if ([IO.File]::Exists($marker)) { 'fixture-agent.exe' } }
+        Mock Invoke-AgentInstaller {
+            param($Path)
+            [IO.Path]::GetExtension($Path) | Should -BeExactly '.ps1'
+            [IO.File]::WriteAllText($marker, $Path)
+        }
+        Install-AgentCli -ManifestPath (New-FixtureAgentManifest -Rows (Get-FixtureAgentRow))
+        Should -Invoke Update-AgentPath -Times 2 -Exactly
+        Should -Invoke Invoke-WebRequest -Times 1 -Exactly
+        [IO.File]::Exists([IO.File]::ReadAllText($marker)) | Should -BeFalse
+    }
+
+    It 'cleans up if the download fails' {
+        $downloadPath = Join-Path $TestDrive 'download-path'
+        Mock Invoke-WebRequest {
+            param($OutFile)
+            [IO.File]::WriteAllText($downloadPath, $OutFile)
+            [IO.File]::WriteAllText($OutFile, 'partial download')
+            throw 'stub network failure'
+        }
+        { Install-AgentCli -ManifestPath (New-FixtureAgentManifest -Rows (Get-FixtureAgentRow)) } |
+            Should -Throw '*Could not download*stub network failure*'
+        [IO.File]::Exists([IO.File]::ReadAllText($downloadPath)) | Should -BeFalse
+        Should -Invoke Invoke-AgentInstaller -Times 0 -Exactly
+    }
+
+    It 'fails if a successful installer does not expose its launcher' {
+        { Install-AgentCli -ManifestPath (New-FixtureAgentManifest -Rows (Get-FixtureAgentRow)) } |
+            Should -Throw '*did not put fixture-agent on Path*'
+    }
+
+    It 'keeps an earlier installation and removes the temporary file after a later failure' {
+        $marker = Join-Path $TestDrive 'first-installed'
+        $tempLog = Join-Path $TestDrive 'installer-paths'
+        Mock Find-AgentCli { if ($Name -eq 'fixture-agent' -and [IO.File]::Exists($marker)) { 'fixture-agent.exe' } }
+        Mock Invoke-AgentInstaller {
+            param($Name, $Path)
+            [IO.File]::AppendAllLines($tempLog, [string[]]@($Path))
+            if ($Name -eq 'second-agent') { throw 'stub exit 29' }
+            [IO.File]::WriteAllText($marker, 'installed')
+        }
+        $manifest = New-FixtureAgentManifest -Rows @((Get-FixtureAgentRow), (Get-FixtureAgentRow).Replace('fixture-agent', 'second-agent'))
+        { Install-AgentCli -ManifestPath $manifest } | Should -Throw '*stub exit 29*'
+        [IO.File]::ReadAllText($marker) | Should -BeExactly 'installed'
+        $paths = [IO.File]::ReadAllLines($tempLog)
+        $paths.Count | Should -Be 2
+        foreach ($path in $paths) { [IO.File]::Exists($path) | Should -BeFalse }
+    }
+}
+
+Describe 'Agent installer child' {
+    It 'sees EOF and a child-only Codex setting and returns its exit code' {
+        $path = Join-Path $TestDrive 'installer.ps1'
+        [IO.File]::WriteAllText($path, @'
+if ($env:CODEX_NON_INTERACTIVE -ne '1' -or [Console]::Read() -ne -1) { exit 91 }
+exit 29
+'@)
+        $before = $env:CODEX_NON_INTERACTIVE
+        { Invoke-AgentInstaller -Name fixture-agent -Path $path } | Should -Throw '*exit 29*'
+        $env:CODEX_NON_INTERACTIVE | Should -BeExactly $before
+    }
+
+    It 'passes skip-aliases to the agy wrapper' {
+        $path = Join-Path $TestDrive 'agy.ps1'
+        [IO.File]::WriteAllText($path, 'if ($args.Count -ne 1 -or $args[0] -cne ''--skip-aliases'') { exit 92 }')
+        Invoke-AgentInstaller -Name agy -Path $path
+    }
+}
+
+Describe 'Agent launchers and redirected User Path on Windows' -Skip:(-not $IsWindows) {
+    BeforeAll {
+        . (Join-Path $bootstrap 'user-path.ps1')
+    }
+
+    It 'checks an application written by a stub installer to the fixture registry and preserves its entry on uninstall' {
+        $registry = "Software\oh-my-devenv-agent-fixture-$([Guid]::NewGuid())"
+        $record = Join-Path $TestDrive 'path-record.json'
+        $fixtureBin = [IO.Directory]::CreateDirectory((Join-Path $TestDrive 'vendor bin')).FullName
+        $launcher = Join-Path $fixtureBin 'fixture-agent.cmd'
+        $scriptShim = Join-Path $fixtureBin 'fixture-agent.ps1'
+        [IO.File]::WriteAllText($scriptShim, 'exit 99')
+        $manifest = New-FixtureAgentManifest -Rows (Get-FixtureAgentRow)
+        $originalPath = $env:PATH
+        $originalRegistry = $env:OH_MY_DEVENV_WINDOWS_PATH_REGISTRY
+        $env:OH_MY_DEVENV_WINDOWS_PATH_REGISTRY = $registry
+        try {
+            $managed = Join-Path $TestDrive 'managed'
+            Add-ManagedUserPath -Entries @($managed) -RegistryPath $registry -StatePath $record -Notify {}
+            $env:PATH = "$fixtureBin;$originalPath"
+            Find-AgentCli -Name fixture-agent | Should -BeNullOrEmpty
+            { Confirm-AgentCli -ManifestPath $manifest } | Should -Throw '*fixture-agent*not found*'
+            $env:PATH = $originalPath
+
+            Mock Invoke-WebRequest {
+                param($OutFile)
+                $installer = @'
+$ErrorActionPreference = 'Stop'
+if ([Console]::Read() -ne -1 -or $env:CODEX_NON_INTERACTIVE -cne '1') { exit 98 }
+$launcher = '__LAUNCHER__'
+[IO.File]::WriteAllText($launcher, '@echo fixture version' + [Environment]::NewLine + '@exit /b 0')
+$key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($env:OH_MY_DEVENV_WINDOWS_PATH_REGISTRY, $true)
+try { $key.SetValue('Path', $key.GetValue('Path') + ';' + [IO.Path]::GetDirectoryName($launcher)) }
+finally { $key.Dispose() }
+'@
+                [IO.File]::WriteAllText($OutFile, $installer.Replace('__LAUNCHER__', $launcher.Replace("'", "''")))
+            }
+            Install-AgentCli -ManifestPath $manifest
+            Should -Invoke Invoke-WebRequest -Times 1 -Exactly
+            Find-AgentCli -Name fixture-agent | Should -BeExactly $launcher
+            Confirm-AgentCli -ManifestPath $manifest
+            [IO.File]::WriteAllText($launcher, '@exit /b 29')
+            { Confirm-AgentCli -ManifestPath $manifest } | Should -Throw "*$launcher --version*exit 29*"
+
+            Remove-ManagedUserPath -RegistryPath $registry -StatePath $record -Notify {}
+            (Read-UserPath -RegistryPath $registry).Value | Should -BeExactly $fixtureBin
+            [IO.File]::Exists($launcher) | Should -BeTrue
+        } finally {
+            $env:PATH = $originalPath
+            $env:OH_MY_DEVENV_WINDOWS_PATH_REGISTRY = $originalRegistry
+            [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree($registry, $false)
+        }
+    }
+}

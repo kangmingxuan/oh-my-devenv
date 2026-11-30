@@ -90,14 +90,15 @@ A reviewable change is ready to merge when all of the following hold:
 
 ## Release / Rollout
 
-To upgrade from v0.6.0, run `chezmoi update --init`. It updates the source,
-keeps the saved Go choice, prompts for Node.js and Python tools with yes as
-the default, and applies. A plain `chezmoi update` pulls the source and then
-stops before managed file writes and repository hooks if a stack value is
-missing or invalid. The same guard stops `chezmoi managed` and both
-uninstallers. Run `chezmoi init` followed by `chezmoi apply` to recover.
-The active config must contain booleans for `go`, `node`, and
-`python-tools` under `[data.stacks]`.
+Run `chezmoi update --init` once when upgrading to the agents stack, including
+from v0.7.0 and v0.8.0. It keeps existing stack choices and asks `Install AI agent CLI stack` with yes as the
+default. Upgrades from v0.6.0 or earlier also get the missing toolchain prompts.
+
+A plain `chezmoi update` pulls the source and stops before managed writes and
+hooks if a stack choice is missing or invalid. The guard also stops
+`chezmoi managed` and both uninstallers. Run `chezmoi init` followed by
+`chezmoi apply` to recover. The active config requires booleans for `go`,
+`node`, `python-tools`, and `agents` under `[data.stacks]`.
 
 Users pull the latest `main` through `chezmoi update`. Because changes reach
 machines immediately, prefer:
@@ -206,6 +207,12 @@ categories:
 - **Go tools** (`bootstrap/manifests/ecosystem/go-tools.txt`): every entry pins
   an exact `module@vX.Y.Z` version so clean installs and existing machines
   converge; the installer rejects anything else.
+- **Agent CLIs** (`bootstrap/manifests/ecosystem/agent-clis.txt`): unpinned.
+  Apply installs a missing launcher from its official installer. The vendor
+  or the package manager that owns an existing copy controls its updates.
+  The baseline refresh skips agent version bumps. Use the local AI tool
+  maintenance workflow to inventory installed versions.
+
 ### uv tool requirements
 
 Use `name` or `name==version` in `bootstrap/manifests/ecosystem/uv-tools.txt`.
@@ -283,6 +290,10 @@ relevant security fixes, approaching end of support, and defects that block
 normal use without waiting for a routine refresh. Reassess the cadence if
 upstream activity or validation cost changes substantially. This document
 defines the maintenance policy; it does not create a scheduled job.
+
+Apply the [agent CLI dependency rule](#dependencies) during baseline refresh.
+Review their installer integration if needed and leave release selection with
+the vendors.
 
 Follow each ecosystem's established version-selection practice rather than
 uniformly choosing the newest release. Select a supported release line first,
@@ -432,6 +443,10 @@ the pull request cannot merge.
   those jobs consume none of the paths. It accepts only an explicit list of
   prose paths. `secret-scan` still runs. Pushes to `main`, weekly runs, and manual
   runs never skip the smoke and apply jobs.
+  `bootstrap/scripts/ci-needs-agents.sh` selects real agent installs for pull
+  requests touching the integration. Scheduled and manual runs enable agents.
+  Other pull requests and pushes to `main` disable them for full apply.
+  Smoke tests use fixture installers regardless of the event.
 - `secret-scan` runs `gitleaks` over the repository tree to catch committed
   secrets.
 - `smoke-tests-linux`, `smoke-tests-macos`, and `smoke-tests-arch` run
@@ -482,6 +497,12 @@ the pull request cannot merge.
 
 The script refuses to run unless `CI=true`, because it uninstalls from `$HOME`.
 
+Agent-enabled full apply jobs log each hook 50 install or skip, then capture
+the version, launcher, and architecture from a fresh managed shell. A
+preinstalled Unix launcher leaves that runner's cold install unverified.
+Windows retries preinstalled members in disposable user profiles and verifies
+the user Path and PowerShell profile bytes.
+
 The smoke suite is scoped to source-level bootstrap behavior and safe fixture
 operations. The [validation policy](../CONTRIBUTING.md#local-validation)
 identifies the documentation fixtures that are part of that contract; other
@@ -509,6 +530,11 @@ line output explicitly with `--format=`, and a failing producer aborts the run
 rather than shrinking the candidate list. Like the bootstrap hooks, the script
 sources `bootstrap/scripts/common.sh`, so it resolves the XDG directories and
 loads `bootstrap.env` before it computes any path.
+
+On Windows, uninstall keeps the agent binaries and vendor-specific Path
+entries. If the baseline added and recorded `%USERPROFILE%\.local\bin`,
+uninstall removes one exact occurrence. A Claude Code executable in that
+directory stays on disk and needs another Path entry to remain discoverable.
 
 ### Defaults and flags
 

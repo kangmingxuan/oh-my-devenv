@@ -23,8 +23,8 @@ initialization remains in the documented
 ## What you'll be prompted for
 
 `chezmoi` will ask for a **Git author name**, **email address**, and whether to
-install the **desktop baseline**, **Go toolchain**, **Node.js toolchain**, and
-**Python tools**. It stores the answers in this machine's local chezmoi configuration.
+install the **desktop baseline**, **Go toolchain**, **Node.js toolchain**,
+**Python tools**, and **AI agent CLIs**. It stores the answers in this machine's local chezmoi configuration.
 
 The desktop choice defaults to yes on macOS and Windows, and on Arch Linux and
 Ubuntu 26.04+ outside WSL when the init process can see a graphical-session signal
@@ -103,6 +103,49 @@ and `mise uninstall node@<version>` for each version you no longer use.
 The local `npmrc` overlay stays user-owned. The environment check still
 includes Node.js when a local mise overlay selects it.
 
+### AI agent CLI stack
+
+`Install AI agent CLI stack` defaults to yes on macOS, Linux, and native
+Windows. Apply installs missing Codex CLI (`codex`), Claude Code (`claude`),
+Google Antigravity CLI (`agy`), and Herdr TUI (`herdr`) from their official
+installers. An eligible launcher already on PATH is kept with its existing
+update mechanism. The environment check runs each launcher's `--version`.
+
+Start `codex`, `claude`, and `agy` in a new terminal and follow their
+first-run sign-in prompts. Herdr needs no account.
+
+If `claude` does not resolve, the native installer may migrate older copies.
+The migration can remove the legacy local installation and matching profile
+aliases and uninstall the old global npm package. Check for an older copy
+before apply if you intend to keep it.
+
+Set `agents = false` under `[data.stacks]` with `chezmoi edit-config`, then run
+`chezmoi apply`, to stop installing and checking the stack. For unattended init,
+pass `--promptBool 'Install AI agent CLI stack=false'`. Opt-out keeps installed
+copies and their account and configuration data. To remove a copy, first list
+matching commands in precedence order:
+
+```bash
+type -a codex claude agy herdr
+```
+
+```powershell
+Get-Command -All -Name codex, claude, agy, herdr
+```
+
+Identify the installer or package manager that owns the selected path before
+removing it. Use that package manager's uninstall command for a package-managed
+copy. For a direct install, remove only its identified launcher, installation
+files, and any vendor-specific PATH entry you no longer use. Keep account and
+configuration directories unless you also intend to erase their data.
+
+- [Codex installation methods](https://github.com/openai/codex#quickstart)
+  and the [standalone removal discussion](https://github.com/openai/codex/discussions/34373).
+- [Claude Code uninstall instructions](https://code.claude.com/docs/en/setup#uninstall-claude-code).
+- [Antigravity CLI installation locations](https://antigravity.google/docs/cli-getting-started)
+  and [PATH troubleshooting](https://antigravity.google/docs/cli/troubleshooting#configure-your-shell-path).
+- [Herdr installation methods and layout](https://herdr.dev/tui/docs/install/).
+
 ### Desktop assets
 
 On supported Ubuntu machines, the desktop baseline also manages
@@ -140,6 +183,7 @@ After a successful first `chezmoi apply`, you should have:
 - **Shells**: managed `zsh` and `bash`; `zsh` includes [oh-my-zsh](https://ohmyz.sh/) and the plugins listed in this repo’s manifest.
 - **Runtimes**: [mise](https://mise.jdx.dev/) manages core Python. The optional Go and Node.js toolchain stacks add their respective runtimes.
 - **Tooling** includes `git`, `curl`, `uv`, `shellcheck`, `shfmt`, and `pre-commit`. The default Python tools stack adds `ruff` and `basedpyright`. The default Go stack adds `golangci-lint` and the CLI tools in `bootstrap/manifests/ecosystem/go-tools.txt`.
+- **Agent CLIs**: the default agent stack adds Codex CLI, Claude Code, Antigravity CLI, and Herdr TUI.
 - **Dotfiles**: managed copies of `~/.zshrc`, `~/.bashrc`, `~/.gitconfig`, mise config, and related files — one maintainer's deliberate, opinionated defaults.
 - **Optional desktop baseline**: an all-or-nothing platform bundle with Ghostty and Maple Mono NF CN on supported workstations, plus OrbStack on macOS.
 - **Python workflow**: `uv` as the only documented package / auth / publish path; no pip-era machine-global config in the baseline.

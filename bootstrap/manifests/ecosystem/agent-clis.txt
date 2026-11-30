@@ -1,0 +1,5 @@
+# Command	Unix installer	Windows installer
+codex	https://chatgpt.com/codex/install.sh	https://chatgpt.com/codex/install.ps1
+claude	https://claude.ai/install.sh	https://claude.ai/install.ps1
+agy	https://antigravity.google/cli/install.sh	https://antigravity.google/cli/install.ps1
+herdr	https://herdr.dev/install.sh	https://herdr.dev/install.ps1

@@ -22,6 +22,7 @@
 {{- $stackGo := promptBoolOnce . "stacks.go" "Install Go toolchain stack" true -}}
 {{- $stackNode := promptBoolOnce . "stacks.node" "Install Node.js toolchain stack" true -}}
 {{- $stackPythonTools := promptBoolOnce . "stacks.python-tools" "Install Python tools stack" true -}}
+{{- $stackAgents := promptBoolOnce . "stacks.agents" "Install AI agent CLI stack" true -}}
 
 [status]
     # Keep routine run_* hooks out of `chezmoi status` so the output
@@ -48,3 +49,4 @@
     go = {{ $stackGo }}
     node = {{ $stackNode }}
     python-tools = {{ $stackPythonTools }}
+    agents = {{ $stackAgents }}

@@ -18,6 +18,8 @@ Read [AGENTS.md](../../../AGENTS.md),
 [Local Validation](../../../CONTRIBUTING.md#local-validation). The policy owns
 the cadence and ecosystem selection rules; the manifests own exact versions.
 Do not copy either into this skill or create a second version inventory.
+Apply the [agent CLI dependency rule](../../../docs/03-maintenance.md#dependencies).
+Leave agent CLI version selection to the vendor or owning package manager.
 
 Keep the execution host, schedule, notification destination, and standing
 permissions in the caller's configuration. Do not change them through this

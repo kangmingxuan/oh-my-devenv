@@ -1,10 +1,15 @@
 {{- $enabled := includeTemplate "enabled-stacks" . -}}
+{{- $stackAgents := eq (includeTemplate "stack-enabled" (dict "data" . "name" "agents")) "true" -}}
 {{- $stackGo := eq (includeTemplate "stack-enabled" (dict "data" . "name" "go")) "true" -}}
 {{- $bootstrapDir := joinPath .chezmoi.sourceDir "bootstrap" -}}
 #!/bin/bash
 {{ includeTemplate "common-bootstrap-hashes" . -}}
 # Stack selection helper hash: {{ include "bootstrap/scripts/stack-selection.sh" | sha256sum }}
 # uv tool reader hash: {{ include "bootstrap/scripts/uv-tools.sh" | sha256sum }}
+{{ if $stackAgents -}}
+# agent-clis.txt hash: {{ include "bootstrap/manifests/ecosystem/agent-clis.txt" | sha256sum }}
+# Agent helper hash: {{ include "bootstrap/scripts/install-agent-clis.sh" | sha256sum }}
+{{ end -}}
 {{ if $stackGo -}}
 # go-tools.txt hash: {{ include "bootstrap/manifests/ecosystem/go-tools.txt" | sha256sum }}
 {{ end -}}
@@ -38,5 +43,9 @@ log_phase "Syncing ecosystem tools..."
 bash "$scripts_dir/install-go-tools.sh" "$manifests_dir/ecosystem/go-tools.txt"
 {{ end -}}
 bash "$scripts_dir/install-uv-tools.sh" "$manifests_dir/ecosystem/uv-tools.txt" '{{ $enabled }}'
+
+{{ if $stackAgents -}}
+bash "$scripts_dir/install-agent-clis.sh" "$manifests_dir/ecosystem/agent-clis.txt"
+{{ end -}}
 
 log_phase_done

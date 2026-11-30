@@ -1,4 +1,7 @@
-param([Parameter(Mandatory)][ValidateSet('smoke', 'apply')][string]$Mode)
+param(
+    [Parameter(Mandatory)][ValidateSet('smoke', 'apply')][string]$Mode,
+    [switch]$Agents
+)
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -48,7 +51,7 @@ function Invoke-FixtureApply {
     Write-Host $result.Stderr
     $script:fixtureInstallLog += $result.Stdout + $result.Stderr
     if ($result.ExitCode -ne 0) { throw "Windows fixture apply exited with code $($result.ExitCode)." }
-    if ($Reapply -and ($result.Stdout + $result.Stderr) -match '(?:Syncing mise-managed|Syncing Go tools|Syncing uv tools|Installing jdx.mise|Installed PowerShell completion:)') {
+    if ($Reapply -and ($result.Stdout + $result.Stderr) -match '(?:Syncing mise-managed|Syncing Go tools|Syncing uv tools|Syncing ecosystem tools|Installing jdx.mise|Installed PowerShell completion:)') {
         throw 'Reapply ran an unchanged runtime, tool, or completion installer.'
     }
     if ($result.Stdout -notmatch 'All checks passed\.') {
@@ -663,8 +666,12 @@ $uninstallBackupRoot = Join-Path $fixture 'uninstall-backups'
 $config = Join-Path $fixture 'chezmoi.json'
 $packageManifestPath = Join-Path $source 'bootstrap/manifests/system/winget-packages.json'
 $fontManifestPath = Join-Path $source 'bootstrap/manifests/desktop/maple-mono-nf-cn.env'
+$agentManifest = Join-Path $source 'bootstrap/manifests/ecosystem/agent-clis.txt'
+$agentProbe = Join-Path $PSScriptRoot 'agent-acceptance.ps1'
+. $agentProbe
+. (Join-Path $helpers 'install-agent-clis.ps1')
 $fixtureConfig = @{
-    data = @{ name = 'Windows CI'; email = 'smoke@example.invalid'; desktopBaseline = $false; stacks = @{ go = $true; node = $true; 'python-tools' = $true } }
+    data = @{ name = 'Windows CI'; email = 'smoke@example.invalid'; desktopBaseline = $false; stacks = @{ go = $true; node = $true; 'python-tools' = $true; agents = ($Mode -eq 'apply' -and $Agents) } }
     persistentState = Join-Path $fixture 'state.boltdb'
     scriptEnv = @{ OH_MY_DEVENV_WINDOWS_BACKUP_ROOT = $backupRoot }
 }
@@ -832,7 +839,7 @@ function prompt {{ 'overlay prompt> ' }}
         $renderedRoot = Join-Path $fixture 'rendered'
         foreach ($hook in Get-ChildItem -LiteralPath (Join-Path $source '.chezmoiscripts') -Filter '*.ps1.tmpl') {
             $rendered = Invoke-FixtureChezmoi -Arguments @(
-                '--override-data', '{"desktopBaseline":true,"stacks":{"go":true,"node":true,"python-tools":true}}', 'execute-template', '--file', $hook.FullName
+                '--override-data', '{"desktopBaseline":true,"stacks":{"go":true,"node":true,"python-tools":true,"agents":true}}', 'execute-template', '--file', $hook.FullName
             )
             Set-FixtureText -Path (Join-Path $renderedRoot $hook.BaseName) -Content $rendered.Stdout
         }
@@ -967,7 +974,40 @@ function prompt {{ 'overlay prompt> ' }}
         } finally { $key.Dispose() }
     }
     $managedMissingBeforeApply = @(Get-MissingUserPathEntry -PathValue (Read-UserPath -RegistryPath $pathTarget.RegistryPath) -Entries $managedPath)
+    if ($fixtureConfig.data.stacks.agents) {
+        $agentProfiles = @(Get-FixtureAgentProfileState -ExpectedManagedText ($oldProfile + (Get-ManagedProfileLine -Destination $destination) + "`n"))
+    }
     Invoke-FixtureApply
+    $installedAgents = @()
+    if ($fixtureConfig.data.stacks.agents) {
+        Assert-FixtureAgentProfileState -State $agentProfiles
+        $userPath = Read-UserPath -RegistryPath $pathTarget.RegistryPath
+        Write-Host "Agent acceptance user Path after install: $($userPath.Value)"
+        Update-AgentPath -Go
+        foreach ($agent in Read-AgentManifest -Path $agentManifest) {
+            $name = $agent.Name
+            $launcher = Find-AgentCli -Name $name
+            if (-not $launcher) { throw "Hook 50 did not leave an agent launcher for '$name'." }
+            $installedAgents += $launcher
+            if ($fixtureInstallLog.Contains("Agent CLI ${name}: skipped installer; launcher ")) {
+                Write-Host "Agent CLI ${name}: hook 50 skipped the installer. Run cold acceptance in a disposable user profile."
+                Invoke-FixtureAgentColdInstall -Name $name -Source $source -Pwsh $pwsh
+            } elseif (-not $fixtureInstallLog.Contains("Agent CLI ${name}: installed; launcher ")) {
+                throw "Hook 50 did not record an install or skip for '$name'."
+            } elseif ($name -ceq 'herdr' -and $env:RUNNER_ARCH -ceq 'ARM64' -and
+                (Get-FixtureAgentArchitecture -Path $launcher) -ne 'x64') {
+                throw "Expected the Herdr x64 release under emulation. Found '$launcher'."
+            }
+        }
+        $probeEnvironment = @{ PATH = Get-ProfileProbePath -Go; OH_MY_DEVENV_PROFILE_LOADED = $null }
+        foreach ($variable in Get-ChildItem Env: | Where-Object Name -Match 'TOKEN|API_KEY|CREDENTIAL|PASSWORD|^(CODEX_HOME|CLAUDE_CONFIG_DIR)$') {
+            $probeEnvironment[$variable.Name] = $null
+        }
+        $probe = Invoke-NativeCommand -Executable $pwsh -Arguments @('-NoLogo', '-NonInteractive', '-File', $agentProbe,
+            '-ManifestPath', $agentManifest) -Environment $probeEnvironment -TimeoutSeconds 150
+        Write-Host $probe.Stdout
+        Write-Host $probe.Stderr
+    }
     $ownedCompletions = @(Invoke-PowerShellCompletion @completionOptions -Action list)
     if (-not $ownedCompletions.Count -or $fixtureInstallLog -notmatch 'Installed PowerShell completion:') {
         throw 'The first apply did not install PowerShell completions through hook 55.'
@@ -1353,6 +1393,7 @@ if ($env:OH_MY_DEVENV_PROFILE_LOADED -cne '1' -or $env:OH_MY_DEVENV_POSH_CONFIG 
     Update-HookPath -Managed -Go
     $enabledStacks = @($fixtureConfig.data.stacks.Keys | Where-Object { $fixtureConfig.data.stacks[$_] })
     $installedTools = @(
+        $installedAgents
         Get-PathApplication -Name mise.exe | ForEach-Object Source
         Get-MiseProfileCommand -ConfigPath $miseConfig -ShimsDirectory $managedPath[0] | ForEach-Object Path
         Confirm-EcosystemTool -GoManifest (Join-Path $source 'bootstrap/manifests/ecosystem/go-tools.txt') `
@@ -1385,7 +1426,7 @@ if ($env:OH_MY_DEVENV_PROFILE_LOADED -cne '1' -or $env:OH_MY_DEVENV_POSH_CONFIG 
     foreach ($tool in $installedTools) {
         if (-not [IO.File]::Exists($tool)) { throw "Uninstall removed the installed tool '$tool'." }
     }
-    Write-Host 'WinGet packages, mise, runtimes, and Go and uv tools remained installed.'
+    Write-Host 'Installed packages, runtimes, ecosystem tools, and any agent CLIs remained installed.'
     if ([IO.File]::ReadAllText($profilePath) -cne $oldProfile -or
         [IO.File]::ReadAllText($profileOverlay) -cne $overlayContent -or
         -not [IO.File]::Exists($gitOverlay) -or -not [IO.File]::Exists($sshOverlay) -or

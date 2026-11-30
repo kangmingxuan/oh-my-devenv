@@ -117,6 +117,8 @@ The installer scripts and platform checkers consume the following source manifes
 - `bootstrap/manifests/desktop/maple-mono-nf-cn.env`
 - `bootstrap/manifests/ecosystem/go-tools.txt`
 - `bootstrap/manifests/ecosystem/uv-tools.txt`
+- `bootstrap/manifests/ecosystem/agent-clis.txt` (Unix and Windows agent
+  installers, both checkers, and the full-apply CI probes)
 - `dot_config/mise/config.toml.tmpl` (validated natively by `mise`)
 
 If you add, rename, or remove an entry, confirm that:

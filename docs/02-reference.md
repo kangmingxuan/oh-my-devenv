@@ -23,7 +23,7 @@ installers, and shared bootstrap code, so routine re-applies are cheap.
 | 4 | `run_onchange_after_25-install-shell-assets` | Installs oh-my-zsh and the plugins from the shell manifest. |
 | 5 | `run_onchange_after_30-install-mise` | Installs [mise](https://mise.jdx.dev/) (Homebrew on macOS, installer script on Linux). |
 | 6 | `run_onchange_after_40-install-runtimes` | Runs `mise install` to fetch the pinned runtimes. |
-| 7 | `run_onchange_after_50-sync-ecosystem-tools` | Runs `go install` for Go tools when the Go stack is enabled. Runs `uv tool` for core uv tools and uv tools in enabled stacks. |
+| 7 | `run_onchange_after_50-sync-ecosystem-tools` | Runs `go install` for Go tools when the Go stack is enabled. Runs `uv tool` for core uv tools and uv tools in enabled stacks. Installs missing agent CLIs when the agents stack is enabled. |
 | 8 | `run_onchange_after_55-install-shell-completions` | Generates official CLI completion assets in the standard Bash and Zsh user data directories. |
 | 9 | `run_onchange_after_60-check` | Change-triggered wrapper around `bootstrap/scripts/check.sh`. It passes the active chezmoi config to the shared check and prints the apply-time next-steps block. The shared check prints **`All checks passed.`** and a core-tool version list on success. |
 
@@ -56,11 +56,15 @@ is the source of truth for exact packages and pinned versions.
 | Go tools | `go install` | [`bootstrap/manifests/ecosystem/go-tools.txt`](../bootstrap/manifests/ecosystem/go-tools.txt) | gopls and dlv when the Go stack is enabled |
 | Python tools | `uv tool` | [`bootstrap/manifests/ecosystem/uv-tools.txt`](../bootstrap/manifests/ecosystem/uv-tools.txt) | pre-commit. The Python tools stack adds ruff and basedpyright. |
 | Shell assets | git clone | [`bootstrap/manifests/shell/oh-my-zsh-plugins.txt`](../bootstrap/manifests/shell/oh-my-zsh-plugins.txt) | oh-my-zsh + zsh-autosuggestions, zsh-completions, zsh-syntax-highlighting |
+| Agent CLIs | Official vendor installers | [`bootstrap/manifests/ecosystem/agent-clis.txt`](../bootstrap/manifests/ecosystem/agent-clis.txt) | Codex CLI, Claude Code, Antigravity CLI, and Herdr TUI when the agents stack is enabled. |
 | Shell completions | native assets or CLI generators | [`bootstrap/manifests/shell/completions.txt`](../bootstrap/manifests/shell/completions.txt) | Bash and Zsh on Linux, Zsh on macOS, and PowerShell on Windows. An optional tab-separated stack column limits a row to that stack. |
 
-All three stacks are enabled by default. See the onboarding guide for
-[Go](01-onboarding.md#go-toolchain-stack) and
-[Node.js and Python tools](01-onboarding.md#nodejs-toolchain-and-python-tools).
+All four stacks are enabled by default. See the onboarding guide for
+[Go](01-onboarding.md#go-toolchain-stack),
+[Node.js and Python tools](01-onboarding.md#nodejs-toolchain-and-python-tools),
+and [AI agent CLIs](01-onboarding.md#ai-agent-cli-stack). The new prompt is
+`Install AI agent CLI stack`. Run `chezmoi update --init` once to add its
+saved choice to an existing configuration.
 The [stack manifest](../bootstrap/manifests/stacks.txt) lists accepted inventory
 owners.
 
