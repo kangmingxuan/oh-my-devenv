@@ -90,9 +90,10 @@ A reviewable change is ready to merge when all of the following hold:
 
 ## Release / Rollout
 
-Run `chezmoi update --init` once when upgrading to the agents stack, including
-from v0.7.0 and v0.8.0. It keeps existing stack choices and asks `Install AI agent CLI stack` with yes as the
-default. Upgrades from v0.6.0 or earlier also get the missing toolchain prompts.
+Run `chezmoi update --init` once when upgrading from v0.8.0 or earlier to
+v0.9.0 or later. It keeps existing stack choices and asks
+`Install AI agent CLI stack` with yes as the default. Upgrades from v0.6.0 or
+earlier also get the missing toolchain prompts.
 
 A plain `chezmoi update` pulls the source and stops before managed writes and
 hooks if a stack choice is missing or invalid. The guard also stops
@@ -197,8 +198,8 @@ categories:
   Removing a command or finding a native replacement makes the next install
   prune obsolete marked files. Check reports them as stale; list includes them
   until pruning. Install replaces marked regular files and refuses unowned
-  targets, including symlinks. Move an unowned file out of a generated target
-  path before retrying if you want to use the generated version. Pruning
+  targets, including directories and symlinks. Inspect the reported path and
+  move the unowned item out of it before retrying. Pruning
   preserves unmarked files and symlinks. A user-owned file of the same name
   earlier in `fpath` still takes precedence over a native asset. Generator
   adapters stay in the installer because the CLIs differ; a new command needs

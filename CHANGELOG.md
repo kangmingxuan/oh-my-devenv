@@ -7,50 +7,52 @@ versioning and release policy lives in
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-11-30
+
 ### Added
 
 - Add the default-on AI agent CLI stack on macOS, Linux, and native Windows.
   Hook 51 uses official installers for missing Codex CLI, Claude Code,
-  Antigravity CLI, and Herdr TUI launchers. Disable it with `agents = false`
-  under `[data.stacks]`. Installed copies stay on disk.
+  Antigravity CLI, and Herdr TUI launchers. Answer no to `Install AI agent CLI
+  stack` during setup, or set `agents = false` under `[data.stacks]` and
+  apply. Opting out skips installation and checks. Installed copies stay on
+  disk.
 
 ### Changed
 
-- Run `chezmoi update --init` once to save the new stack choice. If a plain
-  update already stopped on the missing choice, run `chezmoi init`, then
-  `chezmoi apply`.
-- Hook 50 syncs Go and uv tools. Hook 55 reconciles completions. These hooks
-  use the stack choices that affect their inputs. A Node toggle changes
-  runtime installation in hook 40. An agents toggle changes the agent
-  installer in hook 51 and the selection passed to the check in hook 60.
-  Both environment checks require working agent CLIs when the stack is enabled.
-- Existing machines run the updated hook 50 once on Unix and Windows,
-  rebuilding the Go tools once when Go is enabled. Unix hook 55 reruns once,
-  and Windows hook 55 refreshes completions on its next run because its
-  fingerprint changes. New hook 51 runs when agents is enabled and skips
-  launchers that are already available.
-- Unix hook 60 checks the environment on every apply, including unchanged
-  reapplies. It uses the effective desktop choice from apply. The standalone
-  check uses the saved choice.
+- Run `chezmoi update --init` once when upgrading from v0.8.0 or earlier to
+  save the new stack choice. If a plain update already stopped on the missing
+  choice, run `chezmoi init`, then `chezmoi apply`.
+- On the first apply after upgrading from v0.8.0, hook 50 reruns on Unix and
+  Windows. It runs one Go tool rebuild when Go is enabled. Unix hooks 25 and
+  55 rerun once. Windows hook 55 refreshes generated PowerShell completions
+  because its fingerprint changes. The new hook 51 runs when agents is
+  enabled and keeps launchers that already resolve.
+- Unix hook 60 now checks the environment on every apply. Windows hooks 15,
+  55, and 60 continue to run on every apply. Unix hook 60 uses the effective
+  desktop choice from apply. The standalone check uses the saved choice.
+- Changing the Node.js selection updates runtime installation in hook 40.
+  Hooks 50 and 55 use the stack choices relevant to their tools and
+  completions. Changing the agents selection controls hook 51 and the
+  launcher checks in hook 60.
 - Unix hook 55 reruns when the active system or selected desktop package
   inventory changes. It prunes generated files superseded by native
   completions before hook 60 checks them.
-- Unix hook 25 reruns once because it hashes the Oh My Zsh plugin manifest,
-  whose reader list was corrected.
-- CI uses stub installers in smoke tests. The implementing pull request,
-  later pull requests that touch the integration, weekly runs, and manual
-  runs enable real agent installs on all apply runners. Other pull requests
-  and pushes to `main` leave them off.
+- CI uses stub agent installers in smoke tests. Pull requests that touch the
+  integration, weekly runs, and manual runs enable real agent installs across
+  the apply matrix. Other pull requests and pushes to `main` leave them off.
 
 ### Fixed
 
 - Unix tool sync and checks use the absolute uv executable selected by
   global mise configuration for all `uv tool` operations.
-- Unix completion installation refuses to overwrite unowned target files,
-  including symlinks. It still refreshes marked regular files.
+- Unix hook 55 refreshes marked regular completion files and refuses to
+  overwrite unowned targets, including directories and symlinks. If hook 55
+  refuses a target, inspect the reported path. Move the unowned item out of
+  that path, then rerun `chezmoi apply`.
 - Unix uninstall preserves `~/.oh-my-zsh`, including existing custom plugins
-  and themes. Remove the tree manually after backing up any custom files you
-  want to keep.
+  and themes. To remove Oh My Zsh, back up your custom files and remove the
+  tree manually.
 
 ## [0.8.0] - 2026-11-30
 
@@ -510,7 +512,8 @@ Before the next apply, migrate manually:
   again when the mise configuration changes, and the environment check reports
   stale uv tool environments.
 
-[Unreleased]: https://github.com/kangmingxuan/oh-my-devenv/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/kangmingxuan/oh-my-devenv/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/kangmingxuan/oh-my-devenv/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/kangmingxuan/oh-my-devenv/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/kangmingxuan/oh-my-devenv/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/kangmingxuan/oh-my-devenv/compare/v0.5.1...v0.6.0

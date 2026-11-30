@@ -8,7 +8,7 @@ Changes that belong in this repository:
 
 - System packages selected as part of the maintained environment (editors, `git`, `curl`, formatting and diagnostic tools).
 - The explicitly selected, platform-specific desktop baseline on supported workstations, including OrbStack on macOS.
-- Baseline shell, Git, SSH, and runtime templates that work on macOS, Ubuntu/Debian, and Arch Linux.
+- Baseline shell, Git, SSH, and runtime templates for macOS, Ubuntu/Debian, Arch Linux, and native Windows.
 - Source-only bootstrap scripts and their smoke-test coverage.
 - Documentation describing the baseline and its maintenance.
 

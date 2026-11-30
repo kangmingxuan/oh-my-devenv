@@ -1,6 +1,6 @@
 # 技术设计：可选工具链栈
 
-状态：已接受。阶段 1（Go 栈）已在 v0.6.0 发布。阶段 2（第 10 节）已在 v0.7.0 发布。阶段 3 已推迟，见第 6 节。阶段 4（第 11 节，agents 栈）已实现。
+状态：已接受。阶段 1（Go 栈）已在 v0.6.0 发布。阶段 2（第 10 节）已在 v0.7.0 发布。阶段 3 已推迟，见第 6 节。阶段 4（第 11 节，agents 栈）已在 v0.9.0 发布。
 
 ## 决策与归属
 
@@ -266,7 +266,7 @@ hash 变化只会让 hook 被调度，hook 运行的命令仍然需要拿到选�
   - `check.sh` 的修复提示带上当前配置和检查器实际使用的集合（包括显式的空集合），这样修复安装的正是检查所要求的内容。
 - 检查器：
   - Unix hook 60 把渲染出的集合传给 `check.sh`。即使 `--override-data` 与已保存的数据不同，hook 50、55 和 60 也从同一份生效数据得到各自的选择。直接运行 `check.sh` 时从配置解析集合。
-  - `check.sh` 有两个 uv 消费者：可执行文件检查（`check_manifest_cmds`）和环境检查（`check_uv_tool_envs`）。两者都接收选中的行，并使用全局 `mise which uv` 一次解析得到的可执行文件。
+  - 两项 uv 检查都使用选中的行。`check.sh` 从 `/` 运行一次 `mise which uv` 来解析 uv。它将 `uv tool dir --bin` 返回的二进制目录传给 `check_manifest_cmds`，并将 uv 可执行文件传给 `check_uv_tool_envs`。
   - Windows hook 60 把集合传给 `check.ps1`。直接运行时从配置解析。`check.ps1` 先过滤 uv 和补全检查，再构建 profile 探测的预期。
 - Go 专用的消费者保留一个从启用集合推导出的 Go 标志：`Update-HookPath`、`Get-ManagedProfilePathEntry`、`Get-ProfileProbePath`、`Confirm-ManagedProfile` 和 `profile-probe.ps1`。
 
@@ -343,7 +343,7 @@ hash 变化只会让 hook 被调度，hook 运行的命令仍然需要拿到选�
 
 ## 11. agents 栈设计
 
-状态：2026-11-30 已接受。已实现。Windows 执行验收见 B11。
+状态：2026-11-30 已接受。已在 v0.9.0 发布。托管 CI 结果见 B11。
 
 阶段 4 新增一个 `agents` 栈，用于 Herdr 和用户最常用的 AI agent CLI。这个栈复用阶段 1 和阶段 2 的选择机制。成员由各厂商的官方安装器安装，不经过 mise。
 
@@ -473,18 +473,24 @@ Windows：
 
 ### B10. 升级
 
-- v0.7.0 及之后版本（包括 v0.8.0）的已有机器再运行一次 `chezmoi update --init`。它保留已存的三个栈值，并询问新的提示，默认回答为是。
+- 从 v0.8.0 或更早版本升级到 v0.9.0 或更高版本时，运行一次 `chezmoi update --init`。它保留已保存的工具栈选项，并询问新选项，默认回答为是。
 - 普通的 `chezmoi update` 会拉取源码，然后在 `.chezmoiignore` 中停止。在配置包含有效的 `stacks.agents` 之前，`chezmoi managed`、`uninstall.sh` 和 `uninstall.ps1` 也会停止。先运行 `chezmoi init`，再运行 `chezmoi apply` 即可恢复。
 
 ### B11. Windows 执行验收
 
-两位评审读了 Windows 脚本和仓库代码，但没有运行 Windows 安装器。实现 PR 要在 Windows x64 和 Windows ARM64 上证明：
+两位评审读了 Windows 脚本和仓库代码，但没有运行 Windows 安装器。Windows x64 和 Windows ARM64 的 apply job 必须覆盖以下检查。
 
 - 每个厂商安装器都在 `pwsh -NoProfile -File` 下、关闭 stdin 的情况下实际运行过，覆盖两种架构上的每个成员。如果 runner 已经提供某个成员、hook 51 跳过了它，就在一个一次性用户 profile 中单独运行那个安装器，确认那里的目标是冷的，并记录它的执行过程。
 - 安装后回读用户 `Path`；在一个从当前机器和用户 `Path` 起步的新会话中解析命令，做法与 profile 探测相同。
 - 验证传入 `--skip-aliases` 后，`agy.exe install` 会保留当前用户的 PowerShell 配置文件，包括受管的 `$PROFILE.CurrentUserAllHosts`。厂商包装脚本会转发这个选项。
 - 一次无改动的重新 apply，以及一次保留厂商条目的卸载。
 - Herdr 的 x64 版本在 ARM64 上通过模拟运行。
+
+#### PR #105 的托管 CI 结果
+
+- 两次运行的六个 apply job 均通过。在 Ubuntu host、Ubuntu desktop、Arch、macOS、Windows x64 和 Windows ARM64 上，hook 51 均未找到四个启动器，并运行了对应的厂商安装器。[运行 46399223927（`34372fa`）](https://github.com/kangmingxuan/oh-my-devenv/actions/runs/46399223927)、[运行 46402099820（`f663d23`）](https://github.com/kangmingxuan/oh-my-devenv/actions/runs/46402099820)。
+- 每个 runner 都在新开的 shell 中运行 `--version`，报告了 Codex CLI 0.172.0、Claude Code 2.1.332、Antigravity CLI 1.5.20 和 Herdr 0.9.5。
+- 两种 Windows 架构均记录了安装后的用户 `Path`，并确认 PowerShell profile 状态得到保留。Herdr 的 x64 二进制文件通过模拟在 Windows ARM64 上报告了版本。[Windows x64 job](https://github.com/kangmingxuan/oh-my-devenv/actions/runs/46402099820/job/141790970395)、[Windows ARM64 job](https://github.com/kangmingxuan/oh-my-devenv/actions/runs/46402099820/job/141790970369)。
 
 ### B12. CI
 
@@ -522,7 +528,7 @@ Windows：
 - 安装 helper，使用 stub 下载器和 stub 安装器：已存在的命令跳过安装器；缺失的命令只运行一次安装器；退出码非零时失败；安装器以 0 退出但命令仍缺失时失败；后面某行失败时，前面已装好的行保持不变；stdin 已关闭；`CODEX_NON_INTERACTIVE=1` 只传给子进程；临时文件在成功和失败时都被删除。
 - Unix 上的 `agy`：预置五个配置文件和一个用户 alias，首次 apply 时取消 `XDG_CONFIG_HOME` 或设为 `$HOME/.config`，因为 hook 00 会拒绝其他值。使用一个会改动 `HOME` 下配置文件的 stub `agy` 安装器，在首次 apply 之后立即比较字节。在 helper 边界单独测试非默认的 `ZDOTDIR` 和 `XDG_CONFIG_HOME`，确认调用者的配置文件和 config 文件字节不变。
 - Unix 查找：与成员同名的 shell 函数不算已安装。
-- 栈开启时，修改 agent 清单或 helper 会改变两种平台的 hook 51。修改 Go 或 uv 清单会改变 hook 50 和 55，hook 51 保持不变。Hook 60 每次 apply 都运行。栈开启时，`--version` 失败会让 apply 失败。
+- 栈开启时，修改 agent 清单或 helper 会改变两种平台的 hook 51。开启 Go 时修改 Go 清单。在另一个用例中，修改一条已选中的 uv 工具条目。验证每项修改只会改变 hook 50 和 55。Hook 60 每次 apply 都运行。栈开启时，`--version` 失败会让 apply 失败。
 - 其他栈保持不变时的切换：关、开、无改动的开、关。断言第一次开启时安装，关闭时保留启动器，且 hook 40、50、55 保持不变。用 Pester 比较 Windows 渲染，并用 stub 安装器运行 Unix apply 切换。
 - 检查：每个命令都能解析且 `--version` 退出码为 0 时通过；命令缺失时失败并给出修复提示；副本损坏时失败并显示其路径和退出码；Windows 的 `.cmd` 启动器算数，PowerShell 脚本 shim 不算；栈关闭时忽略清单。
 - Windows smoke：stub 安装器写入重定向的注册表。断言只存在于 fixture 注册表中的条目在 agent `Path` 刷新之后可见，并且一个不属于仓库的 `Path` 条目在卸载后保留。

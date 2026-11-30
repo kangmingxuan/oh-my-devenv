@@ -9,29 +9,33 @@ copy-paste customization, see [`local-overlay-examples/README.md`](local-overlay
 
 ## Bootstrap hooks
 
-`chezmoi apply` runs the before hooks, updates the managed targets, and then
-runs the after hooks from `.chezmoiscripts/`. The `run_onchange_*` hooks rerun
-when their rendered contents change. The contents include hashes of the
-manifests, installers, and shared bootstrap code each hook uses.
+`chezmoi apply` runs hooks 00 and 10 before writing managed targets. It then
+runs the after hooks from `.chezmoiscripts/`. Change-triggered (`run_onchange_*`)
+hooks run on first apply and when their rendered contents change. The contents
+include hashes of the manifests, installers, and shared code each hook uses.
 
-| Order | Hook | What it does |
-|-------|------|--------------|
-| 0 | `run_before_00-banner` | Rejects unsupported `XDG_CONFIG_HOME` before target updates, then prints the startup banner. Suppress the banner with `NO_LOGO=1`. |
-| 1 | `run_once_before_10-bootstrap` | One-time setup: backs up any pre-existing managed files and ensures minimum prerequisites. |
-| 2 | `run_onchange_after_20-install-system-packages` | Installs shared system packages — `apt` on Debian / Ubuntu, `pacman` on Arch Linux and Homebrew on macOS. |
-| 3 | `run_onchange_after_22-install-desktop-assets` | When selected, installs the platform desktop bundle: Ghostty and Maple Mono NF CN everywhere supported, plus OrbStack on macOS. |
-| 4 | `run_onchange_after_25-install-shell-assets` | Installs oh-my-zsh and the plugins from the shell manifest. |
-| 5 | `run_onchange_after_30-install-mise` | Installs [mise](https://mise.jdx.dev/) (Homebrew on macOS, installer script on Linux). |
-| 6 | `run_onchange_after_40-install-runtimes` | Runs `mise install` to fetch the pinned runtimes. |
-| 7 | `run_onchange_after_50-sync-ecosystem-tools` | Runs `go install` when the Go stack is enabled. Uses the global mise-selected uv to sync core uv tools and uv tools in enabled stacks. |
-| 8 | `run_onchange_after_51-install-agent-clis` | Uses official installers for missing agent CLIs when the agents stack is enabled. |
-| 9 | `run_onchange_after_55-install-shell-completions` | Reconciles generated completions in the standard Bash and Zsh user data directories when its inputs change, including the active system and selected desktop package inventories. |
-| 10 | `run_after_60-check` | Runs `bootstrap/scripts/check.sh` on every apply with the active chezmoi config and the effective desktop and stack choices. The shared check prints **`All checks passed.`** and a core-tool version list on success. The hook then prints next steps. |
+| Hook | Purpose | Unix cadence | Native Windows cadence |
+|------|---------|--------------|------------------------|
+| 00 | Check the Unix configuration root or the Windows environment and print the startup banner. Suppress the banner with `NO_LOGO=1`. | Every apply, before writes | Every apply, before writes |
+| 10 | Back up pre-existing managed files and ensure bootstrap prerequisites. | Once, before writes | Once, before writes |
+| 15 | Reconcile the PowerShell profile and user `Path`. | — | Every apply |
+| 20 | Install system packages with the platform package manager. | On change | On change |
+| 22 | Install the platform desktop assets when selected. | On change | On change |
+| 25 | Install Oh My Zsh and the plugins from the shell manifest. | On change | — |
+| 30 | Install mise. | On change | On change |
+| 40 | Run `mise install` for the pinned runtimes. | On change | On change |
+| 50 | Sync Go tools when Go is enabled and use global mise-selected uv to sync core and selected uv tools. | On change | On change |
+| 51 | Use official vendor installers for missing agent CLIs when the agents stack is enabled. | On change | On change |
+| 55 | Reconcile Bash and Zsh completions on Unix and PowerShell completions on Windows. On Unix, inputs include the active system and selected desktop package inventories. | On change | Every apply |
+| 60 | Run the environment check with the effective desktop and stack choices, then print next steps. | Every apply | Every apply |
 
-The table shows the Unix hooks. Windows uses PowerShell hooks, including hooks
-50 and 51 for the same tool groups. On Windows, hook 15 reconciles the profile
-and user Path on every apply. Hooks 55 and 60 run on every apply for PowerShell
-completion reconciliation and the environment check.
+See the [native Windows design](design/02-native-windows.en.md)
+and the [optional stacks design](design/03-optional-stacks.en.md) for platform
+and installer details.
+
+Hook 60 delegates to `bootstrap/scripts/check.sh` on Unix and
+`bootstrap/windows/check.ps1` on Windows. Both print **`All checks passed.`**
+and core tool versions on success.
 
 The main source manages configuration through `dot_config/` at `$HOME/.config`.
 It manages the config directory as 0755 and the three config files as 0644.
@@ -69,20 +73,23 @@ All four stacks are enabled by default. See the onboarding guide for
 [Go](01-onboarding.md#go-toolchain-stack),
 [Node.js and Python tools](01-onboarding.md#nodejs-toolchain-and-python-tools),
 and [AI agent CLIs](01-onboarding.md#ai-agent-cli-stack). The new prompt is
-`Install AI agent CLI stack`. Run `chezmoi update --init` once to add its
-saved choice to an existing configuration.
+`Install AI agent CLI stack`. See the
+[upgrade steps](03-maintenance.md#release--rollout) to add its saved choice to
+an existing configuration.
 The [stack manifest](../bootstrap/manifests/stacks.txt) lists accepted inventory
 owners.
 
 The desktop layer is controlled by the persisted `desktopBaseline` machine
-choice. It is an all-or-nothing, platform-specific bundle supported on macOS
-and on Arch Linux and Ubuntu 26.04+ outside WSL. Other environments render no
-Ghostty config and install no desktop assets. A `microsoft` kernel always
-excludes the desktop baseline, even when WSLg sets `DISPLAY`. The macOS bundle
-includes Ghostty, Maple Mono NF CN, and OrbStack. Installing the OrbStack cask
-does not complete its first-launch setup or licensing; those remain user
-actions. Using OrbStack for freelance, business, or professional work requires
-a paid [OrbStack license](https://docs.orbstack.dev/licensing).
+choice. It selects the full bundle for the platform.
+
+- macOS includes Ghostty, Maple Mono NF CN, and OrbStack. Complete OrbStack's
+  first-launch setup separately. Freelance, business, and professional use
+  requires a paid [OrbStack license](https://docs.orbstack.dev/licensing).
+- Arch Linux and Ubuntu 26.04+ outside WSL include Ghostty and Maple Mono NF
+  CN. A `microsoft` kernel excludes desktop assets, even when WSLg sets `DISPLAY`.
+- Native Windows includes PowerToys, Maple Mono NF CN, and a managed Windows
+  Terminal fragment. The bundle requires Windows Terminal on `PATH`. See the
+  [Windows desktop design](design/02-native-windows.en.md#11-desktop-baseline).
 
 Ghostty selects the manifest font through its own `font-family` configuration.
 On supported Ubuntu 26.04+ desktops outside WSL only,
@@ -136,9 +143,9 @@ bash bootstrap/scripts/uninstall.sh
 
 The environment check resolves the repository from the script location. Run it
 from any directory. It reads the platform rules and persisted `desktopBaseline`
-and stack choices through chezmoi. Omit the config argument to use chezmoi's
-normal config selection. The script exits non-zero and prints diagnostic hints
-when a check fails. Hook 60 uses the same script with apply's effective choices.
+and `[data.stacks]` choices through chezmoi. Omit the config argument to use
+chezmoi's normal config selection. The script exits non-zero and prints
+diagnostic hints when a check fails. Hook 60 uses the same script with apply's effective choices.
 Only the hook prints the next-steps block.
 
 Confirmed uninstall keeps the source checkout, local overlays, and

@@ -25,15 +25,19 @@
    - macOS 使用 `Homebrew`
    - Ubuntu / Debian 使用 `apt`
    - Arch Linux 家族使用 `pacman`
-3. **桌面资产安装器**：用户选择后，从独立清单安装完整的平台包：所有受支持平台包含 Ghostty 与 Maple Mono NF CN，macOS 额外包含 OrbStack
+   - 原生 Windows 使用 `winget`
+3. **桌面资产安装器**：从独立清单安装所选平台的桌面套件。参见[参考文档中的桌面套件](../02-reference.md#what-gets-installed)。
 4. **mise**：负责语言运行时与二进制分发工具的版本管理，如 Go / Node / Python / `golangci-lint` / `uv`
-5. **生态工具安装器**：管理使用 mise 运行时构建或运行的工具。baseline 的运行时配置变化后，该层负责重建这些工具。
+5. **语言生态工具安装器**：管理使用 mise 运行时构建或运行的工具。基线的运行时配置变化后，该层负责重建这些工具。
    - Go：`go install`（如 `gopls`、`dlv`）
    - Python：`uv tool`
    - Node：仅在确有必要时使用全局安装
 6. **Shell 资产安装器**：负责 shell 配置显式依赖、但不适合交给系统包管理器的框架与插件
    - 安装 `oh-my-zsh` 与指定插件
-7. **Agent CLI 安装器**：agents 栈开启时，使用厂商的官方安装器安装缺失的启动器。
+7. **Agent CLI 安装器**：agents 栈开启时，使用厂商的官方安装器安装缺失的启动器。参见[可选工具栈设计](03-optional-stacks.zh.md)。
+
+参见[参考文档中的 hook 表](../02-reference.md#bootstrap-hooks)，了解 Unix 和原生 Windows
+的执行频率。Windows 专用适配器见[原生 Windows 设计](02-native-windows.zh.md)。
 
 **约束：Linux 不使用 Homebrew。**
 
@@ -350,7 +354,7 @@ bat
 - hook 55 对当前平台的系统包清单和已选中的桌面包清单计算哈希。两者都可能提供原生补全，替换生成的文件。
 - 各命令的生成适配器保留在脚本中，因为各 CLI 通过不同的子命令或参数暴露补全生成。唯一的适配例外是将 Debian 包自带的 `batcat` 补全包装为 `bat`。存在原生 `bat` 文件时（例如 Arch 的包），不生成 `bat` 资产
 - 以原子方式写入每个资产，生成失败时保留先前有效的文件
-- 仅覆盖带归属标记的普通文件。保留补全目标路径上的符号链接。
+- 如果补全目标已存在，则要求它是带归属标记的普通文件。遇到符号链接或其他不符合条件的项时，拒绝覆盖并报错停止安装。
 - 为每个生成文件写入稳定的归属标记（Zsh 文件放在 `#compdef` 之后）；所有当前条目安装成功后，清理由原生资产替代或不再被清单指向的已标记文件，绝不删除未标记文件，也不跟随符号链接
 - `install`、`check`、`list` 共用同一份清单；`check` 将过时的归属文件报告为 stale，`list` 在当前目标之后附加它们，`uninstall.sh` 通过 `list` 枚举资产
 
