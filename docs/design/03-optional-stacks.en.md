@@ -1,6 +1,6 @@
 # Technical Design: Optional Toolchain Stacks
 
-Status: accepted. Phase 1 (the Go stack) shipped in v0.6.0. Phase 2 (section 10) shipped in v0.7.0. Phase 3 is not started.
+Status: accepted. Phase 1 (the Go stack) shipped in v0.6.0. Phase 2 (section 10) shipped in v0.7.0. Phase 3 is deferred; see section 6.
 
 ## Decisions and Ownership
 
@@ -13,6 +13,7 @@ User proposals and feedback on 2026-11-29:
 | Python and uv are core | The user said Python and uv could be core. The design puts them in core. |
 | Phase 1 plan | Claude proposed one Go switch, on by default, with no uninstall on disable. The user said they had no objection to that phase 1 plan. |
 | Phase 2 plan | Claude summarized the section 10 decisions to the user. The user agreed with them. |
+| Defer phase 3 | Claude recommended deferring install profiles until a concrete need appears. The user agreed. |
 
 Claude made the remaining decisions (D2–D11 and section 5) within that scope, after design reviews by Codex `gpt-6-astra`, Codex `gpt-6.2-astra`, and agy Gemini 4 Neon.
 
@@ -200,6 +201,8 @@ That probe passes `--config` for a fixture file that is not written yet, so it s
 1. **Go stack**: D2–D11 for Go on every platform, with tests and docs. This phase also proves the stack mechanism.
 2. **`node` and `python-tools` stacks**: reuse the phase 1 mechanism. `uv-tools.txt` mixes core `pre-commit` with optional tools, so it needs per-entry ownership like `completions.txt`, not a whole-file skip. Decide separately whether to enable mise idiomatic version files for `python`.
 3. **Install profiles**: named sets of stack and desktop defaults. `promptBoolOnce` keeps a stored answer, so a profile can seed a new configuration but cannot change a saved one through an ordinary prompt. Phase 3 decides how a user switches profile on an existing machine.
+   - Status: deferred. The three stack choices and `desktopBaseline` each have a default and are simple to answer at first init. `chezmoi init --prompt` or an edit of the saved values in the chezmoi configuration changes them later. The profile switch on an existing machine would cost more than the prompts it avoids.
+   - Revisit when the user sets up several machines with the same opt-outs, or when the number of choices grows enough that one-by-one answers become a burden. Then design the profiles from the actual machine types.
 
 ## 7. Validation for Phase 1
 
