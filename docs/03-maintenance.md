@@ -185,30 +185,15 @@ categories:
   `install-oh-my-zsh-assets.sh`, `bootstrap/scripts/check.sh`,
   `bootstrap/tests/smoke/render-contracts.sh`, and `bootstrap/tests/smoke/checker.sh`).
   Update all five when adding a field or special case.
-- **Shell completions**: `bootstrap/manifests/shell/completions.txt` lists one
-  command per line with an optional tab-separated owner from
-  `bootstrap/manifests/stacks.txt`. The installer detects native assets per command and shell
-  on the running machine and generates only missing assets. Package-manager
-  assets stay package-owned. Debian `batcat` wrappers expose completion as
-  `bat`; where native `bat` files exist, as in the Arch package, no `bat` asset
-  is generated.
-  `install-shell-completions.sh` reads the manifest for install, check, and list;
-  uninstall enumerates assets through `list`. On every apply, hook 55 checks
-  the current sources for selected completions on Unix and Windows. It writes
-  the full marked file only if the target is missing or its bytes differ. On
-  a successful Windows apply, hook 55 replaces old fingerprint headers with
-  the bare ownership marker for selected commands on `PATH`. It prunes obsolete
-  owned PowerShell completions.
-  Removing a command or finding a native replacement makes the next install
-  prune obsolete marked files. Check reports them as stale; list includes them
-  until pruning. Install replaces marked regular files and refuses unowned
-  targets, including directories and symlinks. Inspect the reported path and
-  move the unowned item out of it before retrying. Pruning
-  preserves unmarked files and symlinks. A user-owned file of the same name
-  earlier in `fpath` still takes precedence over a native asset. Generator
-  adapters stay in the installer because the CLIs differ; a new command needs
-  an adapter only when no existing one fits. Keep `zsh-completions` last in
-  `fpath` as fallback precedence.
+- **Shell completions**: In `bootstrap/manifests/shell/completions.txt`, use
+  `<command>` or `<command><TAB><stack>`, with a stack from
+  `bootstrap/manifests/stacks.txt`. Keep generator adapters in
+  `bootstrap/scripts/install-shell-completions.sh` and
+  `bootstrap/windows/completions.ps1`. Add an adapter only when no existing one
+  fits the new command. If installation refuses an unowned target, inspect the
+  reported path and move the unowned item before retrying. Keep
+  `zsh-completions` last in `fpath` as a fallback. See the
+  [shell completion contract](02-reference.md#shell-completion-contract).
 - **Runtimes** (mise): pinned to complete versions in
   `dot_config/mise/config.toml.tmpl`. Bump intentionally.
 - **Binary-distributed tools** (for example `golangci-lint` and `uv`): pinned

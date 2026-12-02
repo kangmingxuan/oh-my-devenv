@@ -357,14 +357,11 @@ Notes:
 
 ### `install-shell-completions`
 
-- Read `bootstrap/manifests/shell/completions.txt`, where each row is `<command>` or `<command><TAB><stack>`. Detect native files per command and shell on the running machine. Use Homebrew site-functions on macOS, system site-functions and vendor-completions for Linux Zsh, and system bash-completion files for Linux Bash. Generate only missing assets
-- Apply one shell policy per platform: Linux may receive Bash and Zsh assets, macOS Zsh assets only, in each case only where no native file exists
-- On every apply, construct the selected managed completion content from its current source. Compare it with the installed file byte for byte and write only missing or changed files.
-- Keep the command-specific generator adapters in the script, because the CLIs expose completion generation through different subcommands and flags; the one adapter exception wraps Debian package-owned `batcat` completion as `bat`. Where native `bat` files exist, as in the Arch package, no `bat` asset is generated
-- Write each asset atomically so a failing generator leaves the previous valid file in place
-- If a completion target already exists, require a marked regular file. Refuse to overwrite any other item, including a symlink, and stop with an error.
-- Stamp each generated file with a stable ownership marker (after `#compdef` in Zsh files); after every current entry installs, prune marked files superseded by native assets or no longer targeted by the manifest, and never delete unmarked files or follow symlinks
-- Serve `install`, `check`, and `list` from the same inventory; `check` reports obsolete owned files as stale, `list` appends them to the current targets, and `uninstall.sh` enumerates the assets through `list`
+- Leave native completions package-owned.
+- Keep command-specific generator adapters in the installer because CLIs expose different subcommands and flags.
+- Refuse to overwrite unowned targets to protect user files.
+- Keep `zsh-completions` last in `fpath` so it is a fallback.
+- See the [shell completion contract](../02-reference.md#shell-completion-contract) for the platform policy and installer behavior.
 
 ### `install-go-tools`
 
@@ -412,9 +409,7 @@ Dotfiles must ensure:
 For Debian/Ubuntu naming differences, keep compatibility handling minimal:
 
 - Keep shell startup support packages such as `bash-completion` in the system package layer
-- Leave native completions package-owned. Generate only missing assets during bootstrap into the standard XDG Bash and Zsh directories; shell startup only discovers them
-- Provide first-class Bash completion on Linux and intentionally limited Bash support on macOS
-- Add Homebrew's standard site-functions directory on macOS and keep `zsh-completions` last in `fpath` as a fallback
+- Leave native completions package-owned and keep `zsh-completions` as a fallback. See the [shell completion contract](../02-reference.md#shell-completion-contract) for platform coverage and discovery.
 - Use `fzf --bash` on Linux and `fzf --zsh` on macOS and Linux
 - `fd-find` maps to `fd`
 - Handle `bat` / `batcat` difference only when needed

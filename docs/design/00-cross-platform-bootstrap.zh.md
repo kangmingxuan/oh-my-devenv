@@ -355,14 +355,11 @@ bat
 
 ### `install-shell-completions`
 
-- 读取 `bootstrap/manifests/shell/completions.txt`，每行是 `<command>` 或 `<command><TAB><stack>`。在当前机器上按命令和 shell 检测原生文件。macOS 检查 Homebrew site-functions，Linux Zsh 检查系统 site-functions 和 vendor-completions，Linux Bash 检查系统 bash-completion 文件。仅生成缺失的资产
-- 按平台应用统一的 shell 策略：Linux 可生成 Bash 与 Zsh 资产，macOS 只可生成 Zsh 资产，且都只在没有原生文件时生成
-- 每次 apply 都根据当前来源构建选中的受管补全内容。逐字节与已安装文件比较，只写入缺失或有变化的文件。
-- 各命令的生成适配器保留在脚本中，因为各 CLI 通过不同的子命令或参数暴露补全生成。唯一的适配例外是将 Debian 包自带的 `batcat` 补全包装为 `bat`。存在原生 `bat` 文件时（例如 Arch 的包），不生成 `bat` 资产
-- 以原子方式写入每个资产，生成失败时保留先前有效的文件
-- 如果补全目标已存在，则要求它是带归属标记的普通文件。遇到符号链接或其他不符合条件的项时，拒绝覆盖并报错停止安装。
-- 为每个生成文件写入稳定的归属标记（Zsh 文件放在 `#compdef` 之后）；所有当前条目安装成功后，清理由原生资产替代或不再被清单指向的已标记文件，绝不删除未标记文件，也不跟随符号链接
-- `install`、`check`、`list` 共用同一份清单；`check` 将过时的归属文件报告为 stale，`list` 在当前目标之后附加它们，`uninstall.sh` 通过 `list` 枚举资产
+- 原生补全继续归包管理器所有。
+- 各 CLI 使用不同的子命令和参数，因此将各命令的生成适配器保留在安装脚本中。
+- 拒绝覆盖不归本项目所有的目标，以保护用户文件。
+- 将 `zsh-completions` 放在 `fpath` 最后，作为后备来源。
+- 平台策略和安装程序行为见 [shell completion contract](../02-reference.md#shell-completion-contract)。
 
 ### `install-go-tools`
 
@@ -410,9 +407,7 @@ dotfiles 需要保证：
 对于 Debian/Ubuntu 中的命名差异，可做最小兼容处理：
 
 - `bash-completion` 这类 shell 启动时直接依赖的支持包，继续由系统包管理器提供
-- 原生补全仍归包管理器所有。仅在 bootstrap 阶段将缺失的资产生成到标准 XDG Bash / Zsh 目录；shell 启动时只负责发现
-- Linux 的 Bash 提供完整补全，macOS Bash 刻意只保留有限支持
-- macOS 显式加入 Homebrew 标准 site-functions 目录，并将 `zsh-completions` 放在 `fpath` 最后作为 fallback
+- 原生补全继续归包管理器所有，`zsh-completions` 作为后备来源。平台覆盖范围和发现方式见 [shell completion contract](../02-reference.md#shell-completion-contract)。
 - 在 Linux 上使用 `fzf --bash`，在 macOS 和 Linux 上使用 `fzf --zsh`
 - `fd-find` 对应 `fd`
 - `bat` / `batcat` 差异按需处理
