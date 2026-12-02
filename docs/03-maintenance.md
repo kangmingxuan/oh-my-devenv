@@ -181,7 +181,7 @@ categories:
   `bootstrap/manifests/shell/oh-my-zsh-plugins.txt`. That manifest uses a strict
   two-field, order-sensitive contract shared by four readers (`dot_zshrc.tmpl`,
   `install-oh-my-zsh-assets.sh`, `bootstrap/scripts/check.sh`, and
-  `run-smoke-tests.sh`); adding a field or special case means updating all four.
+  `bootstrap/tests/smoke/render-contracts.sh`); adding a field or special case means updating all four.
 - **Shell completions**: `bootstrap/manifests/shell/completions.txt` lists one
   command per line with an optional tab-separated owner from
   `bootstrap/manifests/stacks.txt`. The installer detects native assets per command and shell
@@ -468,6 +468,7 @@ the pull request cannot merge.
   `/bin/bash` (Bash 3.2), and in an `archlinux:base` container. The suite
   renders and syntax-checks the baseline, validates contracts and deployment
   boundaries, and exercises selected behavior with stubs and temporary roots.
+  The runner sources the phases in `bootstrap/tests/smoke/` in order.
   Only `smoke-tests-linux` runs ShellCheck. The suite renders each Bash template
   for every platform arm, so one host lints all of them.
 - `apply-linux`, `apply-ubuntu-desktop`, `apply-arch`, and `apply-macos` run in

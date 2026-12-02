@@ -142,7 +142,7 @@ Describe 'The shared desktop font manifest' {
         { Read-DesktopFontManifest -Path (Join-Path $TestDrive 'missing.env') } | Should -Throw '*not found*'
     }
 
-    # Keep these cases in sync with the shared font manifest cases in run-smoke-tests.sh.
+    # Keep these cases in sync with the font manifest cases in bootstrap/tests/smoke/render-contracts.sh.
     It 'rejects <assignment>' -ForEach @(
         @{ Assignment = 'MAPLE_MONO_FAMILY='; Pattern = '*does not define MAPLE_MONO_FAMILY*' }
         @{ Assignment = 'MAPLE_MONO_FAMILY="Bad; Family"'; Pattern = '*must contain only letters, digits, spaces, and hyphens*' }

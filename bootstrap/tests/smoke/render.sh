@@ -1,0 +1,1058 @@
+# shellcheck shell=bash
+# Stack guard, XDG, shell templates and platform hook renders.
+
+# Use the production ignore template in a source with only sentinel writes.
+# Running a broken guard must never reach real bootstrap commands.
+guard_source="$tmp_dir/stack-guard-source"
+guard_home="$tmp_dir/stack-guard-home"
+guard_config="$tmp_dir/stack-guard.toml"
+mkdir -p "$guard_source/.chezmoiscripts" "$guard_home"
+cp "$repo_root/.chezmoiignore" "$guard_source/"
+cp -R "$repo_root/.chezmoitemplates" "$guard_source/"
+printf 'sentinel\n' >"$guard_source/dot_stack-guard"
+printf '#!/bin/bash\ntouch "%s/.hook-ran"\n' "$guard_home" >"$guard_source/.chezmoiscripts/run_before_guard.sh"
+mkdir -p "$guard_source/bootstrap/manifests"
+cp "$repo_root/bootstrap/manifests/stacks.txt" "$guard_source/bootstrap/manifests/"
+for guard_key in $full_stacks; do
+  for guard_value in missing nonboolean; do
+    {
+      printf '[data]\ndesktopBaseline = false\n[data.stacks]\n'
+      for stack_key in $full_stacks; do
+        if [[ "$stack_key" != "$guard_key" ]]; then
+          printf '%s = true\n' "$stack_key"
+        elif [[ "$guard_value" == nonboolean ]]; then
+          printf '%s = "false"\n' "$stack_key"
+        fi
+      done
+    } >"$guard_config"
+    expect_failure "$tmp_dir/stack-guard.err" chezmoi --config="$guard_config" --source="$guard_source" \
+      --destination="$guard_home" --persistent-state="$tmp_dir/stack-guard.boltdb" apply
+    assert_file_contains "$tmp_dir/stack-guard.err" "stacks.$guard_key"
+    assert_file_contains "$tmp_dir/stack-guard.err" 'chezmoi init'
+    [[ ! -e "$guard_home/.stack-guard" && ! -e "$guard_home/.hook-ran" ]] \
+      || fail_test "invalid stacks.$guard_key reached managed writes or a before hook"
+  done
+done
+
+# Synthetic chezmoi platform data for boundary renders. --override-data merges
+# into the host data, so every osRelease field the templates read is explicit.
+darwin_chezmoi_data='{"os":"darwin","osRelease":null,"kernel":null}'
+windows_chezmoi_data='{"os":"windows","osRelease":null,"kernel":null}'
+supported_linux_chezmoi_data='{"os":"linux","osRelease":{"id":"ubuntu","versionID":"99.04","idLike":""},"kernel":{"osrelease":"linux"}}'
+wsl_chezmoi_data='{"os":"linux","osRelease":{"id":"ubuntu","versionID":"99.04","idLike":""},"kernel":{"osrelease":"microsoft-standard-WSL2"}}'
+unsupported_chezmoi_data='{"os":"linux","osRelease":{"id":"unsupported-smoke-distro","idLike":"","versionID":""},"kernel":{"osrelease":"linux"}}'
+
+# Literal strings asserted against rendered templates.
+shared_secrets_literal="$(local_overlay_location secrets)"
+env_overlay_literal="$(local_overlay_location env)"
+bootstrap_overlay_literal="$(local_overlay_location bootstrap_env)"
+zsh_overlay_literal="$(local_overlay_location zshrc)"
+bash_overlay_literal="$(local_overlay_location bashrc)"
+gitconfig_overlay_literal="$(local_overlay_location gitconfig)"
+ssh_overlay_literal="$(local_overlay_location ssh_config)"
+ghostty_overlay_literal="$(local_overlay_location ghostty)"
+gitconfig_include_path="$(local_overlay_expand "$gitconfig_overlay_literal" exact)"
+gitconfig_include_literal="path = \"$gitconfig_include_path\""
+ssh_include_literal="Include ~/${ssh_overlay_literal#\$HOME/}"
+ghostty_include_literal="config-file = ?${ghostty_overlay_literal##*/}"
+# shellcheck disable=SC2016
+xdg_source_literal='source "$HOME/.local/share/oh-my-devenv/xdg.sh"'
+
+# The renderer test closed its own phase.
+unset log_phase_started
+smoke_phase "Checking unsupported XDG_CONFIG_HOME rejection..."
+render_template .chezmoiscripts/run_before_00-banner.sh.tmpl "$tmp_dir/xdg-banner.sh"
+for unsupported_xdg in "$tmp_dir/custom-config" "relative/config" "" "$tmp_dir/home/.config/"; do
+  for xdg_entrypoint in "$tmp_dir/xdg-banner.sh" "$script_dir/check.sh"; do
+    expect_failure "$tmp_dir/unsupported-xdg.err" env -i PATH="$PATH" HOME="$tmp_dir/home" \
+      XDG_CONFIG_HOME="$unsupported_xdg" bash "$xdg_entrypoint"
+    assert_file_contains "$tmp_dir/unsupported-xdg.err" "unsupported XDG_CONFIG_HOME='$unsupported_xdg'"
+    assert_file_contains "$tmp_dir/unsupported-xdg.err" "$tmp_dir/home/.config"
+  done
+done
+
+# Exercise chezmoi's actual before-script boundary, including a later hook.
+# All files, state, and script outputs remain under the fixture HOME.
+banner_source="$tmp_dir/banner-source"
+banner_home="$tmp_dir/banner-home"
+banner_config="$tmp_dir/banner-config.toml"
+mkdir -p "$banner_source/.chezmoiscripts" "$banner_home"
+: >"$banner_config"
+cp "$tmp_dir/xdg-banner.sh" "$banner_source/.chezmoiscripts/run_before_00-banner.sh"
+printf 'updated\n' >"$banner_source/dot_existing"
+printf 'created\n' >"$banner_source/dot_new"
+# shellcheck disable=SC2016
+printf '#!/bin/bash\nprintf ran >"$HOME/later-hook"\n' \
+  >"$banner_source/.chezmoiscripts/run_before_10-marker.sh"
+for unsupported_xdg in "$tmp_dir/custom-config" "relative/config" "" "$banner_home/.config/"; do
+  printf 'original\n' >"$banner_home/.existing"
+  expect_failure "$tmp_dir/banner-apply.err" env -i PATH="$PATH" HOME="$banner_home" \
+    XDG_CONFIG_HOME="$unsupported_xdg" chezmoi --config="$banner_config" \
+    --source="$banner_source" --destination="$banner_home" \
+    --persistent-state="$tmp_dir/banner-state.boltdb" apply --force
+  assert_file_contains "$tmp_dir/banner-apply.err" "unsupported XDG_CONFIG_HOME='$unsupported_xdg'"
+  [[ "$(cat "$banner_home/.existing")" == original && ! -e "$banner_home/.new" && ! -e "$banner_home/later-hook" ]] \
+    || fail_test "a rejected XDG_CONFIG_HOME changed targets or ran a later hook"
+done
+for supported_xdg_mode in unset default; do
+  supported_xdg_env=()
+  if [[ "$supported_xdg_mode" == default ]]; then
+    supported_xdg_env=(XDG_CONFIG_HOME="$banner_home/.config")
+  fi
+  env -i PATH="$PATH" HOME="$banner_home" ${supported_xdg_env[@]+"${supported_xdg_env[@]}"} \
+    chezmoi --config="$banner_config" --source="$banner_source" --destination="$banner_home" \
+    --persistent-state="$tmp_dir/banner-state.boltdb" apply --force >/dev/null
+  [[ "$(cat "$banner_home/.existing")" == updated && -f "$banner_home/.new" && -f "$banner_home/later-hook" ]] \
+    || fail_test "supported XDG_CONFIG_HOME did not allow apply"
+done
+
+smoke_phase "Checking XDG directory resolution..."
+xdg_resolver="$repo_root/dot_local/share/oh-my-devenv/xdg.sh"
+syntax_check bash "$xdg_resolver"
+syntax_check zsh "$xdg_resolver"
+shellcheck -s bash "$xdg_resolver"
+# shellcheck disable=SC2016
+resolve_xdg_command='source "$1"; oh_my_devenv_setup_xdg_config_home; printf "%s\n" "$XDG_CONFIG_HOME"'
+
+default_xdg="$(env -i PATH="/usr/bin:/bin" HOME="$tmp_dir/home" \
+  bash -c "$resolve_xdg_command" \
+  _ "$xdg_resolver")"
+if [[ "$default_xdg" != "$tmp_dir/home/.config" ]]; then
+  fail_test "unset XDG_CONFIG_HOME resolved to '$default_xdg'"
+fi
+
+empty_xdg="$(env -i PATH="/usr/bin:/bin" HOME="$tmp_dir/home" XDG_CONFIG_HOME="" \
+  bash -c "$resolve_xdg_command" \
+  _ "$xdg_resolver" 2>"$tmp_dir/empty-xdg.err")"
+if [[ "$empty_xdg" != "$tmp_dir/home/.config" ]]; then
+  fail_test "empty XDG_CONFIG_HOME resolved to '$empty_xdg'"
+fi
+assert_file_contains "$tmp_dir/empty-xdg.err" "ignoring unsupported XDG_CONFIG_HOME=''"
+
+custom_xdg="$(env -i PATH="/usr/bin:/bin" HOME="$tmp_dir/home" \
+  XDG_CONFIG_HOME="$tmp_dir/custom-config" \
+  bash -c "$resolve_xdg_command" \
+  _ "$xdg_resolver" 2>"$tmp_dir/custom-xdg.err")"
+if [[ "$custom_xdg" != "$tmp_dir/home/.config" ]]; then
+  fail_test "absolute XDG_CONFIG_HOME resolved to '$custom_xdg'"
+fi
+
+assert_file_contains "$tmp_dir/custom-xdg.err" "ignoring unsupported XDG_CONFIG_HOME='$tmp_dir/custom-config'"
+
+relative_xdg="$(env -i PATH="/usr/bin:/bin" HOME="$tmp_dir/home" \
+  XDG_CONFIG_HOME="relative/config" \
+  bash -c "$resolve_xdg_command" \
+  _ "$xdg_resolver" 2>"$tmp_dir/relative-xdg.err")"
+if [[ "$relative_xdg" != "$tmp_dir/home/.config" ]]; then
+  fail_test "relative XDG_CONFIG_HOME resolved to '$relative_xdg'"
+fi
+assert_file_contains "$tmp_dir/relative-xdg.err" "ignoring unsupported XDG_CONFIG_HOME='relative/config'"
+
+for resolver_shell in bash zsh; do
+  # shellcheck disable=SC2016
+  env -i PATH="/usr/bin:/bin" HOME="$tmp_dir/home" XDG_CONFIG_HOME="$tmp_dir/custom-config" \
+    "$resolver_shell" -c 'source "$1"; oh_my_devenv_setup_xdg_config_home; oh_my_devenv_setup_xdg_config_home' \
+    _ "$xdg_resolver" 2>"$tmp_dir/xdg-once.err"
+  [[ "$(wc -l <"$tmp_dir/xdg-once.err")" -eq 1 ]] || fail_test "$resolver_shell must warn once after normalizing XDG_CONFIG_HOME"
+done
+
+# shellcheck disable=SC2016
+resolve_xdg_data_command='source "$1"; oh_my_devenv_setup_xdg_data_home; printf "%s\n" "$XDG_DATA_HOME"'
+default_xdg_data="$(env -i PATH="/usr/bin:/bin" HOME="$tmp_dir/home" \
+  bash -c "$resolve_xdg_data_command" _ "$xdg_resolver")"
+if [[ "$default_xdg_data" != "$tmp_dir/home/.local/share" ]]; then
+  fail_test "unset XDG_DATA_HOME resolved to '$default_xdg_data'"
+fi
+relative_xdg_data="$(env -i PATH="/usr/bin:/bin" HOME="$tmp_dir/home" XDG_DATA_HOME="relative/data" \
+  bash -c "$resolve_xdg_data_command" _ "$xdg_resolver" 2>"$tmp_dir/relative-xdg-data.err")"
+if [[ "$relative_xdg_data" != "$tmp_dir/home/.local/share" ]]; then
+  fail_test "relative XDG_DATA_HOME resolved to '$relative_xdg_data'"
+fi
+assert_file_contains "$tmp_dir/relative-xdg-data.err" "ignoring relative XDG_DATA_HOME=relative/data"
+
+mkdir -p "$tmp_dir/home/.config/oh-my-devenv"
+printf '%s\n' 'export OH_MY_DEVENV_SMOKE_SHELL=loaded' >"$tmp_dir/home/.config/oh-my-devenv/env.sh"
+printf '%s\n' 'export OH_MY_DEVENV_SMOKE_BOOTSTRAP=loaded' >"$tmp_dir/home/.config/oh-my-devenv/bootstrap.env"
+# shellcheck disable=SC2016
+source_env_command='source "$1"; oh_my_devenv_setup_xdg_dirs; oh_my_devenv_source_env_file "$XDG_CONFIG_HOME/oh-my-devenv/env.sh"; printf "%s:%s\n" "${OH_MY_DEVENV_SMOKE_SHELL:-unset}" "${OH_MY_DEVENV_SMOKE_BOOTSTRAP:-unset}"'
+loaded_env="$(env -i PATH="/usr/bin:/bin" HOME="$tmp_dir/home" XDG_CONFIG_HOME="$tmp_dir/home/.config" \
+  bash -c "$source_env_command" \
+  _ "$xdg_resolver")"
+if [[ "$loaded_env" != "loaded:unset" ]]; then
+  fail_test "shell env consumer boundary returned '$loaded_env'"
+fi
+
+# shellcheck disable=SC2016
+source_bootstrap_command='source "$1"; printf "%s:%s\n" "${OH_MY_DEVENV_SMOKE_SHELL:-unset}" "${OH_MY_DEVENV_SMOKE_BOOTSTRAP:-unset}"'
+loaded_bootstrap="$(env -i PATH="/usr/bin:/bin" HOME="$tmp_dir/home" XDG_CONFIG_HOME="$tmp_dir/home/.config" \
+  bash -c "$source_bootstrap_command" \
+  _ "$repo_root/bootstrap/scripts/common.sh")"
+if [[ "$loaded_bootstrap" != "unset:loaded" ]]; then
+  fail_test "bootstrap env consumer boundary returned '$loaded_bootstrap'"
+fi
+
+for guarded_env_name in env.sh bootstrap.env; do
+  guarded_env_home="$tmp_dir/$guarded_env_name-must-not-move-xdg"
+  guarded_env_root="$guarded_env_home/.config"
+  mkdir -p "$guarded_env_root/oh-my-devenv"
+  printf '%s\n' 'unset XDG_CONFIG_HOME' >"$guarded_env_root/oh-my-devenv/$guarded_env_name"
+  # shellcheck disable=SC2016
+  source_moving_env_command='source "$1"; oh_my_devenv_setup_xdg_dirs; if oh_my_devenv_source_env_file "$XDG_CONFIG_HOME/oh-my-devenv/$2"; then exit 1; fi; printf "%s\n" "$XDG_CONFIG_HOME"'
+  restored_xdg="$(HOME="$guarded_env_home" XDG_CONFIG_HOME="$guarded_env_root" \
+    bash -c "$source_moving_env_command" \
+    _ "$xdg_resolver" "$guarded_env_name" 2>"$tmp_dir/$guarded_env_name-moved-xdg.err")"
+  if [[ "$restored_xdg" != "$guarded_env_root" ]]; then
+    fail_test "$guarded_env_name changed XDG_CONFIG_HOME to '$restored_xdg' despite the guard"
+  fi
+  assert_file_contains "$tmp_dir/$guarded_env_name-moved-xdg.err" "must not change XDG_CONFIG_HOME"
+done
+
+smoke_phase "Rendering and checking shell templates..."
+render_template dot_zshrc.tmpl "$tmp_dir/dot_zshrc"
+syntax_check zsh "$tmp_dir/dot_zshrc"
+assert_file_contains "$tmp_dir/dot_zshrc" "$shared_secrets_literal"
+assert_file_contains "$tmp_dir/dot_zshrc" "$zsh_overlay_literal"
+synthetic_macos_zshrc="$tmp_dir/dot_zshrc.macos"
+chezmoi --source="$repo_root" \
+  --override-data '{"chezmoi":{"os":"darwin","osRelease":null,"kernel":null}}' \
+  execute-template --file "$repo_root/dot_zshrc.tmpl" >"$synthetic_macos_zshrc"
+syntax_check zsh "$synthetic_macos_zshrc"
+# shellcheck disable=SC2016
+assert_file_contains "$synthetic_macos_zshrc" 'fpath+=("$HOMEBREW_PREFIX/share/zsh/site-functions")'
+
+syntax_check zsh "$repo_root/dot_zprofile"
+
+render_template dot_zsh/env.zsh.tmpl "$tmp_dir/env.zsh"
+syntax_check zsh "$tmp_dir/env.zsh"
+assert_file_contains "$tmp_dir/env.zsh" "$xdg_source_literal"
+assert_file_contains "$tmp_dir/env.zsh" "oh_my_devenv_setup_xdg_dirs"
+assert_file_contains "$tmp_dir/env.zsh" "oh_my_devenv_source_env_file"
+assert_file_contains "$tmp_dir/env.zsh" "$env_overlay_literal"
+assert_file_not_contains "$tmp_dir/env.zsh" "$bootstrap_overlay_literal"
+assert_file_not_contains "$tmp_dir/env.zsh" "$shared_secrets_literal"
+assert_file_not_contains "$tmp_dir/env.zsh" "$zsh_overlay_literal"
+
+# The oh-my-zsh location comes from the shared resolver; inherited ZSH and
+# ZSH_CUSTOM values must not redirect the zshrc or the installer.
+omz_home="$tmp_dir/omz-home"
+omz_elsewhere="$tmp_dir/omz-elsewhere"
+mkdir -p "$omz_home/.zsh" "$omz_home/.local/share/oh-my-devenv" "$tmp_dir/omz-empty-config"
+cp "$xdg_resolver" "$omz_home/.local/share/oh-my-devenv/xdg.sh"
+cp "$tmp_dir/env.zsh" "$omz_home/.zsh/env.zsh"
+cp "$tmp_dir/dot_zshrc" "$omz_home/.zshrc"
+omz_dir="$(HOME="$omz_home" bash -c 'source "$1"; oh_my_devenv_oh_my_zsh_dir' _ "$xdg_resolver")"
+mkdir -p "$omz_dir"
+# The stub stops the shell after reporting, so the rest of the zshrc never
+# initializes host tools such as mise or fzf.
+# shellcheck disable=SC2016
+printf 'print -r -- "$ZSH|$ZSH_CUSTOM"\nexit 0\n' >"$omz_dir/oh-my-zsh.sh"
+# shellcheck disable=SC2016
+omz_loaded="$(env -i HOME="$omz_home" PATH=/usr/bin:/bin XDG_CONFIG_HOME="$omz_home/.config" \
+  ZSH="$omz_elsewhere" ZSH_CUSTOM="$omz_elsewhere/custom" \
+  zsh -fc 'source "$HOME/.zshrc"')"
+[[ "$omz_loaded" == "$omz_dir|$omz_dir/custom" ]] \
+  || fail_test "zshrc loaded oh-my-zsh as '$omz_loaded'; expected '$omz_dir|$omz_dir/custom'"
+
+omz_stub_bin="$tmp_dir/omz-stub-bin"
+omz_git_log="$tmp_dir/omz-git.log"
+mkdir -p "$omz_stub_bin"
+cat >"$omz_stub_bin/git" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+target="${!#}"
+printf '%s\n' "$target" >>"$OMZ_GIT_LOG"
+mkdir -p "$target/.git"
+EOF
+chmod +x "$omz_stub_bin/git"
+ln -s "$(command -v zsh)" "$omz_stub_bin/zsh"
+printf '%s\n' 'example/plugin plugins/example-plugin' >"$tmp_dir/omz-plugins.txt"
+env -i HOME="$omz_home" PATH="$omz_stub_bin:/usr/bin:/bin" XDG_CONFIG_HOME="$omz_home/.config" \
+  ZSH="$omz_elsewhere" ZSH_CUSTOM="$omz_elsewhere/custom" OMZ_GIT_LOG="$omz_git_log" \
+  bash "$repo_root/bootstrap/scripts/install-oh-my-zsh-assets.sh" "$tmp_dir/omz-plugins.txt" >/dev/null
+printf '%s\n' "$omz_dir/custom/plugins/example-plugin" >"$tmp_dir/omz-git.expected"
+# The fixture oh-my-zsh directory already exists without .git, so only the
+# plugin is cloned; the installer must target the resolved custom directory.
+cmp -s "$tmp_dir/omz-git.expected" "$omz_git_log" \
+  || fail_test "oh-my-zsh installer cloned into: $(<"$omz_git_log")"
+[[ ! -e "$omz_elsewhere" ]] || fail_test "oh-my-zsh installer followed an inherited ZSH or ZSH_CUSTOM"
+
+# Render the Go-enabled Bash startup files once per OS. Use the host's
+# render in runtime fixtures and check the syntax for both systems.
+for bash_platform in "macos|$darwin_chezmoi_data" "ubuntu|$supported_linux_chezmoi_data"; do
+  for bash_template in dot_bashrc.tmpl dot_bash/env.bash.tmpl; do
+    rendered_bash="$tmp_dir/bash-${bash_platform%%|*}-$(basename "$bash_template" .tmpl)"
+    chezmoi --source="$repo_root" --override-data-file "$tmp_data_file" \
+      --override-data "{\"chezmoi\":${bash_platform#*|}}" \
+      execute-template --file "$repo_root/$bash_template" >"$rendered_bash"
+    syntax_check bash "$rendered_bash"
+    shellcheck_rendered_bash "$rendered_bash"
+  done
+done
+bash_startup_platform=ubuntu
+if [[ "$(uname -s)" == Darwin ]]; then
+  bash_startup_platform=macos
+fi
+cp "$tmp_dir/bash-$bash_startup_platform-dot_bashrc" "$tmp_dir/dot_bashrc"
+cp "$tmp_dir/bash-$bash_startup_platform-env.bash" "$tmp_dir/env.bash"
+assert_file_contains "$tmp_dir/dot_bashrc" "$shared_secrets_literal"
+assert_file_contains "$tmp_dir/dot_bashrc" "$bash_overlay_literal"
+
+assert_file_contains "$tmp_dir/env.bash" "$xdg_source_literal"
+assert_file_contains "$tmp_dir/env.bash" "oh_my_devenv_setup_xdg_dirs"
+assert_file_contains "$tmp_dir/env.bash" "oh_my_devenv_source_env_file"
+assert_file_contains "$tmp_dir/env.bash" "$env_overlay_literal"
+assert_file_not_contains "$tmp_dir/env.bash" "$bootstrap_overlay_literal"
+assert_file_not_contains "$tmp_dir/env.bash" "$shared_secrets_literal"
+assert_file_not_contains "$tmp_dir/env.bash" "$bash_overlay_literal"
+
+syntax_check sh "$repo_root/dot_profile"
+syntax_check bash "$repo_root/dot_bash_profile"
+
+# Login shells must load the shared overlay even though .bashrc returns early
+# for non-interactive shells. Source the exact login entry in a clean Bash
+# without host /etc/profile or dotfiles; every managed dependency is a fixture.
+login_home="$tmp_dir/login-home"
+mkdir -p "$login_home/.bash" "$login_home/.config/oh-my-devenv" "$login_home/.local/share/oh-my-devenv"
+cp "$repo_root/dot_bash_profile" "$login_home/.bash_profile"
+cp "$repo_root/dot_profile" "$login_home/.profile"
+cp "$xdg_resolver" "$login_home/.local/share/oh-my-devenv/xdg.sh"
+cp "$tmp_dir/env.bash" "$login_home/.bash/env.bash"
+cp "$tmp_dir/dot_bashrc" "$login_home/.bashrc"
+printf 'overlay_probe() { printf "loaded"; }\n' >"$login_home/.config/oh-my-devenv/env.sh"
+# shellcheck disable=SC2016
+login_overlay="$(env -u __BASH_ENV_DONE HOME="$login_home" XDG_CONFIG_HOME="$login_home/.config" \
+  bash --noprofile --norc -c '. "$HOME/.bash_profile"; overlay_probe')"
+[[ "$login_overlay" == loaded ]] || fail_test "non-interactive login shells must load the env.sh overlay"
+
+# path_reorder_front is the PATH API for the shared env.sh overlay. Both shells
+# run the same overlay and scenario through their deployed login entry in a
+# clean fixture HOME, and must report the same fixture-only PATH projection.
+# Fixture names include spaces, glob metacharacters, and decoys they would
+# match as patterns; the inherited PATH holds adjacent and scattered duplicates.
+# Nonfixture entries must keep their order through every move, and calls that
+# move nothing must leave PATH byte-for-byte unchanged. Empty entries (the
+# current directory) are kept in Bash; Zsh deduplicates them via typeset -U.
+path_root="$tmp_dir/path-fixture"
+for path_fixture_dir in a b c d gx 'g*' qz 'q?' '[c]' 'with space'; do
+  mkdir -p "$path_root/$path_fixture_dir"
+done
+path_inherited="$path_root/a:$path_root/a:$path_root/b:$path_root/c:$path_root/gx:$path_root/g*"
+path_inherited="$path_inherited:$path_root/qz:$path_root/q?:$path_root/with space:$path_root/[c]"
+path_inherited="$path_inherited:$path_root/d:$path_root/c:/usr/bin:/bin"
+path_overlay="$tmp_dir/path-overlay.sh"
+cat >"$path_overlay" <<'EOF'
+path_overlay_loads=$(( ${path_overlay_loads:-0} + 1 ))
+root="$OH_MY_DEVENV_SMOKE_PATH_ROOT"
+[ -n "${path_before_overlay+set}" ] || path_before_overlay="$PATH"
+path_reorder_front "$root/c" "$root/a" "" "$root/missing" "$root/c"
+EOF
+path_scenario="$tmp_dir/path-scenario.sh"
+cat >"$path_scenario" <<'EOF'
+report() { printf '%s|%s\n' "$1" "$2"; }
+root="$OH_MY_DEVENV_SMOKE_PATH_ROOT"
+report before-overlay "$path_before_overlay"
+report overlay "$PATH"
+report child "$("$OH_MY_DEVENV_SMOKE_SHELL" "$OH_MY_DEVENV_SMOKE_SHELL_FLAG" -c '. "$HOME/$1"; printf "%s" "$PATH"' _ "$OH_MY_DEVENV_SMOKE_ENTRY")"
+path_reorder_front "$root/g*" "$root/q?" "$root/[c]" "$root/with space"
+report literal "$PATH"
+path_reorder_front "$root/g*" "$root/q?" "$root/[c]" "$root/with space"
+report repeated-call "$PATH"
+path_reorder_front
+report no-args "$PATH"
+path_reorder_front "" "$root/missing" "$root/*"
+report skipped "$PATH"
+. "$HOME/$OH_MY_DEVENV_SMOKE_ENV"
+report resourced "$PATH"
+report overlay-loads "$path_overlay_loads"
+report sentinels "$i:$d:$dir:$entry:$keep"
+(
+  cd "$root" || exit 1
+  for edge in "" "a:" ":a" "::" ":b::a:"; do
+    PATH="$edge"
+    path_reorder_front a
+    report "edge:[$edge]" "$PATH"
+  done
+)
+EOF
+
+path_projection() {
+  local output="$1"
+  local line label value entry projected nonfixture baseline="" literal=""
+  local -a entries
+
+  while IFS= read -r line; do
+    label="${line%%|*}"
+    value="${line#*|}"
+    case "$label" in
+      overlay-loads | sentinels | functions | edge:*)
+        printf '%s|%s\n' "$label" "$value"
+        continue
+        ;;
+    esac
+    projected=""
+    nonfixture=""
+    IFS=: read -r -a entries <<<"$value"
+    for entry in "${entries[@]}"; do
+      if [[ "$entry" == "$path_root"/* ]]; then
+        projected="${projected:+$projected:}${entry#"$path_root"/}"
+      else
+        nonfixture="$nonfixture:$entry"
+      fi
+    done
+    # The pre-overlay PATH only supplies the nonfixture baseline; its fixture
+    # order depends on each shell's own deduplication.
+    if [[ "$label" == before-overlay ]]; then
+      baseline="$nonfixture"
+      continue
+    fi
+    printf '%s|%s\n' "$label" "$projected"
+    [[ "$nonfixture" == "$baseline" ]] || printf '%s-nonfixture|%s\n' "$label" "$nonfixture"
+    case "$label" in
+      literal) literal="$value" ;;
+      repeated-call | no-args | skipped | resourced)
+        [[ "$value" == "$literal" ]] || printf '%s-full|%s\n' "$label" "$value"
+        ;;
+    esac
+  done <<<"$output"
+}
+
+path_expected_overlay='c:a:b:gx:g*:qz:q?:with space:[c]:d'
+path_expected_literal='g*:q?:[c]:with space:c:a:b:gx:qz:d'
+path_expected="$(printf '%s\n' \
+  "functions|path_reorder_front" \
+  "overlay|$path_expected_overlay" \
+  "child|$path_expected_overlay" \
+  "literal|$path_expected_literal" \
+  "repeated-call|$path_expected_literal" \
+  "no-args|$path_expected_literal" \
+  "skipped|$path_expected_literal" \
+  "resourced|$path_expected_literal" \
+  "overlay-loads|1" \
+  "sentinels|sentinel:sentinel:sentinel:sentinel:sentinel")"
+# Edge inputs move fixture "a" (relative to the fixture root) past empty entries.
+path_expected_edges_shared="$(printf '%s\n' \
+  "edge:[]|a:" \
+  "edge:[a:]|a:" \
+  "edge:[:a]|a:")"
+path_expected_edges_bash="$(printf '%s\n' \
+  "edge:[::]|a:::" \
+  "edge:[:b::a:]|a::b::")"
+path_expected_edges_zsh="$(printf '%s\n' \
+  "edge:[::]|a:" \
+  "edge:[:b::a:]|a::b")"
+
+bash_bin="$(command -v bash)"
+zsh_bin="$(command -v zsh)"
+for path_shell in bash zsh; do
+  path_home="$tmp_dir/path-home-$path_shell"
+  mkdir -p "$path_home/.config/oh-my-devenv" "$path_home/.local/share/oh-my-devenv"
+  cp "$xdg_resolver" "$path_home/.local/share/oh-my-devenv/xdg.sh"
+  cp "$path_overlay" "$path_home/.config/oh-my-devenv/env.sh"
+  if [[ "$path_shell" == bash ]]; then
+    mkdir -p "$path_home/.bash"
+    cp "$repo_root/dot_bash_profile" "$path_home/.bash_profile"
+    cp "$repo_root/dot_profile" "$path_home/.profile"
+    cp "$tmp_dir/env.bash" "$path_home/.bash/env.bash"
+    cp "$tmp_dir/dot_bashrc" "$path_home/.bashrc"
+    path_shell_bin="$bash_bin"
+    path_shell_flag=--norc
+    path_entry=.bash_profile
+    path_env=.bash/env.bash
+    # shellcheck disable=SC2016
+    path_functions='compgen -A function path_'
+    path_shell_expected="$path_expected
+$path_expected_edges_shared
+$path_expected_edges_bash"
+  else
+    mkdir -p "$path_home/.zsh"
+    cp "$repo_root/dot_zprofile" "$path_home/.zprofile"
+    cp "$tmp_dir/env.zsh" "$path_home/.zsh/env.zsh"
+    path_shell_bin="$zsh_bin"
+    path_shell_flag=-f
+    path_entry=.zprofile
+    path_env=.zsh/env.zsh
+    # shellcheck disable=SC2016
+    path_functions='print -rl -- ${(ok)functions[(I)path_*]}'
+    path_shell_expected="$path_expected
+$path_expected_edges_shared
+$path_expected_edges_zsh"
+  fi
+  # shellcheck disable=SC2016
+  path_command='i=sentinel d=sentinel dir=sentinel entry=sentinel keep=sentinel
+. "$HOME/$OH_MY_DEVENV_SMOKE_ENTRY"
+for f in $('"$path_functions"'); do printf "functions|%s\n" "$f"; done
+. "$1"'
+  path_output="$(env -i HOME="$path_home" PATH="$path_inherited" \
+    OH_MY_DEVENV_SMOKE_PATH_ROOT="$path_root" OH_MY_DEVENV_SMOKE_SHELL="$path_shell_bin" \
+    OH_MY_DEVENV_SMOKE_SHELL_FLAG="$path_shell_flag" \
+    OH_MY_DEVENV_SMOKE_ENTRY="$path_entry" OH_MY_DEVENV_SMOKE_ENV="$path_env" \
+    "$path_shell_bin" "$path_shell_flag" -c "$path_command" _ "$path_scenario" 2>"$tmp_dir/path-$path_shell.err")" \
+    || fail_test "$path_shell path_reorder_front scenario exited with status $?"
+  [[ ! -s "$tmp_dir/path-$path_shell.err" ]] \
+    || fail_test "$path_shell path_reorder_front scenario wrote to stderr: $(cat "$tmp_dir/path-$path_shell.err")"
+  path_actual="$(path_projection "$path_output")"
+  if [[ "$path_actual" != "$path_shell_expected" ]]; then
+    printf 'Expected:\n%s\nActual:\n%s\n' "$path_shell_expected" "$path_actual" >&2
+    fail_test "$path_shell path_reorder_front contract mismatch"
+  fi
+done
+
+# Bash directory comparison must stay case-sensitive under nocasematch, and the
+# caller's option state must survive every call. Foo and foo are distinct PATH
+# strings even where the filesystem folds them to one directory. The CPU limit
+# bounds a scenario that loops instead of making progress.
+mkdir -p "$path_root/Foo" "$path_root/foo"
+# shellcheck disable=SC2016
+path_case_command='. "$HOME/.bash/env.bash"
+r="$OH_MY_DEVENV_SMOKE_PATH_ROOT"
+shopt -s nocasematch
+PATH="$r/foo:$r/Foo::$r/foo:$r/keep:$r/Foo"
+path_reorder_front "$r/Foo"; printf "upper|%s\n" "$PATH"
+path_reorder_front "$r/Foo"; printf "repeated-call|%s\n" "$PATH"
+path_reorder_front "$r/foo" "$r/Foo"; printf "both|%s\n" "$PATH"
+path_reorder_front "$r/Foo" "$r/foo"; printf "both-reversed|%s\n" "$PATH"
+path_reorder_front "" "$r/missing"; printf "skipped|%s\n" "$PATH"
+path_reorder_front; printf "no-args|%s\n" "$PATH"
+shopt -q nocasematch && printf "option|enabled\n"
+shopt -u nocasematch
+path_reorder_front "$r/foo"; printf "disabled|%s\n" "$PATH"
+shopt -q nocasematch || printf "option|disabled\n"'
+path_case_output="$(
+  ulimit -t 10
+  env -i HOME="$tmp_dir/path-home-bash" PATH="$path_inherited" \
+    OH_MY_DEVENV_SMOKE_PATH_ROOT="$path_root" \
+    "$bash_bin" --norc -c "$path_case_command" 2>"$tmp_dir/path-case.err"
+)" || fail_test "bash nocasematch path_reorder_front scenario exited with status $?"
+[[ ! -s "$tmp_dir/path-case.err" ]] \
+  || fail_test "bash nocasematch path_reorder_front scenario wrote to stderr: $(cat "$tmp_dir/path-case.err")"
+path_case_expected="$(printf '%s\n' \
+  "upper|$path_root/Foo:$path_root/foo::$path_root/foo:$path_root/keep" \
+  "repeated-call|$path_root/Foo:$path_root/foo::$path_root/foo:$path_root/keep" \
+  "both|$path_root/foo:$path_root/Foo::$path_root/keep" \
+  "both-reversed|$path_root/Foo:$path_root/foo::$path_root/keep" \
+  "skipped|$path_root/Foo:$path_root/foo::$path_root/keep" \
+  "no-args|$path_root/Foo:$path_root/foo::$path_root/keep" \
+  "option|enabled" \
+  "disabled|$path_root/foo:$path_root/Foo::$path_root/keep" \
+  "option|disabled")"
+if [[ "$path_case_output" != "$path_case_expected" ]]; then
+  printf 'Expected:\n%s\nActual:\n%s\n' "$path_case_expected" "$path_case_output" >&2
+  fail_test "bash path_reorder_front must compare directories case-sensitively under nocasematch"
+fi
+
+# Both shells put the mise shim directory first, resolved with mise's own
+# precedence: MISE_SHIMS_DIR, then MISE_DATA_DIR, then XDG_DATA_HOME.
+# The fixture root contains spaces so every path stays a single argument.
+mise_root="$tmp_dir/mise shims fixture"
+mise_home="$mise_root/home"
+# The default data root comes from the XDG resolver, which has its own tests;
+# only mise's "<data root>/mise/shims" layout is asserted here.
+# shellcheck disable=SC2016
+mise_default_data="$(env -i HOME="$mise_home" bash -c 'source "$1"; oh_my_devenv_resolve_xdg_data_home' _ "$xdg_resolver")"
+mkdir -p "$mise_default_data/mise/shims" "$mise_root/xdg-data/mise/shims" \
+  "$mise_root/mise-data/shims" "$mise_root/shims-override" "$mise_root/empty-config"
+cp "$tmp_dir/env.bash" "$mise_root/env.bash"
+cp "$tmp_dir/env.zsh" "$mise_root/env.zsh"
+mkdir -p "$mise_home/.local/share/oh-my-devenv"
+cp "$xdg_resolver" "$mise_home/.local/share/oh-my-devenv/xdg.sh"
+for mise_case in default xdg-data mise-data shims-dir; do
+  mise_env=()
+  case "$mise_case" in
+    default)
+      expected_shims="$mise_default_data/mise/shims"
+      ;;
+    xdg-data)
+      mise_env=("XDG_DATA_HOME=$mise_root/xdg-data")
+      expected_shims="$mise_root/xdg-data/mise/shims"
+      ;;
+    mise-data)
+      mise_env=("XDG_DATA_HOME=$mise_root/xdg-data" "MISE_DATA_DIR=$mise_root/mise-data")
+      expected_shims="$mise_root/mise-data/shims"
+      ;;
+    shims-dir)
+      mise_env=("MISE_DATA_DIR=$mise_root/mise-data" "MISE_SHIMS_DIR=$mise_root/shims-override")
+      expected_shims="$mise_root/shims-override"
+      ;;
+  esac
+  for mise_shell in bash zsh; do
+    # shellcheck disable=SC2016
+    actual_shims="$(env -i HOME="$mise_home" PATH=/usr/bin:/bin XDG_CONFIG_HOME="$mise_home/.config" \
+      ${mise_env[@]+"${mise_env[@]}"} \
+      "$mise_shell" -c '. "$1"; printf "%s\n" "${PATH%%:*}"' _ "$mise_root/env.$mise_shell")"
+    [[ "$actual_shims" == "$expected_shims" ]] \
+      || fail_test "$mise_shell mise shims for $mise_case resolved to '$actual_shims'; expected '$expected_shims'"
+  done
+done
+
+smoke_phase "Rendering and checking chezmoi hooks..."
+render_stack_template_cases() {
+  local template="$1" output="$2" chezmoi_data="$3"
+  shift 3
+  local state value stacks_json override
+
+  for state in "$@"; do
+    value="$state"
+    if [[ "$state" == missing ]]; then
+      value=''
+    fi
+    stacks_json="$(stack_fixture_data json true "go=$value")" || return 1
+    override="{\"desktopBaseline\":true,\"stacks\":$stacks_json,\"chezmoi\":$chezmoi_data}"
+    case "$state" in
+      true | false)
+        chezmoi --source="$repo_root" --override-data "$override" execute-template \
+          --file "$repo_root/$template" >"$output.$state"
+        ;;
+      *)
+        expect_failure "$output.err" chezmoi --source="$repo_root" --override-data "$override" \
+          execute-template --file "$repo_root/$template"
+        assert_file_contains "$output.err" 'chezmoi init'
+        ;;
+    esac
+  done
+}
+
+check_rendered_toml() {
+  local rendered="$1" description="$2"
+  # shellcheck disable=SC2016
+  chezmoi --source="$repo_root" execute-template --with-stdin '{{ .chezmoi.stdin | fromToml | toJson }}' \
+    <"$rendered" >/dev/null || fail_test "invalid TOML in $description"
+}
+
+mise_template=dot_config/mise/config.toml.tmpl
+render_stack_template_cases "$mise_template" "$tmp_dir/mise-config" '{}' true false missing '"false"'
+render_stack_template_cases "$mise_template" "$tmp_dir/windows-mise-config" "$windows_chezmoi_data" missing '"false"'
+assert_file_contains "$tmp_dir/mise-config.true" 'go = '
+assert_file_not_contains "$tmp_dir/mise-config.false" 'go = '
+check_rendered_toml "$tmp_dir/mise-config.true" "$mise_template"
+mise_sha256=(sha256sum)
+if ! command -v sha256sum >/dev/null 2>&1; then
+  require_command shasum
+  mise_sha256=(shasum -a 256)
+fi
+mise_hash_on="$("${mise_sha256[@]}" <"$tmp_dir/mise-config.true" | cut -d ' ' -f 1)"
+mise_hash_off="$("${mise_sha256[@]}" <"$tmp_dir/mise-config.false" | cut -d ' ' -f 1)"
+
+# Render every hook for synthetic platforms so each package-manager and desktop
+# template arm is syntax-checked and linted on any host.
+hook_platforms=(
+  "macos|$darwin_chezmoi_data"
+  "ubuntu|$supported_linux_chezmoi_data"
+  'debian|{"os":"linux","osRelease":{"id":"debian","versionID":"13","idLike":""},"kernel":{"osrelease":"linux"}}'
+  'arch|{"os":"linux","osRelease":{"id":"arch","idLike":"","versionID":""},"kernel":{"osrelease":"linux"}}'
+  "wsl|$wsl_chezmoi_data"
+  "unsupported|$unsupported_chezmoi_data"
+)
+for hook_platform in "${hook_platforms[@]}" "windows|$windows_chezmoi_data"; do
+  hook_platform_name="${hook_platform%%|*}"
+  platform_data="${hook_platform#*|}"
+  platform_override="$(desktop_override_data "$platform_data")"
+
+  if [[ "$hook_platform_name" == windows ]]; then
+    mise_hash_label='mise config'
+    stack_templates=(
+      dot_config/oh-my-devenv/powershell/stack-go.txt.tmpl
+      .chezmoiscripts/run_after_15-profile.ps1.tmpl
+      .chezmoiscripts/run_onchange_after_40-install-runtimes.ps1.tmpl
+      .chezmoiscripts/run_onchange_after_50-sync-ecosystem-tools.ps1.tmpl
+      .chezmoiscripts/run_onchange_after_51-install-agent-clis.ps1.tmpl
+      .chezmoiscripts/run_after_55-install-shell-completions.ps1.tmpl
+      .chezmoiscripts/run_after_60-check.ps1.tmpl
+    )
+  else
+    mise_hash_label='mise config hash'
+    stack_templates=(
+      dot_zsh/env.zsh.tmpl
+      .chezmoiscripts/run_onchange_after_40-install-runtimes.sh.tmpl
+      .chezmoiscripts/run_onchange_after_50-sync-ecosystem-tools.sh.tmpl
+      .chezmoiscripts/run_onchange_after_51-install-agent-clis.sh.tmpl
+      .chezmoiscripts/run_after_55-install-shell-completions.sh.tmpl
+      .chezmoiscripts/run_after_60-check.sh.tmpl
+    )
+    if [[ "$hook_platform_name" == macos || "$hook_platform_name" == ubuntu ]]; then
+      stack_templates+=(dot_bash/env.bash.tmpl)
+    fi
+  fi
+  for stack_template in "${stack_templates[@]}"; do
+    stack_render="$tmp_dir/$hook_platform_name-${stack_template##*/}"
+    stack_true_render="$stack_render.true"
+    stack_states=(true false)
+    # Test invalid stack data on one platform per family for templates
+    # without OS branches. The shell environments retain their OS cases.
+    if [[ "$hook_platform_name" == macos || "$hook_platform_name" == windows || "$stack_template" == dot_*/env.*.tmpl ]]; then
+      stack_states+=(missing '"false"')
+    fi
+    if [[ "$stack_template" == dot_bash/env.bash.tmpl ]]; then
+      stack_true_render="$tmp_dir/bash-$hook_platform_name-env.bash"
+      stack_states=(false missing '"false"')
+    fi
+    render_stack_template_cases "$stack_template" "$stack_render" "$platform_data" "${stack_states[@]}"
+    if cmp -s "$stack_true_render" "$stack_render.false"; then
+      fail_test "$stack_template rendered identically with Go on and off for $hook_platform_name"
+    fi
+    if [[ "$stack_template" == */run_onchange_after_40-install-runtimes.*.tmpl ]]; then
+      # Reuse the config hashes already embedded in both rendered hooks.
+      [[ "$(sed -n "s/^# $mise_hash_label: //p" "$stack_true_render")" == "$mise_hash_on" ]] \
+        || fail_test "$hook_platform_name mise config differs from the reference with Go on"
+      [[ "$(sed -n "s/^# $mise_hash_label: //p" "$stack_render.false")" == "$mise_hash_off" ]] \
+        || fail_test "$hook_platform_name mise config differs from the reference with Go off"
+    fi
+    case "$stack_template" in
+      */env.bash.tmpl | */env.zsh.tmpl)
+        stack_shell="${stack_template%.tmpl}"
+        syntax_check "${stack_shell##*.}" "$stack_render.false"
+        assert_file_not_contains "$stack_render.false" GOPATH
+        assert_file_not_contains "$stack_render.false" GOBIN
+        ;;
+      */stack-go.txt.tmpl)
+        [[ "$(<"$stack_render.true")" == true && "$(<"$stack_render.false")" == false ]] \
+          || fail_test 'PowerShell profile stack data must be a single boolean literal'
+        ;;
+      *.sh.tmpl)
+        syntax_check bash "$stack_render.false"
+        shellcheck_rendered_bash "$stack_render.false"
+        ;;
+    esac
+  done
+
+  for shared_template in dot_gitconfig.tmpl private_dot_ssh/private_config.tmpl; do
+    shared_render="$tmp_dir/$hook_platform_name-$(basename "$shared_template" .tmpl)"
+    chezmoi --source="$repo_root" --destination="$HOME" \
+      --override-data-file "$tmp_data_file" --override-data "$platform_override" \
+      execute-template --file "$repo_root/$shared_template" >"$shared_render"
+  done
+  assert_file_contains "$tmp_dir/$hook_platform_name-dot_gitconfig" "$gitconfig_include_literal"
+  assert_file_not_contains "$tmp_dir/$hook_platform_name-dot_gitconfig" 'insteadOf'
+  assert_file_contains "$tmp_dir/$hook_platform_name-private_config" "$ssh_include_literal"
+
+  managed_platform="$(chezmoi --source="$repo_root" --destination="$HOME" \
+    --override-data-file "$tmp_data_file" --override-data "$platform_override" managed --format=)"
+  if [[ "$hook_platform_name" == windows ]]; then
+    windows_git_keys="$(git -C "$tmp_dir" config --file "$tmp_dir/windows-dot_gitconfig" --list | cut -d= -f1)"
+    grep -Fxq 'core.autocrlf' <<<"$windows_git_keys" \
+      || fail_test 'Windows gitconfig does not define core.autocrlf'
+    grep -Fxq 'core.longpaths' <<<"$windows_git_keys" \
+      || fail_test 'Windows gitconfig does not define core.longpaths'
+    windows_core_line="$(grep -n '^\[core\]$' "$tmp_dir/windows-dot_gitconfig" | head -n 1 | cut -d: -f1)"
+    windows_include_line="$(grep -n '^\[include\]$' "$tmp_dir/windows-dot_gitconfig" | head -n 1 | cut -d: -f1)"
+    [[ -n "$windows_core_line" && -n "$windows_include_line" && "$windows_core_line" -lt "$windows_include_line" ]] \
+      || fail_test 'Windows gitconfig must place [core] before [include]'
+    windows_last_git_key="$(tail -n 1 <<<"$windows_git_keys")"
+    [[ "$windows_last_git_key" == 'include.path' ]] \
+      || fail_test "Windows gitconfig must keep include.path last; got '$windows_last_git_key'"
+    windows_dispatch="$(chezmoi --source="$repo_root" --override-data "$platform_override" \
+      execute-template '{{ includeTemplate "system-package-manager" . }} {{ includeTemplate "desktop-platform-supported" . }}')"
+    [[ "$windows_dispatch" == 'winget true' ]] || fail_test "unexpected Windows dispatch: $windows_dispatch"
+    assert_file_contains "$tmp_dir/windows-private_config" 'IdentitiesOnly yes'
+    for ssh_option in ControlMaster ControlPath ControlPersist; do
+      assert_file_not_contains "$tmp_dir/windows-private_config" "$ssh_option"
+    done
+    grep -Fxq '.config/oh-my-devenv/powershell/profile.ps1' <<<"$managed_platform" \
+      || fail_test 'Windows does not manage the PowerShell profile body'
+    windows_prompt_themes=("$repo_root"/dot_config/oh-my-devenv/powershell/*.omp.json)
+    [[ "${#windows_prompt_themes[@]}" == 1 && -f "${windows_prompt_themes[0]}" ]] \
+      || fail_test 'Expected one managed Oh My Posh theme'
+    windows_prompt_theme=".config/oh-my-devenv/powershell/${windows_prompt_themes[0]##*/}"
+    grep -Fxq "$windows_prompt_theme" <<<"$managed_platform" \
+      || fail_test 'Windows does not manage the Oh My Posh theme'
+    for unix_startup in .bash_profile .bashrc .profile .zprofile .zshenv .zshrc; do
+      if grep -Fxq "$unix_startup" <<<"$managed_platform"; then
+        fail_test "Windows manages Unix startup file $unix_startup"
+      fi
+    done
+    if grep -Eq '^([.]chezmoiscripts/.*[.]sh$|[.](bash|zsh|local)(/|$)|[.]config/(fontconfig|ghostty)(/|$))' <<<"$managed_platform"; then
+      fail_test 'Windows manages a Unix-only target'
+    fi
+    terminal_fragment_dir='AppData/Local/Microsoft/Windows Terminal/Fragments/oh-my-devenv'
+    terminal_fragment="$terminal_fragment_dir/desktop.json"
+    grep -Fxq "$terminal_fragment" <<<"$managed_platform" \
+      || fail_test 'Windows desktop baseline does not manage the Terminal fragment'
+    while IFS= read -r managed_path; do
+      case "$managed_path" in
+        .*|"$terminal_fragment_dir"|"$terminal_fragment_dir/"*) ;;
+        *) [[ "$terminal_fragment_dir" == "$managed_path/"* ]] \
+             || fail_test "Windows manages an unexpected non-dotfile target: $managed_path" ;;
+      esac
+    done <<<"$managed_platform"
+    chezmoi --source="$repo_root" --destination="$HOME" --override-data "$platform_override" \
+      cat "$HOME/$terminal_fragment" >"$tmp_dir/windows-desktop.json"
+    # shellcheck disable=SC2016
+    rendered_family="$(chezmoi --source="$tmp_dir" execute-template '
+      {{- $fragment := include "windows-desktop.json" | mustFromJson -}}
+      {{- if ne (len $fragment.profiles) 1 }}{{ fail "expected one Terminal profile update" }}{{ end -}}
+      {{- $profile := index $fragment.profiles 0 -}}
+      {{- if ne $profile.updates "{574e775e-4f2a-5b96-ac1e-a2962a402336}" }}{{ fail "expected a PowerShell 7 profile update" }}{{ end -}}
+      {{- $profile.font.face -}}')"
+    [[ "$rendered_family" == "$MAPLE_MONO_FAMILY" ]] \
+      || fail_test "unexpected Windows Terminal font family: $rendered_family"
+    windows_desktop_home="$tmp_dir/windows-desktop-home"
+    windows_desktop_target="$windows_desktop_home/$terminal_fragment"
+    windows_desktop_neighbor="$(dirname "$windows_desktop_target")/other.json"
+    mkdir -p "$(dirname "$windows_desktop_target")"
+    printf 'keep\n' >"$windows_desktop_neighbor"
+    for windows_desktop_setting in '"desktopBaseline":false,' ''; do
+      chezmoi --source="$repo_root" --destination="$windows_desktop_home" \
+        --override-data "$platform_override" apply --exclude=scripts "$windows_desktop_home/AppData"
+      [[ -s "$windows_desktop_target" ]] || fail_test 'Windows desktop apply did not write its Terminal fragment'
+      windows_minimal_override="{$windows_desktop_setting\"stacks\":$full_stacks_json,\"chezmoi\":$windows_chezmoi_data}"
+      managed_windows_minimal="$(chezmoi --source="$repo_root" --destination="$windows_desktop_home" \
+        --override-data "$windows_minimal_override" managed --format=)"
+      if grep -Fxq '.chezmoiscripts/22-install-desktop-assets.ps1' <<<"$managed_windows_minimal"; then
+        fail_test 'Windows manages the desktop installer with the baseline disabled or omitted'
+      fi
+      grep -Fxq '.chezmoiscripts/20-install-system-packages.ps1' <<<"$managed_windows_minimal" \
+        || fail_test 'Windows disables system packages with the desktop baseline'
+      grep -Fxq "$windows_prompt_theme" <<<"$managed_windows_minimal" \
+        || fail_test 'Windows does not manage the prompt theme with the desktop baseline disabled or omitted'
+      chezmoi --source="$repo_root" --destination="$windows_desktop_home" \
+        --override-data "$windows_minimal_override" apply --exclude=scripts "$windows_desktop_home/AppData"
+      [[ ! -e "$windows_desktop_target" ]] || fail_test 'Windows desktop opt-out left the Terminal fragment in place'
+      [[ "$(cat "$windows_desktop_neighbor")" == keep ]] || fail_test 'Windows desktop opt-out changed another Terminal fragment'
+      chezmoi --source="$repo_root" --destination="$windows_desktop_home" --override-data "$windows_minimal_override" \
+        execute-template --file "$repo_root/.chezmoiscripts/run_after_60-check.ps1.tmpl" >"$tmp_dir/windows-check-disabled.ps1"
+      # shellcheck disable=SC2016
+      assert_file_contains "$tmp_dir/windows-check-disabled.ps1" '-DesktopBaseline:$false'
+    done
+    # Native syntax and lint checks of the rendered hooks run in Windows CI.
+    for runtime_hook in 30-install-mise 40-install-runtimes 50-sync-ecosystem-tools; do
+      grep -Fxq ".chezmoiscripts/$runtime_hook.ps1" <<<"$managed_platform" \
+        || fail_test "Windows does not manage the phase-4 hook $runtime_hook"
+    done
+    grep -Fxq '.chezmoiscripts/55-install-shell-completions.ps1' <<<"$managed_platform" \
+      || fail_test 'Windows does not manage the PowerShell completion hook'
+    [[ -f "$repo_root/.chezmoiscripts/run_after_55-install-shell-completions.ps1.tmpl" ]] \
+      || fail_test 'The Windows completion hook must run on every apply'
+    grep -Fxq '.config/oh-my-devenv/powershell/completions.ps1' <<<"$managed_platform" \
+      || fail_test 'Windows does not manage the PowerShell completion loader'
+    for hook_template in "$repo_root"/.chezmoiscripts/*.ps1.tmpl; do
+      rendered_hook="$tmp_dir/hook-windows-$(basename "$hook_template" .tmpl)"
+      chezmoi --source="$repo_root" --destination="$HOME" --override-data "$platform_override" \
+        execute-template --file "$hook_template" >"$rendered_hook"
+      [[ -s "$rendered_hook" ]] || fail_test "empty Windows hook: $hook_template"
+      hook_target="$(basename "$hook_template" .tmpl)"
+      grep -Fxq ".chezmoiscripts/${hook_target##*_}" <<<"$managed_platform" \
+        || fail_test "Windows does not manage $hook_template"
+    done
+    continue
+  fi
+  assert_file_not_contains "$tmp_dir/$hook_platform_name-dot_gitconfig" '[core]'
+  if git -C "$tmp_dir" config --file "$tmp_dir/$hook_platform_name-dot_gitconfig" --get-regexp '^core\.' >/dev/null 2>&1; then
+    fail_test "Unix $hook_platform_name gitconfig unexpectedly defines core.* settings"
+  fi
+  if grep -Eq '^([.]chezmoiscripts/.*[.]ps1|[.]config/oh-my-devenv(/|$)|AppData(/|$))' <<<"$managed_platform"; then
+    fail_test "$hook_platform_name manages a Windows-only target, including the PowerShell profile and theme"
+  fi
+  for hook_template in "$repo_root"/.chezmoiscripts/*.sh.tmpl; do
+    rendered_hook="$tmp_dir/hook-$hook_platform_name-$(basename "$hook_template" .tmpl)"
+    chezmoi --source="$repo_root" \
+      --override-data "$platform_override" \
+      execute-template --file "$hook_template" >"$rendered_hook"
+    syntax_check bash "$rendered_hook"
+    shellcheck_rendered_bash "$rendered_hook"
+  done
+  # Register each main-source application template for every platform arm.
+  for config_template in "$repo_root"/dot_config/*/*.tmpl "$repo_root"/dot_config/fontconfig/conf.d/*.tmpl; do
+    [[ "$config_template" != "$repo_root/$mise_template" ]] || continue
+    rendered_config="$tmp_dir/config-$hook_platform_name-$(basename "$config_template" .tmpl)"
+    chezmoi --source="$repo_root" \
+      --override-data "$platform_override" \
+      execute-template --file "$config_template" >"$rendered_config"
+    if [[ "$config_template" == *.toml.tmpl ]]; then
+      check_rendered_toml "$rendered_config" "$config_template for $hook_platform_name"
+    fi
+  done
+done
+
+# Rendered hooks run below with only these commands on PATH, so a hook that
+# unexpectedly reaches an installer fails instead of touching the host.
+hook_stub_bin="$tmp_dir/hook-stub-bin"
+mkdir -p "$hook_stub_bin" "$tmp_dir/hook-home"
+for fixture_command in bash dirname; do
+  ln -s "$(command -v "$fixture_command")" "$hook_stub_bin/$fixture_command"
+done
+run_rendered_hook() {
+  env -i PATH="$hook_stub_bin" HOME="$tmp_dir/hook-home" XDG_CONFIG_HOME="$tmp_dir/hook-home/.config" \
+    bash "$tmp_dir/hook-$1-$2.sh"
+}
+
+# Unsupported systems stop in the first hooks instead of guessing a package manager.
+for hook_name in run_once_before_10-bootstrap run_onchange_after_20-install-system-packages; do
+  expect_failure "$tmp_dir/unsupported-hook.err" run_rendered_hook unsupported "$hook_name"
+  assert_file_contains "$tmp_dir/unsupported-hook.err" "$plain_error_label"
+done
+# A requested desktop baseline on a platform without desktop support only warns.
+run_rendered_hook wsl run_onchange_after_22-install-desktop-assets >/dev/null 2>"$tmp_dir/wsl-desktop.err" \
+  || fail_test "desktop hook must not install anything on a platform without desktop support"
+assert_file_contains "$tmp_dir/wsl-desktop.err" "Desktop baseline requested"
+
+# Exercise the remaining phase wrappers against stub child installers.
+phase_source="$tmp_dir/phase-output-source"
+mkdir -p "$phase_source/bootstrap/manifests/ecosystem" "$phase_source/bootstrap/scripts" "$phase_source/dot_local/share/oh-my-devenv"
+cp "$script_dir/common.sh" "$phase_source/bootstrap/scripts/"
+cp "$repo_root/dot_local/share/oh-my-devenv/xdg.sh" "$phase_source/dot_local/share/oh-my-devenv/"
+for child in install-oh-my-zsh-assets install-go-tools install-uv-tools install-agent-clis install-shell-completions; do
+  printf '#!/bin/bash\nprintf "%%s\\n" "%s called"\n' "$child" >"$phase_source/bootstrap/scripts/$child.sh"
+done
+printf 'fixture-agent\thttps://installer.invalid/unix\thttps://installer.invalid/windows\n' \
+  >"$phase_source/bootstrap/manifests/ecosystem/agent-clis.txt"
+ln -s "$(command -v mkdir)" "$hook_stub_bin/mkdir"
+plain_phase_label="$(output_label stdout phase)"
+while IFS='|' read -r hook_name phase_message child; do
+  phase_hook="$phase_source/$hook_name.sh"
+  chezmoi --source="$repo_root" \
+    --override-data "{\"stacks\":$full_stacks_json,\"chezmoi\":{\"sourceDir\":\"$phase_source\",\"os\":\"linux\"}}" \
+    execute-template --file "$repo_root/.chezmoiscripts/$hook_name.sh.tmpl" >"$phase_hook"
+  env -i PATH="$hook_stub_bin" HOME="$tmp_dir/hook-home" NO_COLOR=1 \
+    bash "$phase_hook" >"$phase_source/hook.out"
+  assert_file_contains "$phase_source/hook.out" "$plain_phase_label $phase_message"
+  assert_file_contains "$phase_source/hook.out" "$child called"
+done <<'EOF'
+run_onchange_after_25-install-shell-assets|Installing shell assets...|install-oh-my-zsh-assets
+run_onchange_after_50-sync-ecosystem-tools|Syncing ecosystem tools...|install-uv-tools
+run_onchange_after_51-install-agent-clis|Installing agent CLIs...|install-agent-clis
+run_after_55-install-shell-completions|Installing shell completions...|install-shell-completions
+EOF
+
+# These installers must parse and execute on Bash 3.2 through their normal CLI.
+# Put only fixture commands on PATH, so the apt and Go commands cannot escape.
+installer_fixture="$tmp_dir/installer-output"
+mkdir -p "$installer_fixture/bin" "$installer_fixture/home" \
+  "$installer_fixture/old-go/bin" "$installer_fixture/selected-go/bin"
+for fixture_command in bash dirname mkdir mktemp rm sed; do
+  ln -s "$(command -v "$fixture_command")" "$installer_fixture/bin/$fixture_command"
+done
+cat >"$installer_fixture/bin/sudo" <<'EOF'
+#!/bin/bash
+printf 'stub sudo:'
+printf ' <%s>' "$@"
+printf '\n'
+EOF
+cat >"$installer_fixture/bin/mise" <<'EOF'
+#!/bin/bash
+[[ "$PWD" == / && "$*" == "which go" ]] || exit 1
+printf '%s\n' "$HOME/../selected-go/bin/go"
+EOF
+cat >"$installer_fixture/old-go/bin/go" <<'EOF'
+#!/bin/bash
+printf 'stale Go selected from PATH\n' >&2
+exit 1
+EOF
+cat >"$installer_fixture/selected-go/bin/go" <<'EOF'
+#!/bin/bash
+if [[ ${GOROOT+x} ]]; then
+  printf 'selected Go inherited GOROOT=%s\n' "$GOROOT" >&2
+  exit 1
+fi
+printf 'stub go: %s\n' "$*"
+EOF
+chmod +x "$installer_fixture/bin/sudo" "$installer_fixture/bin/mise" \
+  "$installer_fixture/old-go/bin/go" "$installer_fixture/selected-go/bin/go"
+printf 'fixture-package\n' >"$installer_fixture/apt.txt"
+printf 'example.com/fixture@v1.2.3\n' >"$installer_fixture/go.txt"
+env -i PATH="$installer_fixture/bin" HOME="$installer_fixture/home" NO_COLOR=1 \
+  bash "$script_dir/install-apt-packages.sh" "$installer_fixture/apt.txt" >"$installer_fixture/apt.out"
+cat >"$installer_fixture/apt.expected" <<'EOF'
+stub sudo: <env> <DEBIAN_FRONTEND=noninteractive> <apt-get> <update> <-qq>
+stub sudo: <env> <DEBIAN_FRONTEND=noninteractive> <apt-get> <install> <-y> <--no-install-recommends> <fixture-package>
+EOF
+sed -n '/^stub sudo: <-v>$/d; /^stub sudo:/p' "$installer_fixture/apt.out" >"$installer_fixture/apt.calls"
+cmp -s "$installer_fixture/apt.expected" "$installer_fixture/apt.calls" \
+  || fail_test "Unexpected apt package installer arguments: $(cat "$installer_fixture/apt.calls")"
+for path_go in old-go selected-go; do
+  env -i PATH="$installer_fixture/$path_go/bin:$installer_fixture/bin" HOME="$installer_fixture/home" \
+    GOROOT="$installer_fixture/old-go" NO_COLOR=1 \
+    bash "$script_dir/install-go-tools.sh" "$installer_fixture/go.txt" >"$installer_fixture/go.out" 2>&1 \
+    || fail_test "Go installer failed with $path_go first on PATH: $(<"$installer_fixture/go.out")"
+  assert_file_contains "$installer_fixture/go.out" 'stub go: install example.com/fixture@v1.2.3'
+done
+mkdir -p "$installer_fixture/home/.config/oh-my-devenv"
+cat >"$installer_fixture/home/.config/oh-my-devenv/bootstrap.env" <<'EOF'
+export CI=true
+printf 'loaded\n' >"$HOME/ci-overlay-loaded"
+EOF
+expect_failure "$installer_fixture/ci-guard.err" env -i PATH="$installer_fixture/bin" \
+  HOME="$installer_fixture/home" bash "$script_dir/ci-apply.sh" false false
+assert_file_contains "$installer_fixture/ci-guard.err" "$plain_error_label $script_dir/ci-apply.sh applies to"
+[[ ! -e "$installer_fixture/home/ci-overlay-loaded" ]] || fail_test "CI guard loaded bootstrap.env before refusing"
+
+# The runtime hook finds mise through the resolved shim directory before any
+# runtime exists and without GOBIN.
+hook_mise_data="$tmp_dir/hook-mise-data"
+mkdir -p "$hook_mise_data/shims"
+printf '#!/bin/sh\necho "mise stub: $*"\n' >"$hook_mise_data/shims/mise"
+chmod +x "$hook_mise_data/shims/mise"
+env -i PATH="$hook_stub_bin" HOME="$tmp_dir/hook-home" XDG_CONFIG_HOME="$tmp_dir/hook-home/.config" \
+  MISE_DATA_DIR="$hook_mise_data" \
+  bash "$tmp_dir/hook-ubuntu-run_onchange_after_40-install-runtimes.sh" >"$tmp_dir/hook-mise.out" 2>&1 \
+  || fail_test "runtime hook did not find mise in the resolved shim directory: $(<"$tmp_dir/hook-mise.out")"
+assert_file_contains "$tmp_dir/hook-mise.out" "mise stub: install --yes"
+
+# The top-level call reports an explicit function failure without errtrace.
+# Bash 3.2 errtrace would also report guarded command substitutions, so verify
+# both the diagnostic and the absence of that false positive.
+error_trap_env=(
+  HOME="$tmp_dir/hook-home"
+  PATH=/usr/bin:/bin
+  XDG_CONFIG_HOME="$tmp_dir/hook-home/.config"
+)
+# shellcheck disable=SC2016
+expect_failure "$tmp_dir/error-trap-function.err" \
+  env -i "${error_trap_env[@]}" /bin/bash -c \
+  'set -euo pipefail; source "$1"; install_error_trap smoke; failing_function() { return 1; }; failing_function' \
+  _ "$script_dir/common.sh"
+assert_file_contains "$tmp_dir/error-trap-function.err" "Bootstrap step failed (exit 1)."
+# shellcheck disable=SC2016
+if ! env -i "${error_trap_env[@]}" /bin/bash -c \
+  'set -euo pipefail; source "$1"; install_error_trap smoke; x="$(false)" || true' \
+  _ "$script_dir/common.sh" >"$tmp_dir/error-trap-guarded.out" 2>"$tmp_dir/error-trap-guarded.err"; then
+  fail_test "a guarded command substitution must succeed after install_error_trap"
+fi
+assert_file_not_contains "$tmp_dir/error-trap-guarded.out" "Bootstrap step failed (exit 1)."
+assert_file_not_contains "$tmp_dir/error-trap-guarded.err" "Bootstrap step failed (exit 1)."
+
+# Resolve Homebrew independently of the parent PATH on macOS. The lookup stub
+# keeps the fixture away from the host's standard Homebrew prefixes.
+homebrew_fixture_bin="$tmp_dir/homebrew-fixture/bin"
+mkdir -p "$homebrew_fixture_bin"
+for fixture_command in brew mise; do
+  printf '#!/bin/sh\nexit 0\n' >"$homebrew_fixture_bin/$fixture_command"
+  chmod +x "$homebrew_fixture_bin/$fixture_command"
+done
+# shellcheck disable=SC2016
+env -i "${error_trap_env[@]}" OSTYPE=darwin HOMEBREW_FIXTURE_BIN="$homebrew_fixture_bin" \
+  /bin/bash -c 'set -euo pipefail; source "$1"; brew_command() { printf "%s/brew\n" "$HOMEBREW_FIXTURE_BIN"; }; export_tool_path; command -v brew; command -v mise' \
+  _ "$script_dir/common.sh" >"$tmp_dir/homebrew-tool-path.out" \
+  || fail_test "export_tool_path did not expose the resolved Homebrew bin directory"
+printf '%s/brew\n%s/mise\n' "$homebrew_fixture_bin" "$homebrew_fixture_bin" >"$tmp_dir/homebrew-tool-path.expected"
+cmp -s "$tmp_dir/homebrew-tool-path.expected" "$tmp_dir/homebrew-tool-path.out" \
+  || fail_test "export_tool_path resolved unexpected Homebrew tools: $(<"$tmp_dir/homebrew-tool-path.out")"
+# shellcheck disable=SC2016
+env -i "${error_trap_env[@]}" OSTYPE=darwin /bin/bash -c \
+  'set -euo pipefail; source "$1"; brew_command() { return 1; }; export_tool_path' \
+  _ "$script_dir/common.sh" || fail_test "export_tool_path must succeed when Homebrew is absent"
+# shellcheck disable=SC2016
+env -i "${error_trap_env[@]}" OSTYPE=linux HOMEBREW_FIXTURE_BIN="$homebrew_fixture_bin" \
+  /bin/bash -c 'set -euo pipefail; source "$1"; brew_command() { printf "%s/brew\n" "$HOMEBREW_FIXTURE_BIN"; }; export_tool_path; [[ "$PATH" == "$HOME/.local/bin:$(oh_my_devenv_mise_shims_dir):/usr/bin:/bin" ]]' \
+  _ "$script_dir/common.sh" || fail_test "export_tool_path changed Linux PATH construction"
+
+desktop_disabled_override="{\"desktopBaseline\":false,\"stacks\":$full_stacks_json}"
+disabled_desktop_hook="$tmp_dir/run_onchange_after_22-install-desktop-assets.disabled"
+disabled_ghostty_config="$tmp_dir/config.ghostty.disabled"
+disabled_fontconfig_fragment="$tmp_dir/99-oh-my-devenv-maple-mono-nf-cn.disabled.conf"
+chezmoi --source="$repo_root" \
+  --override-data "$desktop_disabled_override" \
+  execute-template \
+  --file "$repo_root/.chezmoiscripts/run_onchange_after_22-install-desktop-assets.sh.tmpl" \
+  >"$disabled_desktop_hook"
+chezmoi --source="$repo_root" \
+  --override-data "$desktop_disabled_override" \
+  execute-template \
+  --file "$repo_root/dot_config/ghostty/config.ghostty.tmpl" \
+  >"$disabled_ghostty_config"
+chezmoi --source="$repo_root" \
+  --override-data "$desktop_disabled_override" \
+  execute-template \
+  --file "$repo_root/dot_config/fontconfig/conf.d/99-oh-my-devenv-maple-mono-nf-cn.conf.tmpl" \
+  >"$disabled_fontconfig_fragment"
+if [[ -s "$disabled_desktop_hook" || -s "$disabled_ghostty_config" || -s "$disabled_fontconfig_fragment" ]]; then
+  fail_test "desktop templates must render zero bytes when desktopBaseline is disabled"
+fi
