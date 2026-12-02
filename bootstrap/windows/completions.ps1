@@ -151,7 +151,8 @@ function Invoke-PowerShellCompletion {
         } finally {
             [IO.File]::Delete($temporary)
         }
-        Write-LogOk -Name $name -Detail "Installed PowerShell completion: $target"
+        $operation = if ($item) { 'Updated' } else { 'Installed' }
+        Write-LogOk -Name $name -Detail "$operation PowerShell completion: $target"
     }
     foreach ($file in Get-OwnedPowerShellCompletion -Directory $directory) {
         if ($targets.Contains($file.FullName)) { continue }

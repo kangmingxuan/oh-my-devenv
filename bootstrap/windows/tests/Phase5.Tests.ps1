@@ -64,6 +64,8 @@ Describe 'PowerShell completion lifecycle' {
             $env:NO_COLOR = $originalNoColor
         }
         $log | Should -Match 'fixture-absent.*not on PATH'
+        $log | Should -Match ([regex]::Escape("Installed PowerShell completion: $generated"))
+        $log | Should -Match ([regex]::Escape("Installed PowerShell completion: $shippedTarget"))
         Should -Invoke Invoke-NativeCommand -Times 1 -Exactly
         [IO.File]::ReadAllText($generated) | Should -BeExactly "$marker`n# generated completion"
         [IO.File]::ReadAllText($shippedTarget) | Should -BeExactly "$marker`n# shipped completion"
@@ -137,7 +139,9 @@ Describe 'PowerShell completion lifecycle' {
         Invoke-PowerShellCompletion @installOptions
         $output = '# upgraded generator'
         [IO.File]::WriteAllText($shipped, '# upgraded asset')
-        Invoke-PowerShellCompletion @installOptions
+        $log = Invoke-PowerShellCompletion @installOptions 6>&1 | Out-String
+        $log | Should -Match ([regex]::Escape("Updated PowerShell completion: $generated"))
+        $log | Should -Match ([regex]::Escape("Updated PowerShell completion: $shippedTarget"))
         [IO.File]::ReadAllText($generated) | Should -Match ([regex]::Escape($output) + '$')
         [IO.File]::ReadAllText($shippedTarget) | Should -Match '# upgraded asset$'
         Should -Invoke Invoke-NativeCommand -Times 2 -Exactly

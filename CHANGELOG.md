@@ -9,9 +9,9 @@ versioning and release policy lives in
 
 ### Changed
 
-- Unix hook 55 runs on every apply. The first apply after upgrading rewrites
-  existing managed PowerShell completion headers with the bare ownership
-  marker.
+- Unix hook 55 runs on every apply. On Windows, the first apply after
+  upgrading rewrites existing managed PowerShell completion headers with the
+  bare ownership marker.
 
 ### Fixed
 

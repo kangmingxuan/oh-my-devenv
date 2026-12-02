@@ -1758,6 +1758,7 @@ smoke_phase "Testing completion refresh after a generator upgrade..."
 stack_native_command="$(awk -F '\t' 'NF == 1 && $1 != "bat" && $1 != "mise" { print $1; exit }' <<<"$stack_completion_rows")"
 [[ -n "$stack_native_command" ]] || fail_test 'Completion upgrade fixture needs a core generator'
 stack_generated_completion="$stack_completion_dir/_$stack_native_command"
+assert_file_contains "$tmp_dir/stack-clean-off.log" "Installed shell completion: $stack_generated_completion"
 stack_generator="$stack_home/.local/bin/$stack_native_command"
 mv "$stack_generator" "$stack_generator.before"
 cat >"$stack_generator" <<'EOF'
@@ -1768,13 +1769,14 @@ chmod +x "$stack_generator"
 assert_file_not_contains "$stack_generated_completion" '# upgraded generator'
 apply_stack_fixture true true true >"$tmp_dir/stack-completion-upgrade.log" 2>&1
 assert_file_contains "$stack_generated_completion" '# upgraded generator'
-assert_file_contains "$tmp_dir/stack-completion-upgrade.log" "Shell completion: $stack_generated_completion"
+assert_file_contains "$tmp_dir/stack-completion-upgrade.log" "Updated shell completion: $stack_generated_completion"
 
 touch -t 200001010000 "$stack_generated_completion"
 touch -r "$stack_generated_completion" "$tmp_dir/completion-marker"
 stack_completion_inode="$(ls -id "$stack_generated_completion")"
 apply_stack_fixture true true true >"$tmp_dir/stack-completion-unchanged.log" 2>&1
-assert_file_contains "$tmp_dir/stack-completion-unchanged.log" "Shell completion up to date: $stack_generated_completion"
+assert_file_contains "$tmp_dir/stack-completion-unchanged.log" \
+  "$stack_native_command shell completion up to date: $stack_generated_completion"
 [[ "$(ls -id "$stack_generated_completion")" == "$stack_completion_inode" &&
    ! "$stack_generated_completion" -nt "$tmp_dir/completion-marker" &&
    ! "$stack_generated_completion" -ot "$tmp_dir/completion-marker" ]] ||
@@ -1941,6 +1943,14 @@ $synthetic_completion_data/zsh/site-functions/_chezmoi
 $synthetic_completion_data/bash-completion/completions/chezmoi.bash"
 if [[ "$synthetic_linux_listing" != "$expected_linux_listing" ]]; then
   fail_test "synthetic linux completion inventory was: $synthetic_linux_listing"
+fi
+
+run_completion_installer "$synthetic_completion_data" install linux "$synthetic_completion_manifest" \
+  >"$tmp_dir/completion-unchanged.log"
+assert_file_not_contains "$tmp_dir/completion-unchanged.log" 'removed obsolete shell completion:'
+synthetic_installed_files="$(find "$synthetic_completion_data" ! -type d -print | sort)"
+if [[ "$synthetic_installed_files" != "$(sort <<<"$expected_linux_listing")" ]]; then
+  fail_test "unchanged install must leave exactly the expected completion targets; got: $synthetic_installed_files"
 fi
 
 run_completion_installer "$synthetic_completion_data" check linux "$synthetic_completion_manifest"
