@@ -492,6 +492,7 @@ Administrators 组，以非提升权限运行，因此全新的标准用户客�
 - 启用 `async` 时，每个新终端都先显示 PowerShell 默认提示符。主题现在同步加载。[PR #70](https://github.com/kangmingxuan/oh-my-devenv/pull/70)
 - 合并 PR #70 后，启动耗时取三次运行的平均值。不加载 profile 的 `pwsh` 用时 251 ms。加载 profile 且输出被重定向时，会跳过提示符和补全，用时 620 ms。通过 `OH_MY_DEVENV_PROBE_PROMPT=1` 强制加载提示符和补全时，用时 1,403 ms。用户认为可以接受。
 - 补全部分输入的 `mise` 子命令正常。在末尾空格之后，`mise <Tab>` 列出的是文件名，因为上游生成的补全脚本丢掉了末尾空格。[jdx/usage#1671](https://github.com/jdx/usage/issues/1671)
+- 2026-12-02 后续：mise v2026.12.0 使用 usage v7.4.1 中的 PowerShell 补全生成器，该生成器包含上游修复。[jdx/usage#1672](https://github.com/jdx/usage/pull/1672) 在下文第三次实机 apply 的客户端上，mise 升级到该版本后，在测试终端中 `mise <Tab>` 仍列出文件名。在检查的两个补全路径中，只有 `$env:LOCALAPPDATA\oh-my-devenv\completions\powershell\mise.ps1` 存在，其最后写入时间为 2026-12-01 17:24:03。用户在同一 PowerShell 会话中运行了 `mise completion powershell | Out-String | Invoke-Expression`，随后用相同输入按 Tab 列出了子命令。用户删除该文件并重新运行 `chezmoi apply` 后，`mise <Tab>` 列出了子命令。如果现有受管补全文件的指纹与当前输入指纹一致，hook 55 会跳过该文件。指纹不包含已安装的 mise 版本。
 
 第二次实机 apply 于 2026-11-24 在一台个人 Windows 11 专业版 x64 客户端上运行，
 版本 26H2，内部版本 26300.10075，使用 PowerShell 7.7.0 和 chezmoi v2.74.2。
