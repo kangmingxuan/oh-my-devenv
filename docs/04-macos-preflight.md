@@ -40,7 +40,7 @@ full preflight is not required, use the short signoff template.
 ## Prerequisites
 
 A reasonably clean Mac is ideal but not required. The checklist tolerates an
-already-bootstrapped machine. On a second apply, the banner and final check run
+already-bootstrapped machine. On a second apply, the banner, shell-completion sync, and final check run
 again. Change-triggered installers rerun when their rendered inputs change.
 
 ```bash
@@ -54,8 +54,8 @@ command -v chezmoi       # should print a path; if missing: brew install chezmoi
 Point chezmoi at the review working tree so the preflight measures exactly what is under review, not an older `main`.
 
 ```bash
-# From anywhere you have cloned the repo. `--source` makes subsequent
-# chezmoi commands treat this directory as the source of truth.
+# Run from the review checkout. Pass `--source` on each chezmoi command
+# that checks or applies this checkout.
 git fetch origin
 git checkout <review-source-branch>
 git rev-parse HEAD   # record this SHA -- goes into the signoff
@@ -104,14 +104,14 @@ which may also include the supported machine-local overlay and project
 configuration:
 
 ```bash
-chezmoi status ~/.config  # empty means the managed files match this checkout
+chezmoi --source="$(pwd)" status ~/.config  # empty means managed files match this checkout
 mise config ls   # active managed, local-overlay, and project config sources
 mise current     # effective tool selection in this directory
 mise list        # installed versions, per tool
 mise doctor      # mise's own self-check; warnings are usually cosmetic, errors are not
 ```
 
-Expected outcome: `chezmoi status ~/.config` prints nothing, confirming that the
+Expected outcome: `chezmoi --source="$(pwd)" status ~/.config` prints nothing, confirming that the
 managed baseline deployed from this checkout is current. `mise config ls`
 identifies the sources that contribute to the effective configuration, and
 `mise current` reports the expected effective selection for those sources.
@@ -127,12 +127,13 @@ machine for this check.
 
 ## 4. Hand-Validate go / uv Tool State
 
-`bootstrap/scripts/check.sh` already checks that every command declared in
+`bootstrap/scripts/check.sh` already checks the selected commands declared in
 [`bootstrap/manifests/ecosystem/go-tools.txt`](../bootstrap/manifests/ecosystem/go-tools.txt)
 and
 [`bootstrap/manifests/ecosystem/uv-tools.txt`](../bootstrap/manifests/ecosystem/uv-tools.txt)
-is on `PATH`, and it reports uv tool environments that no longer run on the
-Python they were built on. It does not execute the tools. Run each declared
+are on `PATH`. It checks Go entries when the Go stack is enabled and uv entries
+selected by the enabled stacks. It reports uv tool environments that no longer run on the
+Python they were built on. It does not execute the tools. Run each selected
 tool once from the repository root so a corrupt, wrong-architecture, or crashing
 binary cannot pass the preflight:
 
@@ -142,10 +143,15 @@ binary cannot pass the preflight:
   source bootstrap/scripts/stack-selection.sh
   source bootstrap/scripts/uv-tools.sh
   enabled_stacks="$(read_configured_stacks chezmoi "$PWD" "")" || exit 1
-  go_entries="$(manifest_entries bootstrap/manifests/ecosystem/go-tools.txt)" || exit 1
+  go_entries=""
+  if [[ " $enabled_stacks " == *" go "* ]]; then
+    go_entries="$(manifest_entries bootstrap/manifests/ecosystem/go-tools.txt)" || exit 1
+    setup_go_env
+    export_tool_path "$GOBIN"
+  else
+    export_tool_path
+  fi
   uv_entries="$(read_uv_tool_requirements bootstrap/manifests/ecosystem/uv-tools.txt "$enabled_stacks")" || exit 1
-  setup_go_env
-  export_tool_path "$GOBIN"
   failed=0
   for kind in go uv; do
     case "$kind" in
@@ -153,8 +159,12 @@ binary cannot pass the preflight:
       uv) entries="$uv_entries" ;;
     esac
     while IFS= read -r entry; do
+      [[ -n "$entry" ]] || continue
       tool="$("${kind}_tool_binary_name" "$entry")"
-      if "$tool" --help >/dev/null 2>&1; then
+      if ! command -v "$tool" >/dev/null 2>&1; then
+        printf "[missing] %s\n" "$tool" >&2
+        failed=1
+      elif "$tool" --help >/dev/null 2>&1; then
         printf "[ok] %s\n" "$tool"
       else
         printf "[failed] %s\n" "$tool" >&2
@@ -167,16 +177,16 @@ binary cannot pass the preflight:
 ```
 
 Expected outcome: step 2 reported `All checks passed.`, and this probe prints
-`[ok]` for every declared tool and exits 0. A missing command means
-`50-sync-ecosystem-tools.sh` did not finish cleanly on this machine. A
-`[failed]` tool is installed but does not start; run it by hand to see the
+`[ok]` for every selected tool and exits 0. For a missing command, inspect the
+apply log and `PATH` to diagnose the cause. A
+`[failed]` tool was found but did not start; run it by hand to see the
 error. Capture the log and hold the signoff and merge while authorized
 diagnosis, source repair, and safe retesting continue.
 
 ## 5. Confirm The Local Smoke Suite
 
-Run the smoke suite to catch macOS-only issues the Linux CI will never see (for
-example a Darwin-only template arm that ShellCheck would not render on Linux):
+Run the smoke suite to catch macOS host differences, such as system `/bin/bash`
+3.2 or BSD tools. Linux CI already renders and ShellChecks Darwin template arms:
 
 ```bash
 bash bootstrap/scripts/run-smoke-tests.sh
@@ -207,7 +217,7 @@ Copy the template below verbatim into the review description (append to the exis
 - [ ] `chezmoi init --apply` completed; `bootstrap/scripts/check.sh` reported `All checks passed.`
 - [ ] The desktop baseline and all four stacks were enabled for the full-stack checks.
 - [ ] Managed XDG status is clean; active mise config sources and effective versions recorded
-- [ ] The ecosystem tool probe printed `[ok]` for every declared tool
+- [ ] The ecosystem tool probe printed `[ok]` for every selected tool
 - [ ] macOS smoke passed: `<local Mac | smoke-tests-macos CI run>`
 - [ ] macOS full-apply CI passed at the reviewed SHA: `<run URL>`
 - Deviations / notes: `<free-form, or "none">`

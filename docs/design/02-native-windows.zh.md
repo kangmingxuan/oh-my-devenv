@@ -123,6 +123,7 @@ hook 和部署文件都通过 `.chezmoiignore` 做门控：
 | 30 | 安装 mise | `mise` 不在 `PATH` 上时，用 winget 安装 mise | 4 |
 | 40 | 运行时 | `mise install` | 4 |
 | 50 | 生态工具 | 按共享 manifest 安装 Go 和 uv 工具 | 4 |
+| 51 | Agent CLI | 启用 [agents 栈](03-optional-stacks.zh.md#11-agents-栈设计)时安装缺失的启动器 | 可选栈阶段 4（v0.9.0） |
 | 55 | Shell 补全 | `run_after_`，每次 apply。根据共享 shell 清单和当前 `PATH` 更新 PowerShell 补全。 | 5 |
 | 60 | 环境检查 | `check.ps1` | 2 |
 
@@ -135,17 +136,12 @@ hook 20 的设备策略规则停止 apply。
 
 > 2026-12-02，Claude 在用户批准的补全修复范围内更新了 hook 55 的设计。
 > 每次 apply 时，hook 55 按当前来源检查所选补全目标。只在目标文件缺失或字节不同时写入。
-> 此规则取代下文的指纹规则。Windows 上成功执行 apply 时，hook 55 会将 `PATH` 上
+> 此规则取代本文此前的指纹规则。Windows 上成功执行 apply 时，hook 55 会将 `PATH` 上
 > 所选命令的旧指纹头替换为单独的归属标记。它会清理过时的受管 PowerShell 补全。
 
 每次 apply 时，hook 55 读取共享的逐行命令清单
 [`bootstrap/manifests/shell/completions.txt`](../../bootstrap/manifests/shell/completions.txt)。
-安装器创建缺失的脚本，并替换输入指纹已变化的受管脚本。指纹涵盖安装器及辅助脚本、
-Windows 系统包清单、渲染后的 mise 配置，以及补全和 uv 清单中的核心条目和已启用栈的条目。
-模板先校验这两份清单的全部条目，再选择参与哈希计算的条目。只有启用 Go 栈时，Go 清单才
-计入指纹。只要修改后的版本合法，调整禁用栈中 uv 工具的锁定版本就不会改变指纹。
-安装器将指纹写入各脚本的归属标记。对于已选中且仍可在 `PATH` 上找到的命令，指纹相同时，
-安装器保留受管文件并跳过生成器。
+安装器在每次 apply 时按当前来源检查所选目标。只在受管文件缺失或字节不同时写入。每个受管脚本使用单独的归属标记。
 若 `PATH` 上的命令需要创建或替换补全脚本，优先使用上游安装位置
 `%LOCALAPPDATA%\PowerShell\completions` 中现有的 PowerShell 补全。无现有脚本时，
 使用该命令的生成器。安装和检查要求每个选中的命令都有 PowerShell 生成器适配器。
@@ -173,13 +169,13 @@ Windows 系统包清单、渲染后的 mise 配置，以及补全和 uv 清单�
 在 chezmoi 进程中运行的每个 hook，都继承 chezmoi 启动时的 `PATH`。安装器修改持久化的用户或机器 `Path`，不会改变这个进程环境。因此，一个共享辅助函数在每个 hook 开始时构建 hook 环境：
 
 1. 读取当前的机器 `Path` 和用户 `Path`。
-2. 把受管目录放到最前面：`%LOCALAPPDATA%\mise` 下的 mise shims 目录、`~/.local/bin` 和 `$GOBIN`。
-3. 保留已有的 `GOPATH` 和 `GOBIN` 值。`GOPATH` 为空时设为 `~/go`。`GOBIN` 为空时设为第一个 `GOPATH` 条目下的 `bin` 目录。
+2. 对请求受管路径的调用方，把 `%LOCALAPPDATA%\mise` 下的 mise shims 目录和 `~/.local/bin` 放到最前面。
+3. 对支持 Go 的调用方，启用 Go 栈时保留已有的 `GOPATH` 和 `GOBIN` 值，并把 `$GOBIN` 放到最前面。`GOPATH` 为空时设为 `~/go`。`GOBIN` 为空时设为第一个 `GOPATH` 条目下的 `bin` 目录。
 
 阶段 3 的 hook 辅助函数合并进程、机器和当前用户的 `Path`。WinGet 把用户级便携包路径写入
 `HKCU\Environment\Path`。支持符号链接时，使用
 `%LOCALAPPDATA%\Microsoft\WinGet\Links`。否则 WinGet 可以加入包目录。
-检查器在 hook 20 之后重读这些值。hook 30、40、50 和检查器也会把受管目录放到本进程的 `PATH` 前面。它们保留已有的 `GOPATH` 和 `GOBIN` 值，只在变量为空时设置默认值。
+检查器在 hook 20 之后重读这些值。hook 30 和 40 把 mise shims 和 `~/.local/bin` 放到 `PATH` 前面。启用 Go 栈时，hook 50、hook 51、补全安装器和检查器还会设置缺失的 Go 默认值，并把 `$GOBIN` 放到前面。
 [WinGet 便携包安装器](https://github.com/microsoft/winget-cli/blob/master/src/AppInstallerCLICore/PortableInstaller.cpp)、
 [WinGet Path 注册表实现](https://github.com/microsoft/winget-cli/blob/master/src/AppInstallerCommonCore/PathVariable.cpp)。
 
@@ -187,7 +183,7 @@ Windows 系统包清单、渲染后的 mise 配置，以及补全和 uv 清单�
 
 用户决定把受管目录加入持久化的用户 `Path`（第 2 节）。从 Windows shell 启动的应用（例如从开始菜单启动的 IDE）不会加载 PowerShell profile。持久化条目让这些应用也能找到受管工具。
 
-- hook 15 在每次 apply 时，把 mise shims 目录、`~/.local/bin` 和 `$GOBIN` 加入 `HKCU\Environment` 中的用户 `Path`。这从阶段 4 开始，因为这些目录中的工具在阶段 4 才安装。
+- hook 15 在每次 apply 时，把 mise shims 目录和 `~/.local/bin` 加入 `HKCU\Environment` 中的用户 `Path`。启用 Go 栈时，它也加入 `$GOBIN`。关闭 Go 栈后，已有的 `$GOBIN` 条目保留。只有 hook 15 添加并记录的条目才会在卸载时移除。
 - 只添加缺失的条目。绝不重复添加同一条目。保留其他所有条目及其顺序。
 - 写入解析后的目录路径。不要新增 `%GOBIN%` 引用，因为 `GOBIN` 不持久化。
 - 写入注册表前，把每个缺失条目记录到有效 LocalApplicationData 目录下的 `oh-my-devenv/user-path.json`。重复 apply 保留这份记录，并添加仍然缺失的条目。apply 时已存在的条目不会因此新增到记录中。如果用户 `Path` 中之后不再有该受管目录，下一次 apply 会添加它；如果记录中尚无该条目，也会记录它。
@@ -196,7 +192,7 @@ Windows 系统包清单、渲染后的 mise 配置，以及补全和 uv 清单�
 - 不修改机器 `Path`，因为它需要提权。
 - 不持久化 `GOPATH` 或 `GOBIN`，因为它们的值与 Go 的默认值相同。
 - 卸载预览列出用户 `Path` 中仍存在的已记录条目。执行卸载时，每个记录只移除一条完全相同的条目，并删除记录文件。保留首次 apply 前已存在的同路径条目，以及所有其他条目。卸载不恢复整个 `Path` 的旧快照。
-- 用户 `Path` 缺少上述三个必需目录中的任意一个时，`check.ps1` 失败，包括首次 apply 前已有条目所指的目录。归属记录只决定卸载可以移除哪些条目，不决定要检查哪些目录。
+- 用户 `Path` 缺少根据实际生效的 Go 栈选项确定的上述必需目录中的任意一个时，`check.ps1` 失败，包括首次 apply 前已有条目所指的目录。归属记录只决定卸载可以移除哪些条目，不决定要检查哪些目录。
 - `Path` 的写入、读取和卸载辅助函数把注册表目标作为显式参数。smoke test 传入 fixture 目标并模拟变更通知，因为临时 home 不会隔离 `HKCU`。真实 apply job 检查并恢复 runner 账户的用户 `Path`。
 - profile 保留自己的 `PATH` 设置。它决定 PowerShell 会话中的顺序，且不依赖持久化条目。
 
@@ -204,7 +200,7 @@ Windows 系统包清单、渲染后的 mise 配置，以及补全和 uv 清单�
 
 在阶段 2，新进程检查受管 profile 主体是否运行完毕，以及它是否加入了受管目录。
 smoke fixture 要求两种情况报错：profile 在受管行之前返回，或者报告运行完毕却没有加入必需路径。
-阶段 4 还通过新进程验证所选的 mise 命令，以及共享清单中的 Go 和 uv 命令。
+阶段 4 还通过新进程验证所选的 mise 命令，以及共享清单中选中的 Go 和 uv 命令。
 按不带扩展名的命令名查找时，第一项结果必须是预期的应用程序。
 
 ### 首次运行备份
@@ -255,8 +251,7 @@ hook 10 在文件内容上沿用 Unix 的约定：首次 apply 覆盖目标之�
 现在不为生态 manifest 设计逐条目的平台标记。只有某个具体条目在 Windows 上失败时才加。届时针对该情况设计最小的标记，并按 `AGENTS.md` 的要求，在同一次改动中更新该 manifest 的所有读取方。
 
 Bash 和 PowerShell 各自读取共享清单。对于 `uv-tools.txt` 和 `completions.txt`，
-chezmoi 的 `selected-manifest-rows` 模板 partial 也会校验条目，为 hook 哈希和
-补全指纹提供输入。Unix smoke 套件覆盖模板渲染。清单格式变化时，在同一次改动中更新
+chezmoi 的 `selected-manifest-rows` 模板 partial 会校验条目，供 hook 50 计算哈希和 hook 55 选择栈。Unix smoke 套件覆盖模板渲染。清单格式变化时，在同一次改动中更新
 所有相关读取器及其测试。
 
 ## 9. 配置目标
@@ -278,8 +273,8 @@ chezmoi 可以通过 `.chezmoiexternal` 用配置数据计算目标路径。Clau
 主体在适用于 Windows 的范围内对齐 Unix env 模板：
 
 - 已加载 PSReadLine 时，先于其他初始化把编辑模式设为 Emacs，并把 Tab 绑定到 `MenuComplete`。交互式宿主在运行 profile 前加载 PSReadLine；脚本宿主跳过这一步。PSReadLine 在 Windows 上默认使用 Windows 编辑模式。Unix 基线使用 Oh My Zsh，它选用 Emacs 键位和菜单式补全。用户于 2026-11-23 做出这个选择。本地 overlay 可以覆盖这两项设置。[PSReadLine 选项](https://learn.microsoft.com/powershell/module/psreadline/set-psreadlineoption)、[PSReadLine 按键处理](https://learn.microsoft.com/powershell/module/psreadline/set-psreadlinekeyhandler)、[Oh My Zsh 键位](https://github.com/ohmyzsh/ohmyzsh/blob/master/lib/key-bindings.zsh)、[Oh My Zsh 补全](https://github.com/ohmyzsh/ohmyzsh/blob/master/lib/completion.zsh)
-- `GOPATH` 默认为 `~/go`。`GOBIN` 默认为 `GOPATH` 中第一个分号分隔条目下的 `bin` 目录。
-- 把 mise shims 目录、`~/.local/bin` 和 `$GOBIN` 放到 `PATH` 最前面。
+- 启用 Go 栈时，`GOPATH` 默认为 `~/go`。`GOBIN` 默认为 `GOPATH` 中第一个分号分隔条目下的 `bin` 目录。
+- 把 mise shims 目录和 `~/.local/bin` 放到 `PATH` 最前面。启用 Go 栈时，也加入 `$GOBIN`。
 - 把 `BAT_THEME` 设为与 Unix env 模板相同的值。
 - 仅在 `mise` 位于 `PATH` 上时，用 `(&mise activate pwsh) | Out-String | Invoke-Expression` 激活 mise。Unix rc 文件也用同样方式保护激活。
 - 激活 mise 后，查找 `PATH` 上第一个 `oh-my-posh` 应用程序。找到时，使用受管文件 `~/.config/oh-my-devenv/powershell/robbyrussell.omp.json` 初始化。这个本地主题沿用 Unix 的 `robbyrussell` 提示符。主题和 MIT 许可证声明来自 [Oh My Posh v33.0.0](https://github.com/JanDeDobbeleer/oh-my-posh/tree/v33.0.0)。
@@ -290,7 +285,7 @@ chezmoi 可以通过 `.chezmoiexternal` 用配置数据计算目标路径。Clau
 - Unix 的 fzf 键位默认使用 `--height 40%`，Windows 的 fzf 键位使用全屏（`--no-height`），因为 fzf 在 Windows 上仅能在全屏模式下读取非 ASCII 输入。[fzf 0.54.2 更新日志](https://github.com/junegunn/fzf/blob/v0.54.2/CHANGELOG.md#0542)、[问题 #3799](https://github.com/junegunn/fzf/issues/3799)
 - 在本地 overlay 之前，将受管 PowerShell 补全脚本 dot-source 到 profile 的会话作用域。补全运行时可以调用脚本定义的辅助函数。控制台输入和输出均未重定向，或 `OH_MY_DEVENV_PROBE_PROMPT=1` 时，加载补全脚本。检查器在有重定向的新 PowerShell 进程中设置此标志。profile 返回后，检查器用 `TabExpansion2` 验证 `chezmoi` 和 `uv` 的子命令补全。
 - 本地 overlay `~/.config/oh-my-devenv/powershell/profile.local.ps1` 存在时加载它。overlay 可以重绑键位，也可以指定会话显示的提示符。最后的 zoxide 步骤负责目录跟踪的包装，并在 overlay 之后定义默认的 `z` 和 `zi` 别名。
-- 每次加载 profile 时，在可选的 overlay 步骤后，把缺失的受管目录放到 `PATH` 最前面，包括实际生效的 `GOBIN`。保留已有的 `PATH` 条目及其顺序。
+- 每次加载 profile 时，在可选的 overlay 步骤后，把缺失的受管目录放到 `PATH` 最前面，包括启用 Go 栈时实际生效的 `GOBIN`。保留已有的 `PATH` 条目及其顺序。
 - 恢复 `PATH` 后，如果能找到 `zoxide`，在提示符初始化的最后一步运行 `zoxide init powershell`。生成的脚本包装最终的提示符以跟踪目录切换。重新加载 profile 时，如果前面的步骤已替换该包装，则重置 zoxide 的初始化标志。现有包装仍生效时，初始化标志会保留它，包括由 overlay 安装的包装。[zoxide PowerShell 模板](https://github.com/ajeetdsouza/zoxide/blob/v0.10.0/templates/powershell.txt#L86-L98)
 - `zoxide` 位于 `PATH` 上且 `_ZO_FZF_OPTS` 未设置或为空时，在当前会话中为 `zi` 使用 zoxide 0.10.0 的默认选项，并启用全屏以支持非 ASCII 输入。保留现有的非空 `_ZO_FZF_OPTS` 值。zoxide 把 `_ZO_FZF_OPTS` 作为 `FZF_DEFAULT_OPTS` 传给 fzf，因此 `zi` 不读取用户的 `FZF_DEFAULT_OPTS`。zoxide 在 Windows 上不添加预览。[zoxide 选择器默认选项](https://github.com/ajeetdsouza/zoxide/blob/v0.10.0/src/cmd/query.rs#L93-L119)、[预览](https://github.com/ajeetdsouza/zoxide/blob/v0.10.0/src/util.rs#L54-L58)
 
@@ -442,7 +437,7 @@ SSH 客户端的可选设置见 [Windows 上的 Git SSH](../05-windows-dev-setup
 
 评审文件不属于本仓库。
 
-## 17. 待决问题
+## 17. 验证历史
 
 首轮托管 Windows smoke job 使用 PowerShell 7.6.10。实际生效的执行策略是
 `LocalMachine` 范围的 `RemoteSigned`。在该 runner 上，chezmoi 用正斜杠
@@ -470,11 +465,6 @@ Node 24.21.0、Python 3.13.16、usage 6.12.0 和 uv 0.11.33。mise 数据目录�
 匹配的 Microsoft Visual C++ 2015+ Redistributable。缺少该运行库时，请在 apply 前
 由设备管理员预装。
 
-在依赖某一项的阶段开始前解决其余事项。
-
-| 事项 | 阶段 |
-| --- | --- |
-| 实际生效的脚本执行策略是否允许 chezmoi 运行 `.ps1` hook，以及不允许时的停止条件。不绕过设备策略。PowerShell 7 与 Windows PowerShell 5.1 分开存储执行策略设置。组策略可以让它使用 Windows PowerShell 的策略设置，所以要在 `pwsh` 下检查实际生效的策略。 | 2 |
 
 阶段 5 在 `c30194a` 上的托管运行通过了所有作业。Windows smoke 通过了 132 项 Pester
 测试，跳过一项。Windows apply 作业安装了七个 PowerShell 补全。由于 `bat` 不在

@@ -8,6 +8,8 @@ Provide a repeatable and maintainable development environment bootstrap plan for
 - Ubuntu / Debian
 - Arch Linux family
 
+The [Windows design](02-native-windows.en.md) covers native Windows.
+
 Requirements:
 
 - Use `chezmoi` as the single source of truth for dotfiles
@@ -48,7 +50,6 @@ for the Windows-specific adapters.
 
 - Shell configuration
 - Git configuration
-- Editor configuration
 - Ghostty configuration when the machine selects the desktop baseline
 - Template files
 - Installation script orchestration
@@ -127,12 +128,14 @@ Recommended structure:
 │   │   │   ├── Brewfile
 │   │   │   └── pacman-packages.txt
 │   │   ├── ecosystem/
+│   │   │   ├── agent-clis.txt
 │   │   │   ├── go-tools.txt
 │   │   │   └── uv-tools.txt
 │   │   └── local-overlays.tsv
 │   └── scripts/
 │       ├── check.sh
 │       ├── common.sh
+│       ├── install-agent-clis.sh
 │       ├── install-apt-packages.sh
 │       ├── install-brew-packages.sh
 │       ├── install-maple-mono-font.sh
@@ -155,6 +158,8 @@ Recommended structure:
         └── config.toml.tmpl
 ```
 
+See the [Windows layout](02-native-windows.en.md#4-repository-layout) for PowerShell files.
+
 ## 5. Bootstrap Flow
 
 New machine initialization flow:
@@ -169,6 +174,7 @@ New machine initialization flow:
    - Install runtimes
    - Sync Go and uv tools
    - Install missing agent CLIs if selected
+   - Install shell completions
    - Run checks
 
 Requirement: keep the bootstrap layer lightweight and avoid putting heavy installation logic directly in one place.
@@ -219,7 +225,7 @@ Requirements:
 - Do not introduce Homebrew
 - Install `zsh` via `apt` when the shell layer depends on it
 - Reuse the same shell asset script as macOS to install `oh-my-zsh` and plugins
-- Only Ubuntu 26.04+ outside WSL participates in the selected desktop baseline: install Ghostty through apt and the pinned, verified Maple Mono archive in the user font directory
+- Only Ubuntu 26.04+ outside WSL participates in the selected desktop baseline: install Ghostty and Fontconfig through apt and the pinned, verified Maple Mono archive in the user font directory
 - Only on the supported Ubuntu desktop baseline, retain the Fontconfig workaround for Ghostty ignoring its explicit font-family setting; match `prgname=ghostty` and `monospace`. Other applications and platforms keep their font preferences. Elsewhere, or when disabled, the template renders empty and chezmoi removes any previously deployed file; font validation checks registered faces rather than the system monospace alias
 
 ### Arch Linux Family
@@ -243,7 +249,7 @@ Use native `chezmoi` template variables for OS-level branching, and do not maint
 - Distinguish OS: `{{ if eq .chezmoi.os "darwin" }}` or `{{ if eq .chezmoi.os "linux" }}`
 - Distinguish Linux distribution and release through `.chezmoi.osRelease.id` and `.chezmoi.osRelease.versionID`; route derivatives to a package manager through `.chezmoi.osRelease.idLike`
 - Detect the WSL desktop-baseline exclusion by checking `.chezmoi.kernel.osrelease` for `microsoft`; no persisted custom platform flag is needed
-- Treat macOS, the Arch Linux family outside WSL, or Ubuntu outside WSL with `versionID >= 26.04` as an installation-supported desktop platform
+- Treat macOS, native Windows, the Arch Linux family outside WSL, or Ubuntu outside WSL with `versionID >= 26.04` as an installation-supported desktop platform
 - Use `XDG_CURRENT_DESKTOP`, `WAYLAND_DISPLAY`, or `DISPLAY` only to choose the initial prompt default on a supported Linux desktop. Persist the user's `desktopBaseline` answer and never infer it again during routine applies
 
 ## 9. Manifest File Conventions
@@ -351,7 +357,7 @@ Notes:
 
 ### `install-shell-completions`
 
-- Read `bootstrap/manifests/shell/completions.txt`, with one command per line. Detect native files per command and shell on the running machine. Use Homebrew site-functions on macOS, system site-functions and vendor-completions for Linux Zsh, and system bash-completion files for Linux Bash. Generate only missing assets
+- Read `bootstrap/manifests/shell/completions.txt`, where each row is `<command>` or `<command><TAB><stack>`. Detect native files per command and shell on the running machine. Use Homebrew site-functions on macOS, system site-functions and vendor-completions for Linux Zsh, and system bash-completion files for Linux Bash. Generate only missing assets
 - Apply one shell policy per platform: Linux may receive Bash and Zsh assets, macOS Zsh assets only, in each case only where no native file exists
 - On every apply, construct the selected managed completion content from its current source. Compare it with the installed file byte for byte and write only missing or changed files.
 - Keep the command-specific generator adapters in the script, because the CLIs expose completion generation through different subcommands and flags; the one adapter exception wraps Debian package-owned `batcat` completion as `bat`. Where native `bat` files exist, as in the Arch package, no `bat` asset is generated
@@ -409,7 +415,7 @@ For Debian/Ubuntu naming differences, keep compatibility handling minimal:
 - Leave native completions package-owned. Generate only missing assets during bootstrap into the standard XDG Bash and Zsh directories; shell startup only discovers them
 - Provide first-class Bash completion on Linux and intentionally limited Bash support on macOS
 - Add Homebrew's standard site-functions directory on macOS and keep `zsh-completions` last in `fpath` as a fallback
-- Use the current `fzf --bash` / `fzf --zsh` integration directly
+- Use `fzf --bash` on Linux and `fzf --zsh` on macOS and Linux
 - `fd-find` maps to `fd`
 - Handle `bat` / `batcat` difference only when needed
 
@@ -441,6 +447,8 @@ On a fresh machine, after execution, all of the following should hold:
 7. Re-running `chezmoi apply` does not break the environment
 
 ## 14. Final Summary
+
+The [Windows design](02-native-windows.en.md) covers native Windows.
 
 The final chosen approach is:
 

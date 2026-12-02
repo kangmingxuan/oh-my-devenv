@@ -130,8 +130,8 @@ Run each readback in the shell or application that will use the cache.
 Leave `MISE_DATA_DIR`, `MISE_INSTALLS_DIR`, the mise shim directory,
 `GOPATH`, `GOBIN`, `UV_TOOL_DIR`, and `UV_TOOL_BIN_DIR` outside this
 cache setup. The baseline tracks its managed user `Path` entries for mise
-shims, the Go binary directory, and `~/.local/bin`, the default for Windows
-uv tool executables. Moving installed tool data or executables can disrupt
+shims and `~/.local/bin`, the default for Windows uv tool executables. It also
+tracks the Go binary directory when the Go stack is enabled. Moving installed tool data or executables can disrupt
 those entries or the tools they resolve.
 [uv executable directories](https://docs.astral.sh/uv/reference/storage/#executable-directory)
 

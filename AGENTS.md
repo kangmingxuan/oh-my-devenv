@@ -17,7 +17,7 @@ pre-commit run --all-files
 
 The smoke suite renders templates, checks behavior and contracts, exercises selected installers with stubs, applies main-source configuration under temporary homes, and runs ShellCheck. Its existing fixture-only operations are allowed by the canonical [local validation policy](CONTRIBUTING.md#local-validation). Do not run `chezmoi apply`, `chezmoi update`, `chezmoi init --apply`, or bootstrap installers against the live home directory or installed toolchain unless the user explicitly requests that mutation.
 
-`bash bootstrap/scripts/check.sh` is the user-facing environment check. Keep its validation logic in `bootstrap/scripts/check.sh`. Hook 60 only delegates to that script and prints apply-time next steps. Do not use the standalone check as a substitute for source-level smoke tests.
+`bootstrap/scripts/check.sh` is the Unix environment checker. `bootstrap/windows/check.ps1` is the Windows environment checker. Keep environment validation logic in the platform checker. Hook 60 delegates to the platform checker and prints apply-time next steps. Do not use a standalone checker as a substitute for source-level smoke tests.
 
 ## Coding Style & Naming Conventions
 

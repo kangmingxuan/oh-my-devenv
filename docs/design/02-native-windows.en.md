@@ -126,6 +126,7 @@ Keep the Unix hook numbers, so the order of the layers is the same on every plat
 | 30 | Install mise | Install mise with winget when `mise` is not on `PATH` | 4 |
 | 40 | Runtimes | `mise install` | 4 |
 | 50 | Ecosystem tools | Go and uv tools from the shared manifests | 4 |
+| 51 | Agent CLIs | Install missing launchers when the [agents stack](03-optional-stacks.en.md#11-agents-stack-design) is enabled | Optional stacks phase 4 (v0.9.0) |
 | 55 | Shell completions | `run_after_`, every apply. Reconcile PowerShell completions against the shared shell inventory and current `PATH`. | 5 |
 | 60 | Environment check | `check.ps1` | 2 |
 
@@ -141,22 +142,13 @@ apply under the same device-policy rule as hook 20.
 > completion fix. On each apply, hook 55 reconciles selected completion
 > targets from their current sources. It writes a managed file only if the
 > target is missing or its bytes differ. This supersedes the fingerprint
-> rules below. On a successful Windows apply, hook 55 replaces old
+> rules in this document. On a successful Windows apply, hook 55 replaces old
 > fingerprint headers with the bare ownership marker for selected commands
 > on `PATH`. It prunes obsolete owned PowerShell completions.
 
 On every apply, hook 55 reads the one-command-per-line inventory in
 [`bootstrap/manifests/shell/completions.txt`](../../bootstrap/manifests/shell/completions.txt).
-It creates missing completions and replaces owned completions whose input
-fingerprint has changed. The fingerprint covers the installer and helpers,
-the Windows system package manifest, the rendered mise configuration, and the
-core and enabled-stack rows of the completion and uv manifests. The template
-validates both manifests in full before selecting rows for hashing. It includes
-the Go manifest only when the Go stack is enabled. A valid pin change for a uv
-tool in a disabled stack leaves the fingerprint unchanged. The installer
-records the fingerprint in each script's ownership marker. It keeps owned
-files with the current fingerprint for selected commands still available on
-`PATH` and skips their generators.
+It reconciles selected targets from their current sources on every apply. It writes a managed file only when it is missing or its bytes differ. Each managed script uses the bare ownership marker.
 When it needs a completion for a command on `PATH`, it prefers a script in the
 upstream installation location `%LOCALAPPDATA%\PowerShell\completions` and
 otherwise uses the CLI's generator. Install and check require a PowerShell
@@ -187,15 +179,15 @@ List returns owned scripts, including obsolete entries, for uninstall.
 Every hook that runs in the chezmoi process inherits the `PATH` that chezmoi started with. An installer that changes the persistent user or machine `Path` does not change that process environment. A shared helper therefore builds the hook environment at the start of each hook:
 
 1. Read the current machine and user `Path` values.
-2. Prepend the managed directories: the mise shims directory under `%LOCALAPPDATA%\mise`, `~/.local/bin`, and `$GOBIN`.
-3. Keep existing `GOPATH` and `GOBIN` values. If `GOPATH` is empty, set it to `~/go`. If `GOBIN` is empty, set it to the `bin` directory under the first `GOPATH` entry.
+2. For managed-path callers, prepend the mise shims directory under `%LOCALAPPDATA%\mise` and `~/.local/bin`.
+3. For Go-aware callers with the Go stack enabled, keep existing `GOPATH` and `GOBIN` values and prepend `$GOBIN`. If `GOPATH` is empty, set it to `~/go`. If `GOBIN` is empty, set it to the `bin` directory under the first `GOPATH` entry.
 
 In phase 3, the hook helper merges the process, machine, and current user
 `Path` values. WinGet writes user-scope portable paths to
 `HKCU\Environment\Path`. With symlink support, it uses
 `%LOCALAPPDATA%\Microsoft\WinGet\Links`. Without it, WinGet can
 add the package directory. The checker reads those values again after
-hook 20. Hooks 30, 40, 50, and the checker also prepend the managed directories to their process `PATH`. They keep existing `GOPATH` and `GOBIN` values and set defaults only when those variables are empty.
+hook 20. Hooks 30 and 40 prepend the mise shims and `~/.local/bin`. Hook 50, hook 51, the completion installer, and the checker also set missing Go defaults and prepend `$GOBIN` when the Go stack is enabled.
 [WinGet portable installer](https://github.com/microsoft/winget-cli/blob/master/src/AppInstallerCLICore/PortableInstaller.cpp),
 [WinGet Path registry implementation](https://github.com/microsoft/winget-cli/blob/master/src/AppInstallerCommonCore/PathVariable.cpp).
 
@@ -203,7 +195,7 @@ hook 20. Hooks 30, 40, 50, and the checker also prepend the managed directories 
 
 The user decided to add the managed directories to the persistent user `Path` (section 2). Applications started from the Windows shell, such as an IDE launched from the Start menu, do not load the PowerShell profile. The persistent entries let them find the managed tools.
 
-- Hook 15 adds the mise shims directory, `~/.local/bin`, and `$GOBIN` to the user `Path` in `HKCU\Environment` on every apply. This starts in phase 4, when the tools in these directories arrive.
+- Hook 15 adds the mise shims directory and `~/.local/bin` to the user `Path` in `HKCU\Environment` on every apply. It also adds `$GOBIN` when the Go stack is enabled. After opt-out, an existing `$GOBIN` entry remains. Uninstall removes it only if hook 15 added and recorded it.
 - Add only missing entries. Never add an entry twice. Keep every other entry and its order.
 - Write the resolved directory paths. Do not add a new `%GOBIN%` reference, because `GOBIN` is not persisted.
 - Record each missing entry in `oh-my-devenv/user-path.json` under the effective LocalApplicationData folder before writing the registry. Reapply keeps this record and adds any entries still missing. An entry already present at apply time is not newly added to the record. If the managed directory is later absent from the user `Path`, the next apply adds it and records it if it is not already recorded.
@@ -212,7 +204,7 @@ The user decided to add the managed directories to the persistent user `Path` (s
 - Do not change the machine `Path`. It needs elevation.
 - Do not persist `GOPATH` or `GOBIN`. Their values match the Go defaults.
 - The uninstall preview lists recorded entries still in the user `Path`. Uninstall with `-Apply` removes one exact occurrence per recorded entry and deletes the record. It keeps matching entries that existed before the first apply and all other entries. It does not restore an old snapshot of the whole `Path`.
-- `check.ps1` fails when the user `Path` lacks any of the three required directories listed above, including a directory whose entry existed before the first apply. The ownership record controls uninstall removal, not the set of directories to check.
+- `check.ps1` fails when the user `Path` lacks any required directory listed above for the effective Go stack choice, including a directory whose entry existed before the first apply. The ownership record controls uninstall removal, not the set of directories to check.
 - The `Path` writer, reader, and uninstaller take the registry target as an explicit parameter. Smoke tests pass a fixture target and mock the change notification, because a temporary home does not isolate `HKCU`. The real apply job checks and restores the runner account's user `Path`.
 - The profile keeps its own `PATH` setup. It sets the order in PowerShell sessions and works without the persistent entries.
 
@@ -222,7 +214,7 @@ In phase 2, the fresh process checks that the managed profile body completed
 and that it added the managed directories. The smoke fixtures reject a profile
 that returns before the managed line and a profile that signals completion
 without adding the required paths. Phase 4 also verifies that the fresh profile
-resolves the selected mise commands and the Go and uv commands from their shared
+resolves the selected mise commands and the selected Go and uv commands from their shared
 manifests. The first result for each bare command name must be the expected
 application.
 
@@ -275,8 +267,7 @@ Do not design a per-entry platform marker for the ecosystem manifests now. Add o
 
 Bash and PowerShell have separate readers for shared manifests. For
 `uv-tools.txt` and `completions.txt`, the chezmoi `selected-manifest-rows`
-template partial also validates rows for hook hashes and the completion
-fingerprint. The Unix smoke suite covers template rendering. When a manifest
+template partial validates rows for hook 50 hashes and hook 55 stack selection. The Unix smoke suite covers template rendering. When a manifest
 format changes, update every applicable reader and its tests in the same change.
 
 ## 9. Configuration Targets
@@ -298,8 +289,8 @@ chezmoi could compute the target path from config data through `.chezmoiexternal
 The body mirrors the Unix env templates where they apply on Windows:
 
 - When PSReadLine is loaded, set its edit mode to Emacs and bind Tab to `MenuComplete` before any other initialization. Interactive hosts load PSReadLine before the profile; script hosts skip this step. PSReadLine defaults to the Windows edit mode on Windows. The Unix baseline uses Oh My Zsh, which selects Emacs key bindings and menu completion. The user chose this on 2026-11-23. The local overlay can override both settings. [PSReadLine options](https://learn.microsoft.com/powershell/module/psreadline/set-psreadlineoption), [PSReadLine key handlers](https://learn.microsoft.com/powershell/module/psreadline/set-psreadlinekeyhandler), [Oh My Zsh key bindings](https://github.com/ohmyzsh/ohmyzsh/blob/master/lib/key-bindings.zsh), [Oh My Zsh completion](https://github.com/ohmyzsh/ohmyzsh/blob/master/lib/completion.zsh)
-- Default `GOPATH` to `~/go`. Default `GOBIN` to the `bin` directory under the first semicolon-separated `GOPATH` entry.
-- Prepend the mise shims directory, `~/.local/bin`, and `$GOBIN` to `PATH`.
+- When the Go stack is enabled, default `GOPATH` to `~/go`. Default `GOBIN` to the `bin` directory under the first semicolon-separated `GOPATH` entry.
+- Prepend the mise shims directory and `~/.local/bin` to `PATH`. Also prepend `$GOBIN` when the Go stack is enabled.
 - Set `BAT_THEME` to the same value as the Unix env templates.
 - Activate mise with `(&mise activate pwsh) | Out-String | Invoke-Expression`, only when `mise` is on `PATH`. The Unix rc files guard activation in the same way.
 - After mise activation, resolve the first `oh-my-posh` application on `PATH`. When it exists, initialize it with the managed `~/.config/oh-my-devenv/powershell/robbyrussell.omp.json`. This local theme follows the Unix `robbyrussell` profile. The theme and its MIT notice are from [Oh My Posh v33.0.0](https://github.com/JanDeDobbeleer/oh-my-posh/tree/v33.0.0).
@@ -310,7 +301,7 @@ The body mirrors the Unix env templates where they apply on Windows:
 - The Unix fzf bindings default to `--height 40%`, and the Windows bindings use fullscreen (`--no-height`) because fzf requires it for non-ASCII input on Windows. [fzf 0.54.2 changelog](https://github.com/junegunn/fzf/blob/v0.54.2/CHANGELOG.md#0542), [issue #3799](https://github.com/junegunn/fzf/issues/3799)
 - Dot-source owned PowerShell completion scripts in the profile's session scope before the overlay. Their helper functions remain available when the completers run. Load them when both console streams are unredirected or when `OH_MY_DEVENV_PROBE_PROMPT=1`. The checker sets that flag in a fresh PowerShell process with redirected streams. After the profile returns, it uses `TabExpansion2` to require subcommand results for `chezmoi` and `uv`.
 - Load the local overlay at `~/.config/oh-my-devenv/powershell/profile.local.ps1` when it exists. It can rebind keys and choose the prompt that the session displays. The final zoxide step controls the tracking wrapper and defines its default `z` and `zi` aliases after the overlay.
-- After the optional overlay, prepend any missing managed directories, including the effective `GOBIN`, on every profile load. Preserve the existing `PATH` order and entries.
+- After the optional overlay, prepend any missing managed directories, including the effective `GOBIN` when the Go stack is enabled, on every profile load. Preserve the existing `PATH` order and entries.
 - If `zoxide` is on `PATH` after that restoration, run `zoxide init powershell` as the last prompt step. The generated script wraps the final prompt to track directories. On reload, reset zoxide's initialization guard if an earlier step replaced the wrapper. The guard preserves an active wrapper, including one installed by the overlay. [zoxide PowerShell template](https://github.com/ajeetdsouza/zoxide/blob/v0.10.0/templates/powershell.txt#L86-L98)
 - When `zoxide` is on `PATH` and `_ZO_FZF_OPTS` is unset or empty, set session options for `zi` to the zoxide 0.10.0 defaults with fullscreen enabled for non-ASCII input. Preserve any nonempty `_ZO_FZF_OPTS` value. zoxide passes `_ZO_FZF_OPTS` to fzf as `FZF_DEFAULT_OPTS`, so `zi` does not read the user's `FZF_DEFAULT_OPTS`. zoxide adds no preview on Windows. [zoxide picker defaults](https://github.com/ajeetdsouza/zoxide/blob/v0.10.0/src/cmd/query.rs#L93-L119), [preview](https://github.com/ajeetdsouza/zoxide/blob/v0.10.0/src/util.rs#L54-L58)
 
@@ -465,7 +456,7 @@ Add one Windows overlay, `profile.local.ps1` (section 9), in phase 2 together wi
 
 The review files are not part of the repository.
 
-## 17. Open Questions
+## 17. Validation History
 
 The first hosted Windows smoke job ran PowerShell 7.6.10. Its effective
 execution policy was `RemoteSigned` from `LocalMachine`. On that runner,
@@ -496,11 +487,6 @@ package requires the architecture-matched Microsoft Visual C++ 2015+
 Redistributable at machine scope. If it is missing, ask the device
 administrator to provision it before apply.
 
-Resolve each remaining item before the phase that depends on it.
-
-| Item | Phase |
-| --- | --- |
-| Whether the effective script execution policy lets chezmoi run the `.ps1` hooks, and the stop condition when it does not. Do not work around device policy. PowerShell 7 stores execution-policy settings separately from Windows PowerShell 5.1. Group Policy can make it use the Windows PowerShell policy settings, so check the effective policy under `pwsh`. | 2 |
 
 The hosted phase 5 run on `c30194a` passed all jobs. Windows smoke passed
 132 Pester tests and skipped one. The Windows apply job installed seven
