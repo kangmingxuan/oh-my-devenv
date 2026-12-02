@@ -1,3 +1,4 @@
+{{- $platform := ternary "macOS" "Linux" (eq .chezmoi.os "darwin") -}}
 #!/bin/bash
 
 set -euo pipefail
@@ -9,11 +10,10 @@ if [[ "${XDG_CONFIG_HOME+x}" == x && "${XDG_CONFIG_HOME-}" != "$HOME/.config" ]]
   exit 1
 fi
 
-bootstrap_dir='{{ joinPath .chezmoi.sourceDir "bootstrap" }}'
+bootstrap_dir={{ includeTemplate "shell-literal" (joinPath .chezmoi.sourceDir "bootstrap") }}
 scripts_dir="$bootstrap_dir/scripts"
 
 source "$scripts_dir/common.sh"
 source "$scripts_dir/startup-banner.sh"
 
-platform='{{ if eq .chezmoi.os "darwin" }}macOS{{ else }}Linux{{ end }}'
-print_startup_banner "$platform, {{ .chezmoi.arch }}"
+print_startup_banner {{ includeTemplate "shell-literal" (printf "%s, %s" $platform .chezmoi.arch) }}

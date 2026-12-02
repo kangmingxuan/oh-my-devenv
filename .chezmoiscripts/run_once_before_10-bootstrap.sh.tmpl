@@ -10,7 +10,7 @@ exit 1
 
 set -euo pipefail
 
-bootstrap_dir='{{ joinPath .chezmoi.sourceDir "bootstrap" }}'
+bootstrap_dir={{ includeTemplate "shell-literal" (joinPath .chezmoi.sourceDir "bootstrap") }}
 scripts_dir="$bootstrap_dir/scripts"
 
 source "$scripts_dir/common.sh"
@@ -30,10 +30,10 @@ backup_existing_managed_configs() {
   local backup_dir=""
 
   listing_state="$(mktemp -d)"
-  if ! main_paths="$({{ .chezmoi.executable | quote }} \
-    --config={{ .chezmoi.configFile | quote }} \
-    --source={{ .chezmoi.sourceDir | quote }} \
-    --destination={{ .chezmoi.destDir | quote }} \
+  if ! main_paths="$({{ includeTemplate "shell-literal" .chezmoi.executable }} \
+    --config={{ includeTemplate "shell-literal" .chezmoi.configFile }} \
+    --source={{ includeTemplate "shell-literal" .chezmoi.sourceDir }} \
+    --destination={{ includeTemplate "shell-literal" .chezmoi.destDir }} \
     --persistent-state="$listing_state/chezmoistate.boltdb" \
     managed --include=files,symlinks --path-style=absolute --format=)"; then
     rm -rf "$listing_state"

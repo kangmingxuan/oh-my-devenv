@@ -7,6 +7,19 @@ versioning and release policy lives in
 
 ## [Unreleased]
 
+### Changed
+
+- On the next Unix apply, hooks 10, 20, 25, 30, 40, and 50 rerun once.
+  Hook 22 also reruns if the desktop baseline is enabled, and hook 51 if
+  the agents stack is enabled. Hook 10 backs up existing managed files,
+  including files from a previous apply, to a new timestamped directory
+  under `$XDG_STATE_HOME/chezmoi-first-run-backup/` before applying changes.
+
+### Fixed
+
+- Unix bootstrap hooks preserve paths with apostrophes, spaces, dollar signs,
+  and backticks when rendering shell commands.
+
 ## [0.9.2] - 2026-12-02
 
 ### Changed

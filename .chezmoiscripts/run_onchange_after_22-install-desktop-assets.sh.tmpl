@@ -5,7 +5,7 @@
 {{ includeTemplate "common-bootstrap-hashes" . }}
 set -euo pipefail
 
-bootstrap_dir='{{ joinPath .chezmoi.sourceDir "bootstrap" }}'
+bootstrap_dir={{ includeTemplate "shell-literal" (joinPath .chezmoi.sourceDir "bootstrap") }}
 scripts_dir="$bootstrap_dir/scripts"
 {{ if $isSupportedDesktop -}}
 manifests_dir="$bootstrap_dir/manifests"

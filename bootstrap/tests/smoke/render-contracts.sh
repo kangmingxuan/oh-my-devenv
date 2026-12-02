@@ -83,6 +83,63 @@ true|{"os":"linux","osRelease":{"id":"smoke-arch-derivative","idLike":"smoke arc
 |$unsupported_chezmoi_data
 EOF
 
+# Render real hook templates from a source path that needs shell quoting.
+quoted_suffix=$'\' $HOME `:`'
+quoted_source="$tmp_dir/source$quoted_suffix"
+quoted_config="$tmp_dir/config$quoted_suffix.toml"
+quoted_home="$tmp_dir/home$quoted_suffix"
+quoted_executable="$tmp_dir/chezmoi$quoted_suffix"
+quoted_hook_bin="$tmp_dir/quoted-hook-bin"
+mkdir -p "$quoted_source/dot_config" "$quoted_home" "$quoted_hook_bin"
+cp -R "$repo_root/.chezmoitemplates" "$repo_root/.chezmoiscripts" \
+  "$repo_root/bootstrap" "$repo_root/dot_local" "$quoted_source/"
+cp -R "$repo_root/dot_config/mise" "$quoted_source/dot_config/"
+printf '[data]\ndesktopBaseline = true\n' >"$quoted_config"
+stack_fixture_data toml true >>"$quoted_config"
+quoted_platform="${supported_linux_chezmoi_data%\}},\"executable\":\"$quoted_executable\"}"
+for quoted_template in "$quoted_source"/.chezmoiscripts/*.sh.tmpl; do
+  quoted_hook="$tmp_dir/quoted-${quoted_template##*/}"
+  chezmoi --source="$quoted_source" --config="$quoted_config" --destination="$quoted_home" \
+    --override-data "{\"chezmoi\":$quoted_platform}" \
+    execute-template --file "$quoted_template" >"$quoted_hook"
+  if ! bash -n "$quoted_hook"; then
+    fail_test "shell syntax failed for ${quoted_template##*/} with a special-character source path"
+  fi
+  quoted_assignment="$(sed -n '/^bootstrap_dir=/p' "$quoted_hook")"
+  # shellcheck disable=SC2016
+  quoted_bootstrap_dir="$(bash -c "$quoted_assignment"$'\n''printf "%s" "$bootstrap_dir"')"
+  [[ "$quoted_bootstrap_dir" == "$quoted_source/bootstrap" ]] \
+    || fail_test "${quoted_template##*/} did not preserve bootstrap_dir"
+done
+
+# Run only the two wrappers that pass paths. Stub their external entry points.
+for quoted_command in bash basename dirname mkdir mktemp rm; do
+  ln -s "$(command -v "$quoted_command")" "$quoted_hook_bin/$quoted_command"
+done
+ln -s /usr/bin/true "$quoted_hook_bin/git"
+ln -s /usr/bin/true "$quoted_hook_bin/curl"
+cat >"$quoted_executable" <<'STUB'
+#!/bin/bash
+printf '%s\n' "$1" "$2" "$3" >"$HOOK_ARGV"
+STUB
+chmod +x "$quoted_executable"
+cat >"$quoted_source/bootstrap/scripts/check.sh" <<'STUB'
+#!/bin/bash
+printf '%s\n' "$1" >"$HOOK_ARGV"
+STUB
+run_quoted_hook() {
+  env -i HOME="$quoted_home" PATH="$quoted_hook_bin" TMPDIR="$tmp_dir" \
+    HOOK_ARGV="$tmp_dir/quoted-hook-argv" bash "$tmp_dir/quoted-$1.sh.tmpl"
+}
+run_quoted_hook run_once_before_10-bootstrap >/dev/null
+printf '%s\n' "--config=$quoted_config" "--source=$quoted_source" "--destination=$quoted_home" \
+  >"$tmp_dir/quoted-hook-expected"
+cmp -s "$tmp_dir/quoted-hook-expected" "$tmp_dir/quoted-hook-argv" \
+  || fail_test "hook 10 did not preserve the managed-listing path arguments"
+run_quoted_hook run_after_60-check >/dev/null
+[[ "$(<"$tmp_dir/quoted-hook-argv")" == "$quoted_config" ]] \
+  || fail_test "hook 60 did not preserve the checker config path"
+
 # Follow the repository's literal sibling source forms. Common's XDG
 # dependency is covered by the shared hash render check below.
 assert_hook_script_hashes() {
@@ -138,8 +195,8 @@ shared_hash_hook=.chezmoiscripts/run_onchange_after_30-install-mise.sh.tmpl
 mkdir -p "$shared_hash_source/.chezmoiscripts" "$shared_hash_source/.chezmoitemplates" \
   "$shared_hash_source/bootstrap/scripts" "$shared_hash_source/dot_local/share/oh-my-devenv"
 cp "$repo_root/$shared_hash_hook" "$shared_hash_source/$shared_hash_hook"
-cp "$repo_root/.chezmoitemplates/common-bootstrap-hashes" \
-  "$shared_hash_source/.chezmoitemplates/common-bootstrap-hashes"
+cp "$repo_root"/.chezmoitemplates/{common-bootstrap-hashes,shell-literal} \
+  "$shared_hash_source/.chezmoitemplates/"
 cp "$repo_root/bootstrap/scripts/common.sh" "$shared_hash_source/bootstrap/scripts/common.sh"
 cp "$repo_root/dot_local/share/oh-my-devenv/xdg.sh" \
   "$shared_hash_source/dot_local/share/oh-my-devenv/xdg.sh"
