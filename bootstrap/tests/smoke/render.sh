@@ -895,6 +895,7 @@ quoted_bin="$tmp_dir/bin$quoted_suffix"
 quoted_tmp="$tmp_dir/temp$quoted_suffix"
 quoted_scripts="$quoted_source/bootstrap/scripts"
 quoted_manifests="$quoted_source/bootstrap/manifests"
+quoted_record="$quoted_tmp/record-argv.sh"
 quoted_argv="$tmp_dir/quoted-argv"
 quoted_expected="$tmp_dir/quoted-expected"
 mkdir -p "$quoted_source/dot_config" "$quoted_home" "$quoted_bin" "$quoted_tmp"
@@ -921,10 +922,20 @@ case "$*" in
   *) exit 99 ;;
 esac
 STUB
+cat >"$quoted_record" <<'STUB'
+record_quoted_invocation() {
+  local executable="$1"
+  shift
+  printf '%s\0' "$#" "$executable" "$@"
+}
+STUB
+# shellcheck source=/dev/null
+source "$quoted_record"
 cat >"$quoted_executable" <<'STUB'
 #!/bin/bash
 set -eu
-printf '%s\n' "$0" "$@" >>"$HOOK_ARGV"
+source "$HOOK_RECORD"
+record_quoted_invocation "$0" "$@" >>"$HOOK_ARGV"
 if [[ "${0##*/}" == mise && "$*" == --version ]]; then
   printf 'fixture mise\n'
 fi
@@ -939,8 +950,9 @@ for quoted_child in check install-{apt,pacman,brew}-packages install-maple-mono-
   ln -s "$quoted_executable" "$quoted_scripts/$quoted_child.sh"
 done
 cat >"$quoted_scripts/startup-banner.sh" <<'STUB'
+source "$HOOK_RECORD"
 print_startup_banner() {
-  printf '%s\n' "${BASH_SOURCE[0]}" "$@" >>"$HOOK_ARGV"
+  record_quoted_invocation "${BASH_SOURCE[0]}" "$@" >>"$HOOK_ARGV"
 }
 STUB
 
@@ -964,48 +976,48 @@ check_quoted_hook() {
     || fail_test "$platform $hook_name did not preserve bootstrap_dir"
 
   case "${hook_name##*_}" in
-    00-*) printf '%s\n' "$quoted_scripts/startup-banner.sh" "$platform_label, fixture-arch" ;;
-    10-*) printf '%s\n' "$quoted_executable" "--config=$quoted_config" "--source=$quoted_source" \
+    00-*) record_quoted_invocation "$quoted_scripts/startup-banner.sh" "$platform_label, fixture-arch" ;;
+    10-*) record_quoted_invocation "$quoted_executable" "--config=$quoted_config" "--source=$quoted_source" \
       "--destination=$quoted_home" "--persistent-state=$quoted_tmp/listing/chezmoistate.boltdb" \
       managed --include=files,symlinks --path-style=absolute --format= ;;
-    20-*) printf '%s\n' "$quoted_scripts/install-$package_script-packages.sh" "$quoted_manifests/system/$package_manifest" ;;
+    20-*) record_quoted_invocation "$quoted_scripts/install-$package_script-packages.sh" "$quoted_manifests/system/$package_manifest" ;;
     22-*)
-      printf '%s\n' "$quoted_scripts/install-$package_script-packages.sh" "$quoted_manifests/desktop/$package_manifest"
+      record_quoted_invocation "$quoted_scripts/install-$package_script-packages.sh" "$quoted_manifests/desktop/$package_manifest"
       if [[ "$platform" != macos ]]; then
-        printf '%s\n' "$quoted_scripts/install-maple-mono-font.sh" "$quoted_manifests/desktop/maple-mono-nf-cn.env"
+        record_quoted_invocation "$quoted_scripts/install-maple-mono-font.sh" "$quoted_manifests/desktop/maple-mono-nf-cn.env"
       fi
       ;;
     25-*)
       phase_message='Installing shell assets...'
-      printf '%s\n' "$quoted_scripts/install-oh-my-zsh-assets.sh" "$quoted_manifests/shell/oh-my-zsh-plugins.txt"
+      record_quoted_invocation "$quoted_scripts/install-oh-my-zsh-assets.sh" "$quoted_manifests/shell/oh-my-zsh-plugins.txt"
       ;;
     30-*)
-      if [[ "$platform" == macos ]]; then printf '%s\n' "$quoted_bin/brew" shellenv; fi
-      printf '%s\n' "$quoted_bin/mise" --version
+      if [[ "$platform" == macos ]]; then record_quoted_invocation "$quoted_bin/brew" shellenv; fi
+      record_quoted_invocation "$quoted_bin/mise" --version
       ;;
-    40-*) printf '%s\n' "$quoted_bin/mise" install --yes ;;
+    40-*) record_quoted_invocation "$quoted_bin/mise" install --yes ;;
     50-*)
       phase_message='Syncing ecosystem tools...'
-      printf '%s\n' "$quoted_scripts/install-go-tools.sh" "$quoted_manifests/ecosystem/go-tools.txt" \
-        "$quoted_scripts/install-uv-tools.sh" "$quoted_manifests/ecosystem/uv-tools.txt" python-tools
+      record_quoted_invocation "$quoted_scripts/install-go-tools.sh" "$quoted_manifests/ecosystem/go-tools.txt"
+      record_quoted_invocation "$quoted_scripts/install-uv-tools.sh" "$quoted_manifests/ecosystem/uv-tools.txt" python-tools
       ;;
     51-*)
       phase_message='Installing agent CLIs...'
-      printf '%s\n' "$quoted_scripts/install-agent-clis.sh" "$quoted_manifests/ecosystem/agent-clis.txt"
+      record_quoted_invocation "$quoted_scripts/install-agent-clis.sh" "$quoted_manifests/ecosystem/agent-clis.txt"
       ;;
     55-*)
       phase_message='Installing shell completions...'
-      printf '%s\n' "$quoted_scripts/install-shell-completions.sh" install linux "$quoted_manifests/shell/completions.txt" go
+      record_quoted_invocation "$quoted_scripts/install-shell-completions.sh" install linux "$quoted_manifests/shell/completions.txt" go
       ;;
-    60-*) printf '%s\n' "$quoted_scripts/check.sh" "$quoted_config" "$full_stacks" true ;;
+    60-*) record_quoted_invocation "$quoted_scripts/check.sh" "$quoted_config" "$full_stacks" true ;;
     *) fail_test "no expected child arguments for $hook_name" ;;
   esac >"$quoted_expected"
 
   : >"$quoted_argv"
   env -i HOME="$quoted_home" PATH="$quoted_bin" TMPDIR="$quoted_tmp" NO_COLOR=1 \
-    HOOK_ARGV="$quoted_argv" bash "$rendered" >"$tmp_dir/quoted-hook.out" \
+    HOOK_ARGV="$quoted_argv" HOOK_RECORD="$quoted_record" bash "$rendered" >"$tmp_dir/quoted-hook.out" \
     || fail_test "$platform $hook_name failed with special-character paths"
-  diff -u "$quoted_expected" "$quoted_argv" \
+  cmp -s "$quoted_expected" "$quoted_argv" \
     || fail_test "$platform $hook_name changed child paths or arguments"
   if [[ -n "$phase_message" ]]; then
     assert_file_contains "$tmp_dir/quoted-hook.out" "$(output_label stdout phase) $phase_message"
