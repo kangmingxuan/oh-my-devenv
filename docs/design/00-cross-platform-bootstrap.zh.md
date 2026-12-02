@@ -109,7 +109,7 @@
 │   ├── run_onchange_after_40-install-runtimes.sh.tmpl
 │   ├── run_onchange_after_50-sync-ecosystem-tools.sh.tmpl
 │   ├── run_onchange_after_51-install-agent-clis.sh.tmpl
-│   ├── run_onchange_after_55-install-shell-completions.sh.tmpl
+│   ├── run_after_55-install-shell-completions.sh.tmpl
 │   └── run_after_60-check.sh.tmpl
 ├── bootstrap/
 │   ├── manifests/
@@ -185,7 +185,7 @@
 7. `run_onchange_after_40-install-runtimes.sh.tmpl`
 8. `run_onchange_after_50-sync-ecosystem-tools.sh.tmpl`
 9. `run_onchange_after_51-install-agent-clis.sh.tmpl`
-10. `run_onchange_after_55-install-shell-completions.sh.tmpl`
+10. `run_after_55-install-shell-completions.sh.tmpl`（每次 apply）
 11. `run_after_60-check.sh.tmpl`（每次 apply 都运行）
 
 原生 Windows 的 hook 50 和 51 采用相同的分工。参见
@@ -304,7 +304,7 @@ bat
 ### `config.toml.tmpl`
 
 - [`dot_config/mise/config.toml.tmpl`](../../dot_config/mise/config.toml.tmpl) 在 `[tools]` 表中固定每个运行时与二进制分发工具的版本
-- Hook 40 对完整的渲染配置计算 hash。生态工具与补全的 hash 省略 Node 条目。
+- Hook 40 对完整的渲染配置计算 hash。生态工具的 hash 省略 Node 条目。
 
 ## 10. helper script 职责
 
@@ -351,7 +351,7 @@ bat
 
 - 读取 `bootstrap/manifests/shell/completions.txt`，每行声明一个命令。在当前机器上按命令和 shell 检测原生文件。macOS 检查 Homebrew site-functions，Linux Zsh 检查系统 site-functions 和 vendor-completions，Linux Bash 检查系统 bash-completion 文件。仅生成缺失的资产
 - 按平台应用统一的 shell 策略：Linux 可生成 Bash 与 Zsh 资产，macOS 只可生成 Zsh 资产，且都只在没有原生文件时生成
-- hook 55 对当前平台的系统包清单和已选中的桌面包清单计算哈希。两者都可能提供原生补全，替换生成的文件。
+- 每次 apply 都根据当前来源构建选中的受管补全内容。逐字节与已安装文件比较，只写入缺失或有变化的文件。
 - 各命令的生成适配器保留在脚本中，因为各 CLI 通过不同的子命令或参数暴露补全生成。唯一的适配例外是将 Debian 包自带的 `batcat` 补全包装为 `bat`。存在原生 `bat` 文件时（例如 Arch 的包），不生成 `bat` 资产
 - 以原子方式写入每个资产，生成失败时保留先前有效的文件
 - 如果补全目标已存在，则要求它是带归属标记的普通文件。遇到符号链接或其他不符合条件的项时，拒绝覆盖并报错停止安装。

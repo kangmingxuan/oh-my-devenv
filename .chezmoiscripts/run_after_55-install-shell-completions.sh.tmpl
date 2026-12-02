@@ -1,0 +1,25 @@
+{{- $enabled := includeTemplate "enabled-stacks" . -}}
+{{- $stackGo := eq (includeTemplate "stack-enabled" (dict "data" . "name" "go")) "true" -}}
+{{- $completionRows := includeTemplate "selected-manifest-rows" (dict "path" "bootstrap/manifests/shell/completions.txt" "enabled" $enabled) -}}
+#!/bin/bash
+
+set -euo pipefail
+
+bootstrap_dir='{{ joinPath .chezmoi.sourceDir "bootstrap" }}'
+scripts_dir="$bootstrap_dir/scripts"
+manifests_dir="$bootstrap_dir/manifests"
+
+source "$scripts_dir/common.sh"
+install_error_trap "$0"
+
+{{ if $stackGo -}}
+setup_go_env
+export_tool_path "$GOBIN"
+{{ else -}}
+export_tool_path
+{{ end -}}
+
+log_phase "Installing shell completions..."
+bash "$scripts_dir/install-shell-completions.sh" install '{{ .chezmoi.os }}' "$manifests_dir/shell/completions.txt" \
+  '{{ includeTemplate "selected-manifest-stacks" (dict "rows" $completionRows) }}'
+log_phase_done

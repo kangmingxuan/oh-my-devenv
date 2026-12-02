@@ -207,7 +207,9 @@ Bootstrap is split into ordered hooks under `.chezmoiscripts/`:
 6. **`run_onchange_after_40-*`** — install language runtimes via mise.
 7. **`run_onchange_after_50-*`** — sync Go and uv tools through `go install` and the global mise-selected `uv tool`.
 8. **`run_onchange_after_51-*`** — install missing agent CLIs when the agents stack is enabled.
-9. **`run_onchange_after_55-*`** — reconcile generated Bash and Zsh completions when inputs change, including selected package inventories.
+9. **`run_after_55-*`** — on every apply, regenerate completions where no native
+   completion exists. macOS generates Zsh completions. Linux generates Bash
+   and Zsh completions. Write missing or changed files.
 10. **`run_after_60-*`** — run the shared environment check and print next steps on every apply.
 
 Leave `XDG_CONFIG_HOME` unset or set it to exactly `$HOME/.config`. Apply and
@@ -307,7 +309,9 @@ Apply installs PowerShell completions for available core commands and
 available commands in enabled stacks. It logs and skips a selected command
 when its application is absent from `PATH`. Each inventory command must have a PowerShell generator
 adapter. If no shipped script exists, apply runs the generator and fails if it
-fails or returns empty or invalid PowerShell. Open a new interactive PowerShell
+fails or returns empty or invalid PowerShell. Hook 55 reads the shipped script
+or runs the generator on every apply. It writes missing or changed files.
+Open a new interactive PowerShell
 7.6 or later (`pwsh`) terminal with profile loading enabled to load the scripts
 in `%LOCALAPPDATA%\oh-my-devenv\completions\powershell`.
 

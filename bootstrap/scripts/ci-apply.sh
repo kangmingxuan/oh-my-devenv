@@ -38,6 +38,10 @@ apply_baseline() {
 }
 
 assert_hooks_ran() {
+  if ! grep -Fq "Installing shell completions..." "$1"; then
+    log_error "the completion hook did not run in $1."
+    exit 1
+  fi
   if ! grep -Fq "All checks passed." "$1"; then
     log_error "the final hook did not report success in $1."
     exit 1
@@ -129,8 +133,8 @@ grep -Fxq 'unmanaged_sentinel = true' "$backup_root"/*"$default_config_root/mise
 step "Reapply without changes"
 apply_baseline "$work_dir/apply-again.log"
 assert_hooks_ran "$work_dir/apply-again.log"
-if grep -Eq "Installing shell completions\.\.\.|Syncing ecosystem tools\.\.\.|Installing agent CLIs\.\.\." "$work_dir/apply-again.log"; then
-  log_error "an unchanged reapply reran hook 50, 51, or 55."
+if grep -Eq "Syncing ecosystem tools\.\.\.|Installing agent CLIs\.\.\." "$work_dir/apply-again.log"; then
+  log_error "an unchanged reapply reran hook 50 or 51."
   exit 1
 fi
 bash "$script_dir/check.sh"

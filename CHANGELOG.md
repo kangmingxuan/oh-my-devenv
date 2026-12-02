@@ -7,8 +7,18 @@ versioning and release policy lives in
 
 ## [Unreleased]
 
+### Changed
+
+- Unix hook 55 runs on every apply. On a successful Windows apply, hook 55
+  replaces old fingerprint headers with the bare ownership marker for
+  selected commands on `PATH`. It prunes obsolete owned PowerShell completions.
+
 ### Fixed
 
+- On each apply, hook 55 checks the current source for selected completions.
+  This lets it pick up completion changes after a tool upgrade.
+  On Windows, a shipped script takes precedence over the command's generator.
+  Hook 55 writes a managed file only if it is missing or its bytes differ.
 - The Unix environment check verifies the command path and module version of
   selected Go tools and the installed versions of pinned uv tools. It prints
   installer commands when a version differs from the manifest.

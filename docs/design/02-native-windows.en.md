@@ -137,6 +137,14 @@ exact `jdx.mise` package from the `winget` source with user scope and confirms
 apply under the same device-policy rule as hook 20.
 [WinGet package manifest](https://github.com/microsoft/winget-pkgs/blob/master/manifests/j/jdx/mise/2026.11.12/jdx.mise.installer.yaml)
 
+> On 2026-12-02, Claude updated the hook 55 design within the user's approved
+> completion fix. On each apply, hook 55 reconciles selected completion
+> targets from their current sources. It writes a managed file only if the
+> target is missing or its bytes differ. This supersedes the fingerprint
+> rules below. On a successful Windows apply, hook 55 replaces old
+> fingerprint headers with the bare ownership marker for selected commands
+> on `PATH`. It prunes obsolete owned PowerShell completions.
+
 On every apply, hook 55 reads the one-command-per-line inventory in
 [`bootstrap/manifests/shell/completions.txt`](../../bootstrap/manifests/shell/completions.txt).
 It creates missing completions and replaces owned completions whose input
@@ -518,6 +526,7 @@ already present at machine scope.
 - With `async` enabled, each new terminal drew the default PowerShell prompt first. The theme now loads synchronously. [PR #70](https://github.com/kangmingxuan/oh-my-devenv/pull/70)
 - After PR #70, startup times were means of three runs. A `pwsh` without a profile took 251 ms. With the profile and redirected output, which skips the prompt and completions, it took 620 ms. With prompt and completion loading forced through `OH_MY_DEVENV_PROBE_PROMPT=1`, it took 1,403 ms. The user judged this acceptable.
 - Completion of a partial `mise` subcommand worked. After a trailing space, `mise <Tab>` offered file names, because the upstream generated completer drops the trailing space. [jdx/usage#1671](https://github.com/jdx/usage/issues/1671)
+- Follow-up on 2026-12-02: mise v2026.12.0 uses the PowerShell completion generator from usage v7.4.1, which includes the upstream fix. [jdx/usage#1672](https://github.com/jdx/usage/pull/1672) On the client of the third live apply below, after the upgrade to that mise version, `mise <Tab>` still offered file names in the tested terminal. Of the two completion paths checked, only `$env:LOCALAPPDATA\oh-my-devenv\completions\powershell\mise.ps1` existed. Its last-write time was 2026-12-01 17:24:03. In the same PowerShell session, the user ran `mise completion powershell | Out-String | Invoke-Expression`. The same input then offered subcommands. After the user deleted that file and reran `chezmoi apply`, the user reported that completion worked. At the time, hook 55 skipped an existing owned completion when its stored fingerprint matched the current input fingerprint. That fingerprint excluded the installed mise version.
 
 The second live apply ran on 2026-11-24 on a personal Windows 11 Pro x64
 client, version 26H2, build 26300.10075, with PowerShell 7.7.0 and chezmoi

@@ -2,20 +2,6 @@
 {{- $stackGo := eq (includeTemplate "stack-enabled" (dict "data" . "name" "go")) "true" -}}
 {{- $completionRows := includeTemplate "selected-manifest-rows" (dict "path" "bootstrap/manifests/shell/completions.txt" "enabled" $enabled) -}}
 {{- $completionStacks := includeTemplate "selected-manifest-stacks" (dict "rows" $completionRows "additional" (ternary (list "go") (list) $stackGo)) -}}
-{{- $inputs := list
-  (include "bootstrap/windows/install-shell-completions.ps1" | sha256sum)
-  (include "bootstrap/windows/completions.ps1" | sha256sum)
-  (include "bootstrap/windows/stack-selection.ps1" | sha256sum)
-  (include "dot_config/oh-my-devenv/powershell/completions.ps1" | sha256sum)
-  ($completionRows | sha256sum)
-  (include "bootstrap/windows/common.ps1" | sha256sum)
-  (include "dot_config/oh-my-devenv/powershell/environment.ps1" | sha256sum)
-  (include "bootstrap/manifests/system/winget-packages.json" | sha256sum)
-  (includeTemplate "ecosystem-mise-config-hash" .)
-  (includeTemplate "selected-manifest-rows" (dict "path" "bootstrap/manifests/ecosystem/uv-tools.txt" "enabled" $enabled) | sha256sum) -}}
-{{- if $stackGo -}}
-{{- $inputs = append $inputs (include "bootstrap/manifests/ecosystem/go-tools.txt" | sha256sum) -}}
-{{- end -}}
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
@@ -24,7 +10,6 @@ if (-not $IsWindows) { throw 'This hook requires native Windows.' }
 
 & {{ includeTemplate "powershell-literal" (joinPath .chezmoi.sourceDir "bootstrap/windows/install-shell-completions.ps1") }} `
     -Action install -Platform windows -EnabledStacks @('{{ $completionStacks }}'.Split(' ', [StringSplitOptions]::RemoveEmptyEntries)) `
-    -Fingerprint '{{ join "" $inputs | sha256sum }}' `
     -ManifestPath {{ includeTemplate "powershell-literal" (joinPath .chezmoi.sourceDir "bootstrap/manifests/shell/completions.txt") }} `
     -Destination {{ includeTemplate "powershell-literal" .chezmoi.destDir }}
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

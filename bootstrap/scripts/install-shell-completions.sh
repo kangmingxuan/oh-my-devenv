@@ -330,13 +330,24 @@ generate_completion() {
 }
 
 publish_completion() {
-  local temporary="$1"
-  local target="$2"
+  local command_name="$1"
+  local temporary="$2"
+  local target="$3"
+  local operation=Installed
 
   add_completion_marker "$temporary"
-  chmod 0644 "$temporary"
   require_writable_completion_target "$target" || return 1
+  if [[ -f "$target" ]]; then
+    if cmp -s "$temporary" "$target"; then
+      rm -f "$temporary"
+      log_skip "$command_name shell completion up to date: $target"
+      return
+    fi
+    operation=Updated
+  fi
+  chmod 0644 "$temporary"
   mv -f "$temporary" "$target"
+  log_ok "$command_name" "$operation shell completion: $target"
 }
 
 install_generated_completion() {
@@ -368,7 +379,7 @@ install_generated_completion() {
     return 1
   fi
 
-  publish_completion "$temporary" "$target"
+  publish_completion "$command_name" "$temporary" "$target"
 }
 
 bat_completion_source() {
@@ -428,7 +439,7 @@ install_bat_completion() {
     printf '#compdef bat\n\nautoload -Uz _batcat\n_batcat "$@"\n' >"$temporary"
   fi
 
-  publish_completion "$temporary" "$target"
+  publish_completion bat "$temporary" "$target"
 }
 
 install_completion() {

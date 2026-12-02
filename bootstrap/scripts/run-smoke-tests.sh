@@ -969,7 +969,7 @@ for hook_platform in "${hook_platforms[@]}" "windows|$windows_chezmoi_data"; do
       .chezmoiscripts/run_onchange_after_40-install-runtimes.sh.tmpl
       .chezmoiscripts/run_onchange_after_50-sync-ecosystem-tools.sh.tmpl
       .chezmoiscripts/run_onchange_after_51-install-agent-clis.sh.tmpl
-      .chezmoiscripts/run_onchange_after_55-install-shell-completions.sh.tmpl
+      .chezmoiscripts/run_after_55-install-shell-completions.sh.tmpl
       .chezmoiscripts/run_after_60-check.sh.tmpl
     )
   fi
@@ -1223,7 +1223,7 @@ done <<'EOF'
 run_onchange_after_25-install-shell-assets|Installing shell assets...|install-oh-my-zsh-assets
 run_onchange_after_50-sync-ecosystem-tools|Syncing ecosystem tools...|install-uv-tools
 run_onchange_after_51-install-agent-clis|Installing agent CLIs...|install-agent-clis
-run_onchange_after_55-install-shell-completions|Installing shell completions...|install-shell-completions
+run_after_55-install-shell-completions|Installing shell completions...|install-shell-completions
 EOF
 
 # These installers must parse and execute on Bash 3.2 through their normal CLI.
@@ -1445,7 +1445,8 @@ cp -R "$repo_root/bootstrap/windows" "$stack_source/bootstrap/"
 cp -R "$repo_root/dot_config/oh-my-devenv/powershell" "$stack_source/dot_config/oh-my-devenv/"
 cp "$repo_root"/.chezmoiscripts/{run_onchange_after_50-sync-ecosystem-tools,run_onchange_after_51-install-agent-clis,run_after_55-install-shell-completions}.ps1.tmpl \
   "$stack_source/.chezmoiscripts/"
-cp "$repo_root"/.chezmoiscripts/run_onchange_after_{40,50,51,55}-*.sh.tmpl \
+cp "$repo_root"/.chezmoiscripts/run_onchange_after_{40,50,51}-*.sh.tmpl \
+  "$repo_root/.chezmoiscripts/run_after_55-install-shell-completions.sh.tmpl" \
   "$repo_root/.chezmoiscripts/run_after_60-check.sh.tmpl" "$stack_source/.chezmoiscripts/"
 cp "$repo_root/dot_config/mise/config.toml.tmpl" "$stack_source/dot_config/mise/"
 cp "$repo_root/dot_local/share/oh-my-devenv/xdg.sh" "$stack_source/dot_local/share/oh-my-devenv/"
@@ -1539,12 +1540,12 @@ apply_stack_fixture() {
   return "$apply_status"
 }
 
-assert_only_stack_check_ran() {
+assert_unchanged_tool_calls() {
   local context="$1"
   local selection=""
   selection="$(sed -n 's/^check stacks=<\(.*\)>$/\1/p' "$stack_calls.before" | tail -n 1)"
   printf 'checker\ncheck stacks=<%s>\n' "$selection" >>"$stack_calls.before"
-  cmp -s "$stack_calls.before" "$stack_calls" || fail_test "$context must run only hook 60"
+  cmp -s "$stack_calls.before" "$stack_calls" || fail_test "$context must run hook 60 without syncing tools"
 }
 
 # The expected calls are fixed to the fixture rows above. Keep them
@@ -1591,7 +1592,7 @@ while IFS=$'\t' read -r stack_command stack_owner; do
 done <<<"$stack_completion_rows"
 cp "$stack_calls" "$stack_calls.before"
 apply_stack_fixture false >"$tmp_dir/stack-off-unchanged.log" 2>&1
-assert_only_stack_check_ran 'Unchanged Go-off apply'
+assert_unchanged_tool_calls 'Unchanged Go-off apply'
 # A change to the disabled stack's version, manifest and installer has no effect
 # on the rendered inputs of any hook.
 sed 's/^go = .*/go = "fixture-updated-pin"/' "$stack_source/dot_config/mise/config.toml.tmpl" >"$tmp_dir/stack-updated-mise"
@@ -1599,7 +1600,7 @@ mv "$tmp_dir/stack-updated-mise" "$stack_source/dot_config/mise/config.toml.tmpl
 printf '\n# Go-only manifest change\n' >>"$stack_source/bootstrap/manifests/ecosystem/go-tools.txt"
 printf '\n# Go-only installer change\n' >>"$stack_source/bootstrap/scripts/install-go-tools.sh"
 apply_stack_fixture false >"$tmp_dir/stack-off-updated-go.log" 2>&1
-assert_only_stack_check_ran 'Go-only source updates with Go off'
+assert_unchanged_tool_calls 'Go-only source updates with Go off'
 apply_stack_fixture true >"$tmp_dir/stack-on-again.log" 2>&1
 [[ "$(grep -Fxc 'go tools' "$stack_calls")" == 2 && "$(grep -Fxc 'uv tools' "$stack_calls")" == 4 &&
   "$(grep -Fxc 'mise install' "$stack_calls")" == 4 ]] \
@@ -1624,28 +1625,21 @@ for optional_uv_tool in ruff basedpyright; do
 done
 cp "$stack_calls" "$stack_calls.before"
 apply_stack_fixture true true false >"$tmp_dir/stack-python-off-unchanged.log" 2>&1
-assert_only_stack_check_ran 'Unchanged Python-tools-off apply'
+assert_unchanged_tool_calls 'Unchanged Python-tools-off apply'
 
 render_windows_stack_hook() {
   "$stack_chezmoi" --source="$stack_source" --config="$stack_config" \
     --override-data '{"chezmoi":{"os":"windows"}}' execute-template \
     --file "$stack_source/.chezmoiscripts/$1.ps1.tmpl"
 }
-render_stack_fingerprint() {
-  render_windows_stack_hook run_after_55-install-shell-completions \
-    | sed -n "s/.*-Fingerprint '\([^']*\)'.*/\1/p"
-}
-off_fingerprint="$(render_stack_fingerprint)"
 render_windows_stack_hook run_onchange_after_50-sync-ecosystem-tools >"$tmp_dir/windows-hook-50.before"
-[[ ${#off_fingerprint} == 64 ]] || fail_test 'Windows completion fingerprint was not rendered'
 cp "$stack_uv_manifest" "$stack_uv_manifest.saved"
 sed 's/^ruff==[^[:space:]]*/ruff==9999.0/' "$stack_uv_manifest.saved" >"$stack_uv_manifest"
 # A fixed mtime proves the enabled completion files were not rewritten.
 find "$stack_completion_dir" -type f -exec touch -t 200001010000 {} +
 touch -t 200001010000 "$tmp_dir/completion-marker"
 apply_stack_fixture true true false >"$tmp_dir/stack-python-off-pin.log" 2>&1
-assert_only_stack_check_ran 'Disabled uv pin bump'
-[[ "$(render_stack_fingerprint)" == "$off_fingerprint" ]] || fail_test 'Disabled uv pin bump changed the Windows fingerprint'
+assert_unchanged_tool_calls 'Disabled uv pin bump'
 render_windows_stack_hook run_onchange_after_50-sync-ecosystem-tools >"$tmp_dir/windows-hook-50.after"
 cmp -s "$tmp_dir/windows-hook-50.before" "$tmp_dir/windows-hook-50.after" \
   || fail_test 'Disabled uv pin bump changed Windows hook 50'
@@ -1656,11 +1650,15 @@ mv "$stack_uv_manifest.saved" "$stack_uv_manifest"
 for malformed_manifest in "$stack_uv_manifest" "$stack_shell_manifest"; do
   cp "$malformed_manifest" "$malformed_manifest.saved"
   printf 'fixture\tpython-tools\textra\n' >>"$malformed_manifest"
+  case "$malformed_manifest" in
+    "$stack_uv_manifest") windows_hook=run_onchange_after_50-sync-ecosystem-tools ;;
+    "$stack_shell_manifest") windows_hook=run_after_55-install-shell-completions ;;
+  esac
   expect_failure "$tmp_dir/stack-malformed.err" apply_stack_fixture true true false
   assert_file_contains "$tmp_dir/stack-malformed.err" "${malformed_manifest##*/}"
   assert_file_contains "$tmp_dir/stack-malformed.err" 'TAB-separated stack'
   cmp -s "$stack_calls.before" "$stack_calls" || fail_test 'Malformed disabled row reached a hook'
-  expect_failure "$tmp_dir/stack-windows-malformed.err" render_stack_fingerprint
+  expect_failure "$tmp_dir/stack-windows-malformed.err" render_windows_stack_hook "$windows_hook"
   assert_file_contains "$tmp_dir/stack-windows-malformed.err" "${malformed_manifest##*/}"
   mv "$malformed_manifest.saved" "$malformed_manifest"
 done
@@ -1671,7 +1669,6 @@ assert_uv_sync "$all_uv_specs" "$call_start"
 assert_python_completions present 'Re-enabling Python tools'
 [[ "$(grep -Fxc 'mise install' "$stack_calls")" == "$mise_calls" ]] || fail_test 'Python tools toggle reran hook 40'
 assert_file_contains "$stack_completion_dir/_stack-neighbor" '# user'
-[[ "$(render_stack_fingerprint)" != "$off_fingerprint" ]] || fail_test 'Python tools toggle did not change the Windows fingerprint'
 
 # Hold Go and Python tools fixed while changing only Node.
 apply_stack_fixture true false true >"$tmp_dir/stack-node-off.log" 2>&1
@@ -1679,7 +1676,7 @@ assert_file_not_contains "$stack_home/.config/mise/config.toml" 'node = '
 assert_file_contains "$stack_home/.config/mise/config.toml" 'python = '
 [[ "$(grep -Fxc 'mise install' "$stack_calls")" == "$((mise_calls + 1))" ]] || fail_test 'Node toggle did not rerun hook 40'
 assert_file_not_contains "$tmp_dir/stack-node-off.log" 'Syncing ecosystem tools...'
-assert_file_not_contains "$tmp_dir/stack-node-off.log" 'Installing shell completions...'
+assert_file_contains "$tmp_dir/stack-node-off.log" 'Installing shell completions...'
 assert_file_contains "$stack_calls" 'uv stacks=<python-tools>'
 apply_stack_fixture true true true >"$tmp_dir/stack-node-on.log" 2>&1
 assert_file_contains "$stack_home/.config/mise/config.toml" 'node = '
@@ -1711,22 +1708,22 @@ assert_file_contains "$tmp_dir/agents-windows-on.ps1" 'Install-AgentCli'
 assert_file_contains "$tmp_dir/agents-windows-on.ps1" '# agent-clis.txt:'
 assert_file_contains "$tmp_dir/agents-on.log" 'Installing agent CLIs...'
 assert_file_not_contains "$tmp_dir/agents-on.log" 'Syncing ecosystem tools...'
-assert_file_not_contains "$tmp_dir/agents-on.log" 'Installing shell completions...'
+assert_file_contains "$tmp_dir/agents-on.log" 'Installing shell completions...'
 [[ -x "$stack_home/.local/bin/agy" ]] || fail_test 'Agent-on apply did not install agy'
 for rc in bashrc bash_profile profile zshrc zprofile; do
   cmp -s "$stack_source/dot_$rc" "$stack_home/.$rc" || fail_test "agy changed .$rc during its first apply"
 done
 cp "$stack_calls" "$stack_calls.before"
 apply_stack_fixture true true true '' true >"$tmp_dir/agents-on-unchanged.log" 2>&1
-assert_only_stack_check_ran 'Unchanged agent-on apply'
+assert_unchanged_tool_calls 'Unchanged agent-on apply'
 assert_file_not_contains "$tmp_dir/agents-on-unchanged.log" 'Installing agent CLIs...'
 for agent_input in "$stack_agent_manifest" "$stack_source/bootstrap/scripts/install-agent-clis.sh"; do
   printf '\n# Agent-only edit\n' >>"$agent_input"
   cp "$stack_calls" "$stack_calls.before"
   apply_stack_fixture true true true '' true >"$tmp_dir/agents-on-edit.log" 2>&1
   assert_file_contains "$tmp_dir/agents-on-edit.log" 'Agent CLI agy: skipped installer'
-  assert_file_not_contains "$tmp_dir/agents-on-edit.log" 'Installing shell completions...'
-  assert_only_stack_check_ran "Agent-only edit to ${agent_input##*/}"
+  assert_file_contains "$tmp_dir/agents-on-edit.log" 'Installing shell completions...'
+  assert_unchanged_tool_calls "Agent-only edit to ${agent_input##*/}"
 done
 for tool_manifest in "$stack_source/bootstrap/manifests/ecosystem/go-tools.txt" "$stack_uv_manifest"; do
   case "$tool_manifest" in
@@ -1740,7 +1737,7 @@ done
 apply_stack_fixture true true true >"$tmp_dir/agents-off-again.log" 2>&1
 assert_file_not_contains "$tmp_dir/agents-off-again.log" 'Installing agent CLIs...'
 assert_file_not_contains "$tmp_dir/agents-off-again.log" 'Syncing ecosystem tools...'
-assert_file_not_contains "$tmp_dir/agents-off-again.log" 'Installing shell completions...'
+assert_file_contains "$tmp_dir/agents-off-again.log" 'Installing shell completions...'
 [[ -x "$stack_home/.local/bin/agy" ]] || fail_test 'Agent-off apply removed the installed agent'
 apply_stack_fixture true true true '' true >"$tmp_dir/agents-reenabled.log" 2>&1
 assert_file_not_contains "$tmp_dir/agents-reenabled.log" 'Installing agent CLIs...'
@@ -1751,16 +1748,42 @@ render_windows_stack_hook run_onchange_after_51-install-agent-clis >"$tmp_dir/ag
 cmp -s "$tmp_dir/agents-windows-off.ps1" "$tmp_dir/agents-windows-off-edited.ps1" \
   || fail_test 'Agent manifest edit changed Windows hook 51 with the stack off'
 apply_stack_fixture true true true >"$tmp_dir/agents-off-manifest.log" 2>&1
-assert_only_stack_check_ran 'Agent manifest edit with the stack off'
+assert_unchanged_tool_calls 'Agent manifest edit with the stack off'
 [[ "$(grep -Fxc 'agent download' "$stack_calls")" == 1 ]] || fail_test 'Agent installer did not run exactly once'
 [[ "$(grep -Fxc 'mise install' "$stack_calls")" == "$mise_calls" ]] || fail_test 'Agent toggle reran hook 40'
 find "$stack_completion_dir" -type f | sort >"$tmp_dir/agents-completions-after"
 cmp -s "$tmp_dir/agents-completions-before" "$tmp_dir/agents-completions-after" || fail_test 'Agent toggle changed completion targets'
 
-smoke_phase "Testing completion reconciliation after a system inventory change..."
-stack_native_command="$(awk -F '\t' 'NF == 1 && $1 != "bat" { print $1; exit }' <<<"$stack_completion_rows")"
-[[ -n "$stack_native_command" ]] || fail_test 'Native replacement fixture needs a core generator'
+smoke_phase "Testing completion refresh after a generator upgrade..."
+stack_native_command="$(awk -F '\t' 'NF == 1 && $1 != "bat" && $1 != "mise" { print $1; exit }' <<<"$stack_completion_rows")"
+[[ -n "$stack_native_command" ]] || fail_test 'Completion upgrade fixture needs a core generator'
 stack_generated_completion="$stack_completion_dir/_$stack_native_command"
+assert_file_contains "$tmp_dir/stack-clean-off.log" "Installed shell completion: $stack_generated_completion"
+stack_generator="$stack_home/.local/bin/$stack_native_command"
+mv "$stack_generator" "$stack_generator.before"
+cat >"$stack_generator" <<'EOF'
+#!/bin/bash
+printf '#compdef %s\n# upgraded generator\n' "${0##*/}"
+EOF
+chmod +x "$stack_generator"
+assert_file_not_contains "$stack_generated_completion" '# upgraded generator'
+apply_stack_fixture true true true >"$tmp_dir/stack-completion-upgrade.log" 2>&1
+assert_file_contains "$stack_generated_completion" '# upgraded generator'
+assert_file_contains "$tmp_dir/stack-completion-upgrade.log" "Updated shell completion: $stack_generated_completion"
+
+touch -t 200001010000 "$stack_generated_completion"
+touch -r "$stack_generated_completion" "$tmp_dir/completion-marker"
+stack_completion_inode="$(ls -id "$stack_generated_completion")"
+apply_stack_fixture true true true >"$tmp_dir/stack-completion-unchanged.log" 2>&1
+assert_file_contains "$tmp_dir/stack-completion-unchanged.log" \
+  "$stack_native_command shell completion up to date: $stack_generated_completion"
+[[ "$(ls -id "$stack_generated_completion")" == "$stack_completion_inode" &&
+   ! "$stack_generated_completion" -nt "$tmp_dir/completion-marker" &&
+   ! "$stack_generated_completion" -ot "$tmp_dir/completion-marker" ]] ||
+  fail_test 'An unchanged apply rewrote the generated completion'
+mv -f "$stack_generator.before" "$stack_generator"
+
+smoke_phase "Testing completion reconciliation after a system inventory change..."
 stack_native_target="$completion_system_fixture/usr/share/zsh/vendor-completions/_$stack_native_command"
 [[ -s "$stack_generated_completion" && ! -e "$stack_native_target" ]] \
   || fail_test 'Native replacement fixture needs an existing generated completion'
@@ -1790,59 +1813,9 @@ fi
   || fail_test 'System inventory change left the generated completion in place'
 cp "$stack_calls" "$stack_calls.before"
 apply_stack_fixture true true true >"$tmp_dir/stack-native-unchanged.log" 2>&1
-assert_only_stack_check_ran 'Unchanged apply after the native replacement'
-assert_file_not_contains "$tmp_dir/stack-native-unchanged.log" 'Installing shell completions...'
+assert_unchanged_tool_calls 'Unchanged apply after the native replacement'
+assert_file_contains "$tmp_dir/stack-native-unchanged.log" 'Installing shell completions...'
 rm "$stack_native_target"
-
-smoke_phase "Checking completion hook package inventory triggers..."
-completion_inventory_config="$tmp_dir/completion-inventory.toml"
-: >"$completion_inventory_config"
-render_completion_inventory_hook() {
-  "$stack_chezmoi" --source="$stack_source" --config="$completion_inventory_config" --override-data "$1" \
-    execute-template --file "$stack_source/.chezmoiscripts/run_onchange_after_55-install-shell-completions.sh.tmpl"
-}
-for hook_platform in "${hook_platforms[@]}"; do
-  hook_platform_name="${hook_platform%%|*}"
-  completion_desktop_supported=false
-  case "$hook_platform_name" in
-    macos) completion_system_inventory=Brewfile; completion_desktop_supported=true ;;
-    ubuntu) completion_system_inventory=apt-packages.txt; completion_desktop_supported=true ;;
-    arch) completion_system_inventory=pacman-packages.txt; completion_desktop_supported=true ;;
-    debian | wsl) completion_system_inventory=apt-packages.txt ;;
-    unsupported) completion_system_inventory='' ;;
-  esac
-  completion_desktop_on="$(desktop_override_data "${hook_platform#*|}")"
-  completion_desktop_off="${completion_desktop_on/\"desktopBaseline\":true/\"desktopBaseline\":false}"
-  completion_desktop_omitted="${completion_desktop_on/\"desktopBaseline\":true,/}"
-  completion_render_off="$(render_completion_inventory_hook "$completion_desktop_off")"
-  completion_render_omitted="$(render_completion_inventory_hook "$completion_desktop_omitted")"
-  [[ "$completion_render_omitted" == "$completion_render_off" ]] \
-    || fail_test "$hook_platform_name completion hook must treat an omitted desktop choice as off"
-  for completion_inventory_override in "$completion_desktop_on" "$completion_desktop_off"; do
-    completion_desktop_inventory=''
-    if [[ "$completion_inventory_override" == "$completion_desktop_on" && "$completion_desktop_supported" == true ]]; then
-      completion_desktop_inventory="$completion_system_inventory"
-    fi
-    completion_render_before="$(render_completion_inventory_hook "$completion_inventory_override")"
-    for completion_inventory in "$stack_source"/bootstrap/manifests/{system,desktop}/{Brewfile,*-packages.txt}; do
-      cp "$completion_inventory" "$tmp_dir/completion-inventory.original"
-      printf '\n# smoke inventory change\n' >>"$completion_inventory"
-      completion_render_after="$(render_completion_inventory_hook "$completion_inventory_override")"
-      mv "$tmp_dir/completion-inventory.original" "$completion_inventory"
-      completion_inventory_name="${completion_inventory#"$stack_source/bootstrap/manifests/"}"
-      case "$completion_inventory_name" in
-        "system/$completion_system_inventory" | "desktop/$completion_desktop_inventory")
-          [[ "$completion_render_after" != "$completion_render_before" ]] \
-            || fail_test "$hook_platform_name completion hook ignored active inventory $completion_inventory_name"
-          ;;
-        *)
-          [[ "$completion_render_after" == "$completion_render_before" ]] \
-            || fail_test "$hook_platform_name completion hook hashed inactive inventory $completion_inventory_name"
-          ;;
-      esac
-    done
-  done
-done
 
 smoke_phase "Checking completion ownership and generator adapters..."
 
@@ -1970,6 +1943,14 @@ $synthetic_completion_data/zsh/site-functions/_chezmoi
 $synthetic_completion_data/bash-completion/completions/chezmoi.bash"
 if [[ "$synthetic_linux_listing" != "$expected_linux_listing" ]]; then
   fail_test "synthetic linux completion inventory was: $synthetic_linux_listing"
+fi
+
+run_completion_installer "$synthetic_completion_data" install linux "$synthetic_completion_manifest" \
+  >"$tmp_dir/completion-unchanged.log"
+assert_file_not_contains "$tmp_dir/completion-unchanged.log" 'removed obsolete shell completion:'
+synthetic_installed_files="$(find "$synthetic_completion_data" ! -type d -print | sort)"
+if [[ "$synthetic_installed_files" != "$(sort <<<"$expected_linux_listing")" ]]; then
+  fail_test "unchanged install must leave exactly the expected completion targets; got: $synthetic_installed_files"
 fi
 
 run_completion_installer "$synthetic_completion_data" check linux "$synthetic_completion_manifest"

@@ -120,6 +120,12 @@ A split inventory (one core file plus one file per stack) would also work with o
 
 ### D5. Hook reruns follow the rendered state
 
+> On 2026-12-02, Claude updated the hook 55 design within the user's approved
+> completion fix. On each apply, hook 55 reconciles selected completion
+> targets from their current sources. It writes a managed file only if the
+> target is missing or its bytes differ. This supersedes this document's
+> earlier hook 55 hash and fingerprint rules.
+
 Stack choices affect the rendered mise configuration. Hash the render so the trigger follows the effective configuration.
 
 Rules:
