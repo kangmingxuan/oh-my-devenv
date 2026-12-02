@@ -133,6 +133,10 @@ hook 30 使用 winget，让 mise 与其他系统工具来自同一个包管理�
 hook 20 的设备策略规则停止 apply。
 [WinGet 包清单](https://github.com/microsoft/winget-pkgs/blob/master/manifests/j/jdx/mise/2026.11.12/jdx.mise.installer.yaml)
 
+> 2026-12-02，Claude 在用户批准的补全修复范围内更新了 hook 55 的设计。
+> Unix 和 Windows 现在每次 apply 都重新生成补全内容，只写入缺失或字节不同的文件。
+> 此规则取代下文的指纹规则。Windows 上首次 apply 会将旧指纹头替换为单独的归属标记。
+
 每次 apply 时，hook 55 读取共享的逐行命令清单
 [`bootstrap/manifests/shell/completions.txt`](../../bootstrap/manifests/shell/completions.txt)。
 安装器创建缺失的脚本，并替换输入指纹已变化的受管脚本。指纹涵盖安装器及辅助脚本、

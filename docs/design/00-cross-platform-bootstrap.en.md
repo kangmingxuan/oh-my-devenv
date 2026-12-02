@@ -110,7 +110,7 @@ Recommended structure:
 │   ├── run_onchange_after_40-install-runtimes.sh.tmpl
 │   ├── run_onchange_after_50-sync-ecosystem-tools.sh.tmpl
 │   ├── run_onchange_after_51-install-agent-clis.sh.tmpl
-│   ├── run_onchange_after_55-install-shell-completions.sh.tmpl
+│   ├── run_after_55-install-shell-completions.sh.tmpl
 │   └── run_after_60-check.sh.tmpl
 ├── bootstrap/
 │   ├── manifests/
@@ -186,7 +186,7 @@ Recommended execution order:
 7. `run_onchange_after_40-install-runtimes.sh.tmpl`
 8. `run_onchange_after_50-sync-ecosystem-tools.sh.tmpl`
 9. `run_onchange_after_51-install-agent-clis.sh.tmpl`
-10. `run_onchange_after_55-install-shell-completions.sh.tmpl`
+10. `run_after_55-install-shell-completions.sh.tmpl` (every apply)
 11. `run_after_60-check.sh.tmpl` (every apply)
 
 Native Windows uses the same division between hooks 50 and 51. See the
@@ -306,7 +306,7 @@ Notes:
 ### `config.toml.tmpl`
 
 - [`dot_config/mise/config.toml.tmpl`](../../dot_config/mise/config.toml.tmpl) pins each runtime and binary-distributed tool in its `[tools]` table
-- Hook 40 hashes the full rendered configuration. The ecosystem-tool and completion hashes omit the Node entry.
+- Hook 40 hashes the full rendered configuration. The ecosystem-tool hash omits the Node entry.
 
 ## 10. Helper Script Responsibilities
 
@@ -353,7 +353,7 @@ Notes:
 
 - Read `bootstrap/manifests/shell/completions.txt`, with one command per line. Detect native files per command and shell on the running machine. Use Homebrew site-functions on macOS, system site-functions and vendor-completions for Linux Zsh, and system bash-completion files for Linux Bash. Generate only missing assets
 - Apply one shell policy per platform: Linux may receive Bash and Zsh assets, macOS Zsh assets only, in each case only where no native file exists
-- Hash the active system package inventory and the selected desktop package inventory in hook 55. Both can deliver native completions that supersede generated files.
+- On every apply, regenerate managed completion content from current tools. Compare it with the installed file byte for byte and write only missing or changed files.
 - Keep the command-specific generator adapters in the script, because the CLIs expose completion generation through different subcommands and flags; the one adapter exception wraps Debian package-owned `batcat` completion as `bat`. Where native `bat` files exist, as in the Arch package, no `bat` asset is generated
 - Write each asset atomically so a failing generator leaves the previous valid file in place
 - If a completion target already exists, require a marked regular file. Refuse to overwrite any other item, including a symlink, and stop with an error.

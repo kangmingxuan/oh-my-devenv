@@ -26,7 +26,7 @@ include hashes of the manifests, installers, and shared code each hook uses.
 | 40 | Run `mise install` for the pinned runtimes. | On change | On change |
 | 50 | Sync Go tools when Go is enabled and use global mise-selected uv to sync core and selected uv tools. | On change | On change |
 | 51 | Use official vendor installers for missing agent CLIs when the agents stack is enabled. | On change | On change |
-| 55 | Reconcile Bash and Zsh completions on Unix and PowerShell completions on Windows. On Unix, inputs include the active system and selected desktop package inventories. | On change | Every apply |
+| 55 | Reconcile Bash and Zsh completions on Unix and PowerShell completions on Windows. Write missing or changed files. | Every apply | Every apply |
 | 60 | Run the environment check with the effective desktop and stack choices, then print next steps. | Every apply | Every apply |
 
 See the [native Windows design](design/02-native-windows.en.md)
@@ -201,9 +201,11 @@ or glob convention is required.
 
 Every generated file carries an ownership comment marker. A leading `#compdef`
 line is preserved and the marker follows it; otherwise the marker is the first
-line. When a command leaves the manifest or a native completion replaces a
-generated asset, the next `install` prunes its marked files after the current
-entries install. `check` reports them as missing with a `stale:` detail, and `list` includes existing owned files at
+line. Hook 55 regenerates the complete file on each apply and compares it
+byte for byte with the installed file. When a command leaves the manifest or a
+native completion replaces a generated asset, the next `install` prunes its
+marked files after the current entries install. `check` reports them as
+missing with a `stale:` detail, and `list` includes existing owned files at
 current and obsolete targets so `uninstall.sh` can remove them. Install
 refuses to replace unmarked files and symlinks at generated targets. Uninstall
 and obsolete-file cleanup recheck ownership before deletion.

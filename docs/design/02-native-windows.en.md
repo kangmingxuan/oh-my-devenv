@@ -137,6 +137,12 @@ exact `jdx.mise` package from the `winget` source with user scope and confirms
 apply under the same device-policy rule as hook 20.
 [WinGet package manifest](https://github.com/microsoft/winget-pkgs/blob/master/manifests/j/jdx/mise/2026.11.12/jdx.mise.installer.yaml)
 
+> On 2026-12-02, Claude updated the hook 55 design within the user's approved
+> completion fix. Unix and Windows now regenerate completion content on every
+> apply and write only missing or byte-different files. This supersedes the
+> fingerprint rules below. On Windows, the first apply replaces old
+> fingerprint headers with the bare ownership marker.
+
 On every apply, hook 55 reads the one-command-per-line inventory in
 [`bootstrap/manifests/shell/completions.txt`](../../bootstrap/manifests/shell/completions.txt).
 It creates missing completions and replaces owned completions whose input

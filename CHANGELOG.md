@@ -7,8 +7,17 @@ versioning and release policy lives in
 
 ## [Unreleased]
 
+### Changed
+
+- Unix hook 55 runs on every apply. The first apply after upgrading rewrites
+  existing managed PowerShell completion headers with the bare ownership
+  marker.
+
 ### Fixed
 
+- Generated shell completions refresh after tool upgrades on Unix and
+  Windows. Apply preserves files whose generated content is byte-for-byte
+  identical.
 - The Unix environment check verifies the command path and module version of
   selected Go tools and the installed versions of pinned uv tools. It prints
   installer commands when a version differs from the manifest.

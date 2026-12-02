@@ -152,14 +152,6 @@ Describe 'Windows agent hook transitions' {
             $render -join "`n"
         }
 
-        function Get-FixtureCompletionFingerprint {
-            param([string]$Render)
-            if ($Render -cnotmatch "(?m)^[ \t]*-Fingerprint '([0-9a-f]{64})'") {
-                throw 'The completion installer fingerprint argument is missing.'
-            }
-            $Matches[1]
-        }
-
         function Get-FixtureStackArgument {
             param([string]$Render)
             if ($Render -cnotmatch "(?m)^[ \t]*(?:-Action install -Platform windows )?-EnabledStacks @\('([a-z -]*)'\.Split\(") {
@@ -223,7 +215,7 @@ Describe 'Windows agent hook transitions' {
         ($changed -join ',') | Should -BeExactly $Expected
     }
 
-    It 'changes the completion fingerprint only when the <Stack> pin is selected' -ForEach @(
+    It 'changes only hook 50 when a selected <Stack> pin changes' -ForEach @(
         @{ Stack = 'go'; Manifest = 'ecosystem/go-tools.txt'; Pin = 'tool@v1.2.3' }
         @{ Stack = 'python-tools'; Manifest = 'ecosystem/uv-tools.txt'; Pin = 'fixture-python==1.2.3' }
     ) {
@@ -236,14 +228,13 @@ Describe 'Windows agent hook transitions' {
         $after = @{}
         foreach ($hook in $hooks.Keys) { $after[$hook] = Get-FixtureHookRender -Hook $hook -Stacks $stacks }
         $changed = @($hooks.Keys | Where-Object { $after[$_] -cne $before[$_] })
-        ($changed -join ',') | Should -BeExactly '50,55'
-        (Get-FixtureCompletionFingerprint $after['55']) | Should -Not -BeExactly (Get-FixtureCompletionFingerprint $before['55'])
+        ($changed -join ',') | Should -BeExactly '50'
 
         $stacks[$Stack] = $false
-        $disabledAfter = Get-FixtureHookRender -Hook '55' -Stacks $stacks
+        $disabledAfter = Get-FixtureHookRender -Hook '50' -Stacks $stacks
         [IO.File]::WriteAllText($file, $original)
-        $disabledBefore = Get-FixtureHookRender -Hook '55' -Stacks $stacks
-        (Get-FixtureCompletionFingerprint $disabledAfter) | Should -BeExactly (Get-FixtureCompletionFingerprint $disabledBefore)
+        $disabledBefore = Get-FixtureHookRender -Hook '50' -Stacks $stacks
+        $disabledAfter | Should -BeExactly $disabledBefore
     }
 
     It 'passes Go for completion lookup even without a Go-owned row' {
@@ -252,12 +243,11 @@ Describe 'Windows agent hook transitions' {
         $stacks.go = $false
         $goOff = Get-FixtureHookRender -Hook '55' -Stacks $stacks
         (Get-FixtureStackArgument $goOff) | Should -BeExactly 'python-tools'
-        (Get-FixtureCompletionFingerprint $goOff) | Should -Not -BeExactly (Get-FixtureCompletionFingerprint $before['55'])
     }
 
     It 'scopes the installer arguments when Node owns a row in <Manifest>' -ForEach @(
         @{
-            Manifest = 'ecosystem/uv-tools.txt'; Row = "fixture-node==1.2.3`tnode"; ExpectedHooks = '40,50,55,60'
+            Manifest = 'ecosystem/uv-tools.txt'; Row = "fixture-node==1.2.3`tnode"; ExpectedHooks = '40,50,60'
             UvStacks = 'node python-tools'; CompletionStacks = 'go python-tools'
         }
         @{

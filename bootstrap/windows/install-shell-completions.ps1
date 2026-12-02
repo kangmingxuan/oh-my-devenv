@@ -3,7 +3,6 @@ param(
     [Parameter(Mandatory)][ValidateSet('windows')][string]$Platform,
     [Parameter(Mandatory)][string]$ManifestPath,
     [string]$Destination = $HOME,
-    [string]$Fingerprint,
     [string[]]$EnabledStacks
 )
 
@@ -26,7 +25,6 @@ if ($PSBoundParameters.ContainsKey('EnabledStacks')) {
     $options.EnabledStacks = $EnabledStacks
     if ($Action -ne 'list') { Update-HookPath -Managed -Go:('go' -cin $EnabledStacks) }
 }
-if ($PSBoundParameters.ContainsKey('Fingerprint')) { $options.Fingerprint = $Fingerprint }
 if ($Action -eq 'install') { Write-LogPhase -Message 'Installing shell completions...' }
 Invoke-PowerShellCompletion @options
 if ($Action -eq 'install') { Write-LogPhaseDone }

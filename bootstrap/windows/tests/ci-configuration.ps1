@@ -51,8 +51,11 @@ function Invoke-FixtureApply {
     Write-Host $result.Stderr
     $script:fixtureInstallLog += $result.Stdout + $result.Stderr
     if ($result.ExitCode -ne 0) { throw "Windows fixture apply exited with code $($result.ExitCode)." }
-    if ($Reapply -and ($result.Stdout + $result.Stderr) -match '(?:Syncing mise-managed|Syncing Go tools|Syncing uv tools|Syncing ecosystem tools|Installing agent CLIs|Installing jdx.mise|Installed PowerShell completion:)') {
-        throw 'Reapply ran an unchanged runtime, tool, or completion installer.'
+    if ($result.Stdout -notmatch 'Installing shell completions\.\.\.') {
+        throw 'The PowerShell completion hook did not run.'
+    }
+    if ($Reapply -and ($result.Stdout + $result.Stderr) -match '(?:Syncing mise-managed|Syncing Go tools|Syncing uv tools|Syncing ecosystem tools|Installing agent CLIs|Installing jdx.mise)') {
+        throw 'Reapply ran an unchanged runtime or tool installer.'
     }
     if ($result.Stdout -notmatch 'All checks passed\.') {
         throw 'The Windows check did not run or did not pass.'
@@ -1114,7 +1117,8 @@ $env:OH_MY_DEVENV_PROFILE_LOADED = '1'
             [IO.File]::Delete($alternateTheme)
         }
         $generatorLog = Join-Path $fixture 'completion-generators.log'
-        $generatorCalls = [IO.File]::ReadAllText($generatorLog)
+        $generatorCalls = @(Get-Content -LiteralPath $generatorLog)
+        if (-not $generatorCalls.Count) { throw 'The first apply did not call a stub completion generator.' }
         $completionSnapshot = foreach ($file in $ownedCompletions) {
             [IO.File]::SetLastWriteTimeUtc($file, [datetime]'2020-01-01Z')
             @{
@@ -1124,9 +1128,10 @@ $env:OH_MY_DEVENV_PROFILE_LOADED = '1'
             }
         }
         Set-FixtureText -Path $profilePath -Content $oldProfile
+        [IO.File]::WriteAllText($generatorLog, '')
         Invoke-FixtureApply -Reapply
-        if ([IO.File]::ReadAllText($generatorLog) -cne $generatorCalls) {
-            throw 'An unchanged apply called a completion generator.'
+        if (((Get-Content -LiteralPath $generatorLog) -join "`n") -cne ($generatorCalls -join "`n")) {
+            throw 'An unchanged apply did not call the same completion generators.'
         }
         foreach ($file in $completionSnapshot) {
             if ([IO.File]::GetLastWriteTimeUtc($file.Path) -ne $file.Time -or
@@ -1178,20 +1183,23 @@ $env:OH_MY_DEVENV_PROFILE_LOADED = '1'
         $completion = Join-Path $completionDirectory "$name.ps1"
         if ([IO.File]::Exists($completion)) { throw "Completion '$completion' exists without its application." }
         $executable = Join-Path $fixture "stub-bin/$name.exe"
-        $expectedGeneratorCalls = $generatorCalls + "$name`n"
+        $expectedGeneratorCalls = @($completionEntries.Name | Where-Object { $_ -cin ($generatorCalls + $name) })
         try {
             [IO.File]::Copy((Join-Path $fixture 'stub.exe'), $executable)
+            [IO.File]::WriteAllText($generatorLog, '')
             Invoke-FixtureApply
             if (-not (Test-OwnedPowerShellCompletion -Path $completion) -or
-                [IO.File]::ReadAllText($generatorLog) -cne $expectedGeneratorCalls) {
-                throw "Apply did not generate exactly one completion for the newly available '$name'."
+                ((Get-Content -LiteralPath $generatorLog) -join "`n") -cne ($expectedGeneratorCalls -join "`n")) {
+                throw "Apply did not run the expected generators including the newly available '$name'."
             }
         } finally {
             [IO.File]::Delete($executable)
         }
+        [IO.File]::WriteAllText($generatorLog, '')
         Invoke-FixtureApply -Reapply
-        if ([IO.File]::Exists($completion) -or [IO.File]::ReadAllText($generatorLog) -cne $expectedGeneratorCalls) {
-            throw "Apply did not prune the completion for the newly absent '$name' without generating files."
+        if ([IO.File]::Exists($completion) -or
+            ((Get-Content -LiteralPath $generatorLog) -join "`n") -cne ($generatorCalls -join "`n")) {
+            throw "Apply did not prune the completion and skip the generator for the newly absent '$name'."
         }
 
         $checkOptions = @{

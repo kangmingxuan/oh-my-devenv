@@ -190,11 +190,11 @@ categories:
   `bat`; where native `bat` files exist, as in the Arch package, no `bat` asset
   is generated.
   `install-shell-completions.sh` reads the manifest for install, check, and list;
-  uninstall enumerates assets through `list`. Unix hook 55 and the Windows
-  completion fingerprint hash the selected rows after full validation. Unix
-  hook 55 also hashes the active system package inventory and the desktop
-  package inventory when selected on a supported platform. Those packages
-  can supply native completions.
+  uninstall enumerates assets through `list`. On every apply, hook 55
+  resolves current completion sources on Unix and Windows. It generates the
+  full marked file and writes it only if the target is missing or its bytes
+  differ. On Windows, the first apply with this change replaces old ownership
+  headers with the bare marker.
   Removing a command or finding a native replacement makes the next install
   prune obsolete marked files. Check reports them as stale; list includes them
   until pruning. Install replaces marked regular files and refuses unowned

@@ -334,9 +334,14 @@ publish_completion() {
   local target="$2"
 
   add_completion_marker "$temporary"
-  chmod 0644 "$temporary"
   require_writable_completion_target "$target" || return 1
+  if [[ -f "$target" ]] && cmp -s "$temporary" "$target"; then
+    log_skip "Shell completion up to date: $target"
+    return
+  fi
+  chmod 0644 "$temporary"
   mv -f "$temporary" "$target"
+  log_ok installed "Shell completion: $target"
 }
 
 install_generated_completion() {
