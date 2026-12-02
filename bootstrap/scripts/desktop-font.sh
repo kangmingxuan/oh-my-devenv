@@ -1,4 +1,4 @@
-#!/usr/bin/env bash
+# shellcheck shell=bash
 # Source after common.sh for the XDG data path and logging.
 
 maple_mono_font_dir() {

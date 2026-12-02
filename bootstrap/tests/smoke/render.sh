@@ -884,33 +884,150 @@ run_rendered_hook wsl run_onchange_after_22-install-desktop-assets >/dev/null 2>
   || fail_test "desktop hook must not install anything on a platform without desktop support"
 assert_file_contains "$tmp_dir/wsl-desktop.err" "Desktop baseline requested"
 
-# Exercise the remaining phase wrappers against stub child installers.
-phase_source="$tmp_dir/phase-output-source"
-mkdir -p "$phase_source/bootstrap/manifests/ecosystem" "$phase_source/bootstrap/scripts" "$phase_source/dot_local/share/oh-my-devenv"
-cp "$script_dir/common.sh" "$phase_source/bootstrap/scripts/"
-cp "$repo_root/dot_local/share/oh-my-devenv/xdg.sh" "$phase_source/dot_local/share/oh-my-devenv/"
-for child in install-oh-my-zsh-assets install-go-tools install-uv-tools install-agent-clis install-shell-completions; do
-  printf '#!/bin/bash\nprintf "%%s\\n" "%s called"\n' "$child" >"$phase_source/bootstrap/scripts/$child.sh"
+# Run phase wrappers with only fixture commands on PATH. Capture the full
+# argument list and the executable path so quoted values reach the child intact.
+quoted_suffix=$'\' $HOME `true`'
+quoted_source="$tmp_dir/source$quoted_suffix"
+quoted_config="$tmp_dir/config$quoted_suffix.toml"
+quoted_home="$tmp_dir/home$quoted_suffix"
+quoted_executable="$tmp_dir/chezmoi$quoted_suffix"
+quoted_bin="$tmp_dir/bin$quoted_suffix"
+quoted_tmp="$tmp_dir/temp$quoted_suffix"
+quoted_scripts="$quoted_source/bootstrap/scripts"
+quoted_manifests="$quoted_source/bootstrap/manifests"
+quoted_argv="$tmp_dir/quoted-argv"
+quoted_expected="$tmp_dir/quoted-expected"
+mkdir -p "$quoted_source/dot_config" "$quoted_home" "$quoted_bin" "$quoted_tmp"
+cp -R "$repo_root/.chezmoitemplates" "$repo_root/bootstrap" "$repo_root/dot_local" "$quoted_source/"
+cp -R "$repo_root/dot_config/mise" "$quoted_source/dot_config/"
+printf '[data]\ndesktopBaseline = true\n' >"$quoted_config"
+stack_fixture_data toml true >>"$quoted_config"
+printf 'fixture-uv\tpython-tools\n' >"$quoted_manifests/ecosystem/uv-tools.txt"
+printf 'fixture-completion\tgo\n' >"$quoted_manifests/shell/completions.txt"
+
+for quoted_command in bash basename dirname mkdir rm; do
+  ln -s "$(command -v "$quoted_command")" "$quoted_bin/$quoted_command"
 done
-printf 'fixture-agent\thttps://installer.invalid/unix\thttps://installer.invalid/windows\n' \
-  >"$phase_source/bootstrap/manifests/ecosystem/agent-clis.txt"
-ln -s "$(command -v mkdir)" "$hook_stub_bin/mkdir"
-plain_phase_label="$(output_label stdout phase)"
-while IFS='|' read -r hook_name phase_message child; do
-  phase_hook="$phase_source/$hook_name.sh"
-  chezmoi --source="$repo_root" \
-    --override-data "{\"stacks\":$full_stacks_json,\"chezmoi\":{\"sourceDir\":\"$phase_source\",\"os\":\"linux\"}}" \
-    execute-template --file "$repo_root/.chezmoiscripts/$hook_name.sh.tmpl" >"$phase_hook"
-  env -i PATH="$hook_stub_bin" HOME="$tmp_dir/hook-home" NO_COLOR=1 \
-    bash "$phase_hook" >"$phase_source/hook.out"
-  assert_file_contains "$phase_source/hook.out" "$plain_phase_label $phase_message"
-  assert_file_contains "$phase_source/hook.out" "$child called"
-done <<'EOF'
-run_onchange_after_25-install-shell-assets|Installing shell assets...|install-oh-my-zsh-assets
-run_onchange_after_50-sync-ecosystem-tools|Syncing ecosystem tools...|install-uv-tools
-run_onchange_after_51-install-agent-clis|Installing agent CLIs...|install-agent-clis
-run_after_55-install-shell-completions|Installing shell completions...|install-shell-completions
-EOF
+for quoted_command in curl git; do
+  printf '#!/bin/bash\nexit 99\n' >"$quoted_bin/$quoted_command"
+  chmod +x "$quoted_bin/$quoted_command"
+done
+cat >"$quoted_bin/mktemp" <<'STUB'
+#!/bin/bash
+set -eu
+case "$*" in
+  '-d') mkdir "$TMPDIR/listing"; printf '%s\n' "$TMPDIR/listing" ;;
+  '') : >"$TMPDIR/probe"; printf '%s\n' "$TMPDIR/probe" ;;
+  *) exit 99 ;;
+esac
+STUB
+cat >"$quoted_executable" <<'STUB'
+#!/bin/bash
+set -eu
+printf '%s\n' "$0" "$@" >>"$HOOK_ARGV"
+if [[ "${0##*/}" == mise && "$*" == --version ]]; then
+  printf 'fixture mise\n'
+fi
+STUB
+chmod +x "$quoted_bin/mktemp" "$quoted_executable"
+for quoted_command in brew mise; do
+  ln -s "$quoted_executable" "$quoted_bin/$quoted_command"
+done
+for quoted_child in check install-{apt,pacman,brew}-packages install-maple-mono-font \
+  install-oh-my-zsh-assets install-go-tools install-uv-tools install-agent-clis install-shell-completions; do
+  rm "$quoted_scripts/$quoted_child.sh"
+  ln -s "$quoted_executable" "$quoted_scripts/$quoted_child.sh"
+done
+cat >"$quoted_scripts/startup-banner.sh" <<'STUB'
+print_startup_banner() {
+  printf '%s\n' "${BASH_SOURCE[0]}" "$@" >>"$HOOK_ARGV"
+}
+STUB
+
+check_quoted_hook() {
+  local platform="$1" data="$2" template="$3" hook_name="${3##*/}"
+  local rendered="$tmp_dir/quoted-$platform-$hook_name" assignment bootstrap_path
+  local package_script package_manifest phase_message="" platform_label=Linux
+  case "$platform" in
+    macos) package_script=brew; package_manifest=Brewfile; platform_label=macOS ;;
+    arch) package_script=pacman; package_manifest=pacman-packages.txt ;;
+    ubuntu) package_script=apt; package_manifest=apt-packages.txt ;;
+  esac
+  data="${data%\}},\"executable\":\"$quoted_executable\",\"arch\":\"fixture-arch\"}"
+  chezmoi --source="$quoted_source" --config="$quoted_config" --destination="$quoted_home" \
+    --override-data "{\"chezmoi\":$data}" execute-template --file "$template" >"$rendered"
+  syntax_check bash "$rendered"
+  assignment="$(sed -n '/^bootstrap_dir=/p' "$rendered")"
+  # shellcheck disable=SC2016
+  bootstrap_path="$(bash -c "$assignment"$'\n''printf "%s" "$bootstrap_dir"')"
+  [[ "$bootstrap_path" == "$quoted_source/bootstrap" ]] \
+    || fail_test "$platform $hook_name did not preserve bootstrap_dir"
+
+  case "${hook_name##*_}" in
+    00-*) printf '%s\n' "$quoted_scripts/startup-banner.sh" "$platform_label, fixture-arch" ;;
+    10-*) printf '%s\n' "$quoted_executable" "--config=$quoted_config" "--source=$quoted_source" \
+      "--destination=$quoted_home" "--persistent-state=$quoted_tmp/listing/chezmoistate.boltdb" \
+      managed --include=files,symlinks --path-style=absolute --format= ;;
+    20-*) printf '%s\n' "$quoted_scripts/install-$package_script-packages.sh" "$quoted_manifests/system/$package_manifest" ;;
+    22-*)
+      printf '%s\n' "$quoted_scripts/install-$package_script-packages.sh" "$quoted_manifests/desktop/$package_manifest"
+      if [[ "$platform" != macos ]]; then
+        printf '%s\n' "$quoted_scripts/install-maple-mono-font.sh" "$quoted_manifests/desktop/maple-mono-nf-cn.env"
+      fi
+      ;;
+    25-*)
+      phase_message='Installing shell assets...'
+      printf '%s\n' "$quoted_scripts/install-oh-my-zsh-assets.sh" "$quoted_manifests/shell/oh-my-zsh-plugins.txt"
+      ;;
+    30-*)
+      if [[ "$platform" == macos ]]; then printf '%s\n' "$quoted_bin/brew" shellenv; fi
+      printf '%s\n' "$quoted_bin/mise" --version
+      ;;
+    40-*) printf '%s\n' "$quoted_bin/mise" install --yes ;;
+    50-*)
+      phase_message='Syncing ecosystem tools...'
+      printf '%s\n' "$quoted_scripts/install-go-tools.sh" "$quoted_manifests/ecosystem/go-tools.txt" \
+        "$quoted_scripts/install-uv-tools.sh" "$quoted_manifests/ecosystem/uv-tools.txt" python-tools
+      ;;
+    51-*)
+      phase_message='Installing agent CLIs...'
+      printf '%s\n' "$quoted_scripts/install-agent-clis.sh" "$quoted_manifests/ecosystem/agent-clis.txt"
+      ;;
+    55-*)
+      phase_message='Installing shell completions...'
+      printf '%s\n' "$quoted_scripts/install-shell-completions.sh" install linux "$quoted_manifests/shell/completions.txt" go
+      ;;
+    60-*) printf '%s\n' "$quoted_scripts/check.sh" "$quoted_config" "$full_stacks" true ;;
+    *) fail_test "no expected child arguments for $hook_name" ;;
+  esac >"$quoted_expected"
+
+  : >"$quoted_argv"
+  env -i HOME="$quoted_home" PATH="$quoted_bin" TMPDIR="$quoted_tmp" NO_COLOR=1 \
+    HOOK_ARGV="$quoted_argv" bash "$rendered" >"$tmp_dir/quoted-hook.out" \
+    || fail_test "$platform $hook_name failed with special-character paths"
+  diff -u "$quoted_expected" "$quoted_argv" \
+    || fail_test "$platform $hook_name changed child paths or arguments"
+  if [[ -n "$phase_message" ]]; then
+    assert_file_contains "$tmp_dir/quoted-hook.out" "$(output_label stdout phase) $phase_message"
+  fi
+}
+
+for quoted_template in "$repo_root"/.chezmoiscripts/*.sh.tmpl; do
+  check_quoted_hook ubuntu "$supported_linux_chezmoi_data" "$quoted_template"
+done
+# Exercise the other package branches and the Homebrew shellenv call as well.
+for hook_platform in "${hook_platforms[@]}"; do
+  case "${hook_platform%%|*}" in
+    macos) quoted_hook_numbers=(10 20 22 30) ;;
+    arch) quoted_hook_numbers=(10 20 22) ;;
+    *) continue ;;
+  esac
+  for quoted_hook_number in "${quoted_hook_numbers[@]}"; do
+    for quoted_template in "$repo_root"/.chezmoiscripts/run_*_"$quoted_hook_number"-*.sh.tmpl; do
+      check_quoted_hook "${hook_platform%%|*}" "${hook_platform#*|}" "$quoted_template"
+    done
+  done
+done
 
 # These installers must parse and execute on Bash 3.2 through their normal CLI.
 # Put only fixture commands on PATH, so the apt and Go commands cannot escape.

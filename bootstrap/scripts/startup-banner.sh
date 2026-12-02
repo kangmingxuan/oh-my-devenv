@@ -1,4 +1,4 @@
-#!/usr/bin/env bash
+# shellcheck shell=bash
 # Source after common.sh for the repository root and output styling.
 
 terminal_columns() {

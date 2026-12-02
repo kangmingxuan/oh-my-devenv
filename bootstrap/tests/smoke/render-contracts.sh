@@ -83,97 +83,64 @@ true|{"os":"linux","osRelease":{"id":"smoke-arch-derivative","idLike":"smoke arc
 |$unsupported_chezmoi_data
 EOF
 
-# Render real hook templates from a source path that needs shell quoting.
-quoted_suffix=$'\' $HOME `:`'
-quoted_source="$tmp_dir/source$quoted_suffix"
-quoted_config="$tmp_dir/config$quoted_suffix.toml"
-quoted_home="$tmp_dir/home$quoted_suffix"
-quoted_executable="$tmp_dir/chezmoi$quoted_suffix"
-quoted_hook_bin="$tmp_dir/quoted-hook-bin"
-mkdir -p "$quoted_source/dot_config" "$quoted_home" "$quoted_hook_bin"
-cp -R "$repo_root/.chezmoitemplates" "$repo_root/.chezmoiscripts" \
-  "$repo_root/bootstrap" "$repo_root/dot_local" "$quoted_source/"
-cp -R "$repo_root/dot_config/mise" "$quoted_source/dot_config/"
-printf '[data]\ndesktopBaseline = true\n' >"$quoted_config"
-stack_fixture_data toml true >>"$quoted_config"
-quoted_platform="${supported_linux_chezmoi_data%\}},\"executable\":\"$quoted_executable\"}"
-for quoted_template in "$quoted_source"/.chezmoiscripts/*.sh.tmpl; do
-  quoted_hook="$tmp_dir/quoted-${quoted_template##*/}"
-  chezmoi --source="$quoted_source" --config="$quoted_config" --destination="$quoted_home" \
-    --override-data "{\"chezmoi\":$quoted_platform}" \
-    execute-template --file "$quoted_template" >"$quoted_hook"
-  if ! bash -n "$quoted_hook"; then
-    fail_test "shell syntax failed for ${quoted_template##*/} with a special-character source path"
-  fi
-  quoted_assignment="$(sed -n '/^bootstrap_dir=/p' "$quoted_hook")"
-  # shellcheck disable=SC2016
-  quoted_bootstrap_dir="$(bash -c "$quoted_assignment"$'\n''printf "%s" "$bootstrap_dir"')"
-  [[ "$quoted_bootstrap_dir" == "$quoted_source/bootstrap" ]] \
-    || fail_test "${quoted_template##*/} did not preserve bootstrap_dir"
-done
-
-# Run only the two wrappers that pass paths. Stub their external entry points.
-for quoted_command in bash basename dirname mkdir mktemp rm; do
-  ln -s "$(command -v "$quoted_command")" "$quoted_hook_bin/$quoted_command"
-done
-ln -s /usr/bin/true "$quoted_hook_bin/git"
-ln -s /usr/bin/true "$quoted_hook_bin/curl"
-cat >"$quoted_executable" <<'STUB'
-#!/bin/bash
-printf '%s\n' "$1" "$2" "$3" >"$HOOK_ARGV"
-STUB
-chmod +x "$quoted_executable"
-cat >"$quoted_source/bootstrap/scripts/check.sh" <<'STUB'
-#!/bin/bash
-printf '%s\n' "$1" >"$HOOK_ARGV"
-STUB
-run_quoted_hook() {
-  env -i HOME="$quoted_home" PATH="$quoted_hook_bin" TMPDIR="$tmp_dir" \
-    HOOK_ARGV="$tmp_dir/quoted-hook-argv" bash "$tmp_dir/quoted-$1.sh.tmpl"
-}
-run_quoted_hook run_once_before_10-bootstrap >/dev/null
-printf '%s\n' "--config=$quoted_config" "--source=$quoted_source" "--destination=$quoted_home" \
-  >"$tmp_dir/quoted-hook-expected"
-cmp -s "$tmp_dir/quoted-hook-expected" "$tmp_dir/quoted-hook-argv" \
-  || fail_test "hook 10 did not preserve the managed-listing path arguments"
-run_quoted_hook run_after_60-check >/dev/null
-[[ "$(<"$tmp_dir/quoted-hook-argv")" == "$quoted_config" ]] \
-  || fail_test "hook 60 did not preserve the checker config path"
-
-# Follow the repository's literal sibling source forms. Common's XDG
-# dependency is covered by the shared hash render check below.
+# Accept literal sibling sources and reject other command forms rather than
+# silently dropping their dependencies.
 assert_hook_script_hashes() {
-  local hook="$1" script="$2" ancestors="$3" dependency
+  local hook="$1" script="$2" ancestors="$3" root="$4"
+  local commands line_number line dependency
+  local source_command="(^|[;&|(){}\`])[[:blank:]]*((if|elif|then|else|do|!|time|builtin|command|--|[A-Za-z_][A-Za-z0-9_]*=[^[:blank:]]+)[[:blank:]]+)*(source|[.]|'(source|[.])'|\"(source|[.])\")([[:blank:]]|$)"
+  # shellcheck disable=SC2016
+  local sibling_source='^(source|[.])[[:blank:]]+"\$(scripts?_dir|\{scripts?_dir\}|\{BASH_SOURCE\[0\]%/\*\})/([a-zA-Z0-9_.-]+\.sh)"([[:blank:]]+#.*|[[:blank:]]*)$'
 
   [[ "$ancestors" != *" $script "* ]] || return 0
   if [[ "$script" == bootstrap/scripts/common.sh ]]; then
     assert_file_contains "$hook" 'includeTemplate "common-bootstrap-hashes" .'
   else
     assert_file_contains "$hook" "include \"$script\" | sha256sum"
+    if [[ "$script" != "$root" ]]; then
+      printf '%s\t%s\n' "$root" "$script" >>"$hash_dependencies"
+    fi
   fi
-  # Match literal Bash variables in source statements.
-  # shellcheck disable=SC2016
-  while IFS= read -r dependency; do
-    assert_hook_script_hashes "$hook" "bootstrap/scripts/$dependency" "$ancestors$script "
-  done < <(sed -nE 's~^[[:blank:]]*source "\$(script_dir|\{BASH_SOURCE\[0\]%/\*\})/([^"]+)".*$~\2~p' \
-    "$repo_root/$script")
+  commands="$(grep -nE "$source_command" "$repo_root/$script")" \
+    || [[ $? == 1 ]] || fail_test "Could not scan $script for source statements"
+  while IFS=: read -r line_number line; do
+    line="${line#"${line%%[![:blank:]]*}"}"
+    [[ -n "$line" && "$line" != \#* ]] || continue
+    # shellcheck disable=SC2016
+    case "$script:$line" in
+      'bootstrap/scripts/common.sh:source "$common_repo_root/dot_local/share/oh-my-devenv/xdg.sh"')
+        # The shared partial hashes xdg.sh. It can load machine-local env files.
+        continue
+        ;;
+      'bootstrap/scripts/desktop-font.sh:source "$manifest"')
+        # The caller passes the manifest. Its hash is checked as a hook input.
+        continue
+        ;;
+    esac
+    [[ "$line" =~ $sibling_source ]] \
+      || fail_test "$script:$line_number has an unrecognized source statement: $line"
+    dependency="bootstrap/scripts/${BASH_REMATCH[3]}"
+    assert_hook_script_hashes "$hook" "$dependency" "$ancestors$script " "$root"
+  done <<<"$commands"
 }
 
 # A run_onchange hook reruns only when its rendered text changes, so it must
 # hash every script it runs or sources and every manifest it passes to a script.
+hash_dependencies="$tmp_dir/hook-source-dependencies"
+: >"$hash_dependencies"
 for hook_template in "$repo_root"/.chezmoiscripts/run_onchange_*.sh.tmpl; do
   # The patterns match the literal $scripts_dir and $manifests_dir hook text.
   # shellcheck disable=SC2016
   hook_inputs="$(
-    grep -oE '((bash|source) "\$scripts_dir|"\$manifests_dir)/[^"]+"' "$hook_template" \
-      | sed -E 's#^(bash|source) "\$scripts_dir/#bootstrap/scripts/#; s|^"\$manifests_dir/|bootstrap/manifests/|; s|"$||' \
+    grep -oE '((bash|source|[.]) "\$scripts_dir|"\$manifests_dir)/[^"]+"' "$hook_template" \
+      | sed -E 's#^(bash|source|[.]) "\$scripts_dir/#bootstrap/scripts/#; s|^"\$manifests_dir/|bootstrap/manifests/|; s|"$||' \
       | sort -u
   )" || true
   while IFS= read -r hook_input; do
     [[ -n "$hook_input" ]] || continue
     case "$hook_input" in
       bootstrap/scripts/*)
-        assert_hook_script_hashes "$hook_template" "$hook_input" ' '
+        assert_hook_script_hashes "$hook_template" "$hook_input" ' ' "$hook_input"
         continue
         ;;
       */uv-tools.txt) manifest_rows=uvRows ;;
@@ -187,6 +154,70 @@ for hook_template in "$repo_root"/.chezmoiscripts/run_onchange_*.sh.tmpl; do
     assert_file_contains "$hook_template" "{{ \$$manifest_rows | sha256sum }}"
   done <<<"$hook_inputs"
 done
+
+# Render all cases in one chezmoi process per fixture edit. Each row contains
+# a case label, a digest of the full render, and its Bash lines for dependency
+# detection. Use the actual child invocations to determine which renders should
+# change, even when a hook contains several platform or option branches.
+hash_matrix_template="$tmp_dir/hook-hash-matrix.tmpl"
+# These dollar expressions belong to the Go template.
+# shellcheck disable=SC2016
+{
+  for hook_platform in "${hook_platforms[@]}"; do
+    for hash_desktop in false true; do
+      for hash_go in false true; do
+        for hash_agents in false true; do
+          hash_stacks="$(stack_fixture_data json true "go=$hash_go" "agents=$hash_agents")"
+          printf '{{ with (mergeOverwrite (deepCopy .) (mustFromJson `%s`)) -}}\n' \
+            "{\"chezmoi\":${hook_platform#*|},\"desktopBaseline\":$hash_desktop,\"stacks\":$hash_stacks}"
+          for hook_template in "$repo_root"/.chezmoiscripts/run_onchange_*.sh.tmpl; do
+            printf '{{ $body := includeTemplate ".chezmoiscripts/%s" . -}}' "${hook_template##*/}"
+            printf '{{ printf "%s\\t%%s\\t%%s\\n" ($body | sha256sum) ($body | replace "\\n" "\\t") -}}\n' \
+              "${hook_template##*/} ${hook_platform%%|*} desktop=$hash_desktop go=$hash_go agents=$hash_agents"
+          done
+          printf '{{ end -}}\n'
+        done
+      done
+    done
+  done
+} >"$hash_matrix_template"
+
+hash_source="$tmp_dir/hook-hash-source"
+mkdir -p "$hash_source/dot_config" "$hash_source/dot_local/share/oh-my-devenv"
+cp -R "$repo_root/.chezmoitemplates" "$repo_root/.chezmoiscripts" "$repo_root/bootstrap" "$hash_source/"
+cp -R "$repo_root/dot_config/mise" "$hash_source/dot_config/"
+cp "$repo_root/dot_local/share/oh-my-devenv/xdg.sh" "$hash_source/dot_local/share/oh-my-devenv/"
+chezmoi --source="$hash_source" execute-template --file "$hash_matrix_template" >"$tmp_dir/hook-hash.before"
+while IFS= read -r hash_helper; do
+  cp "$hash_source/$hash_helper" "$tmp_dir/hook-hash-helper"
+  printf '\n# smoke hash change\n' >>"$hash_source/$hash_helper"
+  chezmoi --source="$hash_source" execute-template --file "$hash_matrix_template" >"$tmp_dir/hook-hash.after"
+  mv "$tmp_dir/hook-hash-helper" "$hash_source/$hash_helper"
+
+  # shellcheck disable=SC2016
+  hash_errors="$(awk -F '\t' -v helper="$hash_helper" '
+    FILENAME == ARGV[1] {
+      if ($2 == helper) callers[$1] = 1
+      next
+    }
+    FILENAME == ARGV[2] {
+      before[$1] = $2
+      for (i = 3; i <= NF; i++) {
+        line = $i
+        if (sub(/^[[:blank:]]*(bash|source|[.])[[:blank:]]+"\$scripts_dir\//, "", line) && line ~ /"/) {
+          sub(/".*$/, "", line)
+          path = "bootstrap/scripts/" line
+          if (path in callers || path == helper) uses_helper[$1] = 1
+        }
+      }
+      next
+    }
+    ($1 in uses_helper) != ($2 != before[$1]) {
+      print $1 ( $1 in uses_helper ? " must change when " : " must stay identical when " ) helper " changes"
+    }
+  ' "$hash_dependencies" "$tmp_dir/hook-hash.before" "$tmp_dir/hook-hash.after")"
+  [[ -z "$hash_errors" ]] || fail_test "$hash_errors"
+done < <(cut -f 2 "$hash_dependencies" | sort -u)
 
 # Changes to either shared source file must change a rendered hook. Use a
 # minimal source fixture so the working tree remains untouched.

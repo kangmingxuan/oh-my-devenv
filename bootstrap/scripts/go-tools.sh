@@ -1,4 +1,4 @@
-#!/usr/bin/env bash
+# shellcheck shell=bash
 # Source after common.sh for logging.
 
 go_tool_binary_name() {
