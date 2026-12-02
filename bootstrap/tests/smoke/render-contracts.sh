@@ -84,11 +84,16 @@ true|{"os":"linux","osRelease":{"id":"smoke-arch-derivative","idLike":"smoke arc
 EOF
 
 # Find scripts by literal basename, then follow mentions of sourced helpers.
-# Comments count as mentions.
+# Comments count as mentions. Match whole names so font-path-check.sh
+# does not also count as a mention of check.sh.
 # A helper filename assembled dynamically is outside this contract.
-# Runnable bootstrap scripts set strict mode, including the dual-use agent
-# installer when run directly. The remaining files are sourced libraries.
+# The first line declares the file role. Check for duplicate declarations in
+# the header as well, where an entry point could also claim to be a library.
 hash_dependencies="$tmp_dir/hook-source-dependencies"
+hash_script_files=()
+for hash_script in "$script_dir"/*; do
+  if [[ -f "$hash_script" ]]; then hash_script_files+=("$hash_script"); fi
+done
 awk '
   BEGIN {
     for (i = 1; i < ARGC; i++) {
@@ -100,13 +105,27 @@ awk '
   FNR == 1 {
     script = FILENAME
     sub(/^.*\//, "", script)
+    in_header = 1
+    if (/^#!/) entrypoint[script] = 1
+    if ($0 == "# shellcheck shell=bash") library[script] = 1
   }
-  /^[[:blank:]]*set -euo pipefail([[:blank:]]|$)/ { runnable[script] = 1 }
+  in_header && !/^[[:blank:]]*(#|$)/ { in_header = 0 }
+  in_header && (/^#!/ || $0 == "# shellcheck shell=bash") { declarations[script]++ }
   { body[script] = body[script] $0 "\n" }
   END {
     for (script in scripts) {
+      if ((!(script in entrypoint) && !(script in library)) || declarations[script] != 1) {
+        print script " must start with one role header (#! or # shellcheck shell=bash)" > "/dev/stderr"
+        invalid = 1
+      }
+    }
+    if (invalid) exit 1
+
+    for (script in scripts) {
+      gsub(/[^[:alnum:]_.-]+/, " ", body[script])
+      body[script] = " " body[script] " "
       for (other in scripts) {
-        if (!(other in runnable) && (script == other || index(body[script], other))) {
+        if ((other in library) && (script == other || index(body[script], " " other " "))) {
           reaches[script, other] = 1
         }
       }
@@ -123,19 +142,23 @@ awk '
     for (script in scripts) {
       print script
       for (helper in scripts) {
-        if (helper != "common.sh" && !(helper in runnable) && ((script, helper) in reaches)) {
+        if ((script, helper) in reaches) {
           printf "%s\t%s\n", script, helper
         }
       }
     }
   }
-' "$script_dir"/*.sh >"$hash_dependencies"
+' "${hash_script_files[@]}" >"$hash_dependencies" || fail_test "Invalid bootstrap script role headers"
 
 # Check direct scripts, transitive helpers, and manifest inputs in the template.
 for hook_template in "$repo_root"/.chezmoiscripts/run_onchange_*.sh.tmpl; do
   hash_scripts="$(awk -F '\t' '
     FILENAME == ARGV[1] { template = template $0 "\n"; next }
-    index(template, $1) {
+    FNR == 1 {
+      gsub(/[^[:alnum:]_.-]+/, " ", template)
+      template = " " template " "
+    }
+    index(template, " " $1 " ") {
       print $1
       if (NF == 2) print $2
     }
@@ -186,8 +209,9 @@ hash_stack_cases="$tmp_dir/hook-stack-cases"
   done
 } >"$hash_stack_cases"
 
-# Batch each fixture state into one render. Each row has a label, the digest
-# of the full render, and its text for the same basename reachability check.
+# Batch each fixture state into one render. Compare digests of the full
+# renders, but remove dependency hash annotations from reachability text.
+# This prevents an annotation from counting as evidence for its own hash.
 hash_matrix_template="$tmp_dir/hook-hash-matrix.tmpl"
 # These dollar expressions belong to the Go template.
 # shellcheck disable=SC2016
@@ -199,7 +223,9 @@ hash_matrix_template="$tmp_dir/hook-hash-matrix.tmpl"
           "{\"chezmoi\":${hook_platform#*|},\"desktopBaseline\":$hash_desktop,\"stacks\":$hash_stacks}"
         for hook_template in "$repo_root"/.chezmoiscripts/run_onchange_*.sh.tmpl; do
           printf '{{ $body := includeTemplate ".chezmoiscripts/%s" . -}}' "${hook_template##*/}"
-          printf '{{ printf "%s\\t%%s\\t%%s\\n" ($body | sha256sum) ($body | toJson) -}}\n' \
+          printf '%s' '{{ $mentions := regexReplaceAll `(?m)^[[:blank:]]*#[^\n]* hash:[^\n]*\n?` $body "" -}}'
+          printf '%s' '{{ $names := regexReplaceAll `[^[:alnum:]_.-]+` $mentions " " -}}'
+          printf '{{ printf "%s\\t%%s\\t%%s\\n" ($body | sha256sum) $names -}}\n' \
             "${hook_template##*/} ${hook_platform%%|*} desktop=$hash_desktop $hash_stack_case"
         done
         printf '{{ end -}}\n'
@@ -229,7 +255,7 @@ while IFS= read -r hash_helper; do
     FILENAME == ARGV[2] {
       before[$1] = $2
       for (script in callers) {
-        if (index($3, script)) {
+        if (index(" " $3 " ", " " script " ")) {
           uses_helper[$1] = 1
           break
         }
@@ -241,7 +267,7 @@ while IFS= read -r hash_helper; do
     }
   ' "$hash_dependencies" "$tmp_dir/hook-hash.before" "$tmp_dir/hook-hash.after")"
   [[ -z "$hash_errors" ]] || fail_test "$hash_errors"
-done < <(awk -F '\t' 'NF == 2 { print $2 }' "$hash_dependencies" | sort -u)
+done < <(awk -F '\t' 'NF == 2 && $2 != "common.sh" { print $2 }' "$hash_dependencies" | sort -u)
 
 # Changes to either shared source file must change a rendered hook. Use a
 # minimal source fixture so the working tree remains untouched.

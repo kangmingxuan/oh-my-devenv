@@ -1,4 +1,4 @@
-#!/usr/bin/env bash
+# shellcheck shell=bash
 
 # Decide against the destination descriptor before writing anything.
 _log_rich() {
