@@ -127,11 +127,11 @@ chezmoi 逐个 apply 条目，并在 apply 某个条目时才渲染它。所以�
 
 规则：
 
-- 对渲染后的 mise 配置计算 hash。Hook 40 使用完整的渲染结果，hook 50 和 55 省略其中的 Node 条目。Go 关闭时，提高 Go 版本号不会改变这些 hash。
+- 对渲染后的 mise 配置计算 hash。Hook 40 使用完整的渲染结果，hook 50 省略其中的 Node 条目。Go 关闭时，提高 Go 版本号不会改变这些 hash。
 - 只在栈开启时，对仅属于 Go 的输入（`go-tools.txt`、`install-go-tools.sh`、`install-go-tools.ps1`）计算 hash。
 - 不改变 mise 工具表的栈（例如阶段 2 的 `python-tools`），必须通过每个受影响 hook 实际使用的输入，或通过一个显式渲染的开关值，让这些 hook 发生变化。
-- 切换 Go 会改变两种平台的 hook 40、50、55。在 Windows 上，它会改变 hook 55 的安装器栈参数和补全指纹。agents 开启时，切换 Go 也会改变 hook 51，因为启动器查找使用依赖 Go 选择的路径。两种平台的 hook 60 都接收完整的生效栈选择。
-- Windows 55 和 60 是 `run_after` hook，每次 apply 都会运行。它们通过参数获得开关。Windows 55 先加入每个可用目标，再检查这个目标已存的指纹；收集完所有目标后再清理。在这个循环之前按归属筛选。这样，归属筛选和清理在指纹不变时也能工作。D5 对输入 hash 的修改仍可能在切换时改变指纹。切换测试覆盖这一点。
+- 切换 Go 会改变两种平台的 hook 40 和 50。hook 55 在每次 apply 时接收实际生效的栈选择。agents 开启时，切换 Go 也会改变 hook 51，因为启动器查找使用依赖 Go 选择的路径。两种平台的 hook 60 都接收完整的生效栈选择。
+- 两种平台的 hook 55 和 60 都是 `run_after` hook，每次 apply 都会运行。hook 55 按当前来源检查所选补全目标，只写入缺失或字节不同的文件，并清理过时的受管文件。
 
 ### D6. 关闭栈是停止管理，不是卸载
 
@@ -205,7 +205,7 @@ mise 只为 `idiomatic_version_file_enable_tools` 中列出的工具读取原生
 1. **Go 栈**：在所有平台上为 Go 实现 D2–D11，包括测试和文档。这个阶段同时验证栈机制。
 2. **`node` 和 `python-tools` 栈**：复用阶段 1 的机制。`uv-tools.txt` 把核心的 `pre-commit` 和可选工具混在一起，所以它需要像 `completions.txt` 那样按条目声明归属，不能整个文件跳过。是否为 `python` 开启 mise 原生版本文件，另行决定。
 3. **安装档位**：命名的栈默认值和桌面默认值组合。`promptBoolOnce` 会保留已存的答案，所以档位可以为新配置提供初始值，但不能通过普通提问改变已存的值。阶段 3 决定用户如何在已有机器上切换档位。
-   - 状态：已推迟。三个栈选项和 `desktopBaseline` 都有默认值，首次 init 时逐个回答并不麻烦。之后可以用 `chezmoi init --prompt` 或编辑 chezmoi 配置中已存的值来修改。在已有机器上切换档位的成本高于它省下的回答。
+   - 状态：已推迟。四个栈选项和 `desktopBaseline` 都有默认值，首次 init 时逐个回答并不麻烦。之后可以用 `chezmoi init --prompt` 或编辑 chezmoi 配置中已存的值来修改。在已有机器上切换档位的成本高于它省下的回答。
    - 当用户需要为多台机器设置相同的关闭项，或选项数量增加到逐个回答成为负担时，再重新考虑。届时按实际的机器类型设计档位。
 4. **`agents` 栈**：Herdr 和 agent CLI，由厂商官方安装器安装。见第 11 节。状态：已实现。
 
@@ -279,7 +279,7 @@ hash 变化只会让 hook 被调度，hook 运行的命令仍然需要拿到选�
 
 - 成员：只有 mise 的 `node` 条目。没有核心工具需要 Node：pre-commit 运行 gitleaks 和 shellcheck，也没有 bootstrap 脚本调用 `npm` 或 `npx`。固定版本的 `basedpyright` 声明并使用 `nodejs-wheel-binaries`，所以关闭 Node、开启 Python 工具是有效组合。
 - `npmrc` 覆盖层仍归用户所有，不属于这个栈。通用的 mise 检查仍会覆盖由覆盖层选择的 Node，与 D7 一致。
-- 切换 Node 会改变 mise 工具表，并让两种平台的 hook 40 重跑。当前的 Go、uv 和补全输入不依赖 Node。Unix hook 60 和 Windows hook 55、60 每次 apply 都运行。
+- 切换 Node 会改变 mise 工具表，并让两种平台的 hook 40 重跑。当前的 Go、uv 和补全输入不依赖 Node。两种平台的 hook 55 和 60 每次 apply 都运行。
 
 ### P5. Python 工具栈与 uv 清单
 
@@ -294,18 +294,18 @@ hash 变化只会让 hook 被调度，hook 运行的命令仍然需要拿到选�
 - 解析器的位置：
   - Unix：新增一个无副作用、供 source 的辅助脚本，例如 `bootstrap/scripts/uv-tools.sh`，负责读取并选择 uv 行。`install-uv-tools.sh` 和 `check.sh` source 它。hook 50 对它做 hash。不要把读取器放进 `install-uv-tools.sh`，因为它在顶层校验参数并执行安装。
   - Windows：解析器留在 `ecosystem.ps1`，`Read-UvToolManifest` 目前就在那里。
-  - 不要为此修改 `common.sh` 或 `common.ps1`。每个平台上从 20 起渲染出的 `run_onchange` hook 都对它们做 hash。关闭桌面基线时，Unix hook 22 渲染为空，Windows 则把 hook 22 排除在受管源状态之外。Windows 55 的 fingerprint 也包含 `common.ps1`。在每台 v0.6.0 机器上，这类修改之后的下一次受支持的完整 apply 会重新运行系统包 hook 20，以及渲染输入发生变化的下游 hook。
+  - 不要为此修改 `common.sh` 或 `common.ps1`。每个平台上从 20 起渲染出的 `run_onchange` hook 都对它们做 hash。关闭桌面基线时，Unix hook 22 渲染为空，Windows 则把 hook 22 排除在受管源状态之外。在每台 v0.6.0 机器上，这类修改之后的下一次受支持的完整 apply 会重新运行系统包 hook 20，以及渲染输入发生变化的下游 hook。
 - 关闭这个栈后，安装和检查都会跳过这些条目。已安装的工具保留，与 D6 一致。用户用 `uv tool uninstall` 删除它们。补全安装器会清理自有的 `ruff` 补全。
 
 ### P6. mise 工具表之外的栈的 hook 触发
 
-切换 `python-tools` 不会改变 mise 工具表。通过一个模板 partial，只对 `uv-tools.txt` 和 `completions.txt` 中启用的行做 hash，而不是对原始文件做 hash。
+切换 `python-tools` 不会改变 mise 工具表。hook 50 通过模板 partial 只对 `uv-tools.txt` 中启用的行做 hash。hook 55 在每次 apply 时选择补全条目。
 
 - 该 partial 在输出选中的行之前校验整个清单，遇到格式错误的行就失败。两份清单共用归属列规则。各自按自己的约定校验第一列和重复键：`uv-tools.txt` 使用 P5 的工具名或精确版本语法，`completions.txt` 要求命令名，并跨所有归属不区分大小写地校验重复键。这样，即使选中的行没有变化，一行格式错误的已关闭条目也会让 apply 停止。
-- 在两种平台的 hook 50 中使用该 partial，并在 hook 55 中用它处理补全与 uv 清单输入。按 P3 的规则从选中的行生成安装器参数。
-- 切换会改变两种平台的 hook 50、55、60，包括 Windows 55 的 fingerprint。Hook 40 不变。
-- 已关闭工具的版本升级不会让 hook 重新运行，也不会改变 fingerprint，这保持了 D5 的规则。
-- Windows 55 先收集目标再复用 fingerprint，所以即使 fingerprint 不变，关闭该栈也会清理 `ruff`。
+- 在两种平台的 hook 50 中用该 partial 处理 uv 清单输入，在 hook 55 中用它选择补全条目。按 P3 的规则从选中的行生成安装器参数。
+- 切换会改变两种平台的 hook 50。hook 55 和 60 在每次 apply 时接收实际生效的栈选择。hook 40 不变。
+- 已关闭工具的版本升级不会改变 hook 50 的触发条件，这保持了 D5 的规则。
+- 关闭该栈时，hook 55 清理受管的 `ruff` 补全。
 - smoke 套件的清单 hash 约定检查要识别新的 partial。
 
 ### P7. 升级
@@ -319,7 +319,7 @@ hash 变化只会让 hook 被调度，hook 运行的命令仍然需要拿到选�
 - 在每个传入 chezmoi 数据的 fixture 中设置全部三个布尔值。隔离的模板源复制该 partial 和 `stacks.txt`。每个反向 fixture 只删除或破坏一个键，并断言该键的名字。
 - 把直接调用者和 stub 调用者迁移到新约定：`run-smoke-tests.sh` 中的 Unix uv 修复测试和 `run_uv_installer`，传入字面 `go` 的补全测试包装，`Phase4.Tests.ps1`、`Phase5.Tests.ps1`，以及 `ci-configuration.ps1` 中的直接调用。为 stub 测试提供显式选择。为单独运行的修复用例提供一次性配置。从 fixture 数据和清单推导全栈预期。
 - 覆盖只切换 Python 工具、保持 Go 和 Node 不变的转换：干净关闭、开启、关闭、关闭不变、再次开启。记录选中的 uv requirement、hook 40 的调用和自有的 `ruff` 补全。在每个状态下检查核心的 `pre-commit`，关闭后保留的二进制文件、干净的直接检查，以及未被改动的相邻文件。单独测试 Node 的切换。
-- 覆盖已关闭工具的有效版本升级之后、关闭状态不变的 apply：没有额外的变更触发 hook 运行，Windows 55 的 fingerprint 保持不变，已启用的补全文件不被改动。
+- 覆盖已关闭工具的有效版本升级之后、关闭状态不变的 apply：没有额外的变更触发 hook 运行，字节未变化的补全文件不被改动。
 - 分别覆盖一行格式错误的已关闭 uv 条目和一行格式错误的已关闭补全条目。每种情况都会让 apply 失败。
 - 覆盖 `--override-data` 选择与已保存选择不同的 apply，并断言安装和检查一致。
 - 用与所传空集合不同的已保存数据，覆盖全关选择。

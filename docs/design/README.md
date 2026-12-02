@@ -2,7 +2,7 @@
 
 This folder holds long-form **technical design** documents for this repository. Design docs explain *why* the current shape exists — decisions, trade-offs, and alternatives considered — and are written to outlive any single milestone.
 
-Everything else under `docs/` (`01-onboarding.md`, `02-reference.md`, `03-maintenance.md`, `04-macos-preflight.md`, `local-overlay-examples/`) is **operational**: it tells a reader what to do today. Design docs tell the next maintainer *why the "what to do today" looks the way it does*.
+Everything else under `docs/` (`01-onboarding.md`, `02-reference.md`, `03-maintenance.md`, `04-macos-preflight.md`, `05-windows-dev-setup.md`, `local-overlay-examples/`) is **operational**: it tells a reader what to do today. Design docs tell the next maintainer *why the "what to do today" looks the way it does*.
 
 Need the broader docs map first? Start at [`docs/README.md`](../README.md).
 

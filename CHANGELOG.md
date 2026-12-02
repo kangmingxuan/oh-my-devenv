@@ -9,6 +9,7 @@ versioning and release policy lives in
 
 ### Changed
 
+- Correct documentation findings from the audit.
 - The next Unix apply reruns hook 25 once because a maintainer comment in the
   Oh My Zsh plugin manifest changed. The plugin list is unchanged. The rerun can
   update clean Oh My Zsh and plugin checkouts and clone missing repositories.

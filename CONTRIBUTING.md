@@ -1,6 +1,6 @@
 # Contributing
 
-This repository is a public, opinionated development environment managed by [chezmoi](https://www.chezmoi.io/). Personal taste is part of the product: changes should strengthen one coherent current design rather than approximate a neutral default for everyone. Everything that lands here is rendered on every tracking machine, so it must remain reproducible, safe to publish, and free of private identities, credentials, infrastructure, and machine state.
+This repository is a public, opinionated development environment managed by [chezmoi](https://www.chezmoi.io/). Personal taste is part of the product: changes should strengthen one coherent current design rather than approximate a neutral default for everyone. Tracking machines render the managed targets for their platform and choices. Each change must remain reproducible, safe to publish, and free of private identities, credentials, infrastructure, and machine state.
 
 ## Scope
 
@@ -92,7 +92,7 @@ macOS provides all three tools.
 
 - Shell and application templates (`dot_*.tmpl`, `dot_*/env.*.tmpl`, and `dot_config/**/*.tmpl`) must render on macOS and Linux, with and without optional integrations.
 - The smoke suite renders templates with `chezmoi execute-template`, syntax-checks the output with the corresponding shell, and exercises selected behavior in temporary fixture directories.
-- Every hook under `.chezmoiscripts/` is rendered for each supported platform automatically. When you add another template, register it in the applicable render phase under `bootstrap/tests/smoke/` so rendering and syntax checks are enforced on every change.
+- The Bash smoke suite renders hooks for their applicable synthetic platforms and syntax-checks the Bash output. Windows CI analyzes rendered PowerShell hooks with PSScriptAnalyzer. When you add another template, register it in the applicable render phase under `bootstrap/tests/smoke/` so rendering and syntax checks are enforced on every change.
 - Tests verify parsing, rendering, syntax, permissions, management boundaries, and user-visible behavior. Do not duplicate literal configuration values in test code; the configuration file is their source of truth.
 
 Send user-facing bootstrap output through the renderer helpers in

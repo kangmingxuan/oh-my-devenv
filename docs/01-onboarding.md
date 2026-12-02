@@ -48,8 +48,8 @@ instead of duplicating the machine-wide default in a shared overlay.
 ### Go toolchain stack
 
 The `Install Go toolchain stack` prompt defaults to yes on every supported
-platform. It controls Go, golangci-lint, gopls, Delve, their managed completions,
-and the baseline Go environment.
+platform. It controls Go, golangci-lint, gopls, Delve, managed completions for
+golangci-lint and dlv, and the baseline Go environment.
 For unattended init, pass `--promptBool 'Install Go toolchain stack=false'`
 along with the answers for the other prompts.
 
@@ -192,7 +192,7 @@ After a successful first `chezmoi apply`, you should have:
 - **Optional desktop baseline**: an all-or-nothing platform bundle with Ghostty and Maple Mono NF CN on supported workstations, plus OrbStack on macOS.
 - **Python workflow**: `uv` as the only documented package / auth / publish path; no pip-era machine-global config in the baseline.
 
-Exact versions move with `main`; the final check script prints what you actually got on this machine.
+Exact versions move with `main`. The final check prints core tool versions and validates selected tool versions.
 
 ### What to expect during apply
 
@@ -241,7 +241,7 @@ If a check fails, the script exits with a nonzero status and prints diagnostics.
 ### Restricted network on macOS and Linux
 
 - Put persistent Go settings in `$XDG_CONFIG_HOME/oh-my-devenv/env.sh`
-- Put bootstrap endpoint overrides such as `GOPROXY`, `UV_INDEX_URL`, or the Homebrew domains in `$XDG_CONFIG_HOME/oh-my-devenv/bootstrap.env`; every Unix bootstrap script reads it before `chezmoi init --apply` installs anything.
+- Put bootstrap endpoint overrides such as `GOPROXY`, `UV_INDEX_URL`, or the Homebrew domains in `$XDG_CONFIG_HOME/oh-my-devenv/bootstrap.env`. Unix hooks and scripts that source `bootstrap/scripts/common.sh` read it when they source that file. It does not affect the initial `chezmoi init` clone.
 - On Ubuntu, the pinned Maple Mono archive uses a resumable download and SHA-256 verification. If GitHub Releases is unavailable, set **`DOTFILES_MAPLE_MONO_URL`** to an alternate URL serving the exact same archive.
 
 ### Reload your shell

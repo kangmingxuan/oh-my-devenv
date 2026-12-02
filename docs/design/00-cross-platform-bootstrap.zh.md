@@ -126,12 +126,16 @@
 │   │   │   ├── Brewfile
 │   │   │   └── pacman-packages.txt
 │   │   ├── ecosystem/
+│   │   │   ├── agent-clis.txt
 │   │   │   ├── go-tools.txt
 │   │   │   └── uv-tools.txt
 │   │   └── local-overlays.tsv
+│   ├── windows/
+│   │   └── install-agent-clis.ps1
 │   └── scripts/
 │       ├── check.sh
 │       ├── common.sh
+│       ├── install-agent-clis.sh
 │       ├── install-apt-packages.sh
 │       ├── install-brew-packages.sh
 │       ├── install-maple-mono-font.sh

@@ -10,9 +10,9 @@ The repository is a single-maintainer, best-effort, opinionated baseline publish
 |------------|-----------|------|
 | **Set up a new machine** | [`README.md`](../README.md) → Quick Start | [`01-onboarding.md`](01-onboarding.md) for prompts, hook order, success signals, and troubleshooting |
 | **Add private machine facts** without publishing them | [`local-overlay-examples/README.md`](local-overlay-examples/README.md) | [`02-reference.md`](02-reference.md) to look up the flag or overlay slot you need |
-| **Look up** a flag, command, or what gets installed | [`02-reference.md`](02-reference.md) | The manifest it links to for exact versions |
+| **Look up** a flag, command, or what gets installed | [`02-reference.md`](02-reference.md) | The manifest it links to for package names and any version pins |
 | **Understand how and why** it is built | [`design/README.md`](design/README.md) | [`design/00-cross-platform-bootstrap.en.md`](design/00-cross-platform-bootstrap.en.md) for the layered model |
-| **Maintain or contribute** to the baseline | [`03-maintenance.md`](03-maintenance.md) | [`CONTRIBUTING.md`](../CONTRIBUTING.md), and [`04-macos-preflight.md`](04-macos-preflight.md) for macOS-touching changes |
+| **Maintain or contribute** to the baseline | [`03-maintenance.md`](03-maintenance.md) | [`CONTRIBUTING.md`](../CONTRIBUTING.md), and [`04-macos-preflight.md`](04-macos-preflight.md) for concrete macOS concerns that hosted CI cannot cover |
 
 ## Document map
 
@@ -21,7 +21,7 @@ The repository is a single-maintainer, best-effort, opinionated baseline publish
 - [`README.md`](../README.md): landing page and the self-contained first-run quick start. A Chinese translation lives in [`README.zh.md`](../README.zh.md).
 - [`01-onboarding.md`](01-onboarding.md): the first-run walkthrough — prompts, hook order, success signals, and troubleshooting.
 - [`05-windows-dev-setup.md`](05-windows-dev-setup.md): optional native Windows developer setup.
-- [`02-reference.md`](02-reference.md): quick reference for the bootstrap hooks, what gets installed, day-to-day commands, and every environment variable / flag.
+- [`02-reference.md`](02-reference.md): quick reference for the bootstrap hooks, what gets installed, day-to-day commands, and common environment variables and flags.
 - [`local-overlay-examples/README.md`](local-overlay-examples/README.md): copyable templates for private and machine-local facts that must not enter the public baseline.
 
 ### Understand the design
@@ -29,7 +29,8 @@ The repository is a single-maintainer, best-effort, opinionated baseline publish
 - [`design/README.md`](design/README.md): index of the long-form rationale and architectural decisions.
 - [`design/00-cross-platform-bootstrap.en.md`](design/00-cross-platform-bootstrap.en.md) ([中文](design/00-cross-platform-bootstrap.zh.md)): the layered bootstrap model (system / runtime / ecosystem) and why chezmoi.
 - [`design/01-release-and-versioning.en.md`](design/01-release-and-versioning.en.md): release, changelog, and tag policy.
-- [`design/02-native-windows.en.md`](design/02-native-windows.en.md) ([中文](design/02-native-windows.zh.md)): design for native Windows as a fourth platform (accepted; phase 2 implemented).
+- [`design/02-native-windows.en.md`](design/02-native-windows.en.md) ([中文](design/02-native-windows.zh.md)): design for native Windows as a fourth platform. See [`design/README.md`](design/README.md) for status.
+- [`design/03-optional-stacks.en.md`](design/03-optional-stacks.en.md) ([中文](design/03-optional-stacks.zh.md)): design for optional toolchain stacks.
 
 ### Maintain and contribute
 

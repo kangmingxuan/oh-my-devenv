@@ -76,8 +76,8 @@ to it instead of copying long instructions in multiple places.
 
 A reviewable change is ready to merge when all of the following hold:
 
-- The CI pipeline is green. Every job in the [CI](#ci) section is a required
-  status check on `main`.
+- The CI pipeline is green. `ci-gate` is the only required status check on
+  `main`. It passes only when every applicable job succeeds. See [CI](#ci).
 
   The `apply-macos` job covers routine macOS installation validation. Use the
   manual [`docs/04-macos-preflight.md`](04-macos-preflight.md) checklist only
@@ -504,8 +504,9 @@ the pull request cannot merge.
 2. Apply, then require `All checks passed.` from the final hook and a passing
    `bootstrap/scripts/check.sh`. Confirm the first-run backup and the
    preservation of unmanaged files.
-3. Apply again without changes. Hook 60 must report success. Hooks 50, 51, and 55
-   must stay skipped. The standalone check must still pass.
+3. Apply again without changes. Hook 60 must report success. Hooks 50 and 51
+   must stay skipped. Hook 55 runs on every apply. The standalone check must
+   still pass.
 4. Run `uninstall.sh --confirm --no-backup`. The main chezmoi `scriptState` and
    `entryState` buckets must be empty, and the check must fail.
 5. Apply again. The final hook must rerun, and the check must pass.

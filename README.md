@@ -37,7 +37,7 @@
   </tr>
   <tr>
     <td valign="top"><strong>Pinned runtimes</strong><br>Python and uv through <a href="https://mise.jdx.dev/">mise</a>, plus <code>pre-commit</code>. The default <a href="docs/01-onboarding.md#nodejs-toolchain-and-python-tools">Node.js and Python tools stacks</a> add Node.js, <code>ruff</code>, and <code>basedpyright</code>. The <a href="docs/01-onboarding.md#go-toolchain-stack">Go stack</a> adds Go, golangci-lint, <code>gopls</code>, and <code>dlv</code>.</td>
-    <td valign="top"><strong>Shells that feel finished</strong><br>On macOS and Linux: Zsh with oh-my-zsh, autosuggestions, syntax highlighting, and generated completions, plus managed Bash on Linux. On Windows: PowerShell with Oh My Posh, fzf shortcuts, zoxide directory jumps, and completions.</td>
+    <td valign="top"><strong>Shells that feel finished</strong><br>On macOS and Linux: Zsh with oh-my-zsh, autosuggestions, syntax highlighting, and generated completions, plus managed Bash. Linux also gets Bash completions and fzf Bash integration. On Windows: PowerShell with Oh My Posh, fzf shortcuts, zoxide directory jumps, and completions.</td>
   </tr>
   <tr>
     <td valign="top"><strong>Modern CLI toolkit</strong><br>On macOS and Linux: ripgrep, fd, bat, fzf, jq, direnv, tmux, shellcheck, shfmt, and more. Windows gets a smaller WinGet set.</td>
@@ -134,6 +134,10 @@ winget install --id Microsoft.PowerShell --exact --source winget
 winget install --id Git.Git --exact --source winget --scope user
 winget install --id twpayne.chezmoi --exact --source winget
 ```
+
+The WinGet mise package requires the Microsoft Visual C++ 2015+ Redistributable
+for the matching architecture (x64 or ARM64) at machine scope. If it is
+missing, ask the device administrator to install it before apply.
 
 Open a new PowerShell (`pwsh`) session. Confirm that the version is 7.6 or
 later, and that Git, OpenSSH, chezmoi, and winget are on `PATH`:

@@ -130,11 +130,11 @@ Stack choices affect the rendered mise configuration. Hash the render so the tri
 
 Rules:
 
-- Hash the rendered mise configuration. Hook 40 hashes the full render. Hooks 50 and 55 hash the rendered configuration with the Node entry omitted. A Go version bump leaves these hashes unchanged on a Go-off machine.
+- Hash the rendered mise configuration. Hook 40 hashes the full render. Hook 50 hashes the rendered configuration with the Node entry omitted. A Go version bump leaves these hashes unchanged on a Go-off machine.
 - Hash Go-only inputs (`go-tools.txt`, `install-go-tools.sh`, `install-go-tools.ps1`) only when the stack is on.
 - A stack that does not change the mise tool table, such as phase 2 `python-tools`, must change each affected hook through the inputs that hook consumes or through an explicit rendered flag.
-- A Go toggle changes hooks 40, 50, and 55 on both platforms. On Windows, it changes hook 55's installer stack argument and completion fingerprint. A Go toggle also changes hook 51 when agents is enabled because launcher lookup uses the Go-dependent path. Hook 60 receives the full effective stack selection on both platforms.
-- Windows 55 and 60 are `run_after` hooks and run on every apply. They receive the flag as an argument. Windows 55 adds each available target before it tests that target's stored fingerprint, and prunes after it collects all targets. Filter membership before that loop. Membership filtering and pruning then work with an unchanged fingerprint. The D5 input-hash changes can still change the fingerprint on a toggle. The transition test covers this.
+- A Go toggle changes hooks 40 and 50 on both platforms. Hook 55 receives the effective stack selection on each apply. A Go toggle also changes hook 51 when agents is enabled because launcher lookup uses the Go-dependent path. Hook 60 receives the full effective stack selection on both platforms.
+- Hooks 55 and 60 are `run_after` hooks on both platforms and run on every apply. Hook 55 reconciles selected completion targets from current sources, writes only missing or changed bytes, and prunes obsolete owned files.
 
 ### D6. Turning a stack off stops management; it does not uninstall
 
@@ -208,7 +208,7 @@ That probe passes `--config` for a fixture file that is not written yet, so it s
 1. **Go stack**: D2–D11 for Go on every platform, with tests and docs. This phase also proves the stack mechanism.
 2. **`node` and `python-tools` stacks**: reuse the phase 1 mechanism. `uv-tools.txt` mixes core `pre-commit` with optional tools, so it needs per-entry ownership like `completions.txt`, not a whole-file skip. Decide separately whether to enable mise idiomatic version files for `python`.
 3. **Install profiles**: named sets of stack and desktop defaults. `promptBoolOnce` keeps a stored answer, so a profile can seed a new configuration but cannot change a saved one through an ordinary prompt. Phase 3 decides how a user switches profile on an existing machine.
-   - Status: deferred. The three stack choices and `desktopBaseline` each have a default and are simple to answer at first init. `chezmoi init --prompt` or an edit of the saved values in the chezmoi configuration changes them later. The profile switch on an existing machine would cost more than the prompts it avoids.
+   - Status: deferred. The four stack choices and `desktopBaseline` each have a default and are simple to answer at first init. `chezmoi init --prompt` or an edit of the saved values in the chezmoi configuration changes them later. The profile switch on an existing machine would cost more than the prompts it avoids.
    - Revisit when the user sets up several machines with the same opt-outs, or when the number of choices grows enough that one-by-one answers become a burden. Then design the profiles from the actual machine types.
 4. **`agents` stack**: Herdr and the agent CLIs, installed by the vendors' official installers. See section 11. Status: implemented.
 
@@ -282,7 +282,7 @@ A changed hash schedules a hook, but the command it runs still needs the selecti
 
 - Members: the mise `node` entry only. No core tool needs Node: pre-commit runs gitleaks and shellcheck, and no bootstrap script calls `npm` or `npx`. The pinned `basedpyright` declares and uses `nodejs-wheel-binaries`, so Node off with Python tools on is valid.
 - The `npmrc` overlay stays user-owned and is not part of the stack. The general mise checks still cover an overlay-selected Node, as in D7.
-- A Node toggle changes the mise tool table and reruns hook 40 on both platforms. The current Go, uv, and completion inputs do not depend on Node. Unix hook 60 and Windows hooks 55 and 60 run on every apply.
+- A Node toggle changes the mise tool table and reruns hook 40 on both platforms. The current Go, uv, and completion inputs do not depend on Node. Hooks 55 and 60 on both platforms run on every apply.
 
 ### P5. Python tools stack and the uv manifest
 
@@ -297,18 +297,18 @@ A changed hash schedules a hook, but the command it runs still needs the selecti
 - Parser homes:
   - Unix: add a side-effect-free sourced helper, for example `bootstrap/scripts/uv-tools.sh`, that reads and selects uv rows. `install-uv-tools.sh` and `check.sh` source it. Hook 50 hashes it. Do not put the reader in `install-uv-tools.sh`, which validates arguments and installs at top level.
   - Windows: keep the parser in `ecosystem.ps1`, where `Read-UvToolManifest` lives today.
-  - Do not change `common.sh` or `common.ps1` for this. The rendered `run_onchange` hooks from 20 onward hash them on each platform. With the desktop baseline off, Unix hook 22 renders an empty body, and Windows omits hook 22 from the managed source state. The Windows 55 fingerprint also includes `common.ps1`. On each v0.6.0 machine, the next supported full apply after such a change would rerun the system package hook 20 and the downstream hooks whose rendered inputs changed.
+  - Do not change `common.sh` or `common.ps1` for this. The rendered `run_onchange` hooks from 20 onward hash them on each platform. With the desktop baseline off, Unix hook 22 renders an empty body, and Windows omits hook 22 from the managed source state. On each v0.6.0 machine, the next supported full apply after such a change would rerun the system package hook 20 and the downstream hooks whose rendered inputs changed.
 - Turning the stack off skips those entries in install and check. Installed tools stay, as in D6. The user removes them with `uv tool uninstall`. The completion installer prunes the owned `ruff` completion.
 
 ### P6. Hook triggers for a stack outside the mise tool table
 
-A `python-tools` toggle does not change the mise tool table. Hash only the enabled rows of `uv-tools.txt` and `completions.txt` through a template partial, instead of the raw files.
+A `python-tools` toggle does not change the mise tool table. Hook 50 hashes only the enabled rows of `uv-tools.txt` through a template partial. Hook 55 selects completion rows on each apply.
 
 - The partial validates the whole manifest before it emits selected rows, and fails on a malformed row. Both manifests share the owner-column rules. Each validates its first column and duplicate keys by its own contract: the bare name or literal pin grammar from P5 for `uv-tools.txt`, and a command name with case-insensitive duplicates across all owners for `completions.txt`. A malformed disabled row then stops apply, even though the selected rows did not change.
-- Use the partial in both platforms' hook 50 and for the completion and uv manifest inputs of hook 55. Use the selected rows to derive the installer arguments in P3.
-- A toggle changes hooks 50, 55, and 60 on both platforms, including the Windows 55 fingerprint. Hook 40 stays unchanged.
-- A version bump of a disabled tool does not rerun hooks or change the fingerprint, which keeps the D5 rule.
-- Windows 55 collects targets before it reuses fingerprints, so disabling the stack prunes `ruff` even with an unchanged fingerprint.
+- Use the partial in both platforms' hook 50 for uv manifest inputs and hook 55 for completion selection. Use selected rows to derive the installer arguments in P3.
+- A toggle changes hook 50 on both platforms. Hooks 55 and 60 receive the effective stack selection on each apply. Hook 40 stays unchanged.
+- A version bump of a disabled tool does not change the hook 50 trigger, which keeps the D5 rule.
+- Hook 55 prunes the owned `ruff` completion when the stack is disabled.
 - The smoke suite's manifest-hash contract check learns the new partial.
 
 ### P7. Upgrade
@@ -322,7 +322,7 @@ A `python-tools` toggle does not change the mise tool table. Hash only the enabl
 - Seed all three booleans in every fixture that passes chezmoi data. Isolated template sources copy the partial and `stacks.txt`. Each negative fixture removes or corrupts exactly one key and asserts its name.
 - Migrate the direct and stub callers to the new contracts: the Unix uv repair tests and `run_uv_installer` in `run-smoke-tests.sh`, the completion test wrapper that passes literal `go`, `Phase4.Tests.ps1`, `Phase5.Tests.ps1`, and the direct calls in `ci-configuration.ps1`. Give stub tests explicit selections. Give standalone repair cases a disposable config. Derive full-stack expectations from fixture data and manifests.
 - Cover a Python-tools-only transition with Go and Node held fixed: clean off, enable, disable, unchanged off, re-enable. Record the selected uv requirements, hook 40 calls, and the owned `ruff` completion. Check core `pre-commit` in every state, retained binaries after disable, a clean direct check, and an untouched neighbor file. Test the Node toggle separately.
-- Cover an unchanged-off apply after a valid disabled pin bump: no additional change-triggered hook runs, the Windows 55 fingerprint stays the same, and enabled completion files stay untouched.
+- Cover an unchanged-off apply after a valid disabled pin bump: no additional change-triggered hook runs, and completion files with unchanged bytes stay untouched.
 - Cover a malformed disabled uv row and a malformed disabled completion row separately. Each makes apply fail.
 - Cover an apply whose `--override-data` selection differs from the saved one, and assert that the install and check agree.
 - Cover the all-off selection with saved data that differs from the supplied empty set.
