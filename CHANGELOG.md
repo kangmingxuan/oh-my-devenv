@@ -7,6 +7,13 @@ versioning and release policy lives in
 
 ## [Unreleased]
 
+### Changed
+
+- The next Unix apply reruns hook 25 once because a maintainer comment in the
+  Oh My Zsh plugin manifest changed. The plugins stay the same.
+- The Bash smoke suite moved into phase files under `bootstrap/tests/smoke/`.
+  `bash bootstrap/scripts/run-smoke-tests.sh` remains the entry point.
+
 ## [0.9.1] - 2026-12-02
 
 ### Changed
