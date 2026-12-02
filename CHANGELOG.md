@@ -14,11 +14,17 @@ versioning and release policy lives in
   the agents stack is enabled. Hook 10 backs up existing managed files,
   including files from a previous apply, to a new timestamped directory
   under `$XDG_STATE_HOME/chezmoi-first-run-backup/` before applying changes.
+- On the next Windows apply, hook 22 reruns once if the desktop baseline is
+  enabled because the shared font manifest changed. It imports desktop
+  packages with WinGet `--no-upgrade`, downloads and verifies the pinned
+  Maple Mono archive, and reconciles the user font files and registrations.
 
 ### Fixed
 
 - Unix bootstrap hooks preserve paths with apostrophes, spaces, dollar signs,
   and backticks when rendering shell commands.
+- Unix hook 50 hashes Go tool helpers only when the Go stack is enabled.
+  It hashes uv tool helpers on every configuration.
 
 ## [0.9.2] - 2026-12-02
 

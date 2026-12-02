@@ -136,7 +136,7 @@ Recommended structure:
 │       ├── check.sh
 │       ├── common.sh
 │       ├── desktop-font.sh
-│       ├── ecosystem-tools.sh
+│       ├── go-tools.sh
 │       ├── install-agent-clis.sh
 │       ├── install-apt-packages.sh
 │       ├── install-brew-packages.sh
@@ -149,7 +149,8 @@ Recommended structure:
 │       ├── local-overlays.sh
 │       ├── run-smoke-tests.sh
 │       ├── startup-banner.sh
-│       └── uninstall.sh
+│       ├── uninstall.sh
+│       └── uv-tools.sh
 ├── dot_local/share/oh-my-devenv/
 │   └── xdg.sh
 └── dot_config/
@@ -203,7 +204,7 @@ Native Windows uses the same division between hooks 50 and 51. See the
 
 Requirements:
 
-- For `run_onchange_` scripts, hash the manifests and code each hook uses. Include files sourced by child scripts. The shared `common-bootstrap-hashes` partial tracks `common.sh` and its XDG dependency. The Linux desktop branch of hook 22 also hashes `desktop-font.sh`, and hook 50 hashes `ecosystem-tools.sh`.
+- For `run_onchange_` scripts, hash the manifests and code each hook uses. Include files sourced by child scripts. The shared `common-bootstrap-hashes` partial tracks `common.sh` and its XDG dependency. The Linux desktop branch of hook 22 also hashes `desktop-font.sh`. Hook 50 always hashes `uv-tools.sh` and hashes `go-tools.sh` only when the Go stack is enabled.
 - Keep bootstrap manifests and scripts in a root-level `bootstrap/` directory, exclude that directory from the target state via `.chezmoiignore`, and call them from `.chezmoiscripts` via absolute paths built from `{{ .chezmoi.sourceDir }}`
 - All scripts must be idempotent
 - Use `bash` with `set -euo pipefail`

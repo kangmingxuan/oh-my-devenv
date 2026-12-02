@@ -24,7 +24,7 @@ source "$scripts_dir/common.sh"
 # shellcheck disable=SC1091
 source "$scripts_dir/desktop-font.sh"
 # shellcheck disable=SC1091
-source "$scripts_dir/ecosystem-tools.sh"
+source "$scripts_dir/go-tools.sh"
 # shellcheck disable=SC1091
 source "$scripts_dir/stack-selection.sh"
 # shellcheck disable=SC1091

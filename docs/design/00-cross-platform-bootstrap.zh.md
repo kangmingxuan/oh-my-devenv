@@ -135,7 +135,7 @@
 │       ├── check.sh
 │       ├── common.sh
 │       ├── desktop-font.sh
-│       ├── ecosystem-tools.sh
+│       ├── go-tools.sh
 │       ├── install-agent-clis.sh
 │       ├── install-apt-packages.sh
 │       ├── install-brew-packages.sh
@@ -148,7 +148,8 @@
 │       ├── local-overlays.sh
 │       ├── run-smoke-tests.sh
 │       ├── startup-banner.sh
-│       └── uninstall.sh
+│       ├── uninstall.sh
+│       └── uv-tools.sh
 ├── dot_local/share/oh-my-devenv/
 │   └── xdg.sh
 └── dot_config/
@@ -202,7 +203,7 @@ PowerShell 文件参见 [Windows 目录结构](02-native-windows.zh.md#4-仓库�
 
 要求：
 
-- 对于 `run_onchange_` 脚本，对各 hook 使用的清单和代码计算哈希，包括子脚本加载的文件。`common-bootstrap-hashes` partial 跟踪 `common.sh` 及其 XDG 依赖。Hook 22 的 Linux 桌面分支还对 `desktop-font.sh` 计算哈希，hook 50 则对 `ecosystem-tools.sh` 计算哈希。
+- 对于 `run_onchange_` 脚本，对各 hook 使用的清单和代码计算哈希，包括子脚本加载的文件。`common-bootstrap-hashes` partial 跟踪 `common.sh` 及其 XDG 依赖。Hook 22 的 Linux 桌面分支还对 `desktop-font.sh` 计算哈希。Hook 50 始终对 `uv-tools.sh` 计算哈希，只在 Go 栈开启时对 `go-tools.sh` 计算哈希。
 - bootstrap 的 manifest 与脚本都放在 source 根目录下的 `bootstrap/`，并通过 `.chezmoiignore` 保持 source-only；运行时由 `.chezmoiscripts` 基于 `{{ .chezmoi.sourceDir }}` 调用
 - 所有脚本必须幂等
 - 使用 `bash` 和 `set -euo pipefail`

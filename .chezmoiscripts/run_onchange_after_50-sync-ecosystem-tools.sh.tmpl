@@ -5,13 +5,13 @@
 #!/bin/bash
 {{ includeTemplate "common-bootstrap-hashes" . -}}
 # Stack selection helper hash: {{ include "bootstrap/scripts/stack-selection.sh" | sha256sum }}
-# ecosystem-tools.sh hash: {{ include "bootstrap/scripts/ecosystem-tools.sh" | sha256sum }}
-# uv tool reader hash: {{ include "bootstrap/scripts/uv-tools.sh" | sha256sum }}
+# uv tools helper hash: {{ include "bootstrap/scripts/uv-tools.sh" | sha256sum }}
 {{ if $stackGo -}}
 # go-tools.txt hash: {{ include "bootstrap/manifests/ecosystem/go-tools.txt" | sha256sum }}
 {{ end -}}
 # uv-tools.txt hash: {{ $uvRows | sha256sum }}
 {{ if $stackGo -}}
+# Go tools helper hash: {{ include "bootstrap/scripts/go-tools.sh" | sha256sum }}
 # Go installer hash: {{ include "bootstrap/scripts/install-go-tools.sh" | sha256sum }}
 {{ end -}}
 # uv installer hash: {{ include "bootstrap/scripts/install-uv-tools.sh" | sha256sum }}

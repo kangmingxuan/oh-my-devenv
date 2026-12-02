@@ -48,7 +48,7 @@ check_config="$check_root/home/.config/chezmoi/chezmoi.toml"
 mkdir -p "$check_stub_bin" "$check_root/bootstrap/scripts" "$check_root/.chezmoitemplates" \
   "$check_root/dot_local/share/oh-my-devenv" "$check_root/home/.config/mise" "$check_root/home/.config/chezmoi" \
   "$check_root/home/.config/ghostty" "$check_root/home/Library/Fonts"
-cp "$script_dir"/{check,common,desktop-font,ecosystem-tools,stack-selection,uv-tools,install-uv-tools,install-agent-clis}.sh \
+cp "$script_dir"/{check,common,desktop-font,go-tools,stack-selection,uv-tools,install-uv-tools,install-agent-clis}.sh \
   "$check_root/bootstrap/scripts/"
 cp -R "$repo_root/bootstrap/manifests" "$check_root/bootstrap/"
 check_go_manifest="$check_root/bootstrap/manifests/ecosystem/go-tools.txt"

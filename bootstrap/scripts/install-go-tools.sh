@@ -5,7 +5,7 @@ script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck disable=SC1091
 source "$script_dir/common.sh"
 # shellcheck disable=SC1091
-source "$script_dir/ecosystem-tools.sh"
+source "$script_dir/go-tools.sh"
 
 MANIFEST="${1:-}"
 
