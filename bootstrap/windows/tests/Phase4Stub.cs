@@ -47,7 +47,7 @@ static class Phase4Stub
                     if (!File.Exists(Path.Combine(RuntimeBin, name + ".exe")))
                         Console.WriteLine(name);
             }
-            else if (command == "list" || command == "ls --current --json")
+            else if (command == "ls --current --json")
                 Console.WriteLine(File.ReadAllText(Path.Combine(Root, "mise-inventory.json")));
             else if (args.Length == 2 && args[0] == "which")
                 Console.WriteLine(Path.Combine(RuntimeBin, args[1] + ".exe"));

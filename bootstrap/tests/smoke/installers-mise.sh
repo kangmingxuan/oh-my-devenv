@@ -48,5 +48,4 @@ fi
 if [[ ! -x "$mise_fake_home/.local/bin/mise" ]]; then
   fail_test "Linux mise hook did not pipe the downloaded installer into sh"
 fi
-assert_file_contains "$mise_hook_output" "mise smoke-stub"
 assert_file_contains "$mise_hook_output" "$plain_ok_label mise mise smoke-stub"

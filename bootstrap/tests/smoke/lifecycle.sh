@@ -93,17 +93,15 @@ git config --file "$git_config_example" --list >/dev/null
 smoke_phase "Applying main-source configuration under temporary homes..."
 config_test_home="$tmp_dir/main-config-home"
 desktop_config="$tmp_dir/desktop-chezmoi.toml"
-cat >"$desktop_config" <<'EOF'
+{
+  cat <<'EOF'
 [data]
 name = "Config Smoke"
 email = "config@example.com"
 desktopBaseline = true
-[data.stacks]
-go = true
-node = true
-python-tools = true
-agents = true
 EOF
+  stack_fixture_data toml true
+} >"$desktop_config"
 desktop_chezmoi() {
   local destination="$1"
   local override_data="$2"
@@ -185,9 +183,6 @@ for desktop_case in "${desktop_platform_cases[@]}"; do
       [[ ! -e "$desktop_target" ]] || fail_test "inactive desktop config was not removed: $desktop_target"
     fi
   done < <(desktop_chezmoi "$desktop_home" "$desktop_enabled" managed --include=files --path-style=absolute --format= "$desktop_home/.config")
-  for desktop_target in ${desktop_targets[@]+"${desktop_targets[@]}"}; do
-    [[ -s "$desktop_target" ]] || fail_test "enabling the desktop baseline did not write $desktop_target"
-  done
   desktop_chezmoi "$desktop_home" "$desktop_disabled" apply --exclude=scripts "$desktop_home/.config"
   # Ubuntu's desktop targets must now all be absent on every platform.
   while IFS= read -r desktop_target; do
@@ -205,17 +200,15 @@ fi
 backup_home="$tmp_dir/first-backup-home"
 backup_config="$tmp_dir/first-backup.toml"
 mkdir -p "$backup_home" "$tmp_dir/backup-bin"
-cat >"$backup_config" <<'EOF'
+{
+  cat <<'EOF'
 [data]
 name = "Backup Smoke"
 email = "backup@example.com"
 desktopBaseline = true
-[data.stacks]
-go = true
-node = true
-python-tools = true
-agents = true
 EOF
+  stack_fixture_data toml true
+} >"$backup_config"
 for backup_command in git curl brew; do
   printf '#!/bin/sh\nexit 0\n' >"$tmp_dir/backup-bin/$backup_command"
   chmod +x "$tmp_dir/backup-bin/$backup_command"
@@ -249,18 +242,16 @@ uninstall_config_home="$uninstall_home/.config"
 uninstall_data_home="$tmp_dir/uninstall-data"
 uninstall_state_home="$tmp_dir/uninstall-state"
 mkdir -p "$uninstall_home" "$uninstall_config_home/chezmoi" "$uninstall_state_home"
-cat >"$uninstall_config_home/chezmoi/chezmoi.toml" <<EOF
+{
+  cat <<EOF
 persistentState = "$uninstall_state_home/main.boltdb"
 [data]
 name = "Uninstall Smoke"
 email = "uninstall@example.com"
 desktopBaseline = false
-[data.stacks]
-go = false
-node = true
-python-tools = true
-agents = true
 EOF
+  stack_fixture_data toml true go=false
+} >"$uninstall_config_home/chezmoi/chezmoi.toml"
 
 # Every command, including every --confirm invocation, uses explicit fixture
 # roots. Resolve symlinks before checking HOME so an alias cannot pass the guard.

@@ -2,6 +2,46 @@
 # Standalone environment checks against isolated tool and platform fixtures.
 
 smoke_phase "Testing the standalone environment check with stubbed tools..."
+# Registered desktop faces pass and missing faces fail. Font identities come
+# from the manifest.
+# These stubs are called by the extracted function, outside static analysis.
+# shellcheck disable=SC2317,SC2329
+(
+  eval "$(sed -n '/^check_desktop_font_fontconfig() {$/,/^}$/p' "$script_dir/check.sh")"
+  fc-list() {
+    local face
+    [[ "$#" == 3 && "$1" == -f && "$2" == '%{postscriptname}\n' && "$3" == ":family=$MAPLE_MONO_FAMILY" ]] \
+      || fail_test "Unexpected fc-list arguments: $*"
+    for face in $MAPLE_MONO_POSTSCRIPT_NAMES; do printf '%s\n' "$face"; done
+  }
+  errors=0
+  check_desktop_font_fontconfig >/dev/null
+  [[ "$errors" == 0 ]] || fail_test "registered desktop fonts must pass validation"
+  fc-list() { :; }
+  check_desktop_font_fontconfig >/dev/null
+  [[ "$errors" == 1 ]] || fail_test "missing desktop fonts must still fail validation"
+)
+
+# The shared check helpers count every missing command and path.
+(
+  eval "$(sed -n '/^check_cmd() {$/,/^}$/p; /^check_path() {$/,/^}$/p' "$script_dir/check.sh")"
+  errors=0
+  if check_cmd smoke-missing-command '' 2>/dev/null; then
+    fail_test 'check_cmd accepted a missing command'
+  fi
+  check_path "$tmp_dir/smoke-missing-path" "smoke missing path" 2>/dev/null
+  [[ "$errors" == 2 ]] || fail_test "check helpers must count each missing command and path; counted $errors"
+)
+
+write_checker_config() {
+  local desktop_baseline="$1"
+  local default_stack="$2"
+  {
+    printf '[data]\ndesktopBaseline = %s\n' "$desktop_baseline"
+    stack_fixture_data toml "$default_stack"
+  } >"$check_config"
+}
+
 check_root="$tmp_dir/check-fixture"
 check_stub_bin="$check_root/bin"
 check_config="$check_root/home/.config/chezmoi/chezmoi.toml"
@@ -28,7 +68,7 @@ cp "$repo_root/dot_local/share/oh-my-devenv/xdg.sh" "$check_root/dot_local/share
 cp "$repo_root/.chezmoitemplates/system-package-manager" \
   "$repo_root/.chezmoitemplates/desktop-platform-supported" \
   "$repo_root"/.chezmoitemplates/{stack-enabled,enabled-stacks} "$check_root/.chezmoitemplates/"
-printf '[data]\ndesktopBaseline = true\n[data.stacks]\ngo = true\nnode = true\npython-tools = true\nagents = true\n' >"$check_config"
+write_checker_config true true
 printf '# fixture\n' >"$check_root/home/.config/mise/config.toml"
 printf '# fixture\n' >"$check_root/home/.config/ghostty/config.ghostty"
 printf '%s\n' "$MAPLE_MONO_POSTSCRIPT_NAMES" | tr ' ' '\n' >"$check_root/font-faces"
@@ -454,8 +494,10 @@ for repair_tool in "$repair_python_tool" "$repair_core_tool"; do
 done
 for repair_effective in python-tools ""; do
   if [[ -n "$repair_effective" ]]; then repair_saved=false; else repair_saved=true; fi
-  printf 'sourceDir = "%s/wrong-source"\n[data]\ndesktopBaseline = true\n[data.stacks]\ngo = true\nnode = true\npython-tools = %s\nagents = false\n' \
-    "$check_root" "$repair_saved" >"$repair_config"
+  {
+    printf 'sourceDir = "%s/wrong-source"\n[data]\ndesktopBaseline = true\n' "$check_root"
+    stack_fixture_data toml true "python-tools=$repair_saved" agents=false
+  } >"$repair_config"
   expect_failure "$check_root/uv-repair.err" run_check_fixture "$darwin_chezmoi_data" \
     bash "$check_root/bootstrap/scripts/check.sh" "$repair_config" "$repair_effective"
   # shellcheck disable=SC2016
@@ -476,7 +518,10 @@ for repair_effective in python-tools ""; do
     || fail_test 'Standalone uv installer did not use its checkout and selected config'
 done
 # The disabled optional environments may stay stale while the direct check is clean.
-printf '[data]\ndesktopBaseline = true\n[data.stacks]\ngo = true\nnode = true\npython-tools = false\nagents = false\n' >"$repair_config"
+{
+  printf '[data]\ndesktopBaseline = true\n'
+  stack_fixture_data toml true python-tools=false agents=false
+} >"$repair_config"
 printf 'version_info = 3.13.16.final.0\n' >"$check_root/uv-tools/$repair_core_tool/pyvenv.cfg"
 run_check_fixture "$darwin_chezmoi_data" bash "$check_root/bootstrap/scripts/check.sh" "$repair_config" \
   >"$check_root/python-off-direct.log" 2>&1
@@ -555,13 +600,13 @@ assert_file_contains "$check_root/calls" 'selected-chezmoi --version'
 ln -s check-tool "$check_stub_bin/chezmoi"
 
 # A persisted opt-out suppresses desktop checks even on a supported platform.
-printf '[data]\ndesktopBaseline = false\n[data.stacks]\ngo = true\nnode = true\npython-tools = true\nagents = true\n' >"$check_config"
+write_checker_config false true
 : >"$check_root/calls"
 run_check_fixture "$darwin_chezmoi_data" bash "$check_root/bootstrap/scripts/check.sh" \
   >"$check_root/opt-out.log" 2>&1
 assert_file_contains "$check_root/opt-out.log" 'All checks passed.'
 assert_file_not_contains "$check_root/calls" 'ghostty +validate-config'
-printf '[data]\ndesktopBaseline = true\n[data.stacks]\ngo = true\nnode = true\npython-tools = true\nagents = true\n' >"$check_config"
+write_checker_config true true
 for failed_check in mise ghostty python uv go; do
   : >"$check_root/calls"
   if FAIL_CHECK="$failed_check" run_check_fixture "$darwin_chezmoi_data" \
@@ -663,7 +708,7 @@ grep -Fxq 'completion stacks=' "$check_root/calls" || fail_test 'Hook lost the e
 assert_file_not_contains "$check_root/calls" 'mise which go'
 assert_file_not_contains "$check_root/calls" 'selected-go version'
 
-printf '[data]\ndesktopBaseline = true\n[data.stacks]\ngo = false\nnode = false\npython-tools = false\nagents = false\n' >"$check_config"
+write_checker_config true false
 run_check_fixture "$darwin_chezmoi_data" bash "$check_root/bootstrap/scripts/check.sh" \
   >"$check_root/all-off-direct.log" 2>&1
 assert_file_contains "$check_root/all-off-direct.log" 'All checks passed.'
@@ -675,7 +720,7 @@ fi
 assert_file_contains "$check_root/overlay-go.log" "$plain_missing_label go overlay-version"
 mv "$check_agent_manifest.saved" "$check_agent_manifest"
 mv "$check_root/home/go/old-bin" "$check_root/home/go/bin"
-printf '[data]\ndesktopBaseline = true\n[data.stacks]\ngo = true\nnode = true\npython-tools = true\nagents = true\n' >"$check_config"
+write_checker_config true true
 
 if FAIL_CHECK=mise run_check_fixture "$darwin_chezmoi_data" bash "$check_root/hook.sh" \
   >"$check_root/hook-failure.log" 2>&1; then

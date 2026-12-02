@@ -273,11 +273,6 @@ for invalid_go_pin in 'example.com/tool@latest' 'example.com/tool' 'example.com/
   assert_file_contains "$go_pin_errors" "must pin an exact module version"
 done
 
-render_template dot_config/mise/config.toml.tmpl "$tmp_dir/mise-config.toml"
-# shellcheck disable=SC2016
-chezmoi --source="$repo_root" execute-template --with-stdin '{{ .chezmoi.stdin | fromToml | toJson }}' \
-  <"$tmp_dir/mise-config.toml" >/dev/null \
-  || fail_test "mise config does not parse as TOML"
 check_oh_my_zsh_manifest_contract "$repo_root/bootstrap/manifests/shell/oh-my-zsh-plugins.txt" "$tmp_dir/dot_zshrc"
 # Synthetic manifests render the zshrc from a minimal source copy: one without
 # zsh-completions, and one that keeps it under a different parent directory.

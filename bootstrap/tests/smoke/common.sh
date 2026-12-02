@@ -69,12 +69,47 @@ expect_failure() {
   fi
 }
 
+# Stack fixtures default to one boolean. Pass name=value overrides and use
+# name= to omit a key in a negative render case.
+stack_fixture_data() {
+  local format="$1" default_value="$2"
+  shift 2
+  local stack_name value override separator=""
+
+  if [[ "$format" == json ]]; then
+    printf '{'
+  else
+    printf '[data.stacks]\n'
+  fi
+  for stack_name in $full_stacks; do
+    value="$default_value"
+    for override in "$@"; do
+      if [[ "${override%%=*}" == "$stack_name" ]]; then
+        value="${override#*=}"
+        break
+      fi
+    done
+    [[ -n "$value" ]] || continue
+    if [[ "$format" == json ]]; then
+      printf '%s"%s":%s' "$separator" "$stack_name" "$value"
+      separator=,
+    else
+      printf '%s = %s\n' "$stack_name" "$value"
+    fi
+  done
+  if [[ "$format" == json ]]; then
+    printf '}'
+  fi
+}
+
+full_stacks_json="$(stack_fixture_data json true)"
+
 # Override only user data and the native platform facts. Templates obtain
 # desktop support and the font family from the main source.
 desktop_override_data() {
   local chezmoi_data="$1"
 
-  printf '{"desktopBaseline":true,"stacks":{"go":true,"node":true,"python-tools":true,"agents":true},"chezmoi":%s}' "$chezmoi_data"
+  printf '{"desktopBaseline":true,"stacks":%s,"chezmoi":%s}' "$full_stacks_json" "$chezmoi_data"
 }
 
 # Run the completion installer against stubbed generators and a fixture data

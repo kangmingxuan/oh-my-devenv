@@ -1,7 +1,7 @@
 # shellcheck shell=bash
 # Stack transitions and completion generation, ownership and reconciliation.
 
-smoke_phase "Testing generated shell completion assets..."
+smoke_phase "Preparing stubbed shell completion assets..."
 completion_installer="$repo_root/bootstrap/scripts/install-shell-completions.sh"
 completion_manifest="$repo_root/bootstrap/manifests/shell/completions.txt"
 completion_stub_bin="$tmp_dir/completion-stub-bin"
@@ -177,8 +177,11 @@ apply_stack_fixture() {
   local node_enabled="${2:-true}" python_tools_enabled="${3:-false}"
   local override_stacks="${4:-}" agents_enabled="${5:-false}"
   local downloads_before="" apply_status=0
-  printf '[data]\ndesktopBaseline = false\n[data.stacks]\ngo = %s\nnode = %s\npython-tools = %s\nagents = %s\n' \
-    "$go_enabled" "$node_enabled" "$python_tools_enabled" "$agents_enabled" >"$stack_config"
+  {
+    printf '[data]\ndesktopBaseline = false\n'
+    stack_fixture_data toml false "go=$go_enabled" "node=$node_enabled" \
+      "python-tools=$python_tools_enabled" "agents=$agents_enabled"
+  } >"$stack_config"
   if [[ "$agents_enabled" == false ]]; then
     downloads_before="$(grep -Fxc 'agent download' "$stack_calls" || true)"
   fi
@@ -335,7 +338,7 @@ assert_file_contains "$stack_home/.config/mise/config.toml" 'node = '
 
 # Exercise differing apply and saved values, including an explicit empty set.
 call_start="$(wc -l <"$stack_calls")"
-apply_stack_fixture true true true ',"stacks":{"go":false,"node":false,"python-tools":false,"agents":false}' \
+apply_stack_fixture true true true ",\"stacks\":$(stack_fixture_data json false)" \
   >"$tmp_dir/stack-override-all-off.log" 2>&1
 assert_uv_sync "$core_uv_specs" "$call_start"
 if ! grep -Fxq 'uv stacks=<>' "$stack_calls" || ! grep -Fxq 'check stacks=<>' "$stack_calls"; then
@@ -609,11 +612,7 @@ run_completion_installer "$synthetic_completion_data" check linux "$synthetic_co
 while IFS= read -r completion_target; do
   [[ -s "$completion_target" ]] || fail_test "missing synthetic completion asset: $completion_target"
 done <<<"$synthetic_linux_listing"
-if [[ "$(uname -s)" == Darwin ]]; then
-  synthetic_completion_mode="$(stat -f '%Lp' "$synthetic_completion_data/zsh/site-functions/_uv")"
-else
-  synthetic_completion_mode="$(stat -c '%a' "$synthetic_completion_data/zsh/site-functions/_uv")"
-fi
+synthetic_completion_mode="$(file_mode "$synthetic_completion_data/zsh/site-functions/_uv")"
 if [[ "$synthetic_completion_mode" != 644 ]]; then
   fail_test "generated completion assets must be installed with mode 0644 (got $synthetic_completion_mode)"
 fi
@@ -741,11 +740,6 @@ uv
 ruff
 chezmoi
 EOF
-while IFS= read -r completion_command; do
-  if [[ ! -e "$completion_stub_bin/$completion_command" ]]; then
-    ln -s completion-generator "$completion_stub_bin/$completion_command"
-  fi
-done <<<"$(manifest_entries "$reconcile_completion_manifest" | awk '{ print $1 }')"
 run_completion_installer "$reconcile_completion_data" install linux "$reconcile_completion_manifest"
 if [[ "$(head -n 1 "$reconcile_zsh_dir/_uv")" != "#compdef uv" ]]; then
   fail_test "ownership marker must not displace the #compdef line of generated Zsh completions"
@@ -871,37 +865,6 @@ HOMEBREW_PREFIX='' OH_MY_DEVENV_SMOKE_COMPLETION_ROOT="$completion_system_fixtur
 [[ ! -e "$native_completion_data/zsh/site-functions/_uv" ]] || fail_test "Homebrew native completion must replace the marked file"
 [[ ! -d "$native_completion_data/bash-completion/completions" || -z "$(find "$native_completion_data/bash-completion/completions" -type f -print)" ]] \
   || fail_test "macOS must not generate Bash assets"
-
-# Registered desktop faces pass and missing faces fail. Font identities come
-# from the manifest.
-# These stubs are called by the extracted function, outside static analysis.
-# shellcheck disable=SC2317,SC2329
-(
-  eval "$(sed -n '/^check_desktop_font_fontconfig() {$/,/^}$/p' "$script_dir/check.sh")"
-  fc-list() {
-    local face
-    [[ "$#" == 3 && "$1" == -f && "$2" == '%{postscriptname}\n' && "$3" == ":family=$MAPLE_MONO_FAMILY" ]] \
-      || fail_test "Unexpected fc-list arguments: $*"
-    for face in $MAPLE_MONO_POSTSCRIPT_NAMES; do printf '%s\n' "$face"; done
-  }
-  errors=0
-  check_desktop_font_fontconfig >/dev/null
-  [[ "$errors" == 0 ]] || fail_test "registered desktop fonts must pass validation"
-  fc-list() { :; }
-  check_desktop_font_fontconfig >/dev/null
-  [[ "$errors" == 1 ]] || fail_test "missing desktop fonts must still fail validation"
-)
-
-# The shared check helpers count every missing command and path.
-(
-  eval "$(sed -n '/^check_cmd() {$/,/^}$/p; /^check_path() {$/,/^}$/p' "$script_dir/check.sh")"
-  errors=0
-  if check_cmd smoke-missing-command '' 2>/dev/null; then
-    fail_test 'check_cmd accepted a missing command'
-  fi
-  check_path "$tmp_dir/smoke-missing-path" "smoke missing path" 2>/dev/null
-  [[ "$errors" == 2 ]] || fail_test "check helpers must count each missing command and path; counted $errors"
-)
 
 # Fail one write of a path with an exported printf, so the test needs no race.
 # Every write counts, so each write site on the path fails in turn.

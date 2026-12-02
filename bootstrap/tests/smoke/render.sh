@@ -276,15 +276,27 @@ cmp -s "$tmp_dir/omz-git.expected" "$omz_git_log" \
   || fail_test "oh-my-zsh installer cloned into: $(<"$omz_git_log")"
 [[ ! -e "$omz_elsewhere" ]] || fail_test "oh-my-zsh installer followed an inherited ZSH or ZSH_CUSTOM"
 
-render_template dot_bashrc.tmpl "$tmp_dir/dot_bashrc"
-syntax_check bash "$tmp_dir/dot_bashrc"
-shellcheck_rendered_bash "$tmp_dir/dot_bashrc"
+# Render the Go-enabled Bash startup files once per OS. Use the host's
+# render in runtime fixtures and check the syntax for both systems.
+for bash_platform in "macos|$darwin_chezmoi_data" "ubuntu|$supported_linux_chezmoi_data"; do
+  for bash_template in dot_bashrc.tmpl dot_bash/env.bash.tmpl; do
+    rendered_bash="$tmp_dir/bash-${bash_platform%%|*}-$(basename "$bash_template" .tmpl)"
+    chezmoi --source="$repo_root" --override-data-file "$tmp_data_file" \
+      --override-data "{\"chezmoi\":${bash_platform#*|}}" \
+      execute-template --file "$repo_root/$bash_template" >"$rendered_bash"
+    syntax_check bash "$rendered_bash"
+    shellcheck_rendered_bash "$rendered_bash"
+  done
+done
+bash_startup_platform=ubuntu
+if [[ "$(uname -s)" == Darwin ]]; then
+  bash_startup_platform=macos
+fi
+cp "$tmp_dir/bash-$bash_startup_platform-dot_bashrc" "$tmp_dir/dot_bashrc"
+cp "$tmp_dir/bash-$bash_startup_platform-env.bash" "$tmp_dir/env.bash"
 assert_file_contains "$tmp_dir/dot_bashrc" "$shared_secrets_literal"
 assert_file_contains "$tmp_dir/dot_bashrc" "$bash_overlay_literal"
 
-render_template dot_bash/env.bash.tmpl "$tmp_dir/env.bash"
-syntax_check bash "$tmp_dir/env.bash"
-shellcheck_rendered_bash "$tmp_dir/env.bash"
 assert_file_contains "$tmp_dir/env.bash" "$xdg_source_literal"
 assert_file_contains "$tmp_dir/env.bash" "oh_my_devenv_setup_xdg_dirs"
 assert_file_contains "$tmp_dir/env.bash" "oh_my_devenv_source_env_file"
@@ -573,6 +585,45 @@ for mise_case in default xdg-data mise-data shims-dir; do
 done
 
 smoke_phase "Rendering and checking chezmoi hooks..."
+render_stack_template_cases() {
+  local template="$1" output="$2" chezmoi_data="$3"
+  shift 3
+  local state value override
+
+  for state in "$@"; do
+    value="$state"
+    if [[ "$state" == missing ]]; then
+      value=''
+    fi
+    override="{\"desktopBaseline\":true,\"stacks\":$(stack_fixture_data json true "go=$value"),\"chezmoi\":$chezmoi_data}"
+    case "$state" in
+      true | false)
+        chezmoi --source="$repo_root" --override-data "$override" execute-template \
+          --file "$repo_root/$template" >"$output.$state"
+        ;;
+      *)
+        expect_failure "$output.err" chezmoi --source="$repo_root" --override-data "$override" \
+          execute-template --file "$repo_root/$template"
+        assert_file_contains "$output.err" 'chezmoi init'
+        ;;
+    esac
+  done
+}
+
+check_rendered_toml() {
+  local rendered="$1" description="$2"
+  # shellcheck disable=SC2016
+  chezmoi --source="$repo_root" execute-template --with-stdin '{{ .chezmoi.stdin | fromToml | toJson }}' \
+    <"$rendered" >/dev/null || fail_test "invalid TOML in $description"
+}
+
+mise_template=dot_config/mise/config.toml.tmpl
+render_stack_template_cases "$mise_template" "$tmp_dir/mise-config" '{}' true false missing '"false"'
+render_stack_template_cases "$mise_template" "$tmp_dir/windows-mise-config" "$windows_chezmoi_data" missing '"false"'
+assert_file_contains "$tmp_dir/mise-config.true" 'go = '
+assert_file_not_contains "$tmp_dir/mise-config.false" 'go = '
+check_rendered_toml "$tmp_dir/mise-config.true" "$mise_template"
+
 # Render every hook for synthetic platforms so each package-manager and desktop
 # template arm is syntax-checked and linted on any host.
 hook_platforms=(
@@ -585,11 +636,11 @@ hook_platforms=(
 )
 for hook_platform in "${hook_platforms[@]}" "windows|$windows_chezmoi_data"; do
   hook_platform_name="${hook_platform%%|*}"
-  platform_override="{\"desktopBaseline\":true,\"stacks\":{\"go\":true,\"node\":true,\"python-tools\":true,\"agents\":true},\"chezmoi\":${hook_platform#*|}}"
+  platform_data="${hook_platform#*|}"
+  platform_override="$(desktop_override_data "$platform_data")"
 
-  stack_templates=(dot_config/mise/config.toml.tmpl)
   if [[ "$hook_platform_name" == windows ]]; then
-    stack_templates+=(
+    stack_templates=(
       dot_config/oh-my-devenv/powershell/stack-go.txt.tmpl
       .chezmoiscripts/run_after_15-profile.ps1.tmpl
       .chezmoiscripts/run_onchange_after_40-install-runtimes.ps1.tmpl
@@ -599,42 +650,36 @@ for hook_platform in "${hook_platforms[@]}" "windows|$windows_chezmoi_data"; do
       .chezmoiscripts/run_after_60-check.ps1.tmpl
     )
   else
-    stack_templates+=(
-      dot_bash/env.bash.tmpl dot_zsh/env.zsh.tmpl
+    stack_templates=(
+      dot_zsh/env.zsh.tmpl
       .chezmoiscripts/run_onchange_after_40-install-runtimes.sh.tmpl
       .chezmoiscripts/run_onchange_after_50-sync-ecosystem-tools.sh.tmpl
       .chezmoiscripts/run_onchange_after_51-install-agent-clis.sh.tmpl
       .chezmoiscripts/run_after_55-install-shell-completions.sh.tmpl
       .chezmoiscripts/run_after_60-check.sh.tmpl
     )
+    if [[ "$hook_platform_name" == macos || "$hook_platform_name" == ubuntu ]]; then
+      stack_templates+=(dot_bash/env.bash.tmpl)
+    fi
   fi
   for stack_template in "${stack_templates[@]}"; do
     stack_render="$tmp_dir/$hook_platform_name-${stack_template##*/}"
-    for stack_state in true false missing '"false"'; do
-      stack_override="${platform_override/\"go\":true/\"go\":$stack_state}"
-      if [[ "$stack_state" == missing ]]; then
-        stack_override="${platform_override/\"go\":true,/}"
-      fi
-      case "$stack_state" in
-        true | false)
-          chezmoi --source="$repo_root" --override-data "$stack_override" execute-template \
-            --file "$repo_root/$stack_template" >"$stack_render.$stack_state"
-          ;;
-        *)
-          expect_failure "$stack_render.err" chezmoi --source="$repo_root" --override-data "$stack_override" \
-            execute-template --file "$repo_root/$stack_template"
-          assert_file_contains "$stack_render.err" 'chezmoi init'
-          ;;
-      esac
-    done
-    if cmp -s "$stack_render.true" "$stack_render.false"; then
+    stack_true_render="$stack_render.true"
+    stack_states=(true false)
+    # Test invalid stack data on one platform per family for templates
+    # without OS branches. The shell environments retain their OS cases.
+    if [[ "$hook_platform_name" == macos || "$hook_platform_name" == windows || "$stack_template" == dot_*/env.*.tmpl ]]; then
+      stack_states+=(missing '"false"')
+    fi
+    if [[ "$stack_template" == dot_bash/env.bash.tmpl ]]; then
+      stack_true_render="$tmp_dir/bash-$hook_platform_name-env.bash"
+      stack_states=(false missing '"false"')
+    fi
+    render_stack_template_cases "$stack_template" "$stack_render" "$platform_data" "${stack_states[@]}"
+    if cmp -s "$stack_true_render" "$stack_render.false"; then
       fail_test "$stack_template rendered identically with Go on and off for $hook_platform_name"
     fi
     case "$stack_template" in
-      */config.toml.tmpl)
-        assert_file_contains "$stack_render.true" 'go = '
-        assert_file_not_contains "$stack_render.false" 'go = '
-        ;;
       */env.bash.tmpl | */env.zsh.tmpl)
         stack_shell="${stack_template%.tmpl}"
         syntax_check "${stack_shell##*.}" "$stack_render.false"
@@ -652,7 +697,7 @@ for hook_platform in "${hook_platforms[@]}" "windows|$windows_chezmoi_data"; do
     esac
   done
 
-  for shared_template in dot_gitconfig.tmpl private_dot_ssh/private_config.tmpl dot_config/mise/config.toml.tmpl; do
+  for shared_template in dot_gitconfig.tmpl private_dot_ssh/private_config.tmpl; do
     shared_render="$tmp_dir/$hook_platform_name-$(basename "$shared_template" .tmpl)"
     chezmoi --source="$repo_root" --destination="$HOME" \
       --override-data-file "$tmp_data_file" --override-data "$platform_override" \
@@ -684,8 +729,6 @@ for hook_platform in "${hook_platforms[@]}" "windows|$windows_chezmoi_data"; do
     for ssh_option in ControlMaster ControlPath ControlPersist; do
       assert_file_not_contains "$tmp_dir/windows-private_config" "$ssh_option"
     done
-    cmp -s "$tmp_dir/macos-config.toml" "$tmp_dir/windows-config.toml" \
-      || fail_test 'Windows and macOS mise configs differ'
     grep -Fxq '.config/oh-my-devenv/powershell/profile.ps1' <<<"$managed_platform" \
       || fail_test 'Windows does not manage the PowerShell profile body'
     windows_prompt_themes=("$repo_root"/dot_config/oh-my-devenv/powershell/*.omp.json)
@@ -733,7 +776,7 @@ for hook_platform in "${hook_platforms[@]}" "windows|$windows_chezmoi_data"; do
       chezmoi --source="$repo_root" --destination="$windows_desktop_home" \
         --override-data "$platform_override" apply --exclude=scripts "$windows_desktop_home/AppData"
       [[ -s "$windows_desktop_target" ]] || fail_test 'Windows desktop apply did not write its Terminal fragment'
-      windows_minimal_override="{$windows_desktop_setting\"stacks\":{\"go\":true,\"node\":true,\"python-tools\":true,\"agents\":true},\"chezmoi\":$windows_chezmoi_data}"
+      windows_minimal_override="{$windows_desktop_setting\"stacks\":$full_stacks_json,\"chezmoi\":$windows_chezmoi_data}"
       managed_windows_minimal="$(chezmoi --source="$repo_root" --destination="$windows_desktop_home" \
         --override-data "$windows_minimal_override" managed --format=)"
       if grep -Fxq '.chezmoiscripts/22-install-desktop-assets.ps1' <<<"$managed_windows_minimal"; then
@@ -772,6 +815,11 @@ for hook_platform in "${hook_platforms[@]}" "windows|$windows_chezmoi_data"; do
       grep -Fxq ".chezmoiscripts/${hook_target##*_}" <<<"$managed_platform" \
         || fail_test "Windows does not manage $hook_template"
     done
+    # Both runtime hooks already include the mise config's rendered hash.
+    macos_mise_hash="$(sed -n 's/^# mise config hash: //p' "$tmp_dir/hook-macos-run_onchange_after_40-install-runtimes.sh")"
+    windows_mise_hash="$(sed -n 's/^# mise config: //p' "$tmp_dir/hook-windows-run_onchange_after_40-install-runtimes.ps1")"
+    [[ "$macos_mise_hash" =~ ^[0-9a-f]{64}$ && "$macos_mise_hash" == "$windows_mise_hash" ]] \
+      || fail_test 'Windows and macOS mise config hashes differ or are missing'
     continue
   fi
   assert_file_not_contains "$tmp_dir/$hook_platform_name-dot_gitconfig" '[core]'
@@ -784,30 +832,20 @@ for hook_platform in "${hook_platforms[@]}" "windows|$windows_chezmoi_data"; do
   for hook_template in "$repo_root"/.chezmoiscripts/*.sh.tmpl; do
     rendered_hook="$tmp_dir/hook-$hook_platform_name-$(basename "$hook_template" .tmpl)"
     chezmoi --source="$repo_root" \
-      --override-data "{\"desktopBaseline\":true,\"stacks\":{\"go\":true,\"node\":true,\"python-tools\":true,\"agents\":true},\"chezmoi\":${hook_platform#*|}}" \
+      --override-data "$platform_override" \
       execute-template --file "$hook_template" >"$rendered_hook"
     syntax_check bash "$rendered_hook"
     shellcheck_rendered_bash "$rendered_hook"
   done
-  for bash_template in dot_bashrc.tmpl dot_bash/env.bash.tmpl; do
-    rendered_bash="$tmp_dir/bash-$hook_platform_name-$(basename "$bash_template" .tmpl)"
-    chezmoi --source="$repo_root" \
-      --override-data-file "$tmp_data_file" \
-      --override-data "{\"chezmoi\":${hook_platform#*|}}" \
-      execute-template --file "$repo_root/$bash_template" >"$rendered_bash"
-    syntax_check bash "$rendered_bash"
-    shellcheck_rendered_bash "$rendered_bash"
-  done
   # Register each main-source application template for every platform arm.
   for config_template in "$repo_root"/dot_config/*/*.tmpl "$repo_root"/dot_config/fontconfig/conf.d/*.tmpl; do
+    [[ "$config_template" != "$repo_root/$mise_template" ]] || continue
     rendered_config="$tmp_dir/config-$hook_platform_name-$(basename "$config_template" .tmpl)"
     chezmoi --source="$repo_root" \
-      --override-data "{\"desktopBaseline\":true,\"stacks\":{\"go\":true,\"node\":true,\"python-tools\":true,\"agents\":true},\"chezmoi\":${hook_platform#*|}}" \
+      --override-data "$platform_override" \
       execute-template --file "$config_template" >"$rendered_config"
     if [[ "$config_template" == *.toml.tmpl ]]; then
-      # shellcheck disable=SC2016
-      chezmoi --source="$repo_root" execute-template --with-stdin '{{ .chezmoi.stdin | fromToml | toJson }}' \
-        <"$rendered_config" >/dev/null || fail_test "invalid TOML in $config_template for $hook_platform_name"
+      check_rendered_toml "$rendered_config" "$config_template for $hook_platform_name"
     fi
   done
 done
@@ -849,7 +887,7 @@ plain_phase_label="$(output_label stdout phase)"
 while IFS='|' read -r hook_name phase_message child; do
   phase_hook="$phase_source/$hook_name.sh"
   chezmoi --source="$repo_root" \
-    --override-data "{\"stacks\":{\"go\":true,\"node\":true,\"python-tools\":true,\"agents\":true},\"chezmoi\":{\"sourceDir\":\"$phase_source\",\"os\":\"linux\"}}" \
+    --override-data "{\"stacks\":$full_stacks_json,\"chezmoi\":{\"sourceDir\":\"$phase_source\",\"os\":\"linux\"}}" \
     execute-template --file "$repo_root/.chezmoiscripts/$hook_name.sh.tmpl" >"$phase_hook"
   env -i PATH="$hook_stub_bin" HOME="$tmp_dir/hook-home" NO_COLOR=1 \
     bash "$phase_hook" >"$phase_source/hook.out"
@@ -984,21 +1022,22 @@ env -i "${error_trap_env[@]}" OSTYPE=linux HOMEBREW_FIXTURE_BIN="$homebrew_fixtu
   /bin/bash -c 'set -euo pipefail; source "$1"; brew_command() { printf "%s/brew\n" "$HOMEBREW_FIXTURE_BIN"; }; export_tool_path; [[ "$PATH" == "$HOME/.local/bin:$(oh_my_devenv_mise_shims_dir):/usr/bin:/bin" ]]' \
   _ "$script_dir/common.sh" || fail_test "export_tool_path changed Linux PATH construction"
 
+desktop_disabled_override="{\"desktopBaseline\":false,\"stacks\":$full_stacks_json}"
 disabled_desktop_hook="$tmp_dir/run_onchange_after_22-install-desktop-assets.disabled"
 disabled_ghostty_config="$tmp_dir/config.ghostty.disabled"
 disabled_fontconfig_fragment="$tmp_dir/99-oh-my-devenv-maple-mono-nf-cn.disabled.conf"
 chezmoi --source="$repo_root" \
-  --override-data '{"desktopBaseline":false,"stacks":{"go":true,"node":true,"python-tools":true,"agents":true}}' \
+  --override-data "$desktop_disabled_override" \
   execute-template \
   --file "$repo_root/.chezmoiscripts/run_onchange_after_22-install-desktop-assets.sh.tmpl" \
   >"$disabled_desktop_hook"
 chezmoi --source="$repo_root" \
-  --override-data '{"desktopBaseline":false,"stacks":{"go":true,"node":true,"python-tools":true,"agents":true}}' \
+  --override-data "$desktop_disabled_override" \
   execute-template \
   --file "$repo_root/dot_config/ghostty/config.ghostty.tmpl" \
   >"$disabled_ghostty_config"
 chezmoi --source="$repo_root" \
-  --override-data '{"desktopBaseline":false,"stacks":{"go":true,"node":true,"python-tools":true,"agents":true}}' \
+  --override-data "$desktop_disabled_override" \
   execute-template \
   --file "$repo_root/dot_config/fontconfig/conf.d/99-oh-my-devenv-maple-mono-nf-cn.conf.tmpl" \
   >"$disabled_fontconfig_fragment"
