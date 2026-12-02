@@ -10,7 +10,8 @@ versioning and release policy lives in
 ### Changed
 
 - The next Unix apply reruns hook 25 once because a maintainer comment in the
-  Oh My Zsh plugin manifest changed. The plugins stay the same.
+  Oh My Zsh plugin manifest changed. The plugin list is unchanged. The rerun can
+  update clean Oh My Zsh and plugin checkouts and clone missing repositories.
 - The Bash smoke suite moved into phase files under `bootstrap/tests/smoke/`.
   `bash bootstrap/scripts/run-smoke-tests.sh` remains the entry point.
 

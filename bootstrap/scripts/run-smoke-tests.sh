@@ -4,6 +4,7 @@ set -euo pipefail
 
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 bootstrap_dir="$(cd "$script_dir/.." && pwd)"
+bash "$bootstrap_dir/tests/check-smoke-phase-registration.sh"
 repo_root="$(cd "$bootstrap_dir/.." && pwd)"
 real_home="$(cd "$HOME" && pwd -P)"
 tmp_dir="$(mktemp -d)"
