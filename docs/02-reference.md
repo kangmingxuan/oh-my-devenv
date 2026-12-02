@@ -181,36 +181,66 @@ For a one-off setting not persisted in `bootstrap.env`, export it before
 
 Linux provides first-class Bash and Zsh completion. macOS provides
 first-class Zsh completion; its system Bash receives only the basic managed
-environment. The manifest lists one command per line. The installer detects
-native files per command and shell: Homebrew's `share/zsh/site-functions` on
-macOS, both `/usr/share/zsh/site-functions` and
-`/usr/share/zsh/vendor-completions` on Linux, and
-`/usr/share/bash-completion/completions` for Linux Bash. It resolves the Homebrew
-prefix through `HOMEBREW_PREFIX` or the shared `brew` lookup. It does not
-generate an asset that a native file covers, and leaves native files in place.
-Debian `batcat` wrappers expose completion as `bat`; where native `bat` files
-exist, as in the Arch package, no `bat` asset is generated.
-The 55 hook installs generated assets under:
+environment. Windows provides PowerShell completion. The manifest lists one
+command per line with an optional tab-separated stack.
+
+On Unix, the installer detects native files per command and shell. It checks
+Homebrew's `share/zsh/site-functions` on macOS. It checks
+`/usr/share/zsh/site-functions` and `/usr/share/zsh/vendor-completions` on
+Linux. It checks `/usr/share/bash-completion/completions` for Linux Bash. It
+resolves the Homebrew prefix through `HOMEBREW_PREFIX` or the shared `brew`
+lookup. It generates assets only when no native file covers that command and
+shell. Native files remain package-owned. On Unix, the Debian `batcat`
+wrapper is the sole generator adapter that wraps a package-owned completion.
+The wrapper exposes it as `bat`. Where native `bat` files exist, as in the
+Arch package, no `bat` asset is generated.
+
+Hook 55 can generate Bash and Zsh assets on Linux. On macOS it can generate
+Zsh assets only. It installs them under:
 
 - `$XDG_DATA_HOME/bash-completion/completions/<command>.bash`
 - `$XDG_DATA_HOME/zsh/site-functions/_<command>`
 
 Zsh puts the user site-functions directory before system and Homebrew sources
-when oh-my-zsh initializes completion. The `zsh-completions` plugin remains
-installed but is appended last, so it acts only as a fallback. Machine-local
-completion files use the same standard directories; no project-specific loader
-or glob convention is required.
+when oh-my-zsh initializes completion. A user-owned completion file takes
+precedence over a native file of the same name when its directory appears
+earlier in `fpath`. On macOS, Zsh adds Homebrew's standard site-functions
+directory when `HOMEBREW_PREFIX` is non-empty and the directory exists.
+The `zsh-completions` plugin remains installed but is appended last, so it acts
+only as a fallback. Machine-local completion files
+use the same standard directories. Shell startup only discovers the installed
+Unix completion files through the standard shell paths. It uses no
+project-specific loader or glob convention.
 
-Every generated file carries an ownership comment marker. A leading `#compdef`
-line is preserved and the marker follows it; otherwise the marker is the first
-line. Hook 55 regenerates the complete file on each apply and compares it
-byte for byte with the installed file. When a command leaves the manifest or a
-native completion replaces a generated asset, the next `install` prunes its
-marked files after the current entries install. `check` reports them as
-missing with a `stale:` detail, and `list` includes existing owned files at
-current and obsolete targets so `uninstall.sh` can remove them. Install
-refuses to replace unmarked files and symlinks at generated targets. Uninstall
-and obsolete-file cleanup recheck ownership before deletion.
+On Windows, hook 55 installs PowerShell completions for selected commands on
+`PATH`. For the home destination, it writes them under the Windows
+LocalApplicationData known folder. For an alternate destination, it uses
+`<destination>/AppData/Local`. The path under either root is
+`oh-my-devenv/completions/powershell/<command>.ps1`.
+
+Every generated file carries a stable ownership comment marker. On Unix, a leading
+`#compdef` line is preserved and the marker follows it; otherwise the marker
+is the first line. On Windows, a successful install replaces old fingerprint
+headers for selected commands on `PATH` with the bare ownership marker.
+On every apply, hook 55 constructs selected completion content from its
+current source and compares the complete marked file byte for byte with the
+installed file. It writes only missing or changed files. Unix writes each asset
+atomically, so a failed generator leaves the previous valid file in place.
+Install replaces marked regular files and refuses unowned targets, including
+directories and symlinks. If a target is unowned, install reports the path and
+exits with an error before pruning.
+
+The installers use the manifest for `install`, `check`, and `list`. When a
+command is no longer selected or a Unix native completion replaces a generated
+asset, the next `install` prunes its marked files after the current entries
+install. Windows also prunes obsolete owned PowerShell completions.
+`check` reports obsolete owned files as missing with a `stale:` detail. Unix
+`list` uses all stacks in the manifest. It prints existing owned files at those
+targets first, followed by other existing owned files. Windows `list` includes existing owned PowerShell files. Uninstall
+enumerates the assets through `list`. Uninstall and obsolete-file cleanup
+recheck ownership before deletion. Cleanup skips symlink entries at generated
+completion paths before it reads their ownership marker. It preserves unmarked
+files and symlinks.
 
 ### Output
 
