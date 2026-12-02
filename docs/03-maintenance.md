@@ -190,11 +190,12 @@ categories:
   `bat`; where native `bat` files exist, as in the Arch package, no `bat` asset
   is generated.
   `install-shell-completions.sh` reads the manifest for install, check, and list;
-  uninstall enumerates assets through `list`. On every apply, hook 55
-  resolves current completion sources on Unix and Windows. It generates the
-  full marked file and writes it only if the target is missing or its bytes
-  differ. On Windows, the first apply with this change replaces old ownership
-  headers with the bare marker.
+  uninstall enumerates assets through `list`. On every apply, hook 55 checks
+  the current sources for selected completions on Unix and Windows. It writes
+  the full marked file only if the target is missing or its bytes differ. On
+  a successful Windows apply, hook 55 replaces old fingerprint headers with
+  the bare ownership marker for selected commands on `PATH`. It prunes obsolete
+  owned PowerShell completions.
   Removing a command or finding a native replacement makes the next install
   prune obsolete marked files. Check reports them as stale; list includes them
   until pruning. Install replaces marked regular files and refuses unowned

@@ -207,7 +207,9 @@ Bootstrap is split into ordered hooks under `.chezmoiscripts/`:
 6. **`run_onchange_after_40-*`** — install language runtimes via mise.
 7. **`run_onchange_after_50-*`** — sync Go and uv tools through `go install` and the global mise-selected `uv tool`.
 8. **`run_onchange_after_51-*`** — install missing agent CLIs when the agents stack is enabled.
-9. **`run_after_55-*`** — regenerate Bash and Zsh completions on every apply where no native completion exists. Write missing or changed files.
+9. **`run_after_55-*`** — on every apply, regenerate completions where no native
+   completion exists. macOS generates Zsh completions. Linux generates Bash
+   and Zsh completions. Write missing or changed files.
 10. **`run_after_60-*`** — run the shared environment check and print next steps on every apply.
 
 Leave `XDG_CONFIG_HOME` unset or set it to exactly `$HOME/.config`. Apply and
