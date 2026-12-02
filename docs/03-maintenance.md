@@ -173,9 +173,10 @@ categories:
   `bootstrap/manifests/desktop/`. The macOS Brewfile owns Ghostty, its font
   cask, and OrbStack; the Ubuntu 26.04+ apt manifest and Arch pacman manifest
   own Ghostty and Fontconfig; `winget-packages.json` declares Windows desktop
-  packages. `maple-mono-nf-cn.env` declares the font family and required faces
-  for Linux and Windows installers, checks, and managed templates. It pins the
-  archive URL and SHA-256 digest for Linux and Windows. Other GUI apps and personal CLIs stay outside this
+  packages. `maple-mono-nf-cn.env` supplies the font family to the managed
+  desktop templates and the required faces to the desktop checks. The Linux and
+  Windows installers use its pinned archive URL and SHA-256 digest. macOS installs
+  the font through the Brewfile cask. Other GUI apps and personal CLIs stay outside this
   repository's bootstrap contract.
 - **Shell assets** (oh-my-zsh and plugins): managed by explicit Git
   clone/update. The upstream repository is captured in

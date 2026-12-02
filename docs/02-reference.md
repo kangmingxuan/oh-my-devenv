@@ -66,7 +66,7 @@ is the source of truth for exact packages and pinned versions.
 | Desktop packages | `pacman` (Arch Linux outside WSL) | [`bootstrap/manifests/desktop/pacman-packages.txt`](../bootstrap/manifests/desktop/pacman-packages.txt) | Ghostty and Fontconfig |
 | Desktop packages | WinGet (native Windows) | [`bootstrap/manifests/desktop/winget-packages.json`](../bootstrap/manifests/desktop/winget-packages.json) | PowerToys |
 | Desktop terminal | `apt` + managed config (Ubuntu 26.04+) | [`bootstrap/manifests/desktop/apt-packages.txt`](../bootstrap/manifests/desktop/apt-packages.txt) | Ghostty, Fontconfig support, and a Ghostty-specific font-discovery workaround |
-| Desktop font | verified archive (Arch Linux / Ubuntu 26.04+ / native Windows) | [`bootstrap/manifests/desktop/maple-mono-nf-cn.env`](../bootstrap/manifests/desktop/maple-mono-nf-cn.env) | the font family and required faces shared with the check and the Ghostty/Fontconfig templates, plus the pinned archive installed under the Linux user data directory or the Windows user font directory, and the Windows Terminal fragment |
+| Desktop font | verified archive (Arch Linux / Ubuntu 26.04+ / native Windows) | [`bootstrap/manifests/desktop/maple-mono-nf-cn.env`](../bootstrap/manifests/desktop/maple-mono-nf-cn.env) | the font family for the managed desktop templates, the required faces for the checks, and the pinned archive that Linux and Windows verify and install into their user font directories |
 | Runtimes and binary tools | [mise](https://mise.jdx.dev/) | [`dot_config/mise/config.toml.tmpl`](../dot_config/mise/config.toml.tmpl) | python, uv, usage. The Node.js stack adds node. The Go stack adds go and golangci-lint. |
 | Go tools | `go install` | [`bootstrap/manifests/ecosystem/go-tools.txt`](../bootstrap/manifests/ecosystem/go-tools.txt) | gopls and dlv when the Go stack is enabled |
 | Python tools | `uv tool` | [`bootstrap/manifests/ecosystem/uv-tools.txt`](../bootstrap/manifests/ecosystem/uv-tools.txt) | pre-commit. The Python tools stack adds ruff and basedpyright. |
@@ -273,8 +273,9 @@ On Unix, the managed shells and hooks resolve the shim directory with mise's own
 variables before starting the shell or running `chezmoi`, or put them in
 `bootstrap.env` for the hooks. The shell `env.sh` overlay loads after the
 baseline builds `PATH`, so a value set only there does not move the shim
-directory on `PATH`. On Windows, the managed profile and hooks use
-`%LOCALAPPDATA%\mise\shims`.
+directory on `PATH`. On Windows, the managed profile and the hooks that add
+managed tool paths use `mise\shims` under the effective LocalApplicationData
+folder.
 
 The managed `$XDG_CONFIG_HOME/mise/config.toml` disables GitHub attestation
 verification (`github_attestations` and `aqua.github_attestations`) because

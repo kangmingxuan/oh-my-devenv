@@ -9,7 +9,10 @@ versioning and release policy lives in
 
 ### Changed
 
-- Correct documentation findings from the audit.
+- Correct documentation that no longer matched the source. The docs now
+  state that hook 55 runs on every apply, that Windows Go path handling
+  follows the Go stack choice, and that restoring from a retained checkout
+  needs `chezmoi --source`.
 - The next Unix apply reruns hook 25 once because a maintainer comment in the
   Oh My Zsh plugin manifest changed. The plugin list is unchanged. The rerun can
   update clean Oh My Zsh and plugin checkouts and clone missing repositories.

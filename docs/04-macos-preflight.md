@@ -148,6 +148,8 @@ binary cannot pass the preflight:
     go_entries="$(manifest_entries bootstrap/manifests/ecosystem/go-tools.txt)" || exit 1
     setup_go_env
     export_tool_path "$GOBIN"
+  else
+    export_tool_path
   fi
   uv_entries="$(read_uv_tool_requirements bootstrap/manifests/ecosystem/uv-tools.txt "$enabled_stacks")" || exit 1
   failed=0
