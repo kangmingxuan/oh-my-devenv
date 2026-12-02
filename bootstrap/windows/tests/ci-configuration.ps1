@@ -1417,6 +1417,7 @@ if ($env:OH_MY_DEVENV_PROFILE_LOADED -cne '1' -or $env:OH_MY_DEVENV_POSH_CONFIG 
         }
     }
     $managedFiles = @(Get-ManagedFile -Executable $chezmoi.Source -Config $config -Source $source -Destination $destination)
+    if (-not $managedFiles.Count) { throw 'Expected managed files before uninstall.' }
     Assert-FixturePathUninstall -Options @{ Apply = $true; Config = $config; BackupRoot = $uninstallBackupRoot }
     Assert-FixtureCompletionUninstall -Owned $ownedCompletions -UserFile $unownedCompletion -UserBytes $unownedCompletionBytes
     $state = (Invoke-FixtureChezmoi -Arguments @('state', 'dump')).Stdout | ConvertFrom-Json -AsHashtable

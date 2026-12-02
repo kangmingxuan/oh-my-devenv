@@ -445,12 +445,13 @@ if (Get-Module -Name PSReadLine) {
             [IO.File]::Copy((Join-Path $source $file), (Join-Path $TestDrive $file), $true)
         }
         $profileAst = [Management.Automation.Language.Parser]::ParseFile((Join-Path $source 'profile.ps1'), [ref]$null, [ref]$null)
-        $fzfBindings = $profileAst.FindAll({
+        $fzfBindings = @($profileAst.FindAll({
             param($node)
             $node -is [Management.Automation.Language.CommandAst] -and
                 $node.GetCommandName() -eq 'Set-PSReadLineKeyHandler' -and
-                $node.Extent.Text -match '\s-BriefDescription\s+Fzf\w+'
-        }, $true)
+                $node.Extent.Text -match '\s-BriefDescription\s+[''"]?Fzf\w+'
+        }, $true))
+        $fzfBindings.Count | Should -BeGreaterThan 0
         [IO.File]::WriteAllText((Join-Path $TestDrive 'environment.ps1'), @'
 function Read-ManagedGoStack { param([string]$Path) $false }
 function Get-ManagedProfilePathEntry { param([switch]$Go) 'fixture-managed-bin' }
