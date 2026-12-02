@@ -10,6 +10,7 @@ CONTRIBUTING.md @kangmingxuan
 CHANGELOG.md @kangmingxuan
 docs/** @kangmingxuan
 bootstrap/scripts/run-smoke-tests.sh @kangmingxuan
+bootstrap/tests/smoke/** @kangmingxuan
 dot_gitconfig.tmpl @kangmingxuan
 .chezmoi.toml.tmpl @kangmingxuan
 .github/** @kangmingxuan

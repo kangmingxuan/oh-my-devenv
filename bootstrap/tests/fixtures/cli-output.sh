@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# shellcheck source=bootstrap/scripts/common.sh
+# shellcheck source-path=SCRIPTDIR/../../scripts
+# shellcheck source=common.sh
 source "$OUTPUT_COMMON"
 
 sample_output() {
@@ -10,6 +11,8 @@ sample_output() {
   log_ok chezmoi ''
   log_skip 'Already installed'
   log_info 'Reading configuration'
+  # Preserve a literal example path in the golden output.
+  # shellcheck disable=SC2088
   log_would remove '~/.zshrc'
   log_next 'Open a new terminal'
   log_phase_done 3

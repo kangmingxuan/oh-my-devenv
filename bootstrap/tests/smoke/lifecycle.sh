@@ -1,0 +1,492 @@
+# shellcheck shell=bash
+# Managed targets, overlays, apply, backups and uninstall.
+
+smoke_phase "Verifying the main source deploys only dotfiles..."
+# Repository documentation and metadata are not targets:
+# every path the main source manages is a dot-path directly under HOME.
+managed_listing="$(chezmoi managed --source="$repo_root" --override-data-file "$tmp_data_file" --path-style=absolute)"
+while IFS= read -r managed_path; do
+  [[ "$managed_path" == "$HOME/."* ]] \
+    || fail_test "main chezmoi source deploys a non-dotfile target: $managed_path"
+done <<<"$managed_listing"
+
+smoke_phase "Checking the local overlay inventory..."
+overlay_manifest="$repo_root/bootstrap/manifests/local-overlays.tsv"
+overlay_examples_dir="$repo_root/docs/local-overlay-examples"
+
+if ! local_overlay_load "$overlay_manifest"; then
+  fail_test "local overlay inventory validation failed"
+fi
+
+if local_overlay_inventory "$tmp_dir/missing-local-overlays.tsv" >/dev/null 2>&1; then
+  fail_test "missing local overlay inventory must fail validation"
+fi
+invalid_overlay_manifest="$tmp_dir/invalid-local-overlays.tsv"
+printf '%s\n' $'broken\tbroken.example\t$HOME/.broken\tinvalid' >"$invalid_overlay_manifest"
+if local_overlay_inventory "$invalid_overlay_manifest" >/dev/null 2>&1; then
+  fail_test "invalid local overlay inventory must fail validation"
+fi
+
+duplicate_overlay_manifest="$tmp_dir/duplicate-local-overlays.tsv"
+duplicate_overlay_errors="$tmp_dir/duplicate-local-overlays.err"
+printf '%s\n' \
+  $'first\tfirst.example\t$HOME/.first\texact' \
+  $'second\tfirst.example\t$HOME/.second\texact' \
+  $'third\tthird.example\t$HOME/.second\texact' \
+  >"$duplicate_overlay_manifest"
+if local_overlay_inventory "$duplicate_overlay_manifest" >/dev/null 2>"$duplicate_overlay_errors"; then
+  fail_test "duplicate local overlay inventory must fail validation"
+fi
+assert_file_contains "$duplicate_overlay_errors" "duplicate local overlay example"
+assert_file_contains "$duplicate_overlay_errors" "duplicate local overlay location"
+
+(
+  overlay_fixture="$tmp_dir/overlay-path-fixture"
+  mkdir -p "$overlay_fixture"/{scripts,manifests}
+  cp "$script_dir/local-overlays.sh" "$overlay_fixture/scripts/"
+  printf '%s\n' \
+    $'fixture_exact\tfixture-exact.example\t$XDG_CONFIG_HOME/fixture.env\texact' \
+    $'fixture_glob\tfixture-glob.example\t$HOME/fixture/*.conf\tglob' \
+    >"$overlay_fixture/manifests/local-overlays.tsv"
+  # The resolver locates the synthetic manifest relative to the copied script.
+  # shellcheck source=/dev/null
+  source "$overlay_fixture/scripts/local-overlays.sh"
+
+  trailing_xdg="$tmp_dir/xdg[smoke]/"
+  exact_overlay="${trailing_xdg%/}/fixture.env"
+  resolved_overlay="$(XDG_CONFIG_HOME="$trailing_xdg" local_overlay_expand "$(local_overlay_location fixture_exact)" exact)"
+  [[ "$resolved_overlay" == "$exact_overlay" ]] \
+    || fail_test 'overlay resolution did not normalize a trailing XDG_CONFIG_HOME slash'
+  XDG_CONFIG_HOME="$trailing_xdg" local_overlay_matches_path "$exact_overlay" \
+    || fail_test 'overlay matching failed with a trailing XDG_CONFIG_HOME slash'
+
+  special_home="$tmp_dir/home[smoke]/"
+  glob_overlay="${special_home%/}/fixture/smoke.conf"
+  mkdir -p "$(dirname "$glob_overlay")"
+  touch "$glob_overlay"
+  HOME="$special_home" local_overlay_matches_path "$glob_overlay" \
+    || fail_test 'overlay matching treated HOME metacharacters as a glob'
+  existing_overlays="$(HOME="$special_home" local_overlay_existing_paths)"
+  grep -Fxq "$glob_overlay" <<<"$existing_overlays" \
+    || fail_test 'overlay discovery treated HOME metacharacters as a glob'
+)
+
+# Every inventory row names an existing example, and every example is
+# protected by exactly one inventory row.
+while IFS=$'\t' read -r -a overlay_fields; do
+  if [[ ! -f "$overlay_examples_dir/${overlay_fields[1]}" ]]; then
+    fail_test "overlay inventory example is missing: ${overlay_fields[1]}"
+  fi
+done < <(local_overlay_inventory "$overlay_manifest")
+
+for overlay_example_path in "$overlay_examples_dir"/*.example; do
+  overlay_example="$(basename "$overlay_example_path")"
+  overlay_example_count="$(awk -F '\t' -v example="$overlay_example" '$0 !~ /^#/ && $2 == example { count++ } END { print count + 0 }' "$overlay_manifest")"
+  if [[ "$overlay_example_count" != "1" ]]; then
+    fail_test "overlay example must appear exactly once in inventory: $overlay_example"
+  fi
+done
+
+git_config_example="$overlay_examples_dir/git-config.example"
+git config --file "$git_config_example" --list >/dev/null
+
+smoke_phase "Applying main-source configuration under temporary homes..."
+config_test_home="$tmp_dir/main-config-home"
+desktop_config="$tmp_dir/desktop-chezmoi.toml"
+cat >"$desktop_config" <<'EOF'
+[data]
+name = "Config Smoke"
+email = "config@example.com"
+desktopBaseline = true
+[data.stacks]
+go = true
+node = true
+python-tools = true
+agents = true
+EOF
+desktop_chezmoi() {
+  local destination="$1"
+  local override_data="$2"
+  shift 2
+
+  chezmoi --config="$desktop_config" --persistent-state="$destination.boltdb" \
+    --source="$repo_root" --destination="$destination" \
+    --override-data="$override_data" "$@"
+}
+mkdir -p "$config_test_home"
+config_enabled="$(desktop_override_data "$supported_linux_chezmoi_data")"
+config_managed_listing="$(desktop_chezmoi "$config_test_home" "$config_enabled" \
+  managed --include=files,symlinks --path-style=absolute --format= "$config_test_home/.config")"
+[[ -n "$config_managed_listing" ]] || fail_test "main source manages no config files"
+while IFS= read -r config_target; do
+  [[ "$config_target" == "$config_test_home/.config/"* ]] \
+    || fail_test "config target escaped the main destination: $config_target"
+done <<<"$config_managed_listing"
+# Seed every overlay slot in the config root and prove that main apply preserves it.
+config_overlay_listing="$(while IFS=$'\t' read -r -a overlay_fields; do
+  # shellcheck disable=SC2016
+  [[ "${overlay_fields[2]}" == '$XDG_CONFIG_HOME/'* ]] || continue
+  overlay_target="$(HOME="$config_test_home" XDG_CONFIG_HOME="$config_test_home/.config" \
+    local_overlay_expand "${overlay_fields[2]}" exact)"
+  [[ "${overlay_fields[3]}" != glob ]] || overlay_target="${overlay_target/\*/smoke}"
+  if grep -Fxq "$overlay_target" <<<"$config_managed_listing"; then
+    fail_test "main source manages local overlay ${overlay_fields[0]}"
+  fi
+  mkdir -p "$(dirname "$overlay_target")"
+  printf '# keep local overlay\n' >"$overlay_target"
+  printf '%s\n' "$overlay_target"
+done < <(local_overlay_inventory "$overlay_manifest"))"
+desktop_chezmoi "$config_test_home" "$config_enabled" apply --exclude=scripts "$config_test_home/.config"
+
+[[ "$(file_mode "$config_test_home/.config")" == 755 ]] || fail_test "main config root must be 0755"
+while IFS= read -r config_target; do
+  [[ "$(file_mode "$config_target")" == 644 ]] || fail_test "config file permissions changed: $config_target"
+done <<<"$config_managed_listing"
+while IFS= read -r overlay_target; do
+  [[ "$(cat "$overlay_target")" == '# keep local overlay' ]] || fail_test "main apply changed $overlay_target"
+done <<<"$config_overlay_listing"
+config_status="$(desktop_chezmoi "$config_test_home" "$config_enabled" status --exclude=scripts "$config_test_home/.config")"
+[[ -z "$config_status" ]] || fail_test "main config source is dirty after apply: $config_status"
+
+# Derive desktop targets by comparing enabled and disabled renders. Check
+# removal both on opt-out and when a formerly supported machine is unsupported.
+desktop_platform_cases=(
+  "macos|true|$darwin_chezmoi_data"
+  "ubuntu|true|$supported_linux_chezmoi_data"
+  'arch|true|{"os":"linux","osRelease":{"id":"arch","idLike":"","versionID":""},"kernel":{"osrelease":"linux"}}'
+  "wsl|false|$wsl_chezmoi_data"
+  "unsupported|false|$unsupported_chezmoi_data"
+)
+for desktop_case in "${desktop_platform_cases[@]}"; do
+  IFS='|' read -r desktop_name desktop_supported desktop_platform_data <<<"$desktop_case"
+  desktop_home="$tmp_dir/desktop-$desktop_name-home"
+  mkdir -p "$desktop_home"
+  desktop_enabled="$(desktop_override_data "$desktop_platform_data")"
+  desktop_disabled="${desktop_enabled/\"desktopBaseline\":true/\"desktopBaseline\":false}"
+  desktop_targets=()
+  while IFS= read -r desktop_target; do
+    [[ -n "$(desktop_chezmoi "$desktop_home" "$desktop_enabled" cat "$desktop_target")" ]] || continue
+    [[ -z "$(desktop_chezmoi "$desktop_home" "$desktop_disabled" cat "$desktop_target")" ]] || continue
+    desktop_targets+=("$desktop_target")
+  done < <(desktop_chezmoi "$desktop_home" "$desktop_enabled" managed --include=files --path-style=absolute --format= "$desktop_home/.config")
+  if [[ "$desktop_supported" == true && ${#desktop_targets[@]} -eq 0 ]]; then
+    fail_test "desktop baseline renders no targets on supported platform $desktop_name"
+  fi
+  if [[ "$desktop_supported" != true && ${#desktop_targets[@]} -ne 0 ]]; then
+    fail_test "desktop baseline renders targets on unsupported platform $desktop_name: ${desktop_targets[*]}"
+  fi
+  # First populate every desktop target using the supported Ubuntu render.
+  desktop_chezmoi "$desktop_home" "$config_enabled" apply --exclude=scripts "$desktop_home/.config"
+  desktop_chezmoi "$desktop_home" "$desktop_enabled" apply --exclude=scripts "$desktop_home/.config"
+  while IFS= read -r desktop_target; do
+    if [[ -n "$(desktop_chezmoi "$desktop_home" "$desktop_enabled" cat "$desktop_target")" ]]; then
+      [[ -s "$desktop_target" ]] || fail_test "main apply did not write $desktop_target"
+    else
+      [[ ! -e "$desktop_target" ]] || fail_test "inactive desktop config was not removed: $desktop_target"
+    fi
+  done < <(desktop_chezmoi "$desktop_home" "$desktop_enabled" managed --include=files --path-style=absolute --format= "$desktop_home/.config")
+  for desktop_target in ${desktop_targets[@]+"${desktop_targets[@]}"}; do
+    [[ -s "$desktop_target" ]] || fail_test "enabling the desktop baseline did not write $desktop_target"
+  done
+  desktop_chezmoi "$desktop_home" "$desktop_disabled" apply --exclude=scripts "$desktop_home/.config"
+  # Ubuntu's desktop targets must now all be absent on every platform.
+  while IFS= read -r desktop_target; do
+    [[ -n "$(desktop_chezmoi "$desktop_home" "$config_enabled" cat "$desktop_target")" ]] || continue
+    [[ -z "$(desktop_chezmoi "$desktop_home" "${config_enabled/\"desktopBaseline\":true/\"desktopBaseline\":false}" cat "$desktop_target")" ]] || continue
+    [[ ! -e "$desktop_target" ]] || fail_test "opt-out or unsupported platform left $desktop_target in place"
+  done < <(desktop_chezmoi "$desktop_home" "$config_enabled" managed --include=files --path-style=absolute --format= "$desktop_home/.config")
+  printf '%s\n' ${desktop_targets[@]+"${desktop_targets[@]}"} >"$tmp_dir/desktop-$desktop_name-targets"
+done
+if [[ "$(wc -l <"$tmp_dir/desktop-ubuntu-targets")" -le "$(wc -l <"$tmp_dir/desktop-macos-targets")" ]]; then
+  fail_test "Ubuntu desktop targets must include the Fontconfig workaround beyond the macOS set"
+fi
+
+# Hook 10 must back up main-source config files before they are overwritten.
+backup_home="$tmp_dir/first-backup-home"
+backup_config="$tmp_dir/first-backup.toml"
+mkdir -p "$backup_home" "$tmp_dir/backup-bin"
+cat >"$backup_config" <<'EOF'
+[data]
+name = "Backup Smoke"
+email = "backup@example.com"
+desktopBaseline = true
+[data.stacks]
+go = true
+node = true
+python-tools = true
+agents = true
+EOF
+for backup_command in git curl brew; do
+  printf '#!/bin/sh\nexit 0\n' >"$tmp_dir/backup-bin/$backup_command"
+  chmod +x "$tmp_dir/backup-bin/$backup_command"
+done
+backup_listing="$(HOME="$backup_home" XDG_CONFIG_HOME="$backup_home/.config" \
+  chezmoi --config="$backup_config" --source="$repo_root" managed \
+  --include=files --path-style=absolute --format= "$backup_home/.config")"
+while IFS= read -r backup_target; do
+  backup_expected="$tmp_dir/backup-expected/${backup_target#"$backup_home/"}"
+  mkdir -p "$(dirname "$backup_target")" "$(dirname "$backup_expected")"
+  printf '# pre-existing config: %s\n' "${backup_target#"$backup_home/"}" >"$backup_expected"
+  cp "$backup_expected" "$backup_target"
+done <<<"$backup_listing"
+HOME="$backup_home" XDG_CONFIG_HOME="$backup_home/.config" \
+  chezmoi --config="$backup_config" --source="$repo_root" execute-template \
+  --file "$repo_root/.chezmoiscripts/run_once_before_10-bootstrap.sh.tmpl" >"$tmp_dir/backup-hook.sh"
+env -i HOME="$backup_home" PATH="$tmp_dir/backup-bin:$PATH" \
+  XDG_CONFIG_HOME="$backup_home/.config" XDG_STATE_HOME="$backup_home/.local/state" \
+  bash "$tmp_dir/backup-hook.sh" >"$tmp_dir/backup-hook.log"
+while IFS= read -r backup_target; do
+  backup_copy="$(find "$backup_home/.local/state" -type f -path "*$backup_target")"
+  [[ -n "$backup_copy" ]] || fail_test "hook 10 did not back up $backup_target"
+  backup_expected="$tmp_dir/backup-expected/${backup_target#"$backup_home/"}"
+  cmp -s "$backup_expected" "$backup_copy" || fail_test "hook 10 changed the backup of $backup_target"
+  cmp -s "$backup_expected" "$backup_target" || fail_test "hook 10 changed the original $backup_target"
+done <<<"$backup_listing"
+
+smoke_phase "Testing uninstall previews, backups, deletion, and state reset..."
+uninstall_home="$tmp_dir/uninstall-home"
+uninstall_config_home="$uninstall_home/.config"
+uninstall_data_home="$tmp_dir/uninstall-data"
+uninstall_state_home="$tmp_dir/uninstall-state"
+mkdir -p "$uninstall_home" "$uninstall_config_home/chezmoi" "$uninstall_state_home"
+cat >"$uninstall_config_home/chezmoi/chezmoi.toml" <<EOF
+persistentState = "$uninstall_state_home/main.boltdb"
+[data]
+name = "Uninstall Smoke"
+email = "uninstall@example.com"
+desktopBaseline = false
+[data.stacks]
+go = false
+node = true
+python-tools = true
+agents = true
+EOF
+
+# Every command, including every --confirm invocation, uses explicit fixture
+# roots. Resolve symlinks before checking HOME so an alias cannot pass the guard.
+with_uninstall_fixture() (
+  export HOME="$uninstall_home"
+  export XDG_CONFIG_HOME="$uninstall_config_home"
+  export XDG_DATA_HOME="$uninstall_data_home"
+  export XDG_STATE_HOME="$uninstall_state_home"
+  export XDG_CACHE_HOME="$tmp_dir/uninstall-cache"
+  fixture_home="$(cd "$HOME" && pwd -P)"
+  fixture_root="$(cd "$tmp_dir" && pwd -P)"
+  if [[ "$fixture_home" == "$real_home" || "$fixture_home" != "$fixture_root/"* ]]; then
+    fail_test "refusing uninstall test outside a temporary HOME: $fixture_home"
+  fi
+  "$@"
+)
+
+case "$(uname -s)" in
+  Darwin) uninstall_completion_platform=darwin ;;
+  *) uninstall_completion_platform=linux ;;
+esac
+with_uninstall_fixture run_completion_installer "$uninstall_data_home" \
+  install "$uninstall_completion_platform" "$completion_manifest" >/dev/null
+uninstall_unowned_completion="$(with_uninstall_fixture run_completion_installer "$uninstall_data_home" \
+  list "$uninstall_completion_platform" "$completion_manifest" | sed -n '1p')"
+[[ -n "$uninstall_unowned_completion" ]] || fail_test "uninstall fixture generated no completions"
+printf '# user completion at a current manifest target\n' >"$uninstall_unowned_completion"
+# Reuse generated bytes so the installer remains the authority for ownership.
+uninstall_obsolete_completion="$uninstall_data_home/zsh/site-functions/_smoke-obsolete"
+cp "$reconcile_zsh_dir/_uv" "$uninstall_obsolete_completion"
+uninstall_linked_completion="$uninstall_data_home/zsh/site-functions/_smoke-linked"
+ln -s "$uninstall_obsolete_completion" "$uninstall_linked_completion"
+uninstall_owned_completions="$(with_uninstall_fixture run_completion_installer "$uninstall_data_home" \
+  list "$uninstall_completion_platform" "$completion_manifest")"
+uninstall_replaced_completion="$uninstall_data_home/zsh/site-functions/_smoke-replaced"
+cp "$reconcile_zsh_dir/_uv" "$uninstall_replaced_completion"
+
+# Create ordinary and dangling-link fixtures from the real managed inventory.
+uninstall_main_listing="$(with_uninstall_fixture chezmoi --source="$repo_root" managed \
+  --include=files,symlinks --path-style=absolute --format=)"
+while IFS= read -r uninstall_target; do
+  [[ "$uninstall_target" == "$uninstall_home/"* ]] \
+    || fail_test "uninstall fixture manages a path outside temporary HOME: $uninstall_target"
+done <<<"$uninstall_main_listing"
+uninstall_main_file="$(sed '/\/.config\//d' <<<"$uninstall_main_listing" | sed -n '1p')"
+uninstall_dangling_link="$(sed '/\/.config\//d' <<<"$uninstall_main_listing" | sed -n '2p')"
+[[ -n "$uninstall_main_file" && -n "$uninstall_dangling_link" ]] \
+  || fail_test "uninstall test needs two managed fixture paths"
+mkdir -p "$(dirname "$uninstall_main_file")" "$(dirname "$uninstall_dangling_link")"
+printf 'managed fixture\n' >"$uninstall_main_file"
+cp "$uninstall_main_file" "$tmp_dir/uninstall-file.expected"
+ln -s "$uninstall_home/missing-link-target" "$uninstall_dangling_link"
+with_uninstall_fixture chezmoi --source="$repo_root" apply --exclude=scripts "$uninstall_config_home" >/dev/null
+# Inactive templates still own removal of their previous targets. Seed those
+# files as well so uninstall covers every moved template on every host.
+while IFS= read -r uninstall_target; do
+  [[ "$uninstall_target" == "$uninstall_config_home/"* ]] || continue
+  if [[ ! -f "$uninstall_target" ]]; then
+    mkdir -p "$(dirname "$uninstall_target")"
+    printf '# previously deployed config\n' >"$uninstall_target"
+  fi
+done <<<"$uninstall_main_listing"
+uninstall_config_listing="$(while IFS= read -r uninstall_target; do
+  if [[ "$uninstall_target" == "$uninstall_config_home/"* && -f "$uninstall_target" ]]; then
+    printf '%s\n' "$uninstall_target"
+  fi
+done <<<"$uninstall_main_listing")"
+[[ -n "$uninstall_config_listing" ]] || fail_test "main apply created no managed config fixture"
+# shellcheck disable=SC2016
+uninstall_omz_dir="$(with_uninstall_fixture bash -c \
+  'source "$1"; oh_my_devenv_oh_my_zsh_dir' _ "$script_dir/common.sh")"
+uninstall_custom_plugin="$uninstall_omz_dir/custom/plugins/smoke/smoke.plugin.zsh"
+mkdir -p "$(dirname "$uninstall_custom_plugin")"
+printf '# keep existing custom plugin\n' >"$uninstall_custom_plugin"
+# shellcheck disable=SC2016
+uninstall_owned_directory="$(with_uninstall_fixture bash -c \
+  'source "$1"; first_run_backup_root' _ "$script_dir/common.sh")"
+mkdir -p "$uninstall_owned_directory"
+printf 'owned tree fixture\n' >"$uninstall_owned_directory/smoke-owned"
+cp "$uninstall_owned_directory/smoke-owned" "$tmp_dir/uninstall-tree.expected"
+uninstall_sentinel="$uninstall_home/unrelated/sentinel"
+mkdir -p "$(dirname "$uninstall_sentinel")"
+printf 'keep unrelated file\n' >"$uninstall_sentinel"
+create_uninstall_overlays() {
+  local fixture=""
+  local -a fields=()
+
+  while IFS=$'\t' read -r -a fields; do
+    fixture="$(local_overlay_expand "${fields[2]}" exact)"
+    if [[ "${fields[3]}" == glob ]]; then
+      fixture="${fixture/\*/smoke}"
+    fi
+    mkdir -p "$(dirname "$fixture")"
+    printf '# keep overlay\n' >"$fixture"
+    printf '%s\n' "$fixture"
+  done < <(local_overlay_inventory "$overlay_manifest")
+}
+overlay_fixture_listing="$(with_uninstall_fixture create_uninstall_overlays)"
+
+for uninstall_bucket in scriptState entryState smokePreserved; do
+  with_uninstall_fixture chezmoi --source="$repo_root" state set \
+    --bucket="$uninstall_bucket" --key=smoke --value='{"seeded":true}'
+done
+uninstall_preview="$(with_uninstall_fixture bash "$script_dir/uninstall.sh")"
+assert_file_contains <(printf '%s\n' "$uninstall_preview") "rm -r -- \"\$HOME/.oh-my-zsh\""
+assert_file_not_contains <(printf '%s\n' "$uninstall_preview") "$plain_would_label remove directory (whitelist): $uninstall_omz_dir"
+for uninstall_bucket in scriptState entryState; do
+  assert_file_contains <(printf '%s\n' "$uninstall_preview") \
+    "$plain_would_label reset main chezmoi state bucket: $uninstall_bucket"
+  uninstall_bucket_data="$(with_uninstall_fixture chezmoi --source="$repo_root" state get-bucket --bucket="$uninstall_bucket")"
+  [[ "$uninstall_bucket_data" == *seeded* ]] || fail_test "uninstall preview changed $uninstall_bucket"
+done
+uninstall_removed_files="$uninstall_main_file
+$uninstall_dangling_link
+$uninstall_config_listing
+$uninstall_owned_completions"
+while IFS= read -r uninstall_target; do
+  [[ -n "$uninstall_target" ]] || continue
+  assert_file_contains <(printf '%s\n' "$uninstall_preview") "$plain_would_label remove file: $uninstall_target"
+  [[ -e "$uninstall_target" || -L "$uninstall_target" ]] \
+    || fail_test "uninstall preview removed a fixture: $uninstall_target"
+done <<<"$uninstall_removed_files"
+while IFS= read -r overlay_fixture; do
+  assert_file_contains <(printf '%s\n' "$uninstall_preview") "$plain_would_label skip overlay-protected: $overlay_fixture"
+done <<<"$overlay_fixture_listing"
+for uninstall_target in "$uninstall_unowned_completion" "$uninstall_linked_completion"; do
+  if grep -Fxq -- "  $plain_would_label remove file: $uninstall_target" <<<"$uninstall_preview"; then
+    fail_test "uninstall preview includes an unowned completion: $uninstall_target"
+  fi
+done
+
+# bootstrap.env may move the state root; the producer and uninstall must agree.
+uninstall_bootstrap_env="$uninstall_config_home/oh-my-devenv/bootstrap.env"
+uninstall_overlay_state_home="$tmp_dir/uninstall-overlay-state"
+printf 'export XDG_STATE_HOME=%q\n' "$uninstall_overlay_state_home" >"$uninstall_bootstrap_env"
+mkdir -p "$uninstall_overlay_state_home/chezmoi-first-run-backup"
+uninstall_overlay_preview="$(with_uninstall_fixture bash "$script_dir/uninstall.sh")"
+assert_file_contains <(printf '%s\n' "$uninstall_overlay_preview") "$uninstall_overlay_state_home/"
+: >"$uninstall_bootstrap_env"
+
+# Replace one owned file during backup to exercise the final ownership check.
+uninstall_backup_stub_bin="$tmp_dir/uninstall-backup-stub-bin"
+uninstall_real_tar="$(command -v tar)"
+mkdir -p "$uninstall_backup_stub_bin"
+cat >"$uninstall_backup_stub_bin/tar" <<'STUB'
+#!/usr/bin/env bash
+set -euo pipefail
+if [[ "$1" == -P ]]; then
+  printf '# replaced after inventory\n' >"$UNINSTALL_TEST_COMPLETION"
+fi
+exec "$UNINSTALL_TEST_TAR" "$@"
+STUB
+chmod +x "$uninstall_backup_stub_bin/tar"
+uninstall_log="$tmp_dir/uninstall-confirm.log"
+with_uninstall_fixture env PATH="$uninstall_backup_stub_bin:$PATH" \
+  UNINSTALL_TEST_TAR="$uninstall_real_tar" UNINSTALL_TEST_COMPLETION="$uninstall_replaced_completion" \
+  bash "$script_dir/uninstall.sh" --confirm >"$uninstall_log"
+assert_file_contains "$uninstall_custom_plugin" '# keep existing custom plugin'
+assert_file_contains "$uninstall_log" "rm -r -- \"\$HOME/.oh-my-zsh\""
+assert_file_contains "$uninstall_log" "$plain_skip_label completion is no longer owned: $uninstall_replaced_completion"
+uninstall_archive="$(awk -v prefix="  $plain_ok_label backed-up " 'index($0,prefix)==1 {print substr($0,length(prefix)+1)}' "$uninstall_log" | sed -n '/\/managed-files\.tgz$/p')"
+[[ -f "$uninstall_archive" ]] || fail_test "confirmed uninstall did not create a file backup"
+tar -tzf "$uninstall_archive" 2>/dev/null | sed 's|^/||' >"$tmp_dir/uninstall-archive-list"
+while IFS= read -r uninstall_target; do
+  [[ -n "$uninstall_target" ]] || continue
+  [[ ! -e "$uninstall_target" && ! -L "$uninstall_target" ]] \
+    || fail_test "confirmed uninstall left a managed fixture: $uninstall_target"
+  grep -Fxq "${uninstall_target#/}" "$tmp_dir/uninstall-archive-list" \
+    || fail_test "uninstall archive omitted a removed file: $uninstall_target"
+done <<<"$uninstall_removed_files"
+if ! tar -P -xOzf "$uninstall_archive" "$uninstall_main_file" >"$tmp_dir/uninstall-file.restored" ||
+  ! cmp -s "$tmp_dir/uninstall-file.expected" "$tmp_dir/uninstall-file.restored"; then
+  fail_test "uninstall archive did not preserve bytes for $uninstall_main_file"
+fi
+[[ ! -e "$uninstall_owned_directory" ]] || fail_test "confirmed uninstall left an owned directory"
+uninstall_tree_archive="$(awk -v prefix="  $plain_ok_label backed-up " 'index($0,prefix)==1 {print substr($0,length(prefix)+1)}' "$uninstall_log" | sed -n '/\/tree-.*\.tgz$/p')"
+[[ -f "$uninstall_tree_archive" ]] || fail_test "confirmed uninstall did not back up the owned directory"
+tar -tzf "$uninstall_tree_archive" | grep -Fq '/smoke-owned' \
+  || fail_test "uninstall tree archive omitted the owned directory contents"
+if ! tar -xOzf "$uninstall_tree_archive" "${uninstall_owned_directory##*/}/smoke-owned" >"$tmp_dir/uninstall-tree.restored" ||
+  ! cmp -s "$tmp_dir/uninstall-tree.expected" "$tmp_dir/uninstall-tree.restored"; then
+  fail_test 'uninstall tree archive did not preserve the owned sentinel bytes'
+fi
+for uninstall_bucket in scriptState entryState; do
+  [[ "$(with_uninstall_fixture chezmoi --source="$repo_root" state get-bucket --bucket="$uninstall_bucket")" == '{}' ]] \
+    || fail_test "confirmed uninstall did not clear $uninstall_bucket"
+done
+[[ "$(with_uninstall_fixture chezmoi --source="$repo_root" state get-bucket --bucket=smokePreserved)" == *seeded* ]] \
+  || fail_test "uninstall reset an unrelated state bucket"
+uninstall_preserved_files="$overlay_fixture_listing
+$uninstall_sentinel
+$uninstall_unowned_completion
+$uninstall_replaced_completion
+$uninstall_linked_completion"
+while IFS= read -r uninstall_target; do
+  [[ -e "$uninstall_target" || -L "$uninstall_target" ]] \
+    || fail_test "confirmed uninstall removed a protected fixture: $uninstall_target"
+done <<<"$uninstall_preserved_files"
+[[ -d "$repo_root" && -f "$script_dir/uninstall.sh" ]] \
+  || fail_test "uninstall removed the source checkout"
+
+# Confirm uninstall with Go enabled as well. This run skips backup but must
+# still delete owned files and clear both script buckets.
+find "$uninstall_state_home" -name '*.tgz' | sort >"$tmp_dir/uninstall-backups-before"
+uninstall_config="$uninstall_config_home/chezmoi/chezmoi.toml"
+sed 's/^go = false$/go = true/' "$uninstall_config" >"$tmp_dir/uninstall-go-on.toml"
+mv "$tmp_dir/uninstall-go-on.toml" "$uninstall_config"
+uninstall_data_home="$tmp_dir/uninstall-go-on-data"
+with_uninstall_fixture run_completion_installer "$uninstall_data_home" \
+  install "$uninstall_completion_platform" "$completion_manifest" >/dev/null
+printf 'managed fixture without backup\n' >"$uninstall_main_file"
+for uninstall_bucket in scriptState entryState; do
+  with_uninstall_fixture chezmoi --source="$repo_root" state set \
+    --bucket="$uninstall_bucket" --key=smoke --value='{"seeded":true}'
+done
+with_uninstall_fixture bash "$script_dir/uninstall.sh" --confirm --no-backup >"$uninstall_log"
+assert_file_contains "$uninstall_custom_plugin" '# keep existing custom plugin'
+assert_file_contains "$uninstall_log" "$plain_skip_label backup (--no-backup)"
+assert_file_not_contains "$uninstall_log" "$plain_ok_label backed-up"
+[[ ! -e "$uninstall_main_file" ]] || fail_test "--no-backup did not remove the managed fixture"
+[[ -z "$(find "$uninstall_data_home" -type f)" ]] \
+  || fail_test "confirmed Go-on uninstall left owned completions"
+find "$uninstall_state_home" -name '*.tgz' | sort >"$tmp_dir/uninstall-backups-after"
+cmp -s "$tmp_dir/uninstall-backups-before" "$tmp_dir/uninstall-backups-after" \
+  || fail_test "--no-backup changed the backup inventory"
+for uninstall_bucket in scriptState entryState; do
+  [[ "$(with_uninstall_fixture chezmoi --source="$repo_root" state get-bucket --bucket="$uninstall_bucket")" == '{}' ]] \
+    || fail_test "--no-backup did not clear $uninstall_bucket"
+done

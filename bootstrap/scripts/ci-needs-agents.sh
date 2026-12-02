@@ -3,6 +3,7 @@
 set -euo pipefail
 
 while IFS= read -r path; do
+  # bootstrap/tests/* includes the smoke phases sourced by the entry point.
   case "$path" in
     .chezmoi.toml.tmpl | .chezmoiignore | .chezmoitemplates/* | \
     .chezmoiscripts/*50-* | .chezmoiscripts/*51-* | .chezmoiscripts/*60-* | .chezmoiscripts/*15-* | \
@@ -13,14 +14,14 @@ while IFS= read -r path; do
     bootstrap/scripts/stack-selection.sh | \
     bootstrap/scripts/ci-apply.sh | \
     bootstrap/scripts/ci-needs-agents.sh | \
-    bootstrap/scripts/run-smoke-tests.sh | \
+    bootstrap/scripts/run-smoke-tests.sh | bootstrap/tests/* | \
     bootstrap/windows/check.ps1 | \
     bootstrap/windows/common.ps1 | \
     bootstrap/windows/install-agent-clis.ps1 | \
     bootstrap/windows/profile.ps1 | \
     bootstrap/windows/stack-selection.ps1 | \
     bootstrap/windows/user-path.ps1 | \
-    bootstrap/windows/tests/* | bootstrap/tests/* | .github/workflows/ci.yml | \
+    bootstrap/windows/tests/* | .github/workflows/ci.yml | \
     dot_bash* | dot_profile | dot_zsh* | dot_local/share/oh-my-devenv/* | dot_config/oh-my-devenv/powershell/*)
       echo true
       exit 0

@@ -1,0 +1,684 @@
+# shellcheck shell=bash
+# Standalone environment checks against isolated tool and platform fixtures.
+
+smoke_phase "Testing the standalone environment check with stubbed tools..."
+check_root="$tmp_dir/check-fixture"
+check_stub_bin="$check_root/bin"
+check_config="$check_root/home/.config/chezmoi/chezmoi.toml"
+mkdir -p "$check_stub_bin" "$check_root/bootstrap/scripts" "$check_root/.chezmoitemplates" \
+  "$check_root/dot_local/share/oh-my-devenv" "$check_root/home/.config/mise" "$check_root/home/.config/chezmoi" \
+  "$check_root/home/.config/ghostty" "$check_root/home/Library/Fonts"
+cp "$script_dir"/{check,common,stack-selection,uv-tools,install-uv-tools,install-agent-clis}.sh "$check_root/bootstrap/scripts/"
+cp -R "$repo_root/bootstrap/manifests" "$check_root/bootstrap/"
+check_go_manifest="$check_root/bootstrap/manifests/ecosystem/go-tools.txt"
+check_uv_manifest="$check_root/bootstrap/manifests/ecosystem/uv-tools.txt"
+printf '%s\n' 'example.invalid/fixture-go/cmd/fixture-first@v1.2.3' \
+  'example.invalid/fixture-go/v2/cmd/fixture-second@v2.3.4' >"$check_go_manifest"
+printf '\n%s\n' 'fixture-unpinned' $'fixture-optional==1.2.3\tpython-tools' >>"$check_uv_manifest"
+check_agent_manifest="$check_root/bootstrap/manifests/ecosystem/agent-clis.txt"
+printf 'fixture-agent\thttps://installer.invalid/unix\thttps://installer.invalid/windows\n' >"$check_agent_manifest"
+cat >"$check_stub_bin/fixture-agent" <<'EOF'
+#!/bin/bash
+[[ "$#" == 1 && "$1" == --version ]] || exit 91
+[[ "${FAIL_CHECK:-}" != agent ]] || exit 29
+printf 'fixture agent version\n'
+EOF
+chmod +x "$check_stub_bin/fixture-agent"
+cp "$repo_root/dot_local/share/oh-my-devenv/xdg.sh" "$check_root/dot_local/share/oh-my-devenv/"
+cp "$repo_root/.chezmoitemplates/system-package-manager" \
+  "$repo_root/.chezmoitemplates/desktop-platform-supported" \
+  "$repo_root"/.chezmoitemplates/{stack-enabled,enabled-stacks} "$check_root/.chezmoitemplates/"
+printf '[data]\ndesktopBaseline = true\n[data.stacks]\ngo = true\nnode = true\npython-tools = true\nagents = true\n' >"$check_config"
+printf '# fixture\n' >"$check_root/home/.config/mise/config.toml"
+printf '# fixture\n' >"$check_root/home/.config/ghostty/config.ghostty"
+printf '%s\n' "$MAPLE_MONO_POSTSCRIPT_NAMES" | tr ' ' '\n' >"$check_root/font-faces"
+for font_face in $MAPLE_MONO_POSTSCRIPT_NAMES; do
+  touch "$check_root/home/Library/Fonts/$font_face.ttf"
+done
+# Derive shell directories and ecosystem command names from the current manifests.
+check_omz_dir="$(HOME="$check_root/home" XDG_DATA_HOME="$check_root/data" \
+  bash -c 'source "$1"; oh_my_devenv_oh_my_zsh_dir' _ "$script_dir/common.sh")"
+mkdir -p "$check_omz_dir"
+touch "$check_omz_dir/oh-my-zsh.sh"
+while read -r plugin_repo plugin_path _; do
+  mkdir -p "$check_omz_dir/custom/$plugin_path"
+done < <(manifest_entries "$repo_root/bootstrap/manifests/shell/oh-my-zsh-plugins.txt")
+cat >"$check_stub_bin/check-tool" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+name="${0##*/}"
+printf '%s %s\n' "$name" "$*" >>"$CHECK_ROOT/calls"
+case "$name" in
+  chezmoi | selected-chezmoi)
+    if [[ "${1:-}" == --version ]]; then
+      printf 'chezmoi version fixture,\n'
+    else
+      exec "$REAL_CHEZMOI" --override-data "{\"chezmoi\":$CHECK_PLATFORM_DATA}" "$@"
+    fi
+    ;;
+  mise)
+    case "${1:-}" in
+      ls)
+        if [[ "${FAIL_CHECK:-}" == mise ]]; then
+          printf '%s\n' 'fixture mise failure' 'second diagnostic line' >&2
+          exit 1
+        fi
+        printf 'fixture mise success diagnostic\n' >&2
+        if [[ "${FAIL_CHECK:-}" == overlay-go ]]; then
+          printf 'go overlay-version\n'
+        fi
+        [[ "$PWD" == / ]] || printf 'project-runtime missing\n'
+        ;;
+      current)
+        if [[ "$PWD" == / ]]; then
+          printf 'smoke-runtime fixture\n'
+        else
+          printf 'project-runtime fixture\n'
+        fi
+        ;;
+      which)
+        [[ "$PWD" == / && "${FAIL_CHECK:-}" != "$2" ]] || exit 1
+        case "$2" in
+          go) printf '%s/selected-go\n' "$CHECK_ROOT" ;;
+          python) printf '%s/python\n' "$CHECK_ROOT" ;;
+          uv) printf '%s/selected-uv\n' "$CHECK_ROOT" ;;
+          *) exit 1 ;;
+        esac
+        ;;
+      --version) printf 'fixture\n' ;;
+      *) exit 1 ;;
+    esac
+    ;;
+  brew)
+    [[ "$#" == 5 && "$1 $2" == 'bundle check' && "$4" == --no-upgrade && "$5" == --verbose ]]
+    case "$3" in
+      --file="$CHECK_ROOT/bootstrap/manifests/system/Brewfile" | --file="$CHECK_ROOT/bootstrap/manifests/desktop/Brewfile")
+        [[ -f "${3#--file=}" ]]
+        ;;
+      *) exit 1 ;;
+    esac
+    ;;
+  dpkg-query)
+    [[ "$#" == 3 && "$1" == -W && "$2" == '-f=${Status}' && -n "$3" ]]
+    grep -Fxq -- "$3" <(sed 's/#.*//' "$CHECK_ROOT/bootstrap/manifests/"{system,desktop}/apt-packages.txt)
+    printf 'install ok installed\n'
+    ;;
+  pacman) [[ "$1" == -Q ]] ;;
+  selected-go)
+    [[ "$#" == 3 && "$1 $2" == 'version -m' && "$3" == "$HOME/go/bin/"* && -x "$3" && -z "${GOROOT+x}" && "$GOTOOLCHAIN" == local ]]
+    if [[ "${FAIL_CHECK:-}" == "go-build-info-${3##*/}" ]]; then
+      printf 'fixture could not read build info\n' >&2
+      exit 1
+    fi
+    if [[ "${GOFLAGS:-}" == -json ]]; then
+      printf '{"GoVersion":"go1-fixture"}\n'
+    else
+      cat "$CHECK_ROOT/go-build-info/${3##*/}"
+    fi
+    ;;
+  selected-uv)
+    case "$1 $2" in
+      'tool dir')
+        if [[ "${3:-}" == --bin ]]; then
+          printf '%s/uv-bin\n' "$CHECK_ROOT"
+        else
+          printf '%s/uv-tools\n' "$CHECK_ROOT"
+        fi
+        ;;
+      'tool list')
+        if [[ "${FAIL_CHECK:-}" == uv-tool-list ]]; then
+          printf 'fixture uv tool list failed\n' >&2
+          exit 75
+        fi
+        cat "$CHECK_ROOT/uv-tool-list"
+        ;;
+      'tool uninstall') ;;
+      'tool install') printf '%s\n' "$5" >>"$CHECK_ROOT/uv-installs" ;;
+      *) exit 1 ;;
+    esac
+    ;;
+  fc-list)
+    [[ "$#" == 3 && "$1" == -f && "$2" == '%{postscriptname}\n' && "$3" == ":family=$CHECK_FONT_FAMILY" ]]
+    cat "$CHECK_ROOT/font-faces"
+    ;;
+  ghostty)
+    [[ "${FAIL_CHECK:-}" != ghostty ]] || exit 1
+    [[ "$1" != --version ]] || printf 'ghostty fixture\n'
+    ;;
+  git) printf 'git version fixture\n' ;;
+  awk)
+    if [[ "${FAIL_CHECK:-}" == uv-inventory-parser && "${1:-}" == -v && "${2:-}" == name=fixture-unpinned ]]; then
+      printf 'fixture uv inventory parser failed\n' >&2
+      exit 74
+    fi
+    exec "$REAL_AWK" "$@"
+    ;;
+esac
+EOF
+chmod +x "$check_stub_bin/check-tool"
+for fixture_command in chezmoi mise brew dpkg-query pacman fc-list ghostty git awk; do
+  ln -s check-tool "$check_stub_bin/$fixture_command"
+done
+ln -s "$check_stub_bin/check-tool" "$check_root/selected-go"
+ln -s "$check_stub_bin/check-tool" "$check_root/selected-uv"
+mkdir -p "$check_root/home/.local/bin" "$check_root/data/mise/shims"
+cat >"$check_root/home/.local/bin/uv" <<'EOF'
+#!/bin/sh
+printf 'PATH uv %s\n' "$*" >>"$CHECK_ROOT/calls"
+exit 99
+EOF
+chmod +x "$check_root/home/.local/bin/uv"
+ln -s "$check_root/selected-uv" "$check_root/data/mise/shims/uv"
+printf '#!/bin/sh\necho 3.13.16\n' >"$check_root/python"
+chmod +x "$check_root/python"
+checker_tool_specs() {
+  case "$1" in
+    go) manifest_entries "$check_go_manifest" ;;
+    uv) read_uv_tool_requirements "$check_uv_manifest" "$full_stacks" ;;
+  esac
+}
+
+write_go_build_info() {
+  printf '%s: go1-fixture\n\tpath\t%s\n\tmod\texample.invalid/fixture-module\t%s\tfixture-checksum\n' "$@"
+}
+mkdir -p "$check_root/go-build-info"
+: >"$check_root/uv-tool-list"
+for tool_manifest_kind in go uv; do
+  case "$tool_manifest_kind" in
+    go) check_owned_bin="$check_root/home/go/bin" ;;
+    uv) check_owned_bin="$check_root/uv-bin" ;;
+  esac
+  mkdir -p "$check_owned_bin"
+  while IFS= read -r tool_spec; do
+    command_name="$("${tool_manifest_kind}_tool_binary_name" "$tool_spec")"
+    cp "$check_stub_bin/check-tool" "$check_owned_bin/$command_name"
+    case "$tool_manifest_kind" in
+      go)
+        write_go_build_info "$check_owned_bin/$command_name" "${tool_spec%%@*}" "$(go_tool_version "$tool_spec")" \
+          >"$check_root/go-build-info/$command_name"
+        ;;
+      uv)
+        tool_version=2.0.0
+        if [[ "$tool_spec" == *==* ]]; then tool_version="${tool_spec#*==}"; fi
+        printf '%s v%s\n- %s\n' "$command_name" "$tool_version" "$command_name" >>"$check_root/uv-tool-list"
+        ;;
+    esac
+  done < <(checker_tool_specs "$tool_manifest_kind")
+done
+# Completion behavior has its own tests above. Here verify the check delegates
+# with the runtime platform and the same manifest, without host package assets.
+cat >"$check_root/bootstrap/scripts/install-shell-completions.sh" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+[[ "$1" == check && "$3" == "$CHECK_ROOT/bootstrap/manifests/shell/completions.txt" ]] || exit 1
+printf 'completions %s\n' "$2" >>"$CHECK_ROOT/calls"
+printf 'completion stacks=%s\n' "$4" >>"$CHECK_ROOT/calls"
+EOF
+run_check_fixture() {
+  local platform_data="$1"
+  shift
+  env -i PATH="$check_stub_bin:$check_root/uv-bin:/usr/bin:/bin" HOME="$check_root/home" OSTYPE=linux \
+    XDG_CONFIG_HOME="$check_root/home/.config" XDG_DATA_HOME="$check_root/data" \
+    XDG_STATE_HOME="$check_root/state" CHECK_ROOT="$check_root" CHECK_FONT_FAMILY="$MAPLE_MONO_FAMILY" \
+    REAL_CHEZMOI="$(command -v chezmoi)" REAL_AWK="$(command -v awk)" \
+    CHEZMOI_EXECUTABLE="${CHECK_CHEZMOI_EXECUTABLE-$check_stub_bin/chezmoi}" \
+    CHECK_PLATFORM_DATA="$platform_data" FAIL_CHECK="${FAIL_CHECK:-}" \
+    GOFLAGS="${CHECK_GOFLAGS:-}" GOROOT=/fixture/stale/go "$@"
+}
+
+expect_completed_check_failure() {
+  local log="$1" failed_checks="$2" status=0
+  : >"$check_root/calls"
+  run_check_fixture "$darwin_chezmoi_data" bash "$check_root/bootstrap/scripts/check.sh" \
+    "$check_config" >"$log" 2>&1 || status=$?
+  [[ "$status" == 1 ]] || fail_test "Expected checker exit 1, got $status: $(cat "$log")"
+  assert_file_contains "$check_root/calls" 'completions darwin'
+  assert_file_contains "$log" 'Core tools in this environment:'
+  assert_file_contains "$log" "$plain_failed_label Checks failed. ($failed_checks)"
+}
+# Project-local mise configuration must not affect baseline checks or summaries.
+# The stub reports a missing tool and a different summary outside /, and refuses
+# Python resolution there.
+mkdir -p "$check_root/project"
+(
+  cd "$check_root/project"
+  run_check_fixture "$darwin_chezmoi_data" bash "$check_root/bootstrap/scripts/check.sh" \
+    "$check_config" >"$check_root/global-toolchain.log" 2>&1
+) || fail_test "standalone check must inspect the global toolchain from /: $(cat "$check_root/global-toolchain.log")"
+assert_file_contains "$check_root/global-toolchain.log" 'All checks passed.'
+[[ "$(grep -Fxc 'mise which uv' "$check_root/calls")" == 1 ]] \
+  || fail_test 'Environment check must resolve the global uv once'
+assert_file_contains "$check_root/calls" 'selected-uv tool dir --bin'
+grep -Fxq 'selected-uv tool dir' "$check_root/calls" || fail_test 'Environment check must probe the selected uv tool directory'
+assert_file_not_contains "$check_root/calls" 'PATH uv'
+assert_file_contains "$check_root/global-toolchain.log" 'smoke-runtime'
+assert_file_not_contains "$check_root/global-toolchain.log" 'project-runtime'
+assert_file_not_contains "$check_root/global-toolchain.log" 'fixture mise success diagnostic'
+cp "$check_root/calls" "$check_root/global-toolchain.calls"
+
+# Keep each binary in its installer-owned directory while corrupting its metadata.
+pin_failures=0
+go_spec="$(checker_tool_specs go | sed -n '2p')"
+go_name="$(go_tool_binary_name "$go_spec")"
+go_path="${go_spec%%@*}"
+go_version="$(go_tool_version "$go_spec")"
+go_owned_binary="$check_root/home/go/bin/$go_name"
+go_build_info="$check_root/go-build-info/$go_name"
+cp "$go_build_info" "$go_build_info.valid"
+printf -v go_repair 'bash %q %q' "$check_root/bootstrap/scripts/install-go-tools.sh" "$check_go_manifest"
+for go_problem in version path unreadable malformed; do
+  cp "$go_build_info.valid" "$go_build_info"
+  failed_probe=""
+  case "$go_problem" in
+    version)
+      write_go_build_info "$go_owned_binary" "$go_path" "${go_version}-wrong" >"$go_build_info"
+      diagnostic="module version '${go_version}-wrong', expected '$go_version'"
+      ;;
+    path)
+      write_go_build_info "$go_owned_binary" "$go_path/wrong" "$go_version" >"$go_build_info"
+      diagnostic="command path '$go_path/wrong', expected '$go_path'"
+      ;;
+    unreadable)
+      failed_probe="go-build-info-$go_name"
+      diagnostic='fixture could not read build info'
+      ;;
+    malformed)
+      sed -n '/^[[:space:]]*path[[:space:]]/p' "$go_build_info.valid" >>"$go_build_info"
+      diagnostic='expected one command path and one module version'
+      ;;
+  esac
+  if FAIL_CHECK="$failed_probe" run_check_fixture "$darwin_chezmoi_data" \
+    bash "$check_root/bootstrap/scripts/check.sh" "$check_config" >"$check_root/go-$go_problem.log" 2>&1; then
+    log_warn "Environment check accepted Go build info with $go_problem failure"
+    pin_failures=$((pin_failures + 1))
+  else
+    assert_file_contains "$check_root/go-$go_problem.log" "$diagnostic"
+    assert_file_contains "$check_root/go-$go_problem.log" "$go_repair"
+  fi
+done
+mv "$go_build_info.valid" "$go_build_info"
+
+optional_uv_spec="$(checker_tool_specs uv | awk '/^fixture-optional==/ { print }')"
+optional_uv_tool="$(uv_tool_binary_name "$optional_uv_spec")"
+optional_uv_version="${optional_uv_spec#*==}"
+printf -v uv_repair 'bash %q --config %q %q %q' \
+  "$check_root/bootstrap/scripts/install-uv-tools.sh" "$check_config" "$check_uv_manifest" "$full_stacks"
+cp "$check_root/uv-tool-list" "$check_root/uv-tool-list.valid"
+awk -v name="$optional_uv_tool" -v version="${optional_uv_version}.1" \
+  '$1 == name { $2 = "v" version } { print }' "$check_root/uv-tool-list.valid" >"$check_root/uv-tool-list"
+if run_check_fixture "$darwin_chezmoi_data" bash "$check_root/bootstrap/scripts/check.sh" \
+  "$check_config" >"$check_root/uv-pin.log" 2>&1; then
+  log_warn 'Environment check accepted a wrong uv version for a selected pin'
+  pin_failures=$((pin_failures + 1))
+else
+  assert_file_contains "$check_root/uv-pin.log" "uv tool $optional_uv_tool: installed version '${optional_uv_version}.1', expected '$optional_uv_version'"
+  assert_file_contains "$check_root/uv-pin.log" "$uv_repair"
+fi
+run_check_fixture "$darwin_chezmoi_data" bash "$check_root/bootstrap/scripts/check.sh" \
+  "$check_config" 'go node agents' >"$check_root/uv-optional-off.log" 2>&1
+assert_file_contains "$check_root/uv-optional-off.log" 'All checks passed.'
+
+write_go_build_info "$go_owned_binary" "$go_path" "${go_version}-wrong" >"$go_build_info"
+expect_completed_check_failure "$check_root/go-and-uv-pins.log" '2 failed checks'
+assert_file_contains "$check_root/go-and-uv-pins.log" "Go tool $go_name: module version '${go_version}-wrong', expected '$go_version'"
+assert_file_contains "$check_root/go-and-uv-pins.log" "uv tool $optional_uv_tool: installed version '${optional_uv_version}.1', expected '$optional_uv_version'"
+write_go_build_info "$go_owned_binary" "$go_path" "$go_version" >"$go_build_info"
+
+awk '$1 != "fixture-unpinned"' "$check_root/uv-tool-list.valid" >"$check_root/uv-tool-list"
+if run_check_fixture "$darwin_chezmoi_data" bash "$check_root/bootstrap/scripts/check.sh" \
+  "$check_config" >"$check_root/uv-not-listed.log" 2>&1; then
+  log_warn 'Environment check accepted an unpinned uv executable absent from the inventory'
+  pin_failures=$((pin_failures + 1))
+else
+  assert_file_contains "$check_root/uv-not-listed.log" 'uv tool fixture-unpinned: not listed by uv tool list'
+fi
+mv "$check_root/uv-tool-list.valid" "$check_root/uv-tool-list"
+[[ "$pin_failures" == 0 ]] || fail_test "$pin_failures ecosystem metadata checks unexpectedly passed"
+[[ "$(grep -Fxc 'mise which go' "$check_root/global-toolchain.calls")" == 1 ]] \
+  || fail_test 'Environment check must resolve the global Go once'
+while IFS= read -r tool_spec; do
+  command_name="$(go_tool_binary_name "$tool_spec")"
+  [[ "$(grep -Fxc "selected-go version -m $check_root/home/go/bin/$command_name" "$check_root/global-toolchain.calls")" == 1 ]] \
+    || fail_test "Environment check must read build info for $command_name once"
+done < <(checker_tool_specs go)
+[[ "$(grep -Fxc 'selected-uv tool list' "$check_root/global-toolchain.calls")" == 1 ]] \
+  || fail_test 'Environment check must read the selected uv inventory once'
+
+CHECK_GOFLAGS=-json run_check_fixture "$darwin_chezmoi_data" bash "$check_root/bootstrap/scripts/check.sh" \
+  "$check_config" >"$check_root/go-flags.log" 2>&1 \
+  || fail_test "Environment check must read Go build info as text: $(cat "$check_root/go-flags.log")"
+assert_file_contains "$check_root/go-flags.log" 'All checks passed.'
+
+FAIL_CHECK=uv-tool-list expect_completed_check_failure "$check_root/uv-tool-list.log" '1 failed check'
+assert_file_contains "$check_root/uv-tool-list.log" 'could not list installed uv tools (exit 75).'
+assert_file_contains "$check_root/uv-tool-list.log" 'fixture uv tool list failed'
+FAIL_CHECK=uv-inventory-parser expect_completed_check_failure "$check_root/uv-parser.log" '1 failed check'
+assert_file_contains "$check_root/uv-parser.log" 'uv tool fixture-unpinned: could not parse uv tool list.'
+assert_file_contains "$check_root/uv-parser.log" 'fixture uv inventory parser failed'
+
+for check_platform in "${hook_platforms[@]}"; do
+  check_platform_name="${check_platform%%|*}"
+  [[ "$check_platform_name" != unsupported ]] || continue
+  : >"$check_root/calls"
+  check_log="$check_root/$check_platform_name.log"
+  run_check_fixture "${check_platform#*|}" bash "$check_root/bootstrap/scripts/check.sh" \
+    "$check_config" >"$check_log" 2>&1
+  assert_file_contains "$check_log" 'All checks passed.'
+  assert_file_contains "$check_log" 'Core tools in this environment:'
+  assert_file_contains "$check_log" 'smoke-runtime'
+  assert_file_not_contains "$check_log" "$plain_next_label Reload your shell"
+  assert_file_contains "$check_root/calls" "--config=$check_config"
+  assert_file_contains "$check_root/calls" "completion stacks=$full_stacks"
+  case "$check_platform_name" in
+    macos) assert_file_contains "$check_root/calls" 'brew bundle check'; completion_platform=darwin ;;
+    arch) assert_file_contains "$check_root/calls" 'pacman -Q'; completion_platform=linux ;;
+    *) assert_file_contains "$check_root/calls" 'dpkg-query -W'; completion_platform=linux ;;
+  esac
+  assert_file_contains "$check_root/calls" "completions $completion_platform"
+  case "$check_platform_name" in
+    macos | ubuntu | arch) assert_file_contains "$check_root/calls" 'ghostty +validate-config' ;;
+    *) assert_file_not_contains "$check_root/calls" 'ghostty +validate-config' ;;
+  esac
+done
+# The constructed PATH must select installer-owned binaries. Symlinks to the
+# same file pass, but distinct same-name executables must fail for both layers.
+mkdir -p "$check_root/home/.local/bin"
+for tool_manifest_kind in go uv; do
+  tool_spec="$(checker_tool_specs "$tool_manifest_kind" | sed -n '1p')"
+  command_name="$("${tool_manifest_kind}_tool_binary_name" "$tool_spec")"
+  case "$tool_manifest_kind" in
+    go) check_owned_bin="$check_root/home/go/bin" ;;
+    uv) check_owned_bin="$check_root/uv-bin" ;;
+  esac
+  shadow_path="$check_root/home/.local/bin/$command_name"
+  cp "$check_owned_bin/$command_name" "$shadow_path"
+  if run_check_fixture "$darwin_chezmoi_data" bash "$check_root/bootstrap/scripts/check.sh" \
+    "$check_config" >"$check_root/shadow.log" 2>&1; then
+    fail_test "environment check must reject a shadowed $tool_manifest_kind tool"
+  fi
+  assert_file_contains "$check_root/shadow.log" "$command_name is shadowed: PATH selects $shadow_path; expected $check_owned_bin/$command_name"
+  assert_file_contains "$check_root/shadow.log" "$plain_failed_label Checks failed. (1 failed check)"
+  rm "$shadow_path"
+  ln -s "$check_owned_bin/$command_name" "$shadow_path"
+  run_check_fixture "$darwin_chezmoi_data" bash "$check_root/bootstrap/scripts/check.sh" \
+    "$check_config" >"$check_root/alias.log" 2>&1
+  assert_file_contains "$check_root/alias.log" 'All checks passed.'
+  rm "$shadow_path"
+  mv "$check_owned_bin/$command_name" "$check_owned_bin/$command_name.saved"
+  if run_check_fixture "$darwin_chezmoi_data" bash "$check_root/bootstrap/scripts/check.sh" \
+    "$check_config" >"$check_root/missing-tool.log" 2>&1; then
+    fail_test "environment check must reject a missing $tool_manifest_kind tool"
+  fi
+  assert_file_contains "$check_root/missing-tool.log" "$plain_missing_label $command_name"
+  assert_file_contains "$check_root/missing-tool.log" "$plain_failed_label Checks failed. (1 failed check)"
+  assert_file_not_contains "$check_root/missing-tool.log" 'is shadowed:'
+  mv "$check_owned_bin/$command_name.saved" "$check_owned_bin/$command_name"
+done
+# A consistent uv environment must still match the Python selected by mise.
+uv_check_name="$(uv_tool_binary_name "$(checker_tool_specs uv | sed -n '1p')")"
+mkdir -p "$check_root/uv-tools/$uv_check_name/bin"
+printf '#!/bin/sh\necho 3.12.9\n' >"$check_root/uv-tools/$uv_check_name/bin/python"
+chmod +x "$check_root/uv-tools/$uv_check_name/bin/python"
+printf 'version_info = 3.12.9.final.0\n' >"$check_root/uv-tools/$uv_check_name/pyvenv.cfg"
+if run_check_fixture "$darwin_chezmoi_data" bash "$check_root/bootstrap/scripts/check.sh" \
+  "$check_config" >"$check_root/uv-python.log" 2>&1; then
+  fail_test "environment check must reject a uv tool on another Python"
+fi
+assert_file_contains "$check_root/uv-python.log" 'runs Python 3.12.9 but mise selects Python 3.13.16'
+ln -sf "$check_root/python" "$check_root/uv-tools/$uv_check_name/bin/python"
+printf 'version_info = 3.13.16.final.0\n' >"$check_root/uv-tools/$uv_check_name/pyvenv.cfg"
+run_check_fixture "$darwin_chezmoi_data" bash "$check_root/bootstrap/scripts/check.sh" \
+  "$check_config" >"$check_root/uv-python-matched.log" 2>&1
+assert_file_contains "$check_root/uv-python-matched.log" 'All checks passed.'
+# Re-run the repair hints using a config from outside the checkout and a saved
+# choice opposite to the effective choice. The configured source is unusable.
+repair_config="$check_root/home/repair inputs.toml"
+repair_manifest="$check_root/bootstrap/manifests/ecosystem/uv-tools.txt"
+repair_core_spec="$(read_uv_tool_requirements "$repair_manifest" "" | sed -n '1p')"
+repair_python_spec="$(
+  manifest_entries "$repair_manifest" | awk -F '\t' '
+    !found && $2 ~ /^[[:space:]]*python-tools[[:space:]]*$/ {
+      gsub(/^[[:space:]]+|[[:space:]]+$/, "", $1)
+      print $1
+      found = 1
+    }
+  '
+)"
+[[ -n "$repair_core_spec" && -n "$repair_python_spec" ]] || fail_test 'Repair fixture requires core and Python-tools-owned uv tools'
+repair_core_tool="$(uv_tool_binary_name "$repair_core_spec")"
+repair_python_tool="$(uv_tool_binary_name "$repair_python_spec")"
+for repair_tool in "$repair_python_tool" "$repair_core_tool"; do
+  mkdir -p "$check_root/uv-tools/$repair_tool/bin"
+  ln -sf "$check_root/python" "$check_root/uv-tools/$repair_tool/bin/python"
+  printf 'version_info = 3.12.9.final.0\n' >"$check_root/uv-tools/$repair_tool/pyvenv.cfg"
+done
+for repair_effective in python-tools ""; do
+  if [[ -n "$repair_effective" ]]; then repair_saved=false; else repair_saved=true; fi
+  printf 'sourceDir = "%s/wrong-source"\n[data]\ndesktopBaseline = true\n[data.stacks]\ngo = true\nnode = true\npython-tools = %s\nagents = false\n' \
+    "$check_root" "$repair_saved" >"$repair_config"
+  expect_failure "$check_root/uv-repair.err" run_check_fixture "$darwin_chezmoi_data" \
+    bash "$check_root/bootstrap/scripts/check.sh" "$repair_config" "$repair_effective"
+  # shellcheck disable=SC2016
+  repair_command="$(sed -n 's/.*Run `\(.*\)` to rebuild it[.].*/\1/p' "$check_root/uv-repair.err" | sort -u)"
+  [[ -n "$repair_command" ]] || fail_test 'Checker did not print a uv repair command'
+  printf -v repair_config_quoted '%q' "$repair_config"
+  assert_file_contains "$check_root/uv-repair.err" "--config $repair_config_quoted"
+  : >"$check_root/uv-installs"
+  run_check_fixture "$darwin_chezmoi_data" bash -c "$repair_command"
+  [[ "$(<"$check_root/uv-installs")" == "$(read_uv_tool_requirements "$repair_manifest" "$repair_effective")" ]] \
+    || fail_test 'Repair command changed the effective uv selection'
+  : >"$check_root/uv-installs"
+  run_check_fixture "$darwin_chezmoi_data" bash "$check_root/bootstrap/scripts/install-uv-tools.sh" \
+    --config "$repair_config" "$repair_manifest"
+  repair_saved_stacks=""
+  if [[ "$repair_saved" == true ]]; then repair_saved_stacks=python-tools; fi
+  [[ "$(<"$check_root/uv-installs")" == "$(read_uv_tool_requirements "$repair_manifest" "$repair_saved_stacks")" ]] \
+    || fail_test 'Standalone uv installer did not use its checkout and selected config'
+done
+# The disabled optional environments may stay stale while the direct check is clean.
+printf '[data]\ndesktopBaseline = true\n[data.stacks]\ngo = true\nnode = true\npython-tools = false\nagents = false\n' >"$repair_config"
+printf 'version_info = 3.13.16.final.0\n' >"$check_root/uv-tools/$repair_core_tool/pyvenv.cfg"
+run_check_fixture "$darwin_chezmoi_data" bash "$check_root/bootstrap/scripts/check.sh" "$repair_config" \
+  >"$check_root/python-off-direct.log" 2>&1
+assert_file_contains "$check_root/python-off-direct.log" 'All checks passed.'
+assert_file_not_contains "$check_root/python-off-direct.log" "uv tool $repair_python_tool:"
+printf 'version_info = 3.13.16.final.0\n' >"$check_root/uv-tools/$repair_python_tool/pyvenv.cfg"
+
+# The uv checks share one manifest read. A failed open must be reported
+# as a check failure, with neither the executable nor environment check run.
+if [[ "$(id -u)" != 0 ]]; then
+  : >"$check_root/calls"
+  chmod 000 "$repair_manifest"
+  unreadable_check_status=0
+  run_check_fixture "$darwin_chezmoi_data" bash "$check_root/bootstrap/scripts/check.sh" \
+    "$check_config" >"$check_root/unreadable-uv.log" 2>&1 || unreadable_check_status=$?
+  chmod 600 "$repair_manifest"
+  [[ "$unreadable_check_status" != 0 ]] || fail_test 'Checker accepted an unreadable uv manifest'
+  assert_file_contains "$check_root/unreadable-uv.log" "could not read uv tool manifest: $repair_manifest"
+  assert_file_contains "$check_root/unreadable-uv.log" "$plain_failed_label Checks failed. (1 failed check)"
+  assert_file_not_contains "$check_root/unreadable-uv.log" "[ok] $uv_check_name"
+  if grep -Eq '^(selected-uv|PATH uv) tool dir( --bin)?$' "$check_root/calls"; then
+    fail_test 'An unreadable manifest reached a uv directory probe'
+  fi
+fi
+
+# Missing initialization must fail with a direct instruction, before the
+# baseline checks. Cover normal config discovery and an explicit config path.
+mv "$check_config" "$check_config.saved"
+assert_direct_check_config_failure() {
+  local case_name="$1" diagnostic="$2" mode="" error_file=""
+  local config_args=()
+  for mode in default explicit; do
+    config_args=()
+    if [[ "$mode" == explicit ]]; then
+      config_args=("$check_config")
+    fi
+    error_file="$check_root/$case_name-$mode.err"
+    expect_failure "$error_file" run_check_fixture "$darwin_chezmoi_data" \
+      bash "$check_root/bootstrap/scripts/check.sh" ${config_args[@]+"${config_args[@]}"}
+    assert_file_contains "$error_file" "Run 'chezmoi init' first."
+    [[ -z "$diagnostic" ]] || assert_file_contains "$error_file" "$diagnostic"
+    assert_file_not_contains "$error_file" 'Bootstrap step failed (exit'
+    assert_file_not_contains "$error_file" 'map has no entry'
+    assert_file_not_contains "$error_file" "$plain_failed_label Checks failed."
+  done
+}
+
+assert_direct_check_config_failure missing ""
+printf '[data]\n' >"$check_config"
+assert_direct_check_config_failure uninitialized ""
+sed '/^desktopBaseline =/d' "$check_config.saved" >"$check_config"
+assert_direct_check_config_failure missing-desktop desktopBaseline
+for stack_key in $full_stacks; do
+  sed "/^$stack_key =/d" "$check_config.saved" >"$check_config"
+  assert_direct_check_config_failure "missing-$stack_key" "stacks.$stack_key"
+  sed "s/^$stack_key =.*/$stack_key = \"false\"/" "$check_config.saved" >"$check_config"
+  assert_direct_check_config_failure "invalid-$stack_key" "stacks.$stack_key"
+done
+mv "$check_config.saved" "$check_config"
+
+# A shell without user-local binaries on PATH must still find chezmoi after
+# shared PATH setup. An explicitly selected binary must also supply its version.
+mkdir -p "$check_root/home/.local/bin"
+rm "$check_stub_bin/chezmoi"
+ln -s "$check_stub_bin/check-tool" "$check_root/home/.local/bin/chezmoi"
+CHECK_CHEZMOI_EXECUTABLE="" run_check_fixture "$darwin_chezmoi_data" \
+  bash "$check_root/bootstrap/scripts/check.sh" "$check_config" >"$check_root/path.log" 2>&1
+assert_file_contains "$check_root/path.log" 'All checks passed.'
+rm "$check_root/home/.local/bin/chezmoi"
+ln -s "$check_stub_bin/check-tool" "$check_root/selected-chezmoi"
+: >"$check_root/calls"
+CHECK_CHEZMOI_EXECUTABLE="$check_root/selected-chezmoi" run_check_fixture "$darwin_chezmoi_data" \
+  bash "$check_root/bootstrap/scripts/check.sh" "$check_config" >"$check_root/selected.log" 2>&1
+assert_file_contains "$check_root/selected.log" 'All checks passed.'
+assert_file_contains "$check_root/calls" 'selected-chezmoi --version'
+ln -s check-tool "$check_stub_bin/chezmoi"
+
+# A persisted opt-out suppresses desktop checks even on a supported platform.
+printf '[data]\ndesktopBaseline = false\n[data.stacks]\ngo = true\nnode = true\npython-tools = true\nagents = true\n' >"$check_config"
+: >"$check_root/calls"
+run_check_fixture "$darwin_chezmoi_data" bash "$check_root/bootstrap/scripts/check.sh" \
+  >"$check_root/opt-out.log" 2>&1
+assert_file_contains "$check_root/opt-out.log" 'All checks passed.'
+assert_file_not_contains "$check_root/calls" 'ghostty +validate-config'
+printf '[data]\ndesktopBaseline = true\n[data.stacks]\ngo = true\nnode = true\npython-tools = true\nagents = true\n' >"$check_config"
+for failed_check in mise ghostty python uv go; do
+  : >"$check_root/calls"
+  if FAIL_CHECK="$failed_check" run_check_fixture "$darwin_chezmoi_data" \
+    bash "$check_root/bootstrap/scripts/check.sh" "$check_config" \
+    >"$check_root/failure.out" 2>"$check_root/failure.err"; then
+    fail_test "environment check must fail when $failed_check fails"
+  fi
+  assert_file_contains "$check_root/failure.err" "$plain_failed_label Checks failed."
+  assert_file_contains "$check_root/failure.err" 'What to try next:'
+  assert_file_not_contains "$check_root/failure.out" 'All checks passed.'
+  if [[ "$failed_check" == mise ]]; then
+    warning_label="$(output_label stderr warn)"
+    awk -v header="  $warning_label mise could not inspect the configured toolchain" '
+      $0 == "    second diagnostic line" && last == "    fixture mise failure" && previous == header { found = 1 }
+      { previous = last; last = $0 }
+      END { exit !found }
+    ' "$check_root/failure.err" || fail_test "mise probe details must follow their stderr header"
+  elif [[ "$failed_check" == uv ]]; then
+    assert_file_contains "$check_root/failure.err" 'could not resolve the mise-selected uv'
+    assert_file_contains "$check_root/calls" 'completions darwin'
+    assert_file_not_contains "$check_root/calls" 'PATH uv'
+    assert_file_not_contains "$check_root/calls" 'selected-uv tool'
+  fi
+done
+expect_failure "$check_root/usage.err" bash "$script_dir/check.sh" extra extra extra extra
+assert_file_contains "$check_root/usage.err" "$plain_error_label"
+for invalid_desktop_choice in bogus ''; do
+  desktop_arg_status=0
+  run_check_fixture "$darwin_chezmoi_data" bash "$check_root/bootstrap/scripts/check.sh" \
+    "$check_config" '' "$invalid_desktop_choice" >/dev/null 2>"$check_root/desktop-arg.err" || desktop_arg_status=$?
+  [[ "$desktop_arg_status" -eq 2 ]] || fail_test "Invalid desktop choice '$invalid_desktop_choice' must exit 2"
+  assert_file_contains "$check_root/desktop-arg.err" 'Invalid desktop baseline choice:'
+done
+# Render the hook with explicit selections, independently of the saved config.
+render_check_fixture_hook() {
+  chezmoi --source="$repo_root" \
+    --override-data "{\"desktopBaseline\":${2:-true},\"stacks\":$1,\"chezmoi\":{\"os\":\"darwin\",\"sourceDir\":\"$check_root\",\"configFile\":\"$check_config\"}}" \
+    execute-template --file "$repo_root/.chezmoiscripts/run_after_60-check.sh.tmpl" \
+    >"$check_root/hook.sh"
+}
+for saved_desktop in true false; do
+  effective_desktop=true
+  if [[ "$saved_desktop" == true ]]; then effective_desktop=false; fi
+  sed "s/^desktopBaseline = .*/desktopBaseline = $saved_desktop/" "$check_config" >"$check_config.tmp"
+  mv "$check_config.tmp" "$check_config"
+  render_check_fixture_hook '{"go":true,"node":true,"python-tools":true,"agents":true}' "$effective_desktop"
+  : >"$check_root/calls"
+  run_check_fixture "$darwin_chezmoi_data" bash "$check_root/hook.sh" >"$check_root/desktop-hook.log" 2>&1
+  assert_file_contains "$check_root/desktop-hook.log" 'All checks passed.'
+  if [[ "$effective_desktop" == true ]]; then
+    assert_file_contains "$check_root/calls" 'ghostty +validate-config'
+  else
+    assert_file_not_contains "$check_root/calls" 'ghostty +validate-config'
+  fi
+  : >"$check_root/calls"
+  run_check_fixture "$darwin_chezmoi_data" bash "$check_root/bootstrap/scripts/check.sh" \
+    "$check_config" >"$check_root/desktop-standalone.log" 2>&1
+  assert_file_contains "$check_root/desktop-standalone.log" 'All checks passed.'
+  if [[ "$saved_desktop" == true ]]; then
+    assert_file_contains "$check_root/calls" 'ghostty +validate-config'
+  else
+    assert_file_not_contains "$check_root/calls" 'ghostty +validate-config'
+  fi
+done
+sed 's/^desktopBaseline = .*/desktopBaseline = true/' "$check_config" >"$check_config.tmp"
+mv "$check_config.tmp" "$check_config"
+render_check_fixture_hook '{"go":true,"node":true,"python-tools":true,"agents":true}'
+run_check_fixture "$darwin_chezmoi_data" bash "$check_root/hook.sh" >"$check_root/hook.log" 2>&1
+assert_file_contains "$check_root/hook.log" 'All checks passed.'
+assert_file_contains "$check_root/hook.log" "$plain_next_label Reload your shell"
+
+assert_file_contains "$check_root/hook.log" 'fixture agent version'
+mv "$check_stub_bin/fixture-agent" "$check_root/fixture-agent"
+if run_check_fixture "$darwin_chezmoi_data" bash "$check_root/bootstrap/scripts/check.sh" "$check_config" \
+  >"$check_root/agent-missing.err" 2>&1; then
+  fail_test 'direct check accepted a missing agent'
+fi
+assert_file_contains "$check_root/agent-missing.err" "$check_root/bootstrap/scripts/install-agent-clis.sh $check_agent_manifest"
+mv "$check_root/fixture-agent" "$check_stub_bin/fixture-agent"
+mkdir -p "$check_root/.chezmoiscripts"
+cp "$check_root/hook.sh" "$check_root/.chezmoiscripts/run_after_check.sh"
+if FAIL_CHECK=agent run_check_fixture "$darwin_chezmoi_data" "$(command -v chezmoi)" \
+  --source="$check_root" --config="$check_config" --destination="$check_root/home" \
+  --persistent-state="$check_root/agent-check.boltdb" apply --include=scripts >"$check_root/agent-broken.log" 2>&1; then
+  fail_test 'apply accepted an agent with a failing --version'
+fi
+rm "$check_root/.chezmoiscripts/run_after_check.sh"
+assert_file_contains "$check_root/agent-broken.log" "$check_stub_bin/fixture-agent --version' failed with exit 29"
+mv "$check_agent_manifest" "$check_agent_manifest.saved"
+
+# Leave the Go choice on in the saved config and remove its commands from PATH.
+# The explicitly empty selection must win. A direct check also supports opt-out.
+mv "$check_root/home/go/bin" "$check_root/home/go/old-bin"
+render_check_fixture_hook '{"go":false,"node":false,"python-tools":false,"agents":false}'
+: >"$check_root/calls"
+run_check_fixture "$darwin_chezmoi_data" bash "$check_root/hook.sh" >"$check_root/all-off-hook.log" 2>&1
+assert_file_contains "$check_root/all-off-hook.log" 'All checks passed.'
+grep -Fxq 'completion stacks=' "$check_root/calls" || fail_test 'Hook lost the explicit empty selection'
+assert_file_not_contains "$check_root/calls" 'mise which go'
+assert_file_not_contains "$check_root/calls" 'selected-go version'
+
+printf '[data]\ndesktopBaseline = true\n[data.stacks]\ngo = false\nnode = false\npython-tools = false\nagents = false\n' >"$check_config"
+run_check_fixture "$darwin_chezmoi_data" bash "$check_root/bootstrap/scripts/check.sh" \
+  >"$check_root/all-off-direct.log" 2>&1
+assert_file_contains "$check_root/all-off-direct.log" 'All checks passed.'
+[[ ! -e "$check_root/home/go/bin" ]] || fail_test "Go-off environment checks created GOBIN"
+if FAIL_CHECK=overlay-go run_check_fixture "$darwin_chezmoi_data" bash "$check_root/bootstrap/scripts/check.sh" \
+  >"$check_root/overlay-go.log" 2>&1; then
+  fail_test 'environment check accepted a missing overlay-selected Go'
+fi
+assert_file_contains "$check_root/overlay-go.log" "$plain_missing_label go overlay-version"
+mv "$check_agent_manifest.saved" "$check_agent_manifest"
+mv "$check_root/home/go/old-bin" "$check_root/home/go/bin"
+printf '[data]\ndesktopBaseline = true\n[data.stacks]\ngo = true\nnode = true\npython-tools = true\nagents = true\n' >"$check_config"
+
+if FAIL_CHECK=mise run_check_fixture "$darwin_chezmoi_data" bash "$check_root/hook.sh" \
+  >"$check_root/hook-failure.log" 2>&1; then
+  fail_test "hook must propagate a failed environment check"
+fi
+assert_file_not_contains "$check_root/hook-failure.log" "$plain_next_label Reload your shell"
