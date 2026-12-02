@@ -74,7 +74,14 @@ expect_failure() {
 stack_fixture_data() {
   local format="$1" default_value="$2"
   shift 2
-  local stack_name value override separator=""
+  local stack_name value override override_name separator=""
+
+  for override in "$@"; do
+    override_name="${override%%=*}"
+    if [[ "$override_name" == *' '* || " $full_stacks " != *" $override_name "* ]]; then
+      fail_test "unknown stack fixture override: '$override_name'"
+    fi
+  done
 
   if [[ "$format" == json ]]; then
     printf '{'
@@ -102,7 +109,7 @@ stack_fixture_data() {
   fi
 }
 
-full_stacks_json="$(stack_fixture_data json true)"
+full_stacks_json="$(stack_fixture_data json true)" || exit 1
 
 # Override only user data and the native platform facts. Templates obtain
 # desktop support and the font family from the main source.

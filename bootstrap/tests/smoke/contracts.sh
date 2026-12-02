@@ -222,6 +222,7 @@ if [[ "${#output_lint_stale[@]}" -gt 0 ]]; then
 fi
 
 smoke_phase "Running shellcheck on bootstrap scripts..."
+bash "$bootstrap_dir/tests/check-smoke-phase-registration.sh"
 standalone_sources=()
 while IFS= read -r standalone_source; do
   standalone_sources+=("$standalone_source")

@@ -338,7 +338,8 @@ assert_file_contains "$stack_home/.config/mise/config.toml" 'node = '
 
 # Exercise differing apply and saved values, including an explicit empty set.
 call_start="$(wc -l <"$stack_calls")"
-apply_stack_fixture true true true ",\"stacks\":$(stack_fixture_data json false)" \
+disabled_stacks_json="$(stack_fixture_data json false)" || exit 1
+apply_stack_fixture true true true ",\"stacks\":$disabled_stacks_json" \
   >"$tmp_dir/stack-override-all-off.log" 2>&1
 assert_uv_sync "$core_uv_specs" "$call_start"
 if ! grep -Fxq 'uv stacks=<>' "$stack_calls" || ! grep -Fxq 'check stacks=<>' "$stack_calls"; then

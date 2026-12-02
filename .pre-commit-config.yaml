@@ -15,9 +15,8 @@ repos:
           - -x
       - id: shellcheck
         name: shellcheck (smoke suite)
-        files: ^bootstrap/(scripts/run-smoke-tests\.sh$|tests/smoke/.*\.sh$)
-        args:
-          - -x
-          - -a
-          - bootstrap/scripts/run-smoke-tests.sh
+        files: ^bootstrap/(scripts/run-smoke-tests\.sh|tests/check-smoke-phase-registration\.sh|tests/smoke/[^/]+\.sh)$
+        entry: >-
+          bash -c 'bash bootstrap/tests/check-smoke-phase-registration.sh &&
+          shellcheck -x -a bootstrap/scripts/run-smoke-tests.sh'
         pass_filenames: false

@@ -176,6 +176,11 @@ for desktop_case in "${desktop_platform_cases[@]}"; do
   # First populate every desktop target using the supported Ubuntu render.
   desktop_chezmoi "$desktop_home" "$config_enabled" apply --exclude=scripts "$desktop_home/.config"
   desktop_chezmoi "$desktop_home" "$desktop_enabled" apply --exclude=scripts "$desktop_home/.config"
+  # The apply can change the render context. Check the pre-apply target list.
+  for desktop_target in ${desktop_targets[@]+"${desktop_targets[@]}"}; do
+    [[ -f "$desktop_target" && -s "$desktop_target" ]] \
+      || fail_test "enabling the desktop baseline did not write $desktop_target"
+  done
   while IFS= read -r desktop_target; do
     if [[ -n "$(desktop_chezmoi "$desktop_home" "$desktop_enabled" cat "$desktop_target")" ]]; then
       [[ -s "$desktop_target" ]] || fail_test "main apply did not write $desktop_target"

@@ -15,7 +15,7 @@
 #   - dot_zshrc.tmpl                                  (builds plugins=()/fpath)
 #   - bootstrap/scripts/install-oh-my-zsh-assets.sh   (clones each repo)
 #   - bootstrap/scripts/check.sh (check_oh_my_zsh_plugins verifies clones)
-#   - bootstrap/scripts/run-smoke-tests.sh            (asserts zshrc matches)
+#   - bootstrap/tests/smoke/render-contracts.sh (asserts zshrc matches)
 # Adding a third field or a new special case means updating all four.
 
 zsh-users/zsh-autosuggestions plugins/zsh-autosuggestions

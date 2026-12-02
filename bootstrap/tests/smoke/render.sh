@@ -588,14 +588,15 @@ smoke_phase "Rendering and checking chezmoi hooks..."
 render_stack_template_cases() {
   local template="$1" output="$2" chezmoi_data="$3"
   shift 3
-  local state value override
+  local state value stacks_json override
 
   for state in "$@"; do
     value="$state"
     if [[ "$state" == missing ]]; then
       value=''
     fi
-    override="{\"desktopBaseline\":true,\"stacks\":$(stack_fixture_data json true "go=$value"),\"chezmoi\":$chezmoi_data}"
+    stacks_json="$(stack_fixture_data json true "go=$value")" || return 1
+    override="{\"desktopBaseline\":true,\"stacks\":$stacks_json,\"chezmoi\":$chezmoi_data}"
     case "$state" in
       true | false)
         chezmoi --source="$repo_root" --override-data "$override" execute-template \
@@ -623,6 +624,13 @@ render_stack_template_cases "$mise_template" "$tmp_dir/windows-mise-config" "$wi
 assert_file_contains "$tmp_dir/mise-config.true" 'go = '
 assert_file_not_contains "$tmp_dir/mise-config.false" 'go = '
 check_rendered_toml "$tmp_dir/mise-config.true" "$mise_template"
+mise_sha256=(sha256sum)
+if ! command -v sha256sum >/dev/null 2>&1; then
+  require_command shasum
+  mise_sha256=(shasum -a 256)
+fi
+mise_hash_on="$("${mise_sha256[@]}" <"$tmp_dir/mise-config.true" | cut -d ' ' -f 1)"
+mise_hash_off="$("${mise_sha256[@]}" <"$tmp_dir/mise-config.false" | cut -d ' ' -f 1)"
 
 # Render every hook for synthetic platforms so each package-manager and desktop
 # template arm is syntax-checked and linted on any host.
@@ -640,6 +648,7 @@ for hook_platform in "${hook_platforms[@]}" "windows|$windows_chezmoi_data"; do
   platform_override="$(desktop_override_data "$platform_data")"
 
   if [[ "$hook_platform_name" == windows ]]; then
+    mise_hash_label='mise config'
     stack_templates=(
       dot_config/oh-my-devenv/powershell/stack-go.txt.tmpl
       .chezmoiscripts/run_after_15-profile.ps1.tmpl
@@ -650,6 +659,7 @@ for hook_platform in "${hook_platforms[@]}" "windows|$windows_chezmoi_data"; do
       .chezmoiscripts/run_after_60-check.ps1.tmpl
     )
   else
+    mise_hash_label='mise config hash'
     stack_templates=(
       dot_zsh/env.zsh.tmpl
       .chezmoiscripts/run_onchange_after_40-install-runtimes.sh.tmpl
@@ -678,6 +688,13 @@ for hook_platform in "${hook_platforms[@]}" "windows|$windows_chezmoi_data"; do
     render_stack_template_cases "$stack_template" "$stack_render" "$platform_data" "${stack_states[@]}"
     if cmp -s "$stack_true_render" "$stack_render.false"; then
       fail_test "$stack_template rendered identically with Go on and off for $hook_platform_name"
+    fi
+    if [[ "$stack_template" == */run_onchange_after_40-install-runtimes.*.tmpl ]]; then
+      # Reuse the config hashes already embedded in both rendered hooks.
+      [[ "$(sed -n "s/^# $mise_hash_label: //p" "$stack_true_render")" == "$mise_hash_on" ]] \
+        || fail_test "$hook_platform_name mise config differs from the reference with Go on"
+      [[ "$(sed -n "s/^# $mise_hash_label: //p" "$stack_render.false")" == "$mise_hash_off" ]] \
+        || fail_test "$hook_platform_name mise config differs from the reference with Go off"
     fi
     case "$stack_template" in
       */env.bash.tmpl | */env.zsh.tmpl)
@@ -815,11 +832,6 @@ for hook_platform in "${hook_platforms[@]}" "windows|$windows_chezmoi_data"; do
       grep -Fxq ".chezmoiscripts/${hook_target##*_}" <<<"$managed_platform" \
         || fail_test "Windows does not manage $hook_template"
     done
-    # Both runtime hooks already include the mise config's rendered hash.
-    macos_mise_hash="$(sed -n 's/^# mise config hash: //p' "$tmp_dir/hook-macos-run_onchange_after_40-install-runtimes.sh")"
-    windows_mise_hash="$(sed -n 's/^# mise config: //p' "$tmp_dir/hook-windows-run_onchange_after_40-install-runtimes.ps1")"
-    [[ "$macos_mise_hash" =~ ^[0-9a-f]{64}$ && "$macos_mise_hash" == "$windows_mise_hash" ]] \
-      || fail_test 'Windows and macOS mise config hashes differ or are missing'
     continue
   fi
   assert_file_not_contains "$tmp_dir/$hook_platform_name-dot_gitconfig" '[core]'
