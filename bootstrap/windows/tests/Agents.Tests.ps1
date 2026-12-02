@@ -21,7 +21,10 @@ Describe 'Agent CLI helpers' {
     BeforeEach {
         Mock Update-AgentPath {}
         Mock Find-AgentCli {}
-        Mock Invoke-WebRequest {}
+        Mock Invoke-WebRequest {
+            param($OutFile)
+            [IO.File]::WriteAllText($OutFile, '# fixture installer')
+        }
         Mock Invoke-AgentInstaller {}
     }
 
@@ -48,6 +51,7 @@ Describe 'Agent CLI helpers' {
         Mock Invoke-AgentInstaller {
             param($Path)
             [IO.Path]::GetExtension($Path) | Should -BeExactly '.ps1'
+            [IO.File]::Exists($Path) | Should -BeTrue
             [IO.File]::WriteAllText($marker, $Path)
         }
         Install-AgentCli -ManifestPath (New-FixtureAgentManifest -Rows (Get-FixtureAgentRow))
@@ -99,6 +103,7 @@ Describe 'Agent CLI helpers' {
         Mock Find-AgentCli { if ($Name -eq 'fixture-agent' -and [IO.File]::Exists($marker)) { 'fixture-agent.exe' } }
         Mock Invoke-AgentInstaller {
             param($Name, $Path)
+            [IO.File]::Exists($Path) | Should -BeTrue
             [IO.File]::AppendAllLines($tempLog, [string[]]@($Path))
             if ($Name -eq 'second-agent') { throw 'stub exit 29' }
             [IO.File]::WriteAllText($marker, 'installed')
@@ -145,7 +150,7 @@ Describe 'Windows agent hook transitions' {
         function Get-FixtureHookRender {
             param([string]$Hook, [hashtable]$Stacks)
             $path = Join-Path $source ".chezmoiscripts/$($hooks[$Hook]).ps1.tmpl"
-            if (-not [IO.File]::Exists($path)) { return '' }
+            if (-not [IO.File]::Exists($path)) { throw "Missing hook template '$path'." }
             $data = @{ chezmoi = @{ os = 'windows' }; desktopBaseline = $false; stacks = $Stacks } | ConvertTo-Json -Compress
             $render = & $chezmoi "--source=$source" "--config=$config" --override-data $data execute-template --file $path
             if ($LASTEXITCODE -ne 0) { throw "Hook $Hook fixture could not render." }

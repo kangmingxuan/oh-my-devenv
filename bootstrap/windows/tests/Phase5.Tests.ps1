@@ -28,7 +28,7 @@ Describe 'PowerShell completion lifecycle' {
         Mock Get-PathApplication { @{ Source = $Name } }
         Mock Get-PathApplication { $null } -ParameterFilter { $Name -in 'fixture-absent', 'fixture-unsupported-absent' }
         Mock Get-PowerShellCompletionArgument { 'fixture-completion'; 'powershell' } -ParameterFilter {
-            $Name -in 'fixture-generated', 'fixture-shipped', 'fixture-absent'
+            $Name -in 'fixture-generated', 'fixture-shipped', 'fixture-absent', 'fixture-python'
         }
 
         $generated = Join-Path $directory 'fixture-generated.ps1'
@@ -217,18 +217,18 @@ Describe 'PowerShell completion lifecycle' {
     }
 
     It 'selects Go and Python tools independently and retains only enabled completions' {
-        Set-Content -LiteralPath $manifest -Value @("fixture-generated`tgo", "ruff`tpython-tools", 'fixture-shipped')
+        Set-Content -LiteralPath $manifest -Value @("fixture-generated`tgo", "fixture-python`tpython-tools", 'fixture-shipped')
         Mock Invoke-NativeCommand { @{ Stdout = '# generated completion'; ExitCode = 0 } }
-        $ruff = Join-Path $directory 'ruff.ps1'
+        $pythonCompletion = Join-Path $directory 'fixture-python.ps1'
         foreach ($selection in @(@('go'), @('python-tools'), @('go', 'python-tools'), @())) {
             $installOptions.EnabledStacks = $selection
             Invoke-PowerShellCompletion @installOptions
             { Invoke-PowerShellCompletion @options -Action check -EnabledStacks $selection } | Should -Not -Throw
             [IO.File]::Exists($generated) | Should -Be ('go' -cin $selection)
-            [IO.File]::Exists($ruff) | Should -Be ('python-tools' -cin $selection)
+            [IO.File]::Exists($pythonCompletion) | Should -Be ('python-tools' -cin $selection)
             [IO.File]::Exists($shippedTarget) | Should -BeTrue
         }
-        Should -Invoke Get-PathApplication -Times 4 -Exactly -ParameterFilter { $Name -ceq 'ruff' }
+        Should -Invoke Get-PathApplication -Times 4 -Exactly -ParameterFilter { $Name -ceq 'fixture-python' }
     }
 
     It 'requires a selection for install and check and rejects one for list' {
