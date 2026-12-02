@@ -135,6 +135,8 @@ Recommended structure:
 │   └── scripts/
 │       ├── check.sh
 │       ├── common.sh
+│       ├── desktop-font.sh
+│       ├── ecosystem-tools.sh
 │       ├── install-agent-clis.sh
 │       ├── install-apt-packages.sh
 │       ├── install-brew-packages.sh
@@ -146,6 +148,7 @@ Recommended structure:
 │       ├── install-uv-tools.sh
 │       ├── local-overlays.sh
 │       ├── run-smoke-tests.sh
+│       ├── startup-banner.sh
 │       └── uninstall.sh
 ├── dot_local/share/oh-my-devenv/
 │   └── xdg.sh
@@ -200,7 +203,7 @@ Native Windows uses the same division between hooks 50 and 51. See the
 
 Requirements:
 
-- For `run_onchange_` scripts, use template hash (for example `{{ include "bootstrap/manifests/system/apt-packages.txt" | sha256sum }}`) as a trigger so list changes re-run the script
+- For `run_onchange_` scripts, hash the manifests and code each hook uses. Include files sourced by child scripts. The shared `common-bootstrap-hashes` partial tracks `common.sh` and its XDG dependency. The Linux desktop branch of hook 22 also hashes `desktop-font.sh`, and hook 50 hashes `ecosystem-tools.sh`.
 - Keep bootstrap manifests and scripts in a root-level `bootstrap/` directory, exclude that directory from the target state via `.chezmoiignore`, and call them from `.chezmoiscripts` via absolute paths built from `{{ .chezmoi.sourceDir }}`
 - All scripts must be idempotent
 - Use `bash` with `set -euo pipefail`
@@ -340,7 +343,7 @@ Notes:
 ### `install-maple-mono-font`
 
 - Run only from the supported Linux desktop path (the Arch Linux family and Ubuntu)
-- Load the font family, required PostScript faces, pinned release URL, and SHA-256 digest from `bootstrap/manifests/desktop/maple-mono-nf-cn.env` through the shared loader in `common.sh`; the same manifest feeds the environment check and the Ghostty and Fontconfig templates through the `desktop-font-family` partial
+- Load the font family, required PostScript faces, pinned release URL, and SHA-256 digest from `bootstrap/manifests/desktop/maple-mono-nf-cn.env` through the shared loader in `desktop-font.sh`; the same manifest feeds the environment check and the Ghostty and Fontconfig templates through the `desktop-font-family` partial
 - Reuse a compatible existing font installation instead of creating a duplicate
 - Resume interrupted downloads, verify the digest and required PostScript names, and only replace a directory marked as baseline-owned
 - Install under `${XDG_DATA_HOME:-$HOME/.local/share}/fonts` and refresh Fontconfig

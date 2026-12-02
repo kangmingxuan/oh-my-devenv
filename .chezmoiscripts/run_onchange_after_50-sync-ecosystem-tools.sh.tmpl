@@ -5,6 +5,7 @@
 #!/bin/bash
 {{ includeTemplate "common-bootstrap-hashes" . -}}
 # Stack selection helper hash: {{ include "bootstrap/scripts/stack-selection.sh" | sha256sum }}
+# ecosystem-tools.sh hash: {{ include "bootstrap/scripts/ecosystem-tools.sh" | sha256sum }}
 # uv tool reader hash: {{ include "bootstrap/scripts/uv-tools.sh" | sha256sum }}
 {{ if $stackGo -}}
 # go-tools.txt hash: {{ include "bootstrap/manifests/ecosystem/go-tools.txt" | sha256sum }}

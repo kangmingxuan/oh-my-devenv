@@ -83,6 +83,25 @@ true|{"os":"linux","osRelease":{"id":"smoke-arch-derivative","idLike":"smoke arc
 |$unsupported_chezmoi_data
 EOF
 
+# Follow the repository's literal sibling source forms. Common's XDG
+# dependency is covered by the shared hash render check below.
+assert_hook_script_hashes() {
+  local hook="$1" script="$2" ancestors="$3" dependency
+
+  [[ "$ancestors" != *" $script "* ]] || return 0
+  if [[ "$script" == bootstrap/scripts/common.sh ]]; then
+    assert_file_contains "$hook" 'includeTemplate "common-bootstrap-hashes" .'
+  else
+    assert_file_contains "$hook" "include \"$script\" | sha256sum"
+  fi
+  # Match literal Bash variables in source statements.
+  # shellcheck disable=SC2016
+  while IFS= read -r dependency; do
+    assert_hook_script_hashes "$hook" "bootstrap/scripts/$dependency" "$ancestors$script "
+  done < <(sed -nE 's~^[[:blank:]]*source "\$(script_dir|\{BASH_SOURCE\[0\]%/\*\})/([^"]+)".*$~\2~p' \
+    "$repo_root/$script")
+}
+
 # A run_onchange hook reruns only when its rendered text changes, so it must
 # hash every script it runs or sources and every manifest it passes to a script.
 for hook_template in "$repo_root"/.chezmoiscripts/run_onchange_*.sh.tmpl; do
@@ -95,20 +114,20 @@ for hook_template in "$repo_root"/.chezmoiscripts/run_onchange_*.sh.tmpl; do
   )" || true
   while IFS= read -r hook_input; do
     [[ -n "$hook_input" ]] || continue
-    if [[ "$hook_input" == bootstrap/scripts/common.sh ]]; then
-      assert_file_contains "$hook_template" 'includeTemplate "common-bootstrap-hashes" .'
-    else
-      case "$hook_input" in
-        */uv-tools.txt) manifest_rows=uvRows ;;
-        */completions.txt) manifest_rows=completionRows ;;
-        *)
-          assert_file_contains "$hook_template" "include \"$hook_input\" | sha256sum"
-          continue
-          ;;
-      esac
-      assert_file_contains "$hook_template" "\$$manifest_rows := includeTemplate \"selected-manifest-rows\" (dict \"path\" \"$hook_input\" \"enabled\" \$enabled)"
-      assert_file_contains "$hook_template" "{{ \$$manifest_rows | sha256sum }}"
-    fi
+    case "$hook_input" in
+      bootstrap/scripts/*)
+        assert_hook_script_hashes "$hook_template" "$hook_input" ' '
+        continue
+        ;;
+      */uv-tools.txt) manifest_rows=uvRows ;;
+      */completions.txt) manifest_rows=completionRows ;;
+      *)
+        assert_file_contains "$hook_template" "include \"$hook_input\" | sha256sum"
+        continue
+        ;;
+    esac
+    assert_file_contains "$hook_template" "\$$manifest_rows := includeTemplate \"selected-manifest-rows\" (dict \"path\" \"$hook_input\" \"enabled\" \$enabled)"
+    assert_file_contains "$hook_template" "{{ \$$manifest_rows | sha256sum }}"
   done <<<"$hook_inputs"
 done
 
@@ -295,8 +314,8 @@ assert_file_not_contains "$tmp_dir/dot_zshrc.without-completions" '/src")'
 # smoke data; the loader must reject missing and malformed manifests.
 font_manifest_errors="$tmp_dir/font-manifest.err"
 # shellcheck disable=SC2016
-font_manifest_load_command='source "$1"; desktop_font_manifest_load "$2"'
-expect_failure "$font_manifest_errors" bash -c "$font_manifest_load_command" _ "$script_dir/common.sh" "$tmp_dir/missing-font.env"
+font_manifest_load_command='source "$1/common.sh"; source "$1/desktop-font.sh"; desktop_font_manifest_load "$2"'
+expect_failure "$font_manifest_errors" bash -c "$font_manifest_load_command" _ "$script_dir" "$tmp_dir/missing-font.env"
 assert_file_contains "$font_manifest_errors" "not found"
 invalid_font_manifest="$tmp_dir/font-manifest.invalid.env"
 while IFS='|' read -r invalid_assignment expected_error; do
@@ -304,7 +323,7 @@ while IFS='|' read -r invalid_assignment expected_error; do
     sed -e "/^${invalid_assignment%%=*}=/d" "$desktop_font_manifest"
     printf '%s\n' "$invalid_assignment"
   } >"$invalid_font_manifest"
-  expect_failure "$font_manifest_errors" bash -c "$font_manifest_load_command" _ "$script_dir/common.sh" "$invalid_font_manifest"
+  expect_failure "$font_manifest_errors" bash -c "$font_manifest_load_command" _ "$script_dir" "$invalid_font_manifest"
   assert_file_contains "$font_manifest_errors" "$expected_error"
 done <<'EOF'
 MAPLE_MONO_FAMILY=|does not define MAPLE_MONO_FAMILY

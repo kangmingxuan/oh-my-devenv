@@ -13,6 +13,7 @@ bootstrap_dir='{{ joinPath .chezmoi.sourceDir "bootstrap" }}'
 scripts_dir="$bootstrap_dir/scripts"
 
 source "$scripts_dir/common.sh"
+source "$scripts_dir/startup-banner.sh"
 
 platform='{{ if eq .chezmoi.os "darwin" }}macOS{{ else }}Linux{{ end }}'
 print_startup_banner "$platform, {{ .chezmoi.arch }}"

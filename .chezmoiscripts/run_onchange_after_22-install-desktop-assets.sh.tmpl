@@ -30,6 +30,7 @@ log_phase_done
 {{ end -}}
 # Maple Mono manifest hash: {{ include "bootstrap/manifests/desktop/maple-mono-nf-cn.env" | sha256sum }}
 # Maple Mono installer hash: {{ include "bootstrap/scripts/install-maple-mono-font.sh" | sha256sum }}
+# desktop-font.sh hash: {{ include "bootstrap/scripts/desktop-font.sh" | sha256sum }}
 log_phase "Installing the Linux desktop baseline..."
 {{ if eq $packageManager "pacman" -}}
 bash "$scripts_dir/install-pacman-packages.sh" "$manifests_dir/desktop/pacman-packages.txt"

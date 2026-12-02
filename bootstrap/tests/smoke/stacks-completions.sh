@@ -103,7 +103,7 @@ cp "$repo_root"/.chezmoiscripts/run_onchange_after_{40,50,51}-*.sh.tmpl \
   "$repo_root/.chezmoiscripts/run_after_60-check.sh.tmpl" "$stack_source/.chezmoiscripts/"
 cp "$repo_root/dot_config/mise/config.toml.tmpl" "$stack_source/dot_config/mise/"
 cp "$repo_root/dot_local/share/oh-my-devenv/xdg.sh" "$stack_source/dot_local/share/oh-my-devenv/"
-cp "$script_dir"/{common,stack-selection,uv-tools,install-shell-completions,install-agent-clis}.sh "$stack_source/bootstrap/scripts/"
+cp "$script_dir"/{common,ecosystem-tools,stack-selection,uv-tools,install-shell-completions,install-agent-clis}.sh "$stack_source/bootstrap/scripts/"
 stack_agent_manifest="$stack_source/bootstrap/manifests/ecosystem/agent-clis.txt"
 printf 'agy\thttps://installer.invalid/unix\thttps://installer.invalid/windows\n' >"$stack_agent_manifest"
 mkdir -p "$stack_home/stubs"
@@ -152,6 +152,7 @@ cat >"$stack_source/bootstrap/scripts/install-uv-tools.sh" <<'EOF'
 #!/bin/bash
 set -euo pipefail
 source "${BASH_SOURCE[0]%/*}/common.sh"
+source "${BASH_SOURCE[0]%/*}/ecosystem-tools.sh"
 source "${BASH_SOURCE[0]%/*}/stack-selection.sh"
 source "${BASH_SOURCE[0]%/*}/uv-tools.sh"
 [[ $# == 2 ]]

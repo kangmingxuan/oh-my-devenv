@@ -100,6 +100,11 @@ Send user-facing bootstrap output through the renderer helpers in
 suite and `PSScriptAnalyzer` enforce this rule for Bash and PowerShell
 bootstrap scripts.
 
+Keep helpers specific to a bootstrap phase in the file that owns them. Unix
+`run_onchange` hooks must hash the scripts they run or source, including files
+those scripts source. Use `common-bootstrap-hashes` for `common.sh` and its XDG
+dependency. Keep each phase-specific hash in the branch that uses the helper.
+
 ## Manifest Contracts
 
 The installer scripts and platform checkers consume the following source manifests. Keep both sides in sync.

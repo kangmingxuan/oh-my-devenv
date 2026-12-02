@@ -4,6 +4,9 @@ set -euo pipefail
 # shellcheck source-path=SCRIPTDIR/../../scripts
 # shellcheck source=common.sh
 source "$OUTPUT_COMMON"
+# shellcheck source-path=SCRIPTDIR/../../scripts
+# shellcheck source=startup-banner.sh
+source "${OUTPUT_COMMON%/*}/startup-banner.sh"
 
 sample_output() {
   log_phase 'Environment check'
