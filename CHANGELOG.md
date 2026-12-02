@@ -7,6 +7,8 @@ versioning and release policy lives in
 
 ## [Unreleased]
 
+## [0.9.1] - 2026-12-02
+
 ### Changed
 
 - Unix hook 55 runs on every apply. On a successful Windows apply, hook 55
@@ -528,7 +530,8 @@ Before the next apply, migrate manually:
   again when the mise configuration changes, and the environment check reports
   stale uv tool environments.
 
-[Unreleased]: https://github.com/kangmingxuan/oh-my-devenv/compare/v0.9.0...HEAD
+[Unreleased]: https://github.com/kangmingxuan/oh-my-devenv/compare/v0.9.1...HEAD
+[0.9.1]: https://github.com/kangmingxuan/oh-my-devenv/compare/v0.9.0...v0.9.1
 [0.9.0]: https://github.com/kangmingxuan/oh-my-devenv/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/kangmingxuan/oh-my-devenv/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/kangmingxuan/oh-my-devenv/compare/v0.6.0...v0.7.0
