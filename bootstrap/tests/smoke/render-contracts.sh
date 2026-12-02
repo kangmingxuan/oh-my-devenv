@@ -83,34 +83,191 @@ true|{"os":"linux","osRelease":{"id":"smoke-arch-derivative","idLike":"smoke arc
 |$unsupported_chezmoi_data
 EOF
 
-# A run_onchange hook reruns only when its rendered text changes, so it must
-# hash every script it runs or sources and every manifest it passes to a script.
-for hook_template in "$repo_root"/.chezmoiscripts/run_onchange_*.sh.tmpl; do
-  # The patterns match the literal $scripts_dir and $manifests_dir hook text.
-  # shellcheck disable=SC2016
-  hook_inputs="$(
-    grep -oE '((bash|source) "\$scripts_dir|"\$manifests_dir)/[^"]+"' "$hook_template" \
-      | sed -E 's#^(bash|source) "\$scripts_dir/#bootstrap/scripts/#; s|^"\$manifests_dir/|bootstrap/manifests/|; s|"$||' \
-      | sort -u
-  )" || true
-  while IFS= read -r hook_input; do
-    [[ -n "$hook_input" ]] || continue
-    if [[ "$hook_input" == bootstrap/scripts/common.sh ]]; then
-      assert_file_contains "$hook_template" 'includeTemplate "common-bootstrap-hashes" .'
-    else
-      case "$hook_input" in
-        */uv-tools.txt) manifest_rows=uvRows ;;
-        */completions.txt) manifest_rows=completionRows ;;
-        *)
-          assert_file_contains "$hook_template" "include \"$hook_input\" | sha256sum"
-          continue
-          ;;
-      esac
-      assert_file_contains "$hook_template" "\$$manifest_rows := includeTemplate \"selected-manifest-rows\" (dict \"path\" \"$hook_input\" \"enabled\" \$enabled)"
-      assert_file_contains "$hook_template" "{{ \$$manifest_rows | sha256sum }}"
-    fi
-  done <<<"$hook_inputs"
+# Find scripts by literal basename, then follow mentions of sourced helpers.
+# Comments count as mentions. Match whole names so font-path-check.sh
+# does not also count as a mention of check.sh.
+# A helper filename assembled dynamically is outside this contract.
+# The first line declares the file role. Check for duplicate declarations in
+# the header as well, where an entry point could also claim to be a library.
+hash_dependencies="$tmp_dir/hook-source-dependencies"
+hash_script_files=()
+for hash_script in "$script_dir"/*; do
+  if [[ -f "$hash_script" ]]; then hash_script_files+=("$hash_script"); fi
 done
+awk '
+  BEGIN {
+    for (i = 1; i < ARGC; i++) {
+      script = ARGV[i]
+      sub(/^.*\//, "", script)
+      scripts[script] = 1
+    }
+  }
+  FNR == 1 {
+    script = FILENAME
+    sub(/^.*\//, "", script)
+    in_header = 1
+    if (/^#!/) entrypoint[script] = 1
+    if ($0 == "# shellcheck shell=bash") library[script] = 1
+  }
+  in_header && !/^[[:blank:]]*(#|$)/ { in_header = 0 }
+  in_header && (/^#!/ || $0 == "# shellcheck shell=bash") { declarations[script]++ }
+  { body[script] = body[script] $0 "\n" }
+  END {
+    for (script in scripts) {
+      if ((!(script in entrypoint) && !(script in library)) || declarations[script] != 1) {
+        print script " must start with one role header (#! or # shellcheck shell=bash)" > "/dev/stderr"
+        invalid = 1
+      }
+    }
+    if (invalid) exit 1
+
+    for (script in scripts) {
+      gsub(/[^[:alnum:]_.-]+/, " ", body[script])
+      body[script] = " " body[script] " "
+      for (other in scripts) {
+        if ((other in library) && (script == other || index(body[script], " " other " "))) {
+          reaches[script, other] = 1
+        }
+      }
+    }
+    for (via in scripts) {
+      for (script in scripts) {
+        if ((script, via) in reaches) {
+          for (other in scripts) {
+            if ((via, other) in reaches) reaches[script, other] = 1
+          }
+        }
+      }
+    }
+    for (script in scripts) {
+      print script
+      for (helper in scripts) {
+        if ((script, helper) in reaches) {
+          printf "%s\t%s\n", script, helper
+        }
+      }
+    }
+  }
+' "${hash_script_files[@]}" >"$hash_dependencies" || fail_test "Invalid bootstrap script role headers"
+
+# Check direct scripts, transitive helpers, and manifest inputs in the template.
+for hook_template in "$repo_root"/.chezmoiscripts/run_onchange_*.sh.tmpl; do
+  hash_scripts="$(awk -F '\t' '
+    FILENAME == ARGV[1] { template = template $0 "\n"; next }
+    FNR == 1 {
+      gsub(/[^[:alnum:]_.-]+/, " ", template)
+      template = " " template " "
+    }
+    index(template, " " $1 " ") {
+      print $1
+      if (NF == 2) print $2
+    }
+  ' "$hook_template" "$hash_dependencies" | sort -u)"
+  while IFS= read -r hash_script; do
+    case "$hash_script" in
+      "") ;;
+      common.sh) assert_file_contains "$hook_template" 'includeTemplate "common-bootstrap-hashes" .' ;;
+      *) assert_file_contains "$hook_template" "include \"bootstrap/scripts/$hash_script\" | sha256sum" ;;
+    esac
+  done <<<"$hash_scripts"
+
+  # shellcheck disable=SC2016
+  hook_manifests="$(
+    (grep -oE '"\$manifests_dir/[^"]+"' "$hook_template" || [[ $? == 1 ]]) \
+      | sed -E 's~^"\$manifests_dir/~bootstrap/manifests/~; s/"$//' \
+      | sort -u
+  )"
+  while IFS= read -r hook_manifest; do
+    case "$hook_manifest" in
+      "") continue ;;
+      */uv-tools.txt) manifest_rows=uvRows ;;
+      */completions.txt) manifest_rows=completionRows ;;
+      *)
+        assert_file_contains "$hook_template" "include \"$hook_manifest\" | sha256sum"
+        continue
+        ;;
+    esac
+    assert_file_contains "$hook_template" "\$$manifest_rows := includeTemplate \"selected-manifest-rows\" (dict \"path\" \"$hook_manifest\" \"enabled\" \$enabled)"
+    assert_file_contains "$hook_template" "{{ \$$manifest_rows | sha256sum }}"
+  done <<<"$hook_manifests"
+done
+
+# Generate stack data once per combination and reuse it on each platform.
+hash_stack_cases="$tmp_dir/hook-stack-cases"
+{
+  for hash_go in false true; do
+    for hash_agents in false true; do
+      for hash_python in false true; do
+        for hash_node in false true; do
+          hash_stacks="$(stack_fixture_data json true "go=$hash_go" "agents=$hash_agents" \
+            "python-tools=$hash_python" "node=$hash_node")"
+          printf 'go=%s agents=%s python-tools=%s node=%s\t%s\n' \
+            "$hash_go" "$hash_agents" "$hash_python" "$hash_node" "$hash_stacks"
+        done
+      done
+    done
+  done
+} >"$hash_stack_cases"
+
+# Batch each fixture state into one render. Compare digests of the full
+# renders, but remove dependency hash annotations from reachability text.
+# This prevents an annotation from counting as evidence for its own hash.
+hash_matrix_template="$tmp_dir/hook-hash-matrix.tmpl"
+# These dollar expressions belong to the Go template.
+# shellcheck disable=SC2016
+{
+  for hook_platform in "${hook_platforms[@]}"; do
+    for hash_desktop in false true; do
+      while IFS=$'\t' read -r hash_stack_case hash_stacks; do
+        printf '{{ with (mergeOverwrite (deepCopy .) (mustFromJson `%s`)) -}}\n' \
+          "{\"chezmoi\":${hook_platform#*|},\"desktopBaseline\":$hash_desktop,\"stacks\":$hash_stacks}"
+        for hook_template in "$repo_root"/.chezmoiscripts/run_onchange_*.sh.tmpl; do
+          printf '{{ $body := includeTemplate ".chezmoiscripts/%s" . -}}' "${hook_template##*/}"
+          printf '%s' '{{ $mentions := regexReplaceAll `(?m)^[[:blank:]]*#[^\n]* hash:[^\n]*\n?` $body "" -}}'
+          printf '%s' '{{ $names := regexReplaceAll `[^[:alnum:]_.-]+` $mentions " " -}}'
+          printf '{{ printf "%s\\t%%s\\t%%s\\n" ($body | sha256sum) $names -}}\n' \
+            "${hook_template##*/} ${hook_platform%%|*} desktop=$hash_desktop $hash_stack_case"
+        done
+        printf '{{ end -}}\n'
+      done <"$hash_stack_cases"
+    done
+  done
+} >"$hash_matrix_template"
+
+hash_source="$tmp_dir/hook-hash-source"
+mkdir -p "$hash_source/dot_config" "$hash_source/dot_local/share/oh-my-devenv"
+cp -R "$repo_root/.chezmoitemplates" "$repo_root/.chezmoiscripts" "$repo_root/bootstrap" "$hash_source/"
+cp -R "$repo_root/dot_config/mise" "$hash_source/dot_config/"
+cp "$repo_root/dot_local/share/oh-my-devenv/xdg.sh" "$hash_source/dot_local/share/oh-my-devenv/"
+chezmoi --source="$hash_source" execute-template --file "$hash_matrix_template" >"$tmp_dir/hook-hash.before"
+while IFS= read -r hash_helper; do
+  hash_helper_path="$hash_source/bootstrap/scripts/$hash_helper"
+  cp "$hash_helper_path" "$tmp_dir/hook-hash-helper"
+  printf '\n# smoke hash change\n' >>"$hash_helper_path"
+  chezmoi --source="$hash_source" execute-template --file "$hash_matrix_template" >"$tmp_dir/hook-hash.after"
+  mv "$tmp_dir/hook-hash-helper" "$hash_helper_path"
+
+  hash_errors="$(awk -F '\t' -v helper="$hash_helper" '
+    FILENAME == ARGV[1] {
+      if ($2 == helper) callers[$1] = 1
+      next
+    }
+    FILENAME == ARGV[2] {
+      before[$1] = $2
+      for (script in callers) {
+        if (index(" " $3 " ", " " script " ")) {
+          uses_helper[$1] = 1
+          break
+        }
+      }
+      next
+    }
+    ($1 in uses_helper) != ($2 != before[$1]) {
+      print $1 ($1 in uses_helper ? " must change when " : " must stay identical when ") helper " changes"
+    }
+  ' "$hash_dependencies" "$tmp_dir/hook-hash.before" "$tmp_dir/hook-hash.after")"
+  [[ -z "$hash_errors" ]] || fail_test "$hash_errors"
+done < <(awk -F '\t' 'NF == 2 && $2 != "common.sh" { print $2 }' "$hash_dependencies" | sort -u)
 
 # Changes to either shared source file must change a rendered hook. Use a
 # minimal source fixture so the working tree remains untouched.
@@ -119,8 +276,8 @@ shared_hash_hook=.chezmoiscripts/run_onchange_after_30-install-mise.sh.tmpl
 mkdir -p "$shared_hash_source/.chezmoiscripts" "$shared_hash_source/.chezmoitemplates" \
   "$shared_hash_source/bootstrap/scripts" "$shared_hash_source/dot_local/share/oh-my-devenv"
 cp "$repo_root/$shared_hash_hook" "$shared_hash_source/$shared_hash_hook"
-cp "$repo_root/.chezmoitemplates/common-bootstrap-hashes" \
-  "$shared_hash_source/.chezmoitemplates/common-bootstrap-hashes"
+cp "$repo_root"/.chezmoitemplates/{common-bootstrap-hashes,shell-literal} \
+  "$shared_hash_source/.chezmoitemplates/"
 cp "$repo_root/bootstrap/scripts/common.sh" "$shared_hash_source/bootstrap/scripts/common.sh"
 cp "$repo_root/dot_local/share/oh-my-devenv/xdg.sh" \
   "$shared_hash_source/dot_local/share/oh-my-devenv/xdg.sh"
@@ -295,8 +452,8 @@ assert_file_not_contains "$tmp_dir/dot_zshrc.without-completions" '/src")'
 # smoke data; the loader must reject missing and malformed manifests.
 font_manifest_errors="$tmp_dir/font-manifest.err"
 # shellcheck disable=SC2016
-font_manifest_load_command='source "$1"; desktop_font_manifest_load "$2"'
-expect_failure "$font_manifest_errors" bash -c "$font_manifest_load_command" _ "$script_dir/common.sh" "$tmp_dir/missing-font.env"
+font_manifest_load_command='source "$1/common.sh"; source "$1/desktop-font.sh"; desktop_font_manifest_load "$2"'
+expect_failure "$font_manifest_errors" bash -c "$font_manifest_load_command" _ "$script_dir" "$tmp_dir/missing-font.env"
 assert_file_contains "$font_manifest_errors" "not found"
 invalid_font_manifest="$tmp_dir/font-manifest.invalid.env"
 while IFS='|' read -r invalid_assignment expected_error; do
@@ -304,7 +461,7 @@ while IFS='|' read -r invalid_assignment expected_error; do
     sed -e "/^${invalid_assignment%%=*}=/d" "$desktop_font_manifest"
     printf '%s\n' "$invalid_assignment"
   } >"$invalid_font_manifest"
-  expect_failure "$font_manifest_errors" bash -c "$font_manifest_load_command" _ "$script_dir/common.sh" "$invalid_font_manifest"
+  expect_failure "$font_manifest_errors" bash -c "$font_manifest_load_command" _ "$script_dir" "$invalid_font_manifest"
   assert_file_contains "$font_manifest_errors" "$expected_error"
 done <<'EOF'
 MAPLE_MONO_FAMILY=|does not define MAPLE_MONO_FAMILY

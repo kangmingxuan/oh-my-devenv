@@ -22,6 +22,10 @@ mkdir -p "$HOME"
 # shellcheck source=/dev/null
 source "$script_dir/common.sh"
 # shellcheck source=/dev/null
+source "$script_dir/desktop-font.sh"
+# shellcheck source=/dev/null
+source "$script_dir/go-tools.sh"
+# shellcheck source=/dev/null
 source "$script_dir/stack-selection.sh"
 # shellcheck source=/dev/null
 source "$script_dir/uv-tools.sh"

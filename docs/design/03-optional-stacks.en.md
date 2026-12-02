@@ -131,7 +131,7 @@ Stack choices affect the rendered mise configuration. Hash the render so the tri
 Rules:
 
 - Hash the rendered mise configuration. Hook 40 hashes the full render. Hook 50 hashes the rendered configuration with the Node entry omitted. A Go version bump leaves these hashes unchanged on a Go-off machine.
-- Hash Go-only inputs (`go-tools.txt`, `install-go-tools.sh`, `install-go-tools.ps1`) only when the stack is on.
+- Hash Go-only inputs (`go-tools.txt`, `go-tools.sh`, `install-go-tools.sh`, `install-go-tools.ps1`) only when the stack is on.
 - A stack that does not change the mise tool table, such as phase 2 `python-tools`, must change each affected hook through the inputs that hook consumes or through an explicit rendered flag.
 - A Go toggle changes hooks 40 and 50 on both platforms. Hook 55 receives the effective stack selection on each apply. A Go toggle also changes hook 51 when agents is enabled because launcher lookup uses the Go-dependent path. Hook 60 receives the full effective stack selection on both platforms.
 - Hooks 55 and 60 are `run_after` hooks on both platforms and run on every apply. Hook 55 reconciles selected completion targets from current sources, writes only missing or changed bytes, and prunes obsolete owned files.

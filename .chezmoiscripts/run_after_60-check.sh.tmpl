@@ -2,12 +2,12 @@
 #!/bin/bash
 set -euo pipefail
 
-bootstrap_dir='{{ joinPath .chezmoi.sourceDir "bootstrap" }}'
+bootstrap_dir={{ includeTemplate "shell-literal" (joinPath .chezmoi.sourceDir "bootstrap") }}
 scripts_dir="$bootstrap_dir/scripts"
 
 source "$scripts_dir/common.sh"
 
-bash "$scripts_dir/check.sh" '{{ replace "'" "'\\''" .chezmoi.configFile }}' '{{ $enabled }}' \
+bash "$scripts_dir/check.sh" {{ includeTemplate "shell-literal" .chezmoi.configFile }} '{{ $enabled }}' \
   '{{ if (index . "desktopBaseline") }}true{{ else }}false{{ end }}'
 
 # Welcome and next steps belong to the apply flow.

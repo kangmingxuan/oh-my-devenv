@@ -1,4 +1,4 @@
-#!/usr/bin/env bash
+# shellcheck shell=bash
 
 declare -a OH_MY_DEVENV_LOCAL_OVERLAY_ROWS=()
 OH_MY_DEVENV_LOCAL_OVERLAY_MANIFEST=""

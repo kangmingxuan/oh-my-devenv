@@ -140,6 +140,7 @@ binary cannot pass the preflight:
 ```bash
 /bin/bash -c '
   source bootstrap/scripts/common.sh
+  source bootstrap/scripts/go-tools.sh
   source bootstrap/scripts/stack-selection.sh
   source bootstrap/scripts/uv-tools.sh
   enabled_stacks="$(read_configured_stacks chezmoi "$PWD" "")" || exit 1

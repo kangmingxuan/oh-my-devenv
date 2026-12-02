@@ -1,4 +1,4 @@
-#!/usr/bin/env bash
+# shellcheck shell=bash
 
 # Decide against the destination descriptor before writing anything.
 _log_rich() {
@@ -115,79 +115,6 @@ capture_probe() {
   return "$status"
 }
 
-terminal_columns() {
-  local cols="${COLUMNS:-}"
-  if [[ ! "$cols" =~ ^[1-9][0-9]*$ ]]; then
-    cols="$(tput cols 2>/dev/null || true)"
-  fi
-  if [[ ! "$cols" =~ ^[1-9][0-9]*$ ]]; then
-    cols="$( { stty size </dev/tty; } 2>/dev/null | awk '{print $2}' || true)"
-  fi
-  if [[ "$cols" =~ ^[1-9][0-9]*$ ]]; then
-    printf '%s\n' "$cols"
-  else
-    printf '80\n'
-  fi
-}
-
-_banner_width() {
-  awk 'length > width { width = length } END { print width }' "$1"
-}
-
-print_startup_banner() {
-  [[ -t 1 && "${NO_LOGO:-}" != 1 && -z "${CI:-}" ]] || return 0
-
-  local art="$common_repo_root/bootstrap/assets/banner-wide.txt"
-  local width cols line i ch span style r g b
-  local colored=0 truecolor=0 dim='' reset=''
-  local subtitle='bootstrap your dev env at lightning speed'
-
-  width="$(_banner_width "$art")"
-  cols="$(terminal_columns)"
-  if (( cols < width + 2 )); then
-    art="$common_repo_root/bootstrap/assets/banner-narrow.txt"
-    width="$(_banner_width "$art")"
-  fi
-  span=$((width - 1))
-
-  if _log_rich 1; then
-    colored=1
-    dim=$'\033[2m'
-    reset=$'\033[0m'
-    if [[ "${COLORTERM:-}" == truecolor || "${COLORTERM:-}" == 24bit || "${WT_SESSION+x}" == x ]]; then
-      truecolor=1
-    fi
-  fi
-
-  while IFS= read -r line; do
-    if (( ! colored )); then
-      printf '%s\n' "$line"
-      continue
-    fi
-    for (( i=0; i<${#line}; i++ )); do
-      ch="${line:i:1}"
-      if [[ "$ch" == ' ' ]]; then
-        printf ' '
-        continue
-      fi
-      style=35
-      if (( truecolor )); then
-        r=$((255 - 80 * i / span))
-        g=$((95 + 40 * i / span))
-        b=$((175 + 80 * i / span))
-        style="38;2;$r;$g;$b"
-      fi
-      printf '\033[%sm%s%s' "$style" "$ch" "$reset"
-    done
-    printf '\n'
-  done <"$art"
-
-  for line in "$subtitle" "$1"; do
-    printf '%*s%s%s%s\n' "$((width - ${#line}))" '' "$dim" "$line" "$reset"
-  done
-  printf '\n'
-}
-
 require_sudo() {
   local purpose="${1:-perform privileged operations}"
 
@@ -206,19 +133,9 @@ require_sudo() {
   fi
 }
 
-# Paths the bootstrap creates and owns. They depend on XDG_STATE_HOME and
-# XDG_DATA_HOME, so call them after this file has loaded bootstrap.env.
+# Call after this file has resolved XDG_STATE_HOME and loaded bootstrap.env.
 first_run_backup_root() {
   printf '%s\n' "${XDG_STATE_HOME:-$HOME/.local/state}/chezmoi-first-run-backup"
-}
-
-maple_mono_font_dir() {
-  printf '%s\n' "$XDG_DATA_HOME/fonts/maple-mono-nf-cn"
-}
-
-# The installer writes this marker into the font directory it owns.
-maple_mono_font_marker() {
-  printf '%s\n' "$(maple_mono_font_dir)/.oh-my-devenv-managed"
 }
 
 # Shared "what to try next" text for the error trap and the final check.
@@ -263,93 +180,6 @@ manifest_entries() {
   sed -e 's/#.*//' -e '/^[[:space:]]*$/d' "$manifest"
 }
 
-go_tool_binary_name() {
-  local tool="$1"
-  local name=""
-  local major_suffix_pattern='^v([2-9]|[1-9][0-9]+)$'
-
-  tool="${tool%%[[:space:]]*}"
-  tool="${tool%@*}"
-  name="${tool##*/}"
-  if [[ "$tool" == */* && "$name" =~ $major_suffix_pattern ]]; then
-    tool="${tool%/*}"
-    name="${tool##*/}"
-  fi
-
-  printf '%s\n' "$name"
-}
-
-uv_tool_binary_name() {
-  local tool="$1"
-
-  tool="$(printf '%s\n' "$tool" | sed -E 's/[[:space:]].*$//; s/\[.*$//; s/(===|==|~=|!=|<=|>=|<|>|@).*$//')"
-
-  printf '%s\n' "$tool"
-}
-
-# Set MISE_PYTHON and MISE_PYTHON_VERSION from global mise configuration.
-# Resolve from / so project configuration cannot change ecosystem runtimes.
-resolve_mise_python() {
-  local output
-  MISE_PYTHON=""
-  MISE_PYTHON_VERSION=""
-
-  if ! output="$(cd / 2>&1 && capture_probe mise which python)" || [[ -z "$output" ]]; then
-    log_error "could not resolve the mise-selected Python with 'mise which python' from /" "$output"
-    return 1
-  fi
-  MISE_PYTHON="$output"
-  if ! output="$(capture_probe "$MISE_PYTHON" -c 'import sys; print("%d.%d.%d" % sys.version_info[:3])')"; then
-    log_error "could not read the mise-selected Python version: $MISE_PYTHON" "$output"
-    return 1
-  fi
-  # install-uv-tools.sh and check.sh consume this public output.
-  # shellcheck disable=SC2034
-  MISE_PYTHON_VERSION="$output"
-}
-
-# Succeed when <tool-dir>/<name> runs on both its recorded Python version and
-# the expected mise-selected version. Otherwise print the problem and fail.
-uv_tool_env_healthy() {
-  local env_dir="$1/$2"
-  local expected_version="$3"
-  local built_on=""
-  local running=""
-
-  if ! running="$("$env_dir/bin/python" -c 'import sys; print("%d.%d.%d" % sys.version_info[:3])' 2>/dev/null)"; then
-    printf 'interpreter is missing\n'
-    return 1
-  fi
-
-  built_on="$(sed -n 's/^version_info[[:space:]]*=[[:space:]]*//p' "$env_dir/pyvenv.cfg" 2>/dev/null | cut -d. -f1-3 || true)"
-  if [[ "$built_on" != "$running" ]]; then
-    printf 'built on Python %s but runs Python %s\n' "${built_on:-unknown}" "$running"
-    return 1
-  fi
-  if [[ "$running" != "$expected_version" ]]; then
-    printf 'runs Python %s but mise selects Python %s\n' "$running" "$expected_version"
-    return 1
-  fi
-}
-
-# Print the exact module version pinned by a go-tools.txt entry. Every entry
-# must use `module@vX.Y.Z` (pre-release and pseudo-version suffixes allowed).
-go_tool_version() {
-  local tool="$1"
-  local version=""
-  local version_pattern='^v[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.-]+)?$'
-
-  tool="${tool%%[[:space:]]*}"
-  version="${tool##*@}"
-
-  if [[ "$version" == "$tool" || ! "$version" =~ $version_pattern ]]; then
-    log_error "Go tool entry must pin an exact module version (module@vX.Y.Z): $1"
-    return 1
-  fi
-
-  printf '%s\n' "$version"
-}
-
 # Go installs binaries into GOBIN, which defaults beneath GOPATH.
 setup_go_env() {
   export GOPATH="${GOPATH:-$HOME/go}"
@@ -386,68 +216,6 @@ brew_command() {
     printf '/usr/local/bin/brew\n'
   else
     log_error "brew not found in PATH or common install locations"
-    return 1
-  fi
-}
-
-# Load the desktop font manifest into MAPLE_MONO_* variables and validate its
-# schema. The manifest is a repository-owned file of fixed scalar assignments.
-desktop_font_manifest_load() {
-  local manifest="$1"
-  local required_value=""
-  local postscript_name=""
-  local family_pattern='^[A-Za-z0-9][A-Za-z0-9 -]*$'
-  local postscript_pattern='^[A-Za-z0-9-]+$'
-  local sha256_pattern='^[0-9a-f]{64}$'
-
-  if [[ ! -f "$manifest" ]]; then
-    log_error "$manifest not found"
-    return 1
-  fi
-
-  MAPLE_MONO_FAMILY=""
-  MAPLE_MONO_POSTSCRIPT_NAMES=""
-  # MAPLE_MONO_VERSION, MAPLE_MONO_ARCHIVE, and MAPLE_MONO_URL are public
-  # outputs of this loader. This file only checks them for presence through
-  # the ${!required_value} indirection below; install-maple-mono-font.sh reads
-  # them after calling this function, so ShellCheck cannot see the consumers.
-  # shellcheck disable=SC2034
-  MAPLE_MONO_VERSION=""
-  # shellcheck disable=SC2034
-  MAPLE_MONO_ARCHIVE=""
-  # shellcheck disable=SC2034
-  MAPLE_MONO_URL=""
-  MAPLE_MONO_SHA256=""
-  # shellcheck disable=SC1090
-  source "$manifest"
-
-  for required_value in \
-    MAPLE_MONO_FAMILY \
-    MAPLE_MONO_POSTSCRIPT_NAMES \
-    MAPLE_MONO_VERSION \
-    MAPLE_MONO_ARCHIVE \
-    MAPLE_MONO_URL \
-    MAPLE_MONO_SHA256; do
-    if [[ -z "${!required_value:-}" ]]; then
-      log_error "$manifest does not define $required_value"
-      return 1
-    fi
-  done
-
-  if [[ ! "$MAPLE_MONO_FAMILY" =~ $family_pattern ]]; then
-    log_error "MAPLE_MONO_FAMILY must contain only letters, digits, spaces, and hyphens: $MAPLE_MONO_FAMILY"
-    return 1
-  fi
-
-  for postscript_name in $MAPLE_MONO_POSTSCRIPT_NAMES; do
-    if [[ ! "$postscript_name" =~ $postscript_pattern ]]; then
-      log_error "MAPLE_MONO_POSTSCRIPT_NAMES contains an invalid PostScript name: $postscript_name"
-      return 1
-    fi
-  done
-
-  if [[ ! "$MAPLE_MONO_SHA256" =~ $sha256_pattern ]]; then
-    log_error "MAPLE_MONO_SHA256 is not a lowercase SHA-256 digest"
     return 1
   fi
 }

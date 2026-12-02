@@ -103,7 +103,7 @@ cp "$repo_root"/.chezmoiscripts/run_onchange_after_{40,50,51}-*.sh.tmpl \
   "$repo_root/.chezmoiscripts/run_after_60-check.sh.tmpl" "$stack_source/.chezmoiscripts/"
 cp "$repo_root/dot_config/mise/config.toml.tmpl" "$stack_source/dot_config/mise/"
 cp "$repo_root/dot_local/share/oh-my-devenv/xdg.sh" "$stack_source/dot_local/share/oh-my-devenv/"
-cp "$script_dir"/{common,stack-selection,uv-tools,install-shell-completions,install-agent-clis}.sh "$stack_source/bootstrap/scripts/"
+cp "$script_dir"/{common,go-tools,stack-selection,uv-tools,install-shell-completions,install-agent-clis}.sh "$stack_source/bootstrap/scripts/"
 stack_agent_manifest="$stack_source/bootstrap/manifests/ecosystem/agent-clis.txt"
 printf 'agy\thttps://installer.invalid/unix\thttps://installer.invalid/windows\n' >"$stack_agent_manifest"
 mkdir -p "$stack_home/stubs"
@@ -248,6 +248,27 @@ done <<<"$stack_completion_rows"
 cp "$stack_calls" "$stack_calls.before"
 apply_stack_fixture false >"$tmp_dir/stack-off-unchanged.log" 2>&1
 assert_unchanged_tool_calls 'Unchanged Go-off apply'
+# Only Go-enabled renders depend on the Go helpers.
+render_unix_hook_50() {
+  local stacks
+  stacks="$(stack_fixture_data json false "go=$1")"
+  "$stack_chezmoi" --source="$stack_source" --config="$stack_config" \
+    --override-data "{\"chezmoi\":$supported_linux_chezmoi_data,\"stacks\":$stacks}" \
+    execute-template --file "$stack_source/.chezmoiscripts/run_onchange_after_50-sync-ecosystem-tools.sh.tmpl"
+}
+for go_enabled in false true; do
+  render_unix_hook_50 "$go_enabled" >"$tmp_dir/go-helper-$go_enabled.before"
+done
+printf '\n# Go-only helper change\n' >>"$stack_source/bootstrap/scripts/go-tools.sh"
+for go_enabled in false true; do
+  render_unix_hook_50 "$go_enabled" >"$tmp_dir/go-helper-$go_enabled.after"
+done
+cmp -s "$tmp_dir/go-helper-false.before" "$tmp_dir/go-helper-false.after" \
+  || fail_test 'A Go helper edit changed hook 50 with Go off'
+if cmp -s "$tmp_dir/go-helper-true.before" "$tmp_dir/go-helper-true.after"; then
+  fail_test 'A Go helper edit did not change hook 50 with Go on'
+fi
+
 # A change to the disabled stack's version, manifest and installer has no effect
 # on the rendered inputs of any hook.
 sed 's/^go = .*/go = "fixture-updated-pin"/' "$stack_source/dot_config/mise/config.toml.tmpl" >"$tmp_dir/stack-updated-mise"

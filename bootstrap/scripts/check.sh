@@ -22,6 +22,10 @@ manifests_dir="$repo_root/bootstrap/manifests"
 # shellcheck disable=SC1091
 source "$scripts_dir/common.sh"
 # shellcheck disable=SC1091
+source "$scripts_dir/desktop-font.sh"
+# shellcheck disable=SC1091
+source "$scripts_dir/go-tools.sh"
+# shellcheck disable=SC1091
 source "$scripts_dir/stack-selection.sh"
 # shellcheck disable=SC1091
 source "$scripts_dir/uv-tools.sh"

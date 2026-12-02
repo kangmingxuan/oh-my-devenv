@@ -134,6 +134,8 @@
 │   └── scripts/
 │       ├── check.sh
 │       ├── common.sh
+│       ├── desktop-font.sh
+│       ├── go-tools.sh
 │       ├── install-agent-clis.sh
 │       ├── install-apt-packages.sh
 │       ├── install-brew-packages.sh
@@ -145,7 +147,9 @@
 │       ├── install-uv-tools.sh
 │       ├── local-overlays.sh
 │       ├── run-smoke-tests.sh
-│       └── uninstall.sh
+│       ├── startup-banner.sh
+│       ├── uninstall.sh
+│       └── uv-tools.sh
 ├── dot_local/share/oh-my-devenv/
 │   └── xdg.sh
 └── dot_config/
@@ -199,7 +203,7 @@ PowerShell 文件参见 [Windows 目录结构](02-native-windows.zh.md#4-仓库�
 
 要求：
 
-- 对于 `run_onchange_` 脚本，必须利用 template hash（比如 `{{ include "bootstrap/manifests/system/apt-packages.txt" | sha256sum }}`）作为触发器，确保清单变更时能重新执行
+- 对于 `run_onchange_` 脚本，对各 hook 使用的清单和代码计算哈希，包括子脚本加载的文件。`common-bootstrap-hashes` partial 跟踪 `common.sh` 及其 XDG 依赖。Hook 22 的 Linux 桌面分支还对 `desktop-font.sh` 计算哈希。Hook 50 始终对 `uv-tools.sh` 计算哈希，只在 Go 栈开启时对 `go-tools.sh` 计算哈希。
 - bootstrap 的 manifest 与脚本都放在 source 根目录下的 `bootstrap/`，并通过 `.chezmoiignore` 保持 source-only；运行时由 `.chezmoiscripts` 基于 `{{ .chezmoi.sourceDir }}` 调用
 - 所有脚本必须幂等
 - 使用 `bash` 和 `set -euo pipefail`
@@ -338,7 +342,7 @@ bat
 ### `install-maple-mono-font`
 
 - 仅由受支持的 Linux 桌面路径（Arch Linux 家族与 Ubuntu）调用
-- 通过 `common.sh` 中的共享加载函数，从 `bootstrap/manifests/desktop/maple-mono-nf-cn.env` 读取字体族、所需 PostScript 字面、固定版本的发布 URL 与 SHA-256 摘要；同一份清单也供环境检查使用，并由 `desktop-font-family` partial 为 Ghostty 与 Fontconfig 模板提供字体族
+- 通过 `desktop-font.sh` 中的共享加载函数，从 `bootstrap/manifests/desktop/maple-mono-nf-cn.env` 读取字体族、所需 PostScript 字面、固定版本的发布 URL 与 SHA-256 摘要；同一份清单也供环境检查使用，并由 `desktop-font-family` partial 为 Ghostty 与 Fontconfig 模板提供字体族
 - 复用兼容的已有字体安装，避免制造副本
 - 支持断点续传，校验摘要与所需 PostScript 名称，并且只替换带 baseline 所有权标记的目录
 - 安装到 `${XDG_DATA_HOME:-$HOME/.local/share}/fonts` 并刷新 Fontconfig

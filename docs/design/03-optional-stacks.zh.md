@@ -128,7 +128,7 @@ chezmoi 逐个 apply 条目，并在 apply 某个条目时才渲染它。所以�
 规则：
 
 - 对渲染后的 mise 配置计算 hash。Hook 40 使用完整的渲染结果，hook 50 省略其中的 Node 条目。Go 关闭时，提高 Go 版本号不会改变这些 hash。
-- 只在栈开启时，对仅属于 Go 的输入（`go-tools.txt`、`install-go-tools.sh`、`install-go-tools.ps1`）计算 hash。
+- 只在栈开启时，对仅属于 Go 的输入（`go-tools.txt`、`go-tools.sh`、`install-go-tools.sh`、`install-go-tools.ps1`）计算 hash。
 - 不改变 mise 工具表的栈（例如阶段 2 的 `python-tools`），必须通过每个受影响 hook 实际使用的输入，或通过一个显式渲染的开关值，让这些 hook 发生变化。
 - 切换 Go 会改变两种平台的 hook 40 和 50。hook 55 在每次 apply 时接收实际生效的栈选择。agents 开启时，切换 Go 也会改变 hook 51，因为启动器查找使用依赖 Go 选择的路径。两种平台的 hook 60 都接收完整的生效栈选择。
 - 两种平台的 hook 55 和 60 都是 `run_after` hook，每次 apply 都会运行。hook 55 按当前来源检查所选补全目标，只写入缺失或字节不同的文件，并清理过时的受管文件。
