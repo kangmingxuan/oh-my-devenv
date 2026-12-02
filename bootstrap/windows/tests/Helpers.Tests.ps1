@@ -255,7 +255,8 @@ Describe 'Go binary directory' {
         try {
             $env:GOBIN = Join-Path $TestDrive 'go-bin'
             $entries = @(Get-ManagedProfilePathEntry -Go:$go)
-            $entries.Count | Should -Be (2 + [int]$Enabled)
+            $coreEntries = @(Get-ManagedProfilePathEntry)
+            $entries.Count | Should -Be ($coreEntries.Count + [int]$Enabled)
             ($env:GOBIN -in $entries) | Should -Be $Enabled
         } finally {
             $env:GOBIN = $originalGoBin
@@ -437,9 +438,20 @@ if (Get-Module -Name PSReadLine) {
         @{ Loads = 2; ReadLine = $true; Fzf = $false; Zoxide = $true; OverlayInit = $true; OptionsCase = 'unset'; ZoxideOptions = $null }
     ) {
         $source = Join-Path $PSScriptRoot '../../../dot_config/oh-my-devenv/powershell'
-        foreach ($file in @('profile.ps1', 'robbyrussell.omp.json', 'completions.ps1')) {
+        $themes = @(Get-ChildItem -LiteralPath $source -Filter '*.omp.json' -File)
+        $themes.Count | Should -Be 1
+        $theme = $themes[0].Name
+        foreach ($file in @('profile.ps1', $theme, 'completions.ps1')) {
             [IO.File]::Copy((Join-Path $source $file), (Join-Path $TestDrive $file), $true)
         }
+        $profileAst = [Management.Automation.Language.Parser]::ParseFile((Join-Path $source 'profile.ps1'), [ref]$null, [ref]$null)
+        $fzfBindings = @($profileAst.FindAll({
+            param($node)
+            $node -is [Management.Automation.Language.CommandAst] -and
+                $node.GetCommandName() -eq 'Set-PSReadLineKeyHandler' -and
+                $node.Extent.Text -match '\s-BriefDescription\s+[''"]?Fzf\w+'
+        }, $true))
+        $fzfBindings.Count | Should -BeGreaterThan 0
         [IO.File]::WriteAllText((Join-Path $TestDrive 'environment.ps1'), @'
 function Read-ManagedGoStack { param([string]$Path) $false }
 function Get-ManagedProfilePathEntry { param([switch]$Go) 'fixture-managed-bin' }
@@ -556,7 +568,7 @@ $readLineLoaded = [bool](Get-Module -Name PSReadLine)
         $result.Stderr | Should -BeNullOrEmpty
         $state = ConvertFrom-Json -InputObject $result.Stdout
         $state.ReadLine | Should -Be $ReadLine
-        $state.Fzf | Should -Be $(if ($ReadLine -and $Fzf) { 3 } else { 0 })
+        $state.Fzf | Should -Be $(if ($ReadLine -and $Fzf) { $fzfBindings.Count } else { 0 })
         $state.Z | Should -Be $Zoxide
         $state.Zi | Should -Be $Zoxide
         [object]::Equals($state.ZiOptionsBeforeProfile, $ZoxideOptions) | Should -BeTrue
@@ -567,7 +579,7 @@ $readLineLoaded = [bool](Get-Module -Name PSReadLine)
             $state.ZiOptions | Should -BeExactly $ZoxideOptions
         }
         $state.PromptBeforeOverlay | Should -BeExactly 'posh> '
-        $state.ConfigBeforeOverlay | Should -BeExactly (Join-Path $TestDrive 'robbyrussell.omp.json')
+        $state.ConfigBeforeOverlay | Should -BeExactly (Join-Path $TestDrive $theme)
         $state.InitCount | Should -Be ($Loads * ([int]$Zoxide + [int]$OverlayInit))
         $state.Prompts.Count | Should -Be $Loads
         for ($i = 0; $i -lt $Loads; $i++) {
@@ -777,6 +789,14 @@ Describe 'Shared local overlay manifest' {
             $fixturePath = ($overlay.Location -creplace '^\$HOME/', '' -creplace '^\$XDG_CONFIG_HOME/', '.config/').Replace('*', 'smoke')
             Test-LocalOverlay -RelativePath $fixturePath -Overlays $overlays | Should -BeTrue
         }
+    }
+
+    It 'rejects a managed file and a near miss for an exact overlay' {
+        $row = 'fixture', 'fixture.example', '$HOME/.config/fixture/local.ps1', 'exact'
+        [IO.File]::WriteAllText($manifest, ($row -join [char]9))
+        $overlays = @(Read-LocalOverlay -Manifest $manifest)
+        Test-LocalOverlay -RelativePath '.config/fixture/profile.ps1' -Overlays $overlays | Should -BeFalse
+        Test-LocalOverlay -RelativePath '.config/fixture/local.ps1.bak' -Overlays $overlays | Should -BeFalse
     }
 
     It 'rejects a missing manifest' {

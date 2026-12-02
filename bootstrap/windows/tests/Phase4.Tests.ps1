@@ -370,6 +370,12 @@ Describe 'Windows phase 4 helpers' -Skip:(-not $IsWindows) {
             $commands = @(Confirm-EcosystemTool -GoManifest $goManifest -UvManifest $manifest -EnabledStacks @())
             $commands.Count | Should -Be 1
             $commands[0].Path | Should -BeExactly (Join-Path $TestDrive 'fixture.exe')
+
+            Mock Invoke-NativeCommand {
+                @{ ExitCode = 0; Stdout = "fixture v2.0.0`n- fixture"; Stderr = '' }
+            } -ParameterFilter { ($Arguments -join ' ') -ceq 'tool list' }
+            { Confirm-EcosystemTool -GoManifest $goManifest -UvManifest $manifest -EnabledStacks @() } |
+                Should -Throw "*has version '2.0.0'. Expected 'fixture==1.2.3'.*"
         }
 
         It 'checks the Go command package path independently of the module and version' {

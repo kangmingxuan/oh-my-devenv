@@ -151,21 +151,6 @@ assert_toml_section_contains() {
   fi
 }
 
-check_tool_manifest_parser() {
-  local manifest="$1"
-  local parser_name="$2"
-  local entry=""
-  local command_name=""
-
-  while IFS= read -r entry; do
-    command_name="$($parser_name "$entry")"
-
-    if [[ -z "$command_name" ]]; then
-      fail_test "Failed to derive a command name from $manifest entry: $entry"
-    fi
-  done < <(manifest_entries "$manifest")
-}
-
 # The zsh-completions fallback must sit after user completions and before
 # oh-my-zsh runs compinit.
 check_zsh_completions_fpath_order() {
@@ -997,10 +982,8 @@ for hook_platform in "${hook_platforms[@]}" "windows|$windows_chezmoi_data"; do
     fi
     case "$stack_template" in
       */config.toml.tmpl)
-        for stack_tool in go golangci-lint; do
-          assert_file_contains "$stack_render.true" "$stack_tool = "
-          assert_file_not_contains "$stack_render.false" "$stack_tool = "
-        done
+        assert_file_contains "$stack_render.true" 'go = '
+        assert_file_not_contains "$stack_render.false" 'go = '
         ;;
       */env.bash.tmpl | */env.zsh.tmpl)
         stack_shell="${stack_template%.tmpl}"
@@ -1055,7 +1038,10 @@ for hook_platform in "${hook_platforms[@]}" "windows|$windows_chezmoi_data"; do
       || fail_test 'Windows and macOS mise configs differ'
     grep -Fxq '.config/oh-my-devenv/powershell/profile.ps1' <<<"$managed_platform" \
       || fail_test 'Windows does not manage the PowerShell profile body'
-    windows_prompt_theme='.config/oh-my-devenv/powershell/robbyrussell.omp.json'
+    windows_prompt_themes=("$repo_root"/dot_config/oh-my-devenv/powershell/*.omp.json)
+    [[ "${#windows_prompt_themes[@]}" == 1 && -f "${windows_prompt_themes[0]}" ]] \
+      || fail_test 'Expected one managed Oh My Posh theme'
+    windows_prompt_theme=".config/oh-my-devenv/powershell/${windows_prompt_themes[0]##*/}"
     grep -Fxq "$windows_prompt_theme" <<<"$managed_platform" \
       || fail_test 'Windows does not manage the Oh My Posh theme'
     for unix_startup in .bash_profile .bashrc .profile .zprofile .zshenv .zshrc; do
@@ -1236,7 +1222,9 @@ for fixture_command in bash dirname mkdir mktemp rm sed; do
 done
 cat >"$installer_fixture/bin/sudo" <<'EOF'
 #!/bin/bash
-printf 'stub sudo: %s\n' "$*"
+printf 'stub sudo:'
+printf ' <%s>' "$@"
+printf '\n'
 EOF
 cat >"$installer_fixture/bin/mise" <<'EOF'
 #!/bin/bash
@@ -1262,7 +1250,13 @@ printf 'fixture-package\n' >"$installer_fixture/apt.txt"
 printf 'example.com/fixture@v1.2.3\n' >"$installer_fixture/go.txt"
 env -i PATH="$installer_fixture/bin" HOME="$installer_fixture/home" NO_COLOR=1 \
   bash "$script_dir/install-apt-packages.sh" "$installer_fixture/apt.txt" >"$installer_fixture/apt.out"
-assert_file_contains "$installer_fixture/apt.out" 'stub sudo: env DEBIAN_FRONTEND=noninteractive apt-get install'
+cat >"$installer_fixture/apt.expected" <<'EOF'
+stub sudo: <env> <DEBIAN_FRONTEND=noninteractive> <apt-get> <update> <-qq>
+stub sudo: <env> <DEBIAN_FRONTEND=noninteractive> <apt-get> <install> <-y> <--no-install-recommends> <fixture-package>
+EOF
+sed -n '/^stub sudo: <-v>$/d; /^stub sudo:/p' "$installer_fixture/apt.out" >"$installer_fixture/apt.calls"
+cmp -s "$installer_fixture/apt.expected" "$installer_fixture/apt.calls" \
+  || fail_test "Unexpected apt package installer arguments: $(cat "$installer_fixture/apt.calls")"
 for path_go in old-go selected-go; do
   env -i PATH="$installer_fixture/$path_go/bin:$installer_fixture/bin" HOME="$installer_fixture/home" \
     GOROOT="$installer_fixture/old-go" NO_COLOR=1 \
@@ -1389,7 +1383,16 @@ cat >"$completion_stub_bin/completion-generator" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
 command_name="${0##*/}"
-shell_name="${2:-}"
+[[ $# == 2 && ( "$2" == bash || "$2" == zsh ) ]] || exit 1
+case "$command_name:$1" in
+  uv:generate-shell-completion | ruff:generate-shell-completion | uvx:--generate-shell-completion | \
+  mise:completion | golangci-lint:completion | dlv:completion | chezmoi:completion) ;;
+  *)
+    printf 'Unexpected completion argv for %s: %s\n' "$command_name" "$*" >&2
+    exit 1
+    ;;
+esac
+shell_name="$2"
 if [[ "${FAIL_COMPLETION_FOR:-}" == "$command_name" ]]; then
   exit 1
 fi
@@ -1426,6 +1429,11 @@ cp -R "$repo_root/bootstrap/manifests" "$stack_source/bootstrap/"
 stack_uv_manifest="$stack_source/bootstrap/manifests/ecosystem/uv-tools.txt"
 stack_shell_manifest="$stack_source/bootstrap/manifests/shell/completions.txt"
 stack_completion_dir="$stack_home/.local/share/zsh/site-functions"
+cat >"$stack_shell_manifest" <<'EOF'
+uv
+dlv	go
+ruff	python-tools
+EOF
 stack_completion_rows="$(manifest_entries "$stack_shell_manifest")"
 python_completion_paths="$(
   awk -F '\t' -v directory="$stack_completion_dir" '
@@ -1516,9 +1524,8 @@ set -euo pipefail
 printf 'checker\ncheck stacks=<%s>\n' "$2" >>"$STACK_CALLS"
 EOF
 while IFS= read -r stack_command; do
-  [[ "$stack_command" == mise ]] && continue
-  ln -s "$completion_stub_bin/$stack_command" "$stack_home/.local/bin/$stack_command"
-done <<<"$production_completion_commands"
+  ln -s "$completion_stub_bin/completion-generator" "$stack_home/.local/bin/$stack_command"
+done <<<"$(awk -F '\t' '{ print $1 }' <<<"$stack_completion_rows")"
 
 apply_stack_fixture() {
   local go_enabled="$1"
@@ -2228,6 +2235,8 @@ HOMEBREW_PREFIX='' OH_MY_DEVENV_SMOKE_COMPLETION_ROOT="$completion_system_fixtur
   eval "$(sed -n '/^check_desktop_font_fontconfig() {$/,/^}$/p' "$script_dir/check.sh")"
   fc-list() {
     local face
+    [[ "$#" == 3 && "$1" == -f && "$2" == '%{postscriptname}\n' && "$3" == ":family=$MAPLE_MONO_FAMILY" ]] \
+      || fail_test "Unexpected fc-list arguments: $*"
     for face in $MAPLE_MONO_POSTSCRIPT_NAMES; do printf '%s\n' "$face"; done
   }
   errors=0
@@ -2423,9 +2432,19 @@ case "$name" in
     esac
     ;;
   brew)
-    [[ "$1 $2" == 'bundle check' ]]
+    [[ "$#" == 5 && "$1 $2" == 'bundle check' && "$4" == --no-upgrade && "$5" == --verbose ]]
+    case "$3" in
+      --file="$CHECK_ROOT/bootstrap/manifests/system/Brewfile" | --file="$CHECK_ROOT/bootstrap/manifests/desktop/Brewfile")
+        [[ -f "${3#--file=}" ]]
+        ;;
+      *) exit 1 ;;
+    esac
     ;;
-  dpkg-query) printf 'install ok installed\n' ;;
+  dpkg-query)
+    [[ "$#" == 3 && "$1" == -W && "$2" == '-f=${Status}' && -n "$3" ]]
+    grep -Fxq -- "$3" <(sed 's/#.*//' "$CHECK_ROOT/bootstrap/manifests/"{system,desktop}/apt-packages.txt)
+    printf 'install ok installed\n'
+    ;;
   pacman) [[ "$1" == -Q ]] ;;
   selected-go)
     [[ "$#" == 3 && "$1 $2" == 'version -m' && "$3" == "$HOME/go/bin/"* && -x "$3" && -z "${GOROOT+x}" && "$GOTOOLCHAIN" == local ]]
@@ -2460,7 +2479,10 @@ case "$name" in
       *) exit 1 ;;
     esac
     ;;
-  fc-list) cat "$CHECK_ROOT/font-faces" ;;
+  fc-list)
+    [[ "$#" == 3 && "$1" == -f && "$2" == '%{postscriptname}\n' && "$3" == ":family=$CHECK_FONT_FAMILY" ]]
+    cat "$CHECK_ROOT/font-faces"
+    ;;
   ghostty)
     [[ "${FAIL_CHECK:-}" != ghostty ]] || exit 1
     [[ "$1" != --version ]] || printf 'ghostty fixture\n'
@@ -2539,7 +2561,7 @@ run_check_fixture() {
   shift
   env -i PATH="$check_stub_bin:$check_root/uv-bin:/usr/bin:/bin" HOME="$check_root/home" OSTYPE=linux \
     XDG_CONFIG_HOME="$check_root/home/.config" XDG_DATA_HOME="$check_root/data" \
-    XDG_STATE_HOME="$check_root/state" CHECK_ROOT="$check_root" \
+    XDG_STATE_HOME="$check_root/state" CHECK_ROOT="$check_root" CHECK_FONT_FAMILY="$MAPLE_MONO_FAMILY" \
     REAL_CHEZMOI="$(command -v chezmoi)" REAL_AWK="$(command -v awk)" \
     CHEZMOI_EXECUTABLE="${CHECK_CHEZMOI_EXECUTABLE-$check_stub_bin/chezmoi}" \
     CHECK_PLATFORM_DATA="$platform_data" FAIL_CHECK="${FAIL_CHECK:-}" \
@@ -3160,30 +3182,36 @@ fi
 assert_file_contains "$duplicate_overlay_errors" "duplicate local overlay example"
 assert_file_contains "$duplicate_overlay_errors" "duplicate local overlay location"
 
-trailing_xdg="$tmp_dir/trailing-xdg/"
-trailing_env_path="${trailing_xdg%/}/oh-my-devenv/env.sh"
-resolved_trailing_env="$(XDG_CONFIG_HOME="$trailing_xdg" local_overlay_expand "$env_overlay_literal" exact)"
-if [[ "$resolved_trailing_env" != "$trailing_env_path" ]]; then
-  fail_test "overlay resolution did not normalize a trailing XDG_CONFIG_HOME slash"
-fi
-if ! XDG_CONFIG_HOME="$trailing_xdg" local_overlay_matches_path "$trailing_env_path"; then
-  fail_test "overlay matching failed with a trailing XDG_CONFIG_HOME slash"
-fi
+(
+  overlay_fixture="$tmp_dir/overlay-path-fixture"
+  mkdir -p "$overlay_fixture"/{scripts,manifests}
+  cp "$script_dir/local-overlays.sh" "$overlay_fixture/scripts/"
+  printf '%s\n' \
+    $'fixture_exact\tfixture-exact.example\t$XDG_CONFIG_HOME/fixture.env\texact' \
+    $'fixture_glob\tfixture-glob.example\t$HOME/fixture/*.conf\tglob' \
+    >"$overlay_fixture/manifests/local-overlays.tsv"
+  # The resolver locates the synthetic manifest relative to the copied script.
+  # shellcheck source=/dev/null
+  source "$overlay_fixture/scripts/local-overlays.sh"
 
-special_home="$tmp_dir/home[smoke]"
-special_xdg="$tmp_dir/xdg[smoke]"
-special_ssh_overlay="$special_home/.ssh/config.d/smoke.conf"
-mkdir -p "$(dirname "$special_ssh_overlay")"
-touch "$special_ssh_overlay"
-if ! HOME="$special_home/" XDG_CONFIG_HOME="$special_xdg/" \
-  local_overlay_matches_path "$special_ssh_overlay"; then
-  fail_test "overlay matching treated HOME metacharacters as a glob"
-fi
-special_existing_overlays="$(HOME="$special_home/" XDG_CONFIG_HOME="$special_xdg/" \
-  local_overlay_existing_paths)"
-if ! grep -Fxq "$special_ssh_overlay" <<<"$special_existing_overlays"; then
-  fail_test "overlay discovery treated HOME metacharacters as a glob"
-fi
+  trailing_xdg="$tmp_dir/xdg[smoke]/"
+  exact_overlay="${trailing_xdg%/}/fixture.env"
+  resolved_overlay="$(XDG_CONFIG_HOME="$trailing_xdg" local_overlay_expand "$(local_overlay_location fixture_exact)" exact)"
+  [[ "$resolved_overlay" == "$exact_overlay" ]] \
+    || fail_test 'overlay resolution did not normalize a trailing XDG_CONFIG_HOME slash'
+  XDG_CONFIG_HOME="$trailing_xdg" local_overlay_matches_path "$exact_overlay" \
+    || fail_test 'overlay matching failed with a trailing XDG_CONFIG_HOME slash'
+
+  special_home="$tmp_dir/home[smoke]/"
+  glob_overlay="${special_home%/}/fixture/smoke.conf"
+  mkdir -p "$(dirname "$glob_overlay")"
+  touch "$glob_overlay"
+  HOME="$special_home" local_overlay_matches_path "$glob_overlay" \
+    || fail_test 'overlay matching treated HOME metacharacters as a glob'
+  existing_overlays="$(HOME="$special_home" local_overlay_existing_paths)"
+  grep -Fxq "$glob_overlay" <<<"$existing_overlays" \
+    || fail_test 'overlay discovery treated HOME metacharacters as a glob'
+)
 
 # Every inventory row names an existing example, and every example is
 # protected by exactly one inventory row.
@@ -3344,8 +3372,10 @@ backup_listing="$(HOME="$backup_home" XDG_CONFIG_HOME="$backup_home/.config" \
   chezmoi --config="$backup_config" --source="$repo_root" managed \
   --include=files --path-style=absolute --format= "$backup_home/.config")"
 while IFS= read -r backup_target; do
-  mkdir -p "$(dirname "$backup_target")"
-  printf '# pre-existing config\n' >"$backup_target"
+  backup_expected="$tmp_dir/backup-expected/${backup_target#"$backup_home/"}"
+  mkdir -p "$(dirname "$backup_target")" "$(dirname "$backup_expected")"
+  printf '# pre-existing config: %s\n' "${backup_target#"$backup_home/"}" >"$backup_expected"
+  cp "$backup_expected" "$backup_target"
 done <<<"$backup_listing"
 HOME="$backup_home" XDG_CONFIG_HOME="$backup_home/.config" \
   chezmoi --config="$backup_config" --source="$repo_root" execute-template \
@@ -3356,7 +3386,9 @@ env -i HOME="$backup_home" PATH="$tmp_dir/backup-bin:$PATH" \
 while IFS= read -r backup_target; do
   backup_copy="$(find "$backup_home/.local/state" -type f -path "*$backup_target")"
   [[ -n "$backup_copy" ]] || fail_test "hook 10 did not back up $backup_target"
-  cmp -s "$backup_target" "$backup_copy" || fail_test "hook 10 changed the backup of $backup_target"
+  backup_expected="$tmp_dir/backup-expected/${backup_target#"$backup_home/"}"
+  cmp -s "$backup_expected" "$backup_copy" || fail_test "hook 10 changed the backup of $backup_target"
+  cmp -s "$backup_expected" "$backup_target" || fail_test "hook 10 changed the original $backup_target"
 done <<<"$backup_listing"
 
 smoke_phase "Testing uninstall previews, backups, deletion, and state reset..."
@@ -3427,6 +3459,7 @@ uninstall_dangling_link="$(sed '/\/.config\//d' <<<"$uninstall_main_listing" | s
   || fail_test "uninstall test needs two managed fixture paths"
 mkdir -p "$(dirname "$uninstall_main_file")" "$(dirname "$uninstall_dangling_link")"
 printf 'managed fixture\n' >"$uninstall_main_file"
+cp "$uninstall_main_file" "$tmp_dir/uninstall-file.expected"
 ln -s "$uninstall_home/missing-link-target" "$uninstall_dangling_link"
 with_uninstall_fixture chezmoi --source="$repo_root" apply --exclude=scripts "$uninstall_config_home" >/dev/null
 # Inactive templates still own removal of their previous targets. Seed those
@@ -3455,6 +3488,7 @@ uninstall_owned_directory="$(with_uninstall_fixture bash -c \
   'source "$1"; first_run_backup_root' _ "$script_dir/common.sh")"
 mkdir -p "$uninstall_owned_directory"
 printf 'owned tree fixture\n' >"$uninstall_owned_directory/smoke-owned"
+cp "$uninstall_owned_directory/smoke-owned" "$tmp_dir/uninstall-tree.expected"
 uninstall_sentinel="$uninstall_home/unrelated/sentinel"
 mkdir -p "$(dirname "$uninstall_sentinel")"
 printf 'keep unrelated file\n' >"$uninstall_sentinel"
@@ -3545,11 +3579,19 @@ while IFS= read -r uninstall_target; do
   grep -Fxq "${uninstall_target#/}" "$tmp_dir/uninstall-archive-list" \
     || fail_test "uninstall archive omitted a removed file: $uninstall_target"
 done <<<"$uninstall_removed_files"
+if ! tar -P -xOzf "$uninstall_archive" "$uninstall_main_file" >"$tmp_dir/uninstall-file.restored" ||
+  ! cmp -s "$tmp_dir/uninstall-file.expected" "$tmp_dir/uninstall-file.restored"; then
+  fail_test "uninstall archive did not preserve bytes for $uninstall_main_file"
+fi
 [[ ! -e "$uninstall_owned_directory" ]] || fail_test "confirmed uninstall left an owned directory"
 uninstall_tree_archive="$(awk -v prefix="  $plain_ok_label backed-up " 'index($0,prefix)==1 {print substr($0,length(prefix)+1)}' "$uninstall_log" | sed -n '/\/tree-.*\.tgz$/p')"
 [[ -f "$uninstall_tree_archive" ]] || fail_test "confirmed uninstall did not back up the owned directory"
 tar -tzf "$uninstall_tree_archive" | grep -Fq '/smoke-owned' \
   || fail_test "uninstall tree archive omitted the owned directory contents"
+if ! tar -xOzf "$uninstall_tree_archive" "${uninstall_owned_directory##*/}/smoke-owned" >"$tmp_dir/uninstall-tree.restored" ||
+  ! cmp -s "$tmp_dir/uninstall-tree.expected" "$tmp_dir/uninstall-tree.restored"; then
+  fail_test 'uninstall tree archive did not preserve the owned sentinel bytes'
+fi
 for uninstall_bucket in scriptState entryState; do
   [[ "$(with_uninstall_fixture chezmoi --source="$repo_root" state get-bucket --bucket="$uninstall_bucket")" == '{}' ]] \
     || fail_test "confirmed uninstall did not clear $uninstall_bucket"
@@ -3763,7 +3805,16 @@ done
 if grep -Eq '^macos-' "$synthetic_linux_ghostty"; then
   fail_test "Linux Ghostty render must not contain macOS-only options"
 fi
-check_tool_manifest_parser "$repo_root/bootstrap/manifests/ecosystem/go-tools.txt" go_tool_binary_name
+go_requirements="$(manifest_entries "$repo_root/bootstrap/manifests/ecosystem/go-tools.txt")" \
+  || fail_test 'Could not read the Go tool manifest'
+if [[ -n "$go_requirements" ]]; then
+  while IFS= read -r go_requirement; do
+    [[ -n "$(go_tool_binary_name "$go_requirement")" ]] \
+      || fail_test "Could not derive a command name from Go tool entry: $go_requirement"
+    go_tool_version "$go_requirement" >/dev/null \
+      || fail_test "Invalid pin in the Go tool manifest: $go_requirement"
+  done <<<"$go_requirements"
+fi
 uv_requirements="$(read_uv_tool_requirements "$repo_root/bootstrap/manifests/ecosystem/uv-tools.txt" "$full_stacks")" \
   || fail_test 'the uv reader rejected the production manifest'
 [[ -n "$uv_requirements" ]] || fail_test 'the uv manifest declares no tools'

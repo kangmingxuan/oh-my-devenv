@@ -127,10 +127,29 @@ static class Phase4Stub
         return 94;
     }
 
-    public static bool TryCompletion(string program, string command)
+    public static bool TryCompletion(string program, string[] args)
     {
-        if (command != "completion powershell" && command != "generate-shell-completion powershell" &&
-            command != "--generate-shell-completion powershell" && command != "--completion ps1")
+        if (args.Length != 2)
+            return false;
+        string expected;
+        switch (program)
+        {
+            case "uv": case "ruff":
+                expected = "generate-shell-completion powershell";
+                break;
+            case "uvx":
+                expected = "--generate-shell-completion powershell";
+                break;
+            case "chezmoi": case "golangci-lint": case "dlv": case "mise":
+                expected = "completion powershell";
+                break;
+            case "bat":
+                expected = "--completion ps1";
+                break;
+            default:
+                return false;
+        }
+        if (String.Join(" ", args) != expected)
             return false;
         File.AppendAllText(Path.Combine(Root, "completion-generators.log"), program + "\n");
         string suggestion = program == "uv" ? "tool" : "fixture-result";

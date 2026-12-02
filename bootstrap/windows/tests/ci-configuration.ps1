@@ -253,7 +253,7 @@ class Stub
     {
         Console.OutputEncoding = System.Text.Encoding.UTF8;
         string program = Path.GetFileNameWithoutExtension(Environment.GetCommandLineArgs()[0]);
-        if (Phase4Stub.TryCompletion(program, String.Join(" ", args)))
+        if (Phase4Stub.TryCompletion(program, args))
             return 0;
         if (program == "winget")
         {
@@ -777,11 +777,12 @@ try {
         Initialize-FixtureMiseInventory -Versions $miseVersions
     }
     $profileBody = Join-Path $destination '.config/oh-my-devenv/powershell/profile.ps1'
-    $profileEnvironment = Join-Path $destination '.config/oh-my-devenv/powershell/environment.ps1'
-    $profileStack = Join-Path $destination '.config/oh-my-devenv/powershell/stack-go.txt'
     $profileCompletionLoader = Join-Path $destination '.config/oh-my-devenv/powershell/completions.ps1'
     $profileOverlay = Join-Path $destination '.config/oh-my-devenv/powershell/profile.local.ps1'
-    $poshTheme = Join-Path $destination '.config/oh-my-devenv/powershell/robbyrussell.omp.json'
+    $poshThemes = @(Get-ChildItem -LiteralPath (Join-Path $source 'dot_config/oh-my-devenv/powershell') -Filter '*.omp.json' -File)
+    if ($poshThemes.Count -ne 1) { throw 'Expected one managed Oh My Posh theme.' }
+    $poshThemeName = $poshThemes[0].Name
+    $poshTheme = Join-Path (Split-Path -Parent $profileBody) $poshThemeName
     $sshConfig = Join-Path $destination '.ssh/config'
     $sshOverlay = Join-Path $destination '.ssh/config.d/oh-my-devenv-fixture.conf'
     $terminalFragment = Join-Path $destination 'AppData/Local/Microsoft/Windows Terminal/Fragments/oh-my-devenv/desktop.json'
@@ -1086,11 +1087,7 @@ throw 'Fixture completion could not load.'
         $installedBody = [IO.File]::ReadAllText($profileBody)
         $originalProbePath = $env:PATH
         try {
-            $probeEntries = @(
-                (Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'mise/shims')
-                (Join-Path $HOME '.local/bin')
-                $env:GOBIN
-            )
+            $probeEntries = $managedPath
             $env:PATH = ($probeEntries + $originalProbePath) -join ';'
             foreach ($missingEntry in $probeEntries) {
                 $keptEntries = ($probeEntries | Where-Object { $_ -ne $missingEntry }) -join ';'
@@ -1107,11 +1104,15 @@ $env:OH_MY_DEVENV_PROFILE_LOADED = '1'
             $env:PATH = $originalProbePath
             Set-FixtureText -Path $profileBody -Content $installedBody
         }
-        $alternateTheme = Join-Path (Split-Path -Parent $poshTheme) 'fixture.omp.json'
+        $alternateThemeName = "fixture-alternate-$poshThemeName"
+        $alternateTheme = Join-Path (Split-Path -Parent $poshTheme) $alternateThemeName
         Copy-Item -LiteralPath $poshTheme -Destination $alternateTheme
         try {
-            Set-FixtureText -Path $profileBody -Content ($installedBody.Replace('robbyrussell.omp.json', 'fixture.omp.json'))
-            Assert-FixtureCheckFailure -Pattern '(?s)Oh My Posh did not load the managed theme\..*robbyrussell\.omp\.json'
+            $mutatedBody = $installedBody.Replace($poshThemeName, $alternateThemeName)
+            if ($mutatedBody -ceq $installedBody) { throw "The profile did not reference '$poshThemeName'." }
+            Set-FixtureText -Path $profileBody -Content $mutatedBody
+            $expectedTheme = [regex]::Escape($poshThemeName)
+            Assert-FixtureCheckFailure -Pattern "(?s)Oh My Posh did not load the managed theme\..*$expectedTheme"
         } finally {
             Set-FixtureText -Path $profileBody -Content $installedBody
             [IO.File]::Delete($alternateTheme)
@@ -1415,19 +1416,18 @@ if ($env:OH_MY_DEVENV_PROFILE_LOADED -cne '1' -or $env:OH_MY_DEVENV_POSH_CONFIG 
             throw "Hook 55 missed the installed tool '$tool'."
         }
     }
+    $managedFiles = @(Get-ManagedFile -Executable $chezmoi.Source -Config $config -Source $source -Destination $destination)
+    if (-not $managedFiles.Count) { throw 'Expected managed files before uninstall.' }
     Assert-FixturePathUninstall -Options @{ Apply = $true; Config = $config; BackupRoot = $uninstallBackupRoot }
     Assert-FixtureCompletionUninstall -Owned $ownedCompletions -UserFile $unownedCompletion -UserBytes $unownedCompletionBytes
     $state = (Invoke-FixtureChezmoi -Arguments @('state', 'dump')).Stdout | ConvertFrom-Json -AsHashtable
     if ($state.scriptState.Count -or $state.entryState.Count) {
         throw 'Uninstall did not reset the chezmoi script and entry state.'
     }
-    foreach ($target in @($gitConfig, $miseConfig, $profileBody, $profileEnvironment, $profileStack, $profileCompletionLoader, $sshConfig)) {
-        if ([IO.File]::Exists($target)) {
+    foreach ($target in $managedFiles) {
+        if ($null -ne (Get-FileAttribute -Path $target)) {
             throw "Uninstall kept managed target '$target'."
         }
-    }
-    if ([IO.File]::Exists($terminalFragment)) {
-        throw 'Uninstall kept the Terminal fragment.'
     }
     Assert-FixtureFontState -State $fontState -Target $fontTarget
     Confirm-WinGetPackage -ManifestPath @($packageManifestPath, (Join-Path $source 'bootstrap/manifests/desktop/winget-packages.json'))
