@@ -351,7 +351,7 @@ bat
 
 - 读取 `bootstrap/manifests/shell/completions.txt`，每行声明一个命令。在当前机器上按命令和 shell 检测原生文件。macOS 检查 Homebrew site-functions，Linux Zsh 检查系统 site-functions 和 vendor-completions，Linux Bash 检查系统 bash-completion 文件。仅生成缺失的资产
 - 按平台应用统一的 shell 策略：Linux 可生成 Bash 与 Zsh 资产，macOS 只可生成 Zsh 资产，且都只在没有原生文件时生成
-- 每次 apply 都用当前工具重新生成受管补全内容。逐字节与已安装文件比较，只写入缺失或有变化的文件。
+- 每次 apply 都根据当前来源构建选中的受管补全内容。逐字节与已安装文件比较，只写入缺失或有变化的文件。
 - 各命令的生成适配器保留在脚本中，因为各 CLI 通过不同的子命令或参数暴露补全生成。唯一的适配例外是将 Debian 包自带的 `batcat` 补全包装为 `bat`。存在原生 `bat` 文件时（例如 Arch 的包），不生成 `bat` 资产
 - 以原子方式写入每个资产，生成失败时保留先前有效的文件
 - 如果补全目标已存在，则要求它是带归属标记的普通文件。遇到符号链接或其他不符合条件的项时，拒绝覆盖并报错停止安装。

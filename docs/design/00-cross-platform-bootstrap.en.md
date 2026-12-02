@@ -353,7 +353,7 @@ Notes:
 
 - Read `bootstrap/manifests/shell/completions.txt`, with one command per line. Detect native files per command and shell on the running machine. Use Homebrew site-functions on macOS, system site-functions and vendor-completions for Linux Zsh, and system bash-completion files for Linux Bash. Generate only missing assets
 - Apply one shell policy per platform: Linux may receive Bash and Zsh assets, macOS Zsh assets only, in each case only where no native file exists
-- On every apply, regenerate managed completion content from current tools. Compare it with the installed file byte for byte and write only missing or changed files.
+- On every apply, construct the selected managed completion content from its current source. Compare it with the installed file byte for byte and write only missing or changed files.
 - Keep the command-specific generator adapters in the script, because the CLIs expose completion generation through different subcommands and flags; the one adapter exception wraps Debian package-owned `batcat` completion as `bat`. Where native `bat` files exist, as in the Arch package, no `bat` asset is generated
 - Write each asset atomically so a failing generator leaves the previous valid file in place
 - If a completion target already exists, require a marked regular file. Refuse to overwrite any other item, including a symlink, and stop with an error.
