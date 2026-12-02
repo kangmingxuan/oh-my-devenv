@@ -123,7 +123,7 @@ hook 和部署文件都通过 `.chezmoiignore` 做门控：
 | 30 | 安装 mise | `mise` 不在 `PATH` 上时，用 winget 安装 mise | 4 |
 | 40 | 运行时 | `mise install` | 4 |
 | 50 | 生态工具 | 按共享 manifest 安装 Go 和 uv 工具 | 4 |
-| 51 | Agent CLI | 启用 [agents 栈](03-optional-stacks.zh.md#11-agents-栈设计)时安装缺失的启动器 | 4 |
+| 51 | Agent CLI | 启用 [agents 栈](03-optional-stacks.zh.md#11-agents-栈设计)时安装缺失的启动器 | 可选栈阶段 4（v0.9.0） |
 | 55 | Shell 补全 | `run_after_`，每次 apply。根据共享 shell 清单和当前 `PATH` 更新 PowerShell 补全。 | 5 |
 | 60 | 环境检查 | `check.ps1` | 2 |
 
@@ -169,13 +169,13 @@ hook 20 的设备策略规则停止 apply。
 在 chezmoi 进程中运行的每个 hook，都继承 chezmoi 启动时的 `PATH`。安装器修改持久化的用户或机器 `Path`，不会改变这个进程环境。因此，一个共享辅助函数在每个 hook 开始时构建 hook 环境：
 
 1. 读取当前的机器 `Path` 和用户 `Path`。
-2. 把 `%LOCALAPPDATA%\mise` 下的 mise shims 目录和 `~/.local/bin` 放到最前面。启用 Go 栈时，也加入 `$GOBIN`。
-3. 启用 Go 栈时，保留已有的 `GOPATH` 和 `GOBIN` 值。`GOPATH` 为空时设为 `~/go`。`GOBIN` 为空时设为第一个 `GOPATH` 条目下的 `bin` 目录。
+2. 对请求受管路径的调用方，把 `%LOCALAPPDATA%\mise` 下的 mise shims 目录和 `~/.local/bin` 放到最前面。
+3. 对支持 Go 的调用方，启用 Go 栈时保留已有的 `GOPATH` 和 `GOBIN` 值，并把 `$GOBIN` 放到最前面。`GOPATH` 为空时设为 `~/go`。`GOBIN` 为空时设为第一个 `GOPATH` 条目下的 `bin` 目录。
 
 阶段 3 的 hook 辅助函数合并进程、机器和当前用户的 `Path`。WinGet 把用户级便携包路径写入
 `HKCU\Environment\Path`。支持符号链接时，使用
 `%LOCALAPPDATA%\Microsoft\WinGet\Links`。否则 WinGet 可以加入包目录。
-检查器在 hook 20 之后重读这些值。hook 30、40、50 和检查器也会把受管目录放到本进程的 `PATH` 前面。启用 Go 栈时，它们保留已有的 `GOPATH` 和 `GOBIN` 值，只在变量为空时设置默认值。
+检查器在 hook 20 之后重读这些值。hook 30 和 40 把 mise shims 和 `~/.local/bin` 放到 `PATH` 前面。启用 Go 栈时，hook 50、hook 51、补全安装器和检查器还会设置缺失的 Go 默认值，并把 `$GOBIN` 放到前面。
 [WinGet 便携包安装器](https://github.com/microsoft/winget-cli/blob/master/src/AppInstallerCLICore/PortableInstaller.cpp)、
 [WinGet Path 注册表实现](https://github.com/microsoft/winget-cli/blob/master/src/AppInstallerCommonCore/PathVariable.cpp)。
 
@@ -183,7 +183,7 @@ hook 20 的设备策略规则停止 apply。
 
 用户决定把受管目录加入持久化的用户 `Path`（第 2 节）。从 Windows shell 启动的应用（例如从开始菜单启动的 IDE）不会加载 PowerShell profile。持久化条目让这些应用也能找到受管工具。
 
-- hook 15 在每次 apply 时，把 mise shims 目录和 `~/.local/bin` 加入 `HKCU\Environment` 中的用户 `Path`。启用 Go 栈时，它也加入 `$GOBIN`。关闭 Go 栈后，已有的 `$GOBIN` 条目及其归属记录保留，供卸载使用。
+- hook 15 在每次 apply 时，把 mise shims 目录和 `~/.local/bin` 加入 `HKCU\Environment` 中的用户 `Path`。启用 Go 栈时，它也加入 `$GOBIN`。关闭 Go 栈后，已有的 `$GOBIN` 条目保留。只有 hook 15 添加并记录的条目才会在卸载时移除。
 - 只添加缺失的条目。绝不重复添加同一条目。保留其他所有条目及其顺序。
 - 写入解析后的目录路径。不要新增 `%GOBIN%` 引用，因为 `GOBIN` 不持久化。
 - 写入注册表前，把每个缺失条目记录到有效 LocalApplicationData 目录下的 `oh-my-devenv/user-path.json`。重复 apply 保留这份记录，并添加仍然缺失的条目。apply 时已存在的条目不会因此新增到记录中。如果用户 `Path` 中之后不再有该受管目录，下一次 apply 会添加它；如果记录中尚无该条目，也会记录它。
@@ -251,8 +251,7 @@ hook 10 在文件内容上沿用 Unix 的约定：首次 apply 覆盖目标之�
 现在不为生态 manifest 设计逐条目的平台标记。只有某个具体条目在 Windows 上失败时才加。届时针对该情况设计最小的标记，并按 `AGENTS.md` 的要求，在同一次改动中更新该 manifest 的所有读取方。
 
 Bash 和 PowerShell 各自读取共享清单。对于 `uv-tools.txt` 和 `completions.txt`，
-chezmoi 的 `selected-manifest-rows` 模板 partial 也会校验条目，为 hook 哈希和
-补全指纹提供输入。Unix smoke 套件覆盖模板渲染。清单格式变化时，在同一次改动中更新
+chezmoi 的 `selected-manifest-rows` 模板 partial 会校验条目，供 hook 50 计算哈希和 hook 55 选择栈。Unix smoke 套件覆盖模板渲染。清单格式变化时，在同一次改动中更新
 所有相关读取器及其测试。
 
 ## 9. 配置目标
@@ -466,10 +465,6 @@ Node 24.21.0、Python 3.13.16、usage 6.12.0 和 uv 0.11.33。mise 数据目录�
 匹配的 Microsoft Visual C++ 2015+ Redistributable。缺少该运行库时，请在 apply 前
 由设备管理员预装。
 
-
-| 事项 | 阶段 |
-| --- | --- |
-| 实际生效的脚本执行策略是否允许 chezmoi 运行 `.ps1` hook，以及不允许时的停止条件。不绕过设备策略。PowerShell 7 与 Windows PowerShell 5.1 分开存储执行策略设置。组策略可以让它使用 Windows PowerShell 的策略设置，所以要在 `pwsh` 下检查实际生效的策略。 | 2 |
 
 阶段 5 在 `c30194a` 上的托管运行通过了所有作业。Windows smoke 通过了 132 项 Pester
 测试，跳过一项。Windows apply 作业安装了七个 PowerShell 补全。由于 `bat` 不在

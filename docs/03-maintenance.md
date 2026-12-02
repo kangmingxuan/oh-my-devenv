@@ -21,7 +21,7 @@ environment product.
 4. **Reproducible bootstrap.** Changes to executable bootstrap behavior must
    keep the appropriate checks in the canonical [`CONTRIBUTING.md` validation
    policy](../CONTRIBUTING.md#local-validation) passing and keep a clean-machine
-   bootstrap working on macOS, Ubuntu/Debian, and Arch Linux.
+   bootstrap working on macOS, Ubuntu/Debian, Arch Linux, and native Windows.
 5. **Validate behavior, not duplicated facts.** Tests enforce parsing,
    rendering, syntax, permissions, boundaries, and behavior. They do not restate
    literal configuration values that already have a canonical source file.
@@ -163,25 +163,27 @@ Re-record when a runtime major version moves. The GIF shows the versions that
 Third-party dependencies pulled in by this repository fall into these
 categories:
 
-- **System packages** (`apt`, `pacman`, Homebrew): bump the manifest files
+- **System packages** (`apt`, `pacman`, Homebrew, WinGet): bump the manifest files
   (`bootstrap/manifests/system/apt-packages.txt`,
   `bootstrap/manifests/system/pacman-packages.txt`,
-  `bootstrap/manifests/system/Brewfile`). Prefer stable distro names over
+  `bootstrap/manifests/system/Brewfile`,
+  `bootstrap/manifests/system/winget-packages.json`). Prefer stable distro names over
   version pins.
 - **Desktop assets**: keep the explicit, all-or-nothing platform bundle in
   `bootstrap/manifests/desktop/`. The macOS Brewfile owns Ghostty, its font
   cask, and OrbStack; the Ubuntu 26.04+ apt manifest and Arch pacman manifest
-  own Ghostty and Fontconfig; `maple-mono-nf-cn.env` declares the font family
-  and required faces shared by the Linux installer, the environment check, and
-  the managed Ghostty and Fontconfig templates, and pins the Linux font archive
-  URL and SHA-256 digest. Other GUI apps and personal CLIs stay outside this
+  own Ghostty and Fontconfig; `winget-packages.json` declares Windows desktop
+  packages. `maple-mono-nf-cn.env` declares the font family and required faces
+  for Linux and Windows installers, checks, and managed templates. It pins the
+  archive URL and SHA-256 digest for Linux and Windows. Other GUI apps and personal CLIs stay outside this
   repository's bootstrap contract.
 - **Shell assets** (oh-my-zsh and plugins): managed by explicit Git
   clone/update. The upstream repository is captured in
   `bootstrap/manifests/shell/oh-my-zsh-plugins.txt`. That manifest uses a strict
-  two-field, order-sensitive contract shared by four readers (`dot_zshrc.tmpl`,
-  `install-oh-my-zsh-assets.sh`, `bootstrap/scripts/check.sh`, and
-  `bootstrap/tests/smoke/render-contracts.sh`); adding a field or special case means updating all four.
+  two-field, order-sensitive contract shared by five readers (`dot_zshrc.tmpl`,
+  `install-oh-my-zsh-assets.sh`, `bootstrap/scripts/check.sh`,
+  `bootstrap/tests/smoke/render-contracts.sh`, and `bootstrap/tests/smoke/checker.sh`).
+  Update all five when adding a field or special case.
 - **Shell completions**: `bootstrap/manifests/shell/completions.txt` lists one
   command per line with an optional tab-separated owner from
   `bootstrap/manifests/stacks.txt`. The installer detects native assets per command and shell
@@ -241,7 +243,7 @@ and validate every row before selecting tools.
 `bootstrap/scripts/check.sh` validates the same declared inventories the
 installers consumed instead of a second tool list: apt manifests through
 `dpkg-query`, pacman manifests through `pacman -Q`, Brewfiles through
-`brew bundle check`, the mise configuration through `mise ls --missing`, the
+`brew bundle check`, the mise configuration through `mise ls --current --missing`, the
 ecosystem manifests through the checks below, the completion manifest through the
 installer's `check` action, and the font manifest's family and faces through
 Fontconfig on Linux or the user font directory on macOS. Adding an ordinary
@@ -502,8 +504,8 @@ the pull request cannot merge.
 1. Seed pre-existing user files and render the chezmoi config at its default
    location.
 2. Apply, then require `All checks passed.` from the final hook and a passing
-   `bootstrap/scripts/check.sh`. Confirm the first-run backup and the
-   preservation of unmanaged files.
+   `bootstrap/scripts/check.sh`. Confirm the first-run backup contains the
+   seeded Zsh and mise files.
 3. Apply again without changes. Hook 60 must report success. Hooks 50 and 51
    must stay skipped. Hook 55 runs on every apply. The standalone check must
    still pass.
@@ -590,8 +592,8 @@ deletion. It preserves unmarked files and symlinks in the completion directories
 ### Chezmoi `--source` checkouts
 
 Uninstall preserves the source checkout at every location, including
-`~/.local/share/chezmoi`. Remove it manually if needed. Run `chezmoi apply` from
-the retained checkout when you want to restore the baseline.
+`~/.local/share/chezmoi`. Remove it manually if needed. To restore from a retained
+checkout, run `chezmoi --source=/absolute/path/to/retained-checkout apply`.
 
 ### CI Coverage
 
@@ -609,7 +611,7 @@ run before using `--confirm` on a real machine.
 - `docs/01-onboarding.md` — five-minute first-run walkthrough (ordered steps
   from clean laptop to baseline).
 - `docs/02-reference.md` — bootstrap hooks, installed tools, day-to-day
-  commands, and the full environment-variable / flag reference.
+  commands, and common environment variables and flags.
 - `CONTRIBUTING.md` — contributor workflow and scope rules.
 - `docs/design/01-release-and-versioning.en.md` — release and versioning policy.
 - `CHANGELOG.md` — human-readable release history. Every PR that ships a

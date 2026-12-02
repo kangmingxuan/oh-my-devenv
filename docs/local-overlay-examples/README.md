@@ -27,9 +27,8 @@ is the authority for overlay locations; uninstall protection reads it directly.
 
 Every file in this directory ends in `.example` on purpose:
 
-- `chezmoi` never deploys them to `$HOME`. The repo's `.chezmoiignore` already
-  matches `docs/**`, and the `.example` suffix is a second belt: even a mistaken
-  removal of that ignore rule would not turn an example into a live overlay.
+- The `docs/**` rule in `.chezmoiignore` keeps these files out of `$HOME`.
+  The `.example` suffix keeps their names from matching live overlay slots.
 - The suffix makes it obvious in code review that the file is documentation,
   not something that ships live. Grepping for `.example` quickly enumerates
   every "safe to read" template in the repo.
@@ -114,8 +113,8 @@ mise config ls
 mise current
 ```
 
-No bootstrap hook tracks this overlay, so an overlay edit alone does not make
-`chezmoi apply` install, rebuild, or check anything. `mise use --path` installs the
+An overlay edit alone does not trigger hook 40 or hook 50. Hook 60 still checks
+the effective global mise configuration on each full apply. `mise use --path` installs the
 tool itself. After `mise config set`, install the new selection with
 `(cd / && mise install <tool>)`. When the overlay changes the Python version,
 also rebuild the uv tools as described in

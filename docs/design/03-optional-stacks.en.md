@@ -297,7 +297,7 @@ A changed hash schedules a hook, but the command it runs still needs the selecti
 - Parser homes:
   - Unix: add a side-effect-free sourced helper, for example `bootstrap/scripts/uv-tools.sh`, that reads and selects uv rows. `install-uv-tools.sh` and `check.sh` source it. Hook 50 hashes it. Do not put the reader in `install-uv-tools.sh`, which validates arguments and installs at top level.
   - Windows: keep the parser in `ecosystem.ps1`, where `Read-UvToolManifest` lives today.
-  - Do not change `common.sh` or `common.ps1` for this. The rendered `run_onchange` hooks from 20 onward hash them on each platform. With the desktop baseline off, Unix hook 22 renders an empty body, and Windows omits hook 22 from the managed source state. On each v0.6.0 machine, the next supported full apply after such a change would rerun the system package hook 20 and the downstream hooks whose rendered inputs changed.
+  - Do not change `common.sh` or `common.ps1` for this. The rendered `run_onchange` hooks from 20 onward hash them on each platform. With the desktop baseline off, Unix hook 22 renders an empty body, and Windows omits hook 22 from the managed source state. In v0.6.0, Windows hook 55 also included `common.ps1` in its completion fingerprint. On each v0.6.0 machine, the next supported full apply after such a change would rerun the system package hook 20 and the downstream hooks whose rendered inputs changed.
 - Turning the stack off skips those entries in install and check. Installed tools stay, as in D6. The user removes them with `uv tool uninstall`. The completion installer prunes the owned `ruff` completion.
 
 ### P6. Hook triggers for a stack outside the mise tool table

@@ -1,8 +1,8 @@
 # Reference
 
 A lookup page for the things you reach for after the first install: the bootstrap
-hooks, what actually gets installed, the day-to-day commands, and every
-environment variable the baseline understands.
+hooks, what actually gets installed, the day-to-day commands, and common
+environment variables and flags.
 
 For the guided first-run story, read [`01-onboarding.md`](01-onboarding.md). For
 copy-paste customization, see [`local-overlay-examples/README.md`](local-overlay-examples/README.md).
@@ -40,12 +40,14 @@ They verify selected Go tools against the command path and module version in
 the manifest. They verify pinned uv tools against the installed version and
 require unpinned uv tools to be listed by uv.
 
-The main source manages configuration through `dot_config/` at `$HOME/.config`.
+On Unix, the main source manages configuration through `dot_config/` at `$HOME/.config`.
 It manages the config directory as 0755 and the three config files as 0644.
-The first-run backup copies pre-existing main-source file and symlink targets,
+The Unix first-run backup copies pre-existing main-source file and symlink targets,
 skipping dangling symlinks, to the same
 absolute path beneath
 `${XDG_STATE_HOME:-$HOME/.local/state}/chezmoi-first-run-backup/<timestamp>/`.
+On Windows, the first-run backup uses `oh-my-devenv/chezmoi-first-run-backup`
+under the effective LocalApplicationData folder. See [Windows backups and profile](01-onboarding.md#backups-and-profile).
 Ghostty and Fontconfig templates render empty when inactive. chezmoi then removes
 previously deployed files. Local overlays remain user-owned.
 
@@ -64,7 +66,7 @@ is the source of truth for exact packages and pinned versions.
 | Desktop packages | `pacman` (Arch Linux outside WSL) | [`bootstrap/manifests/desktop/pacman-packages.txt`](../bootstrap/manifests/desktop/pacman-packages.txt) | Ghostty and Fontconfig |
 | Desktop packages | WinGet (native Windows) | [`bootstrap/manifests/desktop/winget-packages.json`](../bootstrap/manifests/desktop/winget-packages.json) | PowerToys |
 | Desktop terminal | `apt` + managed config (Ubuntu 26.04+) | [`bootstrap/manifests/desktop/apt-packages.txt`](../bootstrap/manifests/desktop/apt-packages.txt) | Ghostty, Fontconfig support, and a Ghostty-specific font-discovery workaround |
-| Desktop font | verified archive (Arch Linux / Ubuntu 26.04+) | [`bootstrap/manifests/desktop/maple-mono-nf-cn.env`](../bootstrap/manifests/desktop/maple-mono-nf-cn.env) | the font family and required faces shared with the check and the Ghostty/Fontconfig templates, plus the pinned Linux release installed under the user data directory |
+| Desktop font | verified archive (Arch Linux / Ubuntu 26.04+ / native Windows) | [`bootstrap/manifests/desktop/maple-mono-nf-cn.env`](../bootstrap/manifests/desktop/maple-mono-nf-cn.env) | the font family and required faces shared with the check and the Ghostty/Fontconfig templates, plus the pinned archive installed under the Linux user data directory or the Windows user font directory, and the Windows Terminal fragment |
 | Runtimes and binary tools | [mise](https://mise.jdx.dev/) | [`dot_config/mise/config.toml.tmpl`](../dot_config/mise/config.toml.tmpl) | python, uv, usage. The Node.js stack adds node. The Go stack adds go and golangci-lint. |
 | Go tools | `go install` | [`bootstrap/manifests/ecosystem/go-tools.txt`](../bootstrap/manifests/ecosystem/go-tools.txt) | gopls and dlv when the Go stack is enabled |
 | Python tools | `uv tool` | [`bootstrap/manifests/ecosystem/uv-tools.txt`](../bootstrap/manifests/ecosystem/uv-tools.txt) | pre-commit. The Python tools stack adds ruff and basedpyright. |
@@ -233,8 +235,8 @@ contains a direct mise tool installation entry.
 ### Restricted networks
 
 Export each tool's native variable in
-`$XDG_CONFIG_HOME/oh-my-devenv/bootstrap.env`; every bootstrap script sources it
-through `bootstrap/scripts/common.sh`, and shells never read it. Examples are
+`$XDG_CONFIG_HOME/oh-my-devenv/bootstrap.env`. Unix hooks and scripts that source
+`bootstrap/scripts/common.sh` read it. Shells never read it automatically. Examples are
 `GOPROXY`, `UV_INDEX_URL`, `HOMEBREW_API_DOMAIN`, and `HOMEBREW_BOTTLE_DOMAIN`.
 Two downloads have no native variable, so the baseline reads its own:
 
@@ -264,14 +266,15 @@ ignore inherited `ZSH` and `ZSH_CUSTOM` values.
 | Variable | Default | Effect |
 |----------|---------|--------|
 | `MISE_DATA_DIR` | `$XDG_DATA_HOME/mise` | mise's data root. Its `shims` subdirectory is the default shim directory. |
-| `MISE_SHIMS_DIR` | `$MISE_DATA_DIR/shims` | mise's shim directory. The managed shells and the bootstrap hooks put it on `PATH`. |
+| `MISE_SHIMS_DIR` | `$MISE_DATA_DIR/shims` | mise's shim directory. On Unix, the managed shells and bootstrap hooks put it on `PATH`. |
 
-The shells and hooks resolve the shim directory with mise's own precedence:
+On Unix, the managed shells and hooks resolve the shim directory with mise's own precedence:
 `MISE_SHIMS_DIR`, then `MISE_DATA_DIR`, then `XDG_DATA_HOME`. Export these
 variables before starting the shell or running `chezmoi`, or put them in
 `bootstrap.env` for the hooks. The shell `env.sh` overlay loads after the
 baseline builds `PATH`, so a value set only there does not move the shim
-directory on `PATH`.
+directory on `PATH`. On Windows, the managed profile and hooks use
+`%LOCALAPPDATA%\mise\shims`.
 
 The managed `$XDG_CONFIG_HOME/mise/config.toml` disables GitHub attestation
 verification (`github_attestations` and `aqua.github_attestations`) because

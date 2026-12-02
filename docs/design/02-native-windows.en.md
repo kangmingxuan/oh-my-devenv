@@ -126,7 +126,7 @@ Keep the Unix hook numbers, so the order of the layers is the same on every plat
 | 30 | Install mise | Install mise with winget when `mise` is not on `PATH` | 4 |
 | 40 | Runtimes | `mise install` | 4 |
 | 50 | Ecosystem tools | Go and uv tools from the shared manifests | 4 |
-| 51 | Agent CLIs | Install missing launchers when the [agents stack](03-optional-stacks.en.md#11-agents-stack-design) is enabled | 4 |
+| 51 | Agent CLIs | Install missing launchers when the [agents stack](03-optional-stacks.en.md#11-agents-stack-design) is enabled | Optional stacks phase 4 (v0.9.0) |
 | 55 | Shell completions | `run_after_`, every apply. Reconcile PowerShell completions against the shared shell inventory and current `PATH`. | 5 |
 | 60 | Environment check | `check.ps1` | 2 |
 
@@ -179,15 +179,15 @@ List returns owned scripts, including obsolete entries, for uninstall.
 Every hook that runs in the chezmoi process inherits the `PATH` that chezmoi started with. An installer that changes the persistent user or machine `Path` does not change that process environment. A shared helper therefore builds the hook environment at the start of each hook:
 
 1. Read the current machine and user `Path` values.
-2. Prepend the mise shims directory under `%LOCALAPPDATA%\mise` and `~/.local/bin`. When the Go stack is enabled, also prepend `$GOBIN`.
-3. When the Go stack is enabled, keep existing `GOPATH` and `GOBIN` values. If `GOPATH` is empty, set it to `~/go`. If `GOBIN` is empty, set it to the `bin` directory under the first `GOPATH` entry.
+2. For managed-path callers, prepend the mise shims directory under `%LOCALAPPDATA%\mise` and `~/.local/bin`.
+3. For Go-aware callers with the Go stack enabled, keep existing `GOPATH` and `GOBIN` values and prepend `$GOBIN`. If `GOPATH` is empty, set it to `~/go`. If `GOBIN` is empty, set it to the `bin` directory under the first `GOPATH` entry.
 
 In phase 3, the hook helper merges the process, machine, and current user
 `Path` values. WinGet writes user-scope portable paths to
 `HKCU\Environment\Path`. With symlink support, it uses
 `%LOCALAPPDATA%\Microsoft\WinGet\Links`. Without it, WinGet can
 add the package directory. The checker reads those values again after
-hook 20. Hooks 30, 40, 50, and the checker also prepend the managed directories to their process `PATH`. When the Go stack is enabled, they keep existing `GOPATH` and `GOBIN` values and set defaults only when those variables are empty.
+hook 20. Hooks 30 and 40 prepend the mise shims and `~/.local/bin`. Hook 50, hook 51, the completion installer, and the checker also set missing Go defaults and prepend `$GOBIN` when the Go stack is enabled.
 [WinGet portable installer](https://github.com/microsoft/winget-cli/blob/master/src/AppInstallerCLICore/PortableInstaller.cpp),
 [WinGet Path registry implementation](https://github.com/microsoft/winget-cli/blob/master/src/AppInstallerCommonCore/PathVariable.cpp).
 
@@ -195,7 +195,7 @@ hook 20. Hooks 30, 40, 50, and the checker also prepend the managed directories 
 
 The user decided to add the managed directories to the persistent user `Path` (section 2). Applications started from the Windows shell, such as an IDE launched from the Start menu, do not load the PowerShell profile. The persistent entries let them find the managed tools.
 
-- Hook 15 adds the mise shims directory and `~/.local/bin` to the user `Path` in `HKCU\Environment` on every apply. It also adds `$GOBIN` when the Go stack is enabled. After opt-out, an existing `$GOBIN` entry and its ownership record remain for uninstall.
+- Hook 15 adds the mise shims directory and `~/.local/bin` to the user `Path` in `HKCU\Environment` on every apply. It also adds `$GOBIN` when the Go stack is enabled. After opt-out, an existing `$GOBIN` entry remains. Uninstall removes it only if hook 15 added and recorded it.
 - Add only missing entries. Never add an entry twice. Keep every other entry and its order.
 - Write the resolved directory paths. Do not add a new `%GOBIN%` reference, because `GOBIN` is not persisted.
 - Record each missing entry in `oh-my-devenv/user-path.json` under the effective LocalApplicationData folder before writing the registry. Reapply keeps this record and adds any entries still missing. An entry already present at apply time is not newly added to the record. If the managed directory is later absent from the user `Path`, the next apply adds it and records it if it is not already recorded.
@@ -267,8 +267,7 @@ Do not design a per-entry platform marker for the ecosystem manifests now. Add o
 
 Bash and PowerShell have separate readers for shared manifests. For
 `uv-tools.txt` and `completions.txt`, the chezmoi `selected-manifest-rows`
-template partial also validates rows for hook hashes and the completion
-fingerprint. The Unix smoke suite covers template rendering. When a manifest
+template partial validates rows for hook 50 hashes and hook 55 stack selection. The Unix smoke suite covers template rendering. When a manifest
 format changes, update every applicable reader and its tests in the same change.
 
 ## 9. Configuration Targets
@@ -488,10 +487,6 @@ package requires the architecture-matched Microsoft Visual C++ 2015+
 Redistributable at machine scope. If it is missing, ask the device
 administrator to provision it before apply.
 
-
-| Item | Phase |
-| --- | --- |
-| Whether the effective script execution policy lets chezmoi run the `.ps1` hooks, and the stop condition when it does not. Do not work around device policy. PowerShell 7 stores execution-policy settings separately from Windows PowerShell 5.1. Group Policy can make it use the Windows PowerShell policy settings, so check the effective policy under `pwsh`. | 2 |
 
 The hosted phase 5 run on `c30194a` passed all jobs. Windows smoke passed
 132 Pester tests and skipped one. The Windows apply job installed seven

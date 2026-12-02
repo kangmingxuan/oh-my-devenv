@@ -8,6 +8,8 @@
 - Ubuntu / Debian
 - Arch Linux 家族
 
+[Windows 设计](02-native-windows.zh.md)涵盖原生 Windows。
+
 要求：
 
 - 使用 `chezmoi` 统一管理 dotfiles
@@ -47,7 +49,6 @@
 
 - shell 配置
 - Git 配置
-- 编辑器配置
 - 机器选择桌面基线时的 Ghostty 配置
 - 模板文件
 - 安装脚本编排
@@ -130,8 +131,6 @@
 │   │   │   ├── go-tools.txt
 │   │   │   └── uv-tools.txt
 │   │   └── local-overlays.tsv
-│   ├── windows/
-│   │   └── install-agent-clis.ps1
 │   └── scripts/
 │       ├── check.sh
 │       ├── common.sh
@@ -158,6 +157,8 @@
         └── config.toml.tmpl
 ```
 
+PowerShell 文件参见 [Windows 目录结构](02-native-windows.zh.md#4-仓库布局)。
+
 ## 5. 引导流程
 
 新机器初始化流程：
@@ -172,6 +173,7 @@
    - 安装运行时
    - 同步 Go 和 uv 工具
    - 按选择安装缺失的 agent CLI
+   - 安装 shell 补全
    - 执行检查
 
 要求：bootstrap 本身保持轻量，不直接塞入大量安装逻辑。
@@ -222,7 +224,7 @@
 - 不引入 Homebrew
 - 当 shell 层依赖 zsh 时，通过 `apt` 安装 `zsh`
 - 复用与 macOS 相同的 shell 资产脚本安装 `oh-my-zsh` 与插件
-- 只有 WSL 之外的 Ubuntu 26.04+ 参与已选择的桌面基线：Ghostty 通过 apt 安装，固定并校验过的 Maple Mono 归档安装到用户字体目录
+- 只有 WSL 之外的 Ubuntu 26.04+ 参与已选择的桌面基线：Ghostty 和 Fontconfig 通过 apt 安装，固定并校验过的 Maple Mono 归档安装到用户字体目录
 - 仅在受支持的 Ubuntu 桌面基线保留 Ghostty 未遵守显式字体设置的 Fontconfig 补丁，同时匹配 `prgname=ghostty` 和 `monospace`；其他应用和平台保留自己的字体偏好。其他环境或关闭桌面基线时模板渲染为空，chezmoi 删除此前部署的文件；字体检查验证已注册的字体样式，不要求改变系统等宽字体
 
 ### Arch Linux 家族
@@ -246,7 +248,7 @@
 - 区分操作系统：`{{ if eq .chezmoi.os "darwin" }}` 或 `{{ if eq .chezmoi.os "linux" }}`
 - 通过 `.chezmoi.osRelease.id` 与 `.chezmoi.osRelease.versionID` 区分 Linux 发行版及版本；通过 `.chezmoi.osRelease.idLike` 将衍生发行版路由到对应的包管理器
 - 检查 `.chezmoi.kernel.osrelease` 是否包含 `microsoft`，以应用 WSL 桌面基线排除规则；无需持久化额外的平台标志
-- 将 macOS、WSL 之外的 Arch Linux 家族，或 `versionID >= 26.04` 且位于 WSL 之外的 Ubuntu，视为支持自动安装的桌面平台
+- 将 macOS、原生 Windows、WSL 之外的 Arch Linux 家族，或 `versionID >= 26.04` 且位于 WSL 之外的 Ubuntu，视为支持自动安装的桌面平台
 - `XDG_CURRENT_DESKTOP`、`WAYLAND_DISPLAY` 与 `DISPLAY` 只用于决定受支持 Linux 桌面上首次提示的默认值；用户的 `desktopBaseline` 答案会持久化，日常 apply 不再重新推断
 
 ## 9. 清单文件规范
@@ -353,7 +355,7 @@ bat
 
 ### `install-shell-completions`
 
-- 读取 `bootstrap/manifests/shell/completions.txt`，每行声明一个命令。在当前机器上按命令和 shell 检测原生文件。macOS 检查 Homebrew site-functions，Linux Zsh 检查系统 site-functions 和 vendor-completions，Linux Bash 检查系统 bash-completion 文件。仅生成缺失的资产
+- 读取 `bootstrap/manifests/shell/completions.txt`，每行是 `<command>` 或 `<command><TAB><stack>`。在当前机器上按命令和 shell 检测原生文件。macOS 检查 Homebrew site-functions，Linux Zsh 检查系统 site-functions 和 vendor-completions，Linux Bash 检查系统 bash-completion 文件。仅生成缺失的资产
 - 按平台应用统一的 shell 策略：Linux 可生成 Bash 与 Zsh 资产，macOS 只可生成 Zsh 资产，且都只在没有原生文件时生成
 - 每次 apply 都根据当前来源构建选中的受管补全内容。逐字节与已安装文件比较，只写入缺失或有变化的文件。
 - 各命令的生成适配器保留在脚本中，因为各 CLI 通过不同的子命令或参数暴露补全生成。唯一的适配例外是将 Debian 包自带的 `batcat` 补全包装为 `bat`。存在原生 `bat` 文件时（例如 Arch 的包），不生成 `bat` 资产
@@ -411,7 +413,7 @@ dotfiles 需要保证：
 - 原生补全仍归包管理器所有。仅在 bootstrap 阶段将缺失的资产生成到标准 XDG Bash / Zsh 目录；shell 启动时只负责发现
 - Linux 的 Bash 提供完整补全，macOS Bash 刻意只保留有限支持
 - macOS 显式加入 Homebrew 标准 site-functions 目录，并将 `zsh-completions` 放在 `fpath` 最后作为 fallback
-- 直接使用当前的 `fzf --bash` / `fzf --zsh` 集成
+- 在 Linux 上使用 `fzf --bash`，在 macOS 和 Linux 上使用 `fzf --zsh`
 - `fd-find` 对应 `fd`
 - `bat` / `batcat` 差异按需处理
 
@@ -443,6 +445,8 @@ dotfiles 需要保证：
 7. 重复执行 `chezmoi apply` 不会破坏环境
 
 ## 14. 最终方案摘要
+
+[Windows 设计](02-native-windows.zh.md)涵盖原生 Windows。
 
 最终采用的方案是：
 
