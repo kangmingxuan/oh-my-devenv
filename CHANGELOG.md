@@ -14,6 +14,8 @@ versioning and release policy lives in
   On a supported Linux desktop with the desktop baseline enabled, hook 22 also
   reruns once because its font helper changed. It runs `apt-get update` and
   `apt-get install`, or `pacman -S --needed`, and can prompt for sudo.
+- On the next Windows apply with the desktop baseline enabled, hook 22 reruns
+  once because the shared font manifest changed.
 - Windows hook 55 checks the completion target only when its command is
   selected and its application is on `PATH`. It stops at the first such target
   with a fingerprint header written by v0.3.0 through v0.9.0.
@@ -25,8 +27,9 @@ versioning and release policy lives in
 
 - The Git configuration always includes the overlay from the fixed `.config`
   root, even when a render inherits a custom `XDG_CONFIG_HOME`.
-- The Unix desktop font manifest loader accepts one fixed scalar assignment
-  per required key and reports duplicate keys and malformed lines.
+- The Unix desktop font manifest loader requires one assignment per required key
+  in the documented grammar. It rejects duplicates, malformed lines, and empty
+  face lists.
 
 ## [0.9.3] - 2026-12-02
 

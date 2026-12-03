@@ -492,27 +492,99 @@ assert_file_contains "$font_manifest_errors" 'Invalid assignment'
 expect_failure "$font_manifest_errors" bash -euo pipefail -c "$font_manifest_load_command" _ "$script_dir" "$invalid_font_manifest"
 assert_file_contains "$font_manifest_errors" 'Unknown key UNKNOWN_KEY'
 
+valid_font_manifest="$tmp_dir/font-manifest.valid.env"
+cat >"$valid_font_manifest" <<'EOF'
+MAPLE_MONO_FAMILY="Fixture Typeface"
+MAPLE_MONO_POSTSCRIPT_NAMES="Fixture-Regular Fixture-Bold"
+MAPLE_MONO_VERSION=12.3
+MAPLE_MONO_ARCHIVE=Fixture_Font-12.3.zip
+MAPLE_MONO_URL=https://example.com/releases/fixture.zip
+MAPLE_MONO_SHA256=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+EOF
+
+while IFS= read -r invalid_assignment; do
+  {
+    printf '%b\n' "$invalid_assignment"
+    sed -e "/^${invalid_assignment%%=*}=/d" "$valid_font_manifest"
+  } >"$invalid_font_manifest"
+  expect_failure "$font_manifest_errors" bash -euo pipefail -c "$font_manifest_load_command" _ "$script_dir" "$invalid_font_manifest"
+  assert_file_contains "$font_manifest_errors" "Invalid assignment in desktop font manifest: $invalid_font_manifest:1"
+done <<'EOF'
+MAPLE_MONO_VERSION=7.9;MAPLE_MONO_VERSION=8.0
+MAPLE_MONO_ARCHIVE=Fixture'.zip
+MAPLE_MONO_URL='https://example.com/releases/fixture.zip'
+MAPLE_MONO_FAMILY="Bad; Family"
+MAPLE_MONO_POSTSCRIPT_NAMES="\t\t"
+EOF
+
 while IFS='|' read -r invalid_assignment expected_error; do
   {
-    sed -e "/^${invalid_assignment%%=*}=/d" "$desktop_font_manifest"
+    sed -e "/^${invalid_assignment%%=*}=/d" "$valid_font_manifest"
     printf '%s\n' "$invalid_assignment"
   } >"$invalid_font_manifest"
-  expect_failure "$font_manifest_errors" bash -c "$font_manifest_load_command" _ "$script_dir" "$invalid_font_manifest"
+  expect_failure "$font_manifest_errors" bash -euo pipefail -c "$font_manifest_load_command" _ "$script_dir" "$invalid_font_manifest"
   assert_file_contains "$font_manifest_errors" "$expected_error"
 done <<'EOF'
 MAPLE_MONO_FAMILY=""|does not define MAPLE_MONO_FAMILY
 MAPLE_MONO_FAMILY=Unquoted|must be double-quoted
-MAPLE_MONO_FAMILY="Bad; Family"|must contain only letters, digits, spaces, and hyphens
+MAPLE_MONO_FAMILY="Bad.Family"|must contain only letters, digits, spaces, and hyphens
 MAPLE_MONO_POSTSCRIPT_NAMES="Good-Face bad.face"|invalid PostScript name
+MAPLE_MONO_POSTSCRIPT_NAMES="  "|MAPLE_MONO_POSTSCRIPT_NAMES must contain at least one name
 MAPLE_MONO_SHA256=ABC|not a lowercase SHA-256 digest
 EOF
-if ! bash -euo pipefail -c '
+
+# Check all public values after success and after rejection.
+# shellcheck disable=SC2016
+font_manifest_publication_command='
   source "$1/common.sh"
   source "$1/desktop-font.sh"
   MAPLE_MONO_FAMILY="Previous Font"
+  MAPLE_MONO_POSTSCRIPT_NAMES="Previous-Regular Previous-Bold"
+  MAPLE_MONO_VERSION=0.1
+  MAPLE_MONO_ARCHIVE=previous.zip
+  MAPLE_MONO_URL=https://example.com/previous.zip
   MAPLE_MONO_SHA256="previous-digest"
-  if desktop_font_manifest_load "$2"; then exit 1; fi
-  [[ "$MAPLE_MONO_FAMILY" == "Previous Font" && "$MAPLE_MONO_SHA256" == "previous-digest" ]]
-' _ "$script_dir" "$invalid_font_manifest" 2>"$font_manifest_errors"; then
-  fail_test 'Rejecting the font manifest must preserve previously loaded values'
-fi
+  load_status=0
+  desktop_font_manifest_load "$2" || load_status=$?
+  [[ "$load_status" == "$3" ]] || exit 1
+  printf "%s\n" "$MAPLE_MONO_FAMILY" "$MAPLE_MONO_POSTSCRIPT_NAMES" "$MAPLE_MONO_VERSION" \
+    "$MAPLE_MONO_ARCHIVE" "$MAPLE_MONO_URL" "$MAPLE_MONO_SHA256"
+'
+font_manifest_output="$tmp_dir/font-manifest.out"
+bash -euo pipefail -c "$font_manifest_publication_command" _ "$script_dir" "$valid_font_manifest" 0 >"$font_manifest_output"
+diff -u - "$font_manifest_output" <<'EOF' || fail_test 'The font manifest published incorrect values'
+Fixture Typeface
+Fixture-Regular Fixture-Bold
+12.3
+Fixture_Font-12.3.zip
+https://example.com/releases/fixture.zip
+0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+EOF
+
+previous_font_manifest_output="$tmp_dir/font-manifest.previous"
+cat >"$previous_font_manifest_output" <<'EOF'
+Previous Font
+Previous-Regular Previous-Bold
+0.1
+previous.zip
+https://example.com/previous.zip
+previous-digest
+EOF
+late_failure_font_manifest="$tmp_dir/font-manifest.bad-digest.env"
+sed 's/^MAPLE_MONO_SHA256=.*/MAPLE_MONO_SHA256=ABC/' "$valid_font_manifest" >"$late_failure_font_manifest"
+bash -euo pipefail -c "$font_manifest_publication_command" _ "$script_dir" "$late_failure_font_manifest" 1 \
+  >"$font_manifest_output" 2>"$font_manifest_errors" || fail_test 'The font manifest must reject an invalid digest'
+assert_file_contains "$font_manifest_errors" 'MAPLE_MONO_SHA256 is not a lowercase SHA-256 digest'
+diff -u "$previous_font_manifest_output" "$font_manifest_output" \
+  || fail_test 'Rejecting an invalid digest must preserve previously loaded font values'
+
+nul_font_manifest="$tmp_dir/font-manifest.nul.env"
+{
+  sed '/^MAPLE_MONO_VERSION=/d' "$valid_font_manifest"
+  printf 'MAPLE_MONO_VERSION=12.\0003\n'
+} >"$nul_font_manifest"
+bash -euo pipefail -c "$font_manifest_publication_command" _ "$script_dir" "$nul_font_manifest" 1 \
+  >"$font_manifest_output" 2>"$font_manifest_errors" || fail_test 'The font manifest must reject a NUL byte'
+assert_file_contains "$font_manifest_errors" "Invalid data in desktop font manifest: $nul_font_manifest:6"
+diff -u "$previous_font_manifest_output" "$font_manifest_output" \
+  || fail_test 'Rejecting a NUL byte must preserve previously loaded font values'

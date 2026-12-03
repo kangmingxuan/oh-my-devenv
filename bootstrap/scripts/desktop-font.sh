@@ -14,6 +14,7 @@ maple_mono_font_marker() {
 # schema. The manifest is a repository-owned file of fixed scalar assignments.
 desktop_font_manifest_load() {
   local manifest="$1"
+  local LC_ALL=C
   local keys=(
     MAPLE_MONO_FAMILY
     MAPLE_MONO_POSTSCRIPT_NAMES
@@ -25,7 +26,7 @@ desktop_font_manifest_load() {
   local values=() postscript_names=()
   local contents="" line="" key="" value=""
   local line_number=0 index=0
-  local assignment_pattern='^([A-Z0-9_]+)=("([^"]*)"|([^"[:space:]]*))$'
+  local assignment_pattern='^([A-Z0-9_]+)=("([A-Za-z0-9 ._:/-]*)"|([A-Za-z0-9._:/-]+))$'
   local postscript_name=""
   local family_pattern='^[A-Za-z0-9][A-Za-z0-9 -]*$'
   local postscript_pattern='^[A-Za-z0-9-]+$'
@@ -88,8 +89,12 @@ desktop_font_manifest_load() {
         fi
         ;;
       MAPLE_MONO_POSTSCRIPT_NAMES)
-        IFS=$' \t' read -r -a postscript_names <<<"$value"
-        for postscript_name in ${postscript_names[@]+"${postscript_names[@]}"}; do
+        IFS=' ' read -r -a postscript_names <<<"$value"
+        if (( ${#postscript_names[@]} == 0 )); then
+          log_error "$manifest: $key must contain at least one name"
+          return 1
+        fi
+        for postscript_name in "${postscript_names[@]}"; do
           if [[ ! "$postscript_name" =~ $postscript_pattern ]]; then
             log_error "$key contains an invalid PostScript name: $postscript_name"
             return 1
