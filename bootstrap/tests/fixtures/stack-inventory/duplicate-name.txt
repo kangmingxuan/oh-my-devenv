@@ -1,0 +1,2 @@
+fixture	Install fixture
+fixture	Other prompt

@@ -72,8 +72,9 @@ expect_failure() {
 # Stack fixtures default to one boolean. Pass name=value overrides and use
 # name= to omit a key in a negative render case.
 stack_fixture_data() {
-  local format="$1" default_value="$2"
+  local format="$1" default_value="$2" section='data.stacks'
   shift 2
+  if [[ "$format" == override-toml ]]; then section=stacks; fi
   local stack_name value override override_name separator=""
 
   for override in "$@"; do
@@ -86,7 +87,7 @@ stack_fixture_data() {
   if [[ "$format" == json ]]; then
     printf '{'
   else
-    printf '[data.stacks]\n'
+    printf '[%s]\n' "$section"
   fi
   for stack_name in $full_stacks; do
     value="$default_value"

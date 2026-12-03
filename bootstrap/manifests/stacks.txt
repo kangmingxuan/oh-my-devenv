@@ -1,4 +1,4 @@
-go
-node
-python-tools
-agents
+go	Install Go toolchain stack
+node	Install Node.js toolchain stack
+python-tools	Install Python tools stack
+agents	Install AI agent CLI stack

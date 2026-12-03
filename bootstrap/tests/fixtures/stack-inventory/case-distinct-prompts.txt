@@ -1,0 +1,2 @@
+demo-z	Install demo
+demo-a	Install Demo

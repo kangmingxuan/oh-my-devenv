@@ -68,7 +68,7 @@ chmod +x "$check_stub_bin/fixture-agent"
 cp "$repo_root/dot_local/share/oh-my-devenv/xdg.sh" "$check_root/dot_local/share/oh-my-devenv/"
 cp "$repo_root/.chezmoitemplates/system-package-manager" \
   "$repo_root/.chezmoitemplates/desktop-platform-supported" \
-  "$repo_root"/.chezmoitemplates/{stack-enabled,enabled-stacks} "$check_root/.chezmoitemplates/"
+  "$repo_root"/.chezmoitemplates/{stack-enabled,enabled-stacks,known-stacks,stack-inventory} "$check_root/.chezmoitemplates/"
 write_checker_config true true
 printf '# fixture\n' >"$check_root/home/.config/mise/config.toml"
 printf '# fixture\n' >"$check_root/home/.config/ghostty/config.ghostty"
@@ -653,7 +653,7 @@ for saved_desktop in true false; do
   if [[ "$saved_desktop" == true ]]; then effective_desktop=false; fi
   sed "s/^desktopBaseline = .*/desktopBaseline = $saved_desktop/" "$check_config" >"$check_config.tmp"
   mv "$check_config.tmp" "$check_config"
-  render_check_fixture_hook '{"go":true,"node":true,"python-tools":true,"agents":true}' "$effective_desktop"
+  render_check_fixture_hook "$full_stacks_json" "$effective_desktop"
   : >"$check_root/calls"
   run_check_fixture "$darwin_chezmoi_data" bash "$check_root/hook.sh" >"$check_root/desktop-hook.log" 2>&1
   assert_file_contains "$check_root/desktop-hook.log" 'All checks passed.'
@@ -674,7 +674,7 @@ for saved_desktop in true false; do
 done
 sed 's/^desktopBaseline = .*/desktopBaseline = true/' "$check_config" >"$check_config.tmp"
 mv "$check_config.tmp" "$check_config"
-render_check_fixture_hook '{"go":true,"node":true,"python-tools":true,"agents":true}'
+render_check_fixture_hook "$full_stacks_json"
 run_check_fixture "$darwin_chezmoi_data" bash "$check_root/hook.sh" >"$check_root/hook.log" 2>&1
 assert_file_contains "$check_root/hook.log" 'All checks passed.'
 assert_file_contains "$check_root/hook.log" "$plain_next_label Reload your shell"
@@ -701,7 +701,7 @@ mv "$check_agent_manifest" "$check_agent_manifest.saved"
 # Leave the Go choice on in the saved config and remove its commands from PATH.
 # The explicitly empty selection must win. A direct check also supports opt-out.
 mv "$check_root/home/go/bin" "$check_root/home/go/old-bin"
-render_check_fixture_hook '{"go":false,"node":false,"python-tools":false,"agents":false}'
+render_check_fixture_hook "$(stack_fixture_data json false)"
 : >"$check_root/calls"
 run_check_fixture "$darwin_chezmoi_data" bash "$check_root/hook.sh" >"$check_root/all-off-hook.log" 2>&1
 assert_file_contains "$check_root/all-off-hook.log" 'All checks passed.'

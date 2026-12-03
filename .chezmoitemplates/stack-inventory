@@ -1,0 +1,26 @@
+{{- $path := "bootstrap/manifests/stacks.txt" -}}
+{{- $content := include $path -}}
+{{- $names := dict -}}
+{{- $prompts := dict -}}
+{{- $rows := list -}}
+{{- if $content -}}
+{{-   range $index, $row := splitList "\n" (trimSuffix "\n" $content) -}}
+{{-     $location := printf "%s:%d" $path (add1 $index) -}}
+{{-     $fields := splitList "\t" $row -}}
+{{-     if ne (len $fields) 2 -}}
+{{-       fail (printf "%s: expected a name and a prompt separated by one TAB" $location) -}}
+{{-     end -}}
+{{-     $name := index $fields 0 -}}
+{{-     $prompt := index $fields 1 -}}
+{{-     if or (not (regexMatch "^[a-z][a-z0-9-]*$" $name)) (not (regexMatch "^[A-Za-z]( ?[A-Za-z0-9.+/()-])*$" $prompt)) -}}
+{{-       fail (printf "%s: invalid stack name or prompt" $location) -}}
+{{-     end -}}
+{{-     if or (hasKey $names $name) (hasKey $prompts $prompt) -}}
+{{-       fail (printf "%s: duplicate stack name or prompt" $location) -}}
+{{-     end -}}
+{{-     $_ := set $names $name true -}}
+{{-     $_ := set $prompts $prompt true -}}
+{{-     $rows = append $rows $fields -}}
+{{-   end -}}
+{{- end -}}
+{{- $rows | mustToJson -}}

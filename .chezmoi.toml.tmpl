@@ -1,3 +1,10 @@
+{{- $desktopPrompt := "Install desktop baseline" -}}
+{{- $stacks := includeTemplate "stack-inventory" . | mustFromJson -}}
+{{- range $index, $stack := $stacks -}}
+{{-   if eq (index $stack 1) $desktopPrompt -}}
+{{-     fail (printf "bootstrap/manifests/stacks.txt:%d: stack prompt conflicts with desktop prompt %q" (add1 $index) $desktopPrompt) -}}
+{{-   end -}}
+{{- end -}}
 {{- $gitName := promptStringOnce . "name" "Git author name" "" -}}
 {{- $gitEmail := promptStringOnce . "email" "Git author email address" "" -}}
 {{- $isSupportedDesktop := eq (includeTemplate "desktop-platform-supported" .) "true" -}}
@@ -10,19 +17,7 @@
     (or (eq .chezmoi.os "darwin") (eq .chezmoi.os "windows"))
     (and $isSupportedDesktop $hasGraphicalSession)
 -}}
-{{- $desktopBaselinePrompt := "Install desktop baseline (Ghostty + Maple Mono NF CN)" -}}
-{{- if eq .chezmoi.os "darwin" -}}
-{{- $desktopBaselinePrompt = "Install macOS desktop baseline (Ghostty + Maple Mono NF CN + OrbStack)" -}}
-{{- else if eq .chezmoi.os "windows" -}}
-{{- $desktopBaselinePrompt = "Install Windows desktop baseline (PowerToys + Windows Terminal settings + Maple Mono NF CN)" -}}
-{{- end -}}
-{{- $desktopBaseline := promptBoolOnce . "desktopBaseline" $desktopBaselinePrompt $desktopBaselineDefault -}}
-{{- /* Keep the prompt text stable as the --promptBool key.
-       Avoid commas, which separate answers in a multi-answer argument. */ -}}
-{{- $stackGo := promptBoolOnce . "stacks.go" "Install Go toolchain stack" true -}}
-{{- $stackNode := promptBoolOnce . "stacks.node" "Install Node.js toolchain stack" true -}}
-{{- $stackPythonTools := promptBoolOnce . "stacks.python-tools" "Install Python tools stack" true -}}
-{{- $stackAgents := promptBoolOnce . "stacks.agents" "Install AI agent CLI stack" true -}}
+{{- $desktopBaseline := promptBoolOnce . "desktopBaseline" $desktopPrompt $desktopBaselineDefault -}}
 
 [status]
     # Keep routine run_* hooks out of `chezmoi status` so the output
@@ -46,7 +41,7 @@
     desktopBaseline = {{ $desktopBaseline }}
 
 [data.stacks]
-    go = {{ $stackGo }}
-    node = {{ $stackNode }}
-    python-tools = {{ $stackPythonTools }}
-    agents = {{ $stackAgents }}
+{{- range $stacks }}
+{{-   $name := index . 0 }}
+    {{ $name }} = {{ promptBoolOnce $ (printf "stacks.%s" $name) (index . 1) true }}
+{{- end }}

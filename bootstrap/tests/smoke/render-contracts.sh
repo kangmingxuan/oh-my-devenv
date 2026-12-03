@@ -194,18 +194,20 @@ done
 
 # Generate stack data once per combination and reuse it on each platform.
 hash_stack_cases="$tmp_dir/hook-stack-cases"
+hash_selections=('')
+for hash_stack in $full_stacks; do
+  hash_next_selections=()
+  for hash_selection in "${hash_selections[@]}"; do
+    hash_next_selections+=("${hash_selection:+$hash_selection }$hash_stack=false"
+      "${hash_selection:+$hash_selection }$hash_stack=true")
+  done
+  hash_selections=("${hash_next_selections[@]}")
+done
 {
-  for hash_go in false true; do
-    for hash_agents in false true; do
-      for hash_python in false true; do
-        for hash_node in false true; do
-          hash_stacks="$(stack_fixture_data json true "go=$hash_go" "agents=$hash_agents" \
-            "python-tools=$hash_python" "node=$hash_node")"
-          printf 'go=%s agents=%s python-tools=%s node=%s\t%s\n' \
-            "$hash_go" "$hash_agents" "$hash_python" "$hash_node" "$hash_stacks"
-        done
-      done
-    done
+  for hash_selection in "${hash_selections[@]}"; do
+    IFS=' ' read -r -a hash_overrides <<<"$hash_selection"
+    printf '%s\t%s\n' "$hash_selection" \
+      "$(stack_fixture_data json false ${hash_overrides[@]+"${hash_overrides[@]}"})"
   done
 } >"$hash_stack_cases"
 

@@ -673,8 +673,12 @@ $agentManifest = Join-Path $source 'bootstrap/manifests/ecosystem/agent-clis.txt
 $agentProbe = Join-Path $PSScriptRoot 'agent-acceptance.ps1'
 . $agentProbe
 . (Join-Path $helpers 'install-agent-clis.ps1')
+$allStacks = @{}
+foreach ($stack in Get-KnownStack) { $allStacks[$stack] = $true }
+$fixtureStacks = $allStacks.Clone()
+if ($fixtureStacks.ContainsKey('agents')) { $fixtureStacks.agents = ($Mode -eq 'apply' -and $Agents) }
 $fixtureConfig = @{
-    data = @{ name = 'Windows CI'; email = 'smoke@example.invalid'; desktopBaseline = $false; stacks = @{ go = $true; node = $true; 'python-tools' = $true; agents = ($Mode -eq 'apply' -and $Agents) } }
+    data = @{ name = 'Windows CI'; email = 'smoke@example.invalid'; desktopBaseline = $false; stacks = $fixtureStacks }
     persistentState = Join-Path $fixture 'state.boltdb'
     scriptEnv = @{ OH_MY_DEVENV_WINDOWS_BACKUP_ROOT = $backupRoot }
 }
@@ -841,9 +845,10 @@ function prompt {{ 'overlay prompt> ' }}
 
     if ($Mode -eq 'smoke') {
         $renderedRoot = Join-Path $fixture 'rendered'
+        $renderData = @{ desktopBaseline = $true; stacks = $allStacks } | ConvertTo-Json -Compress
         foreach ($hook in Get-ChildItem -LiteralPath (Join-Path $source '.chezmoiscripts') -Filter '*.ps1.tmpl') {
             $rendered = Invoke-FixtureChezmoi -Arguments @(
-                '--override-data', '{"desktopBaseline":true,"stacks":{"go":true,"node":true,"python-tools":true,"agents":true}}', 'execute-template', '--file', $hook.FullName
+                '--override-data', $renderData, 'execute-template', '--file', $hook.FullName
             )
             Set-FixtureText -Path (Join-Path $renderedRoot $hook.BaseName) -Content $rendered.Stdout
         }
@@ -1144,7 +1149,7 @@ $env:OH_MY_DEVENV_PROFILE_LOADED = '1'
         Assert-FixturePathUnchanged
         $phase4Calls = @(Get-Content -LiteralPath (Join-Path $fixture 'phase4.log'))
         $manifestDirectory = Join-Path $source 'bootstrap/manifests/ecosystem'
-        $enabledStacks = @($fixtureConfig.data.stacks.Keys | Where-Object { $fixtureConfig.data.stacks[$_] })
+        $enabledStacks = @(Get-KnownStack | Where-Object { $fixtureConfig.data.stacks[$_] })
         $uvManifest = Join-Path $manifestDirectory 'uv-tools.txt'
         $allUvTools = @(Read-UvToolManifest -Path $uvManifest -EnabledStacks @(Get-KnownStack))
         $pythonTools = @($allUvTools | Where-Object { $_.Stack -ceq 'python-tools' })
@@ -1300,7 +1305,7 @@ $env:OH_MY_DEVENV_PROFILE_LOADED = '1'
             & (Join-Path $helpers 'check.ps1') @checkOptions
             if ($LASTEXITCODE -ne 0) { throw "Direct check failed with Python tools set to $enabled." }
         }
-        $effectiveStacks = @($fixtureConfig.data.stacks.Keys | Where-Object { $fixtureConfig.data.stacks[$_] })
+        $effectiveStacks = @(Get-KnownStack | Where-Object { $fixtureConfig.data.stacks[$_] })
         foreach ($stack in Get-KnownStack) {
             $saved = $fixtureConfig.data.stacks[$stack]
             $fixtureConfig.data.stacks.Remove($stack)
@@ -1400,7 +1405,7 @@ if ($env:OH_MY_DEVENV_PROFILE_LOADED -cne '1' -or $env:OH_MY_DEVENV_POSH_CONFIG 
     }
     Assert-FixturePathUnchanged
     Update-HookPath -Managed -Go
-    $enabledStacks = @($fixtureConfig.data.stacks.Keys | Where-Object { $fixtureConfig.data.stacks[$_] })
+    $enabledStacks = @(Get-KnownStack | Where-Object { $fixtureConfig.data.stacks[$_] })
     $installedTools = @(
         $installedAgents
         Get-PathApplication -Name mise.exe | ForEach-Object Source

@@ -9,11 +9,20 @@ versioning and release policy lives in
 
 ### Changed
 
-- On the next Unix apply, hook 50 reruns once because its uv helper changed.
-  With the Go stack enabled, it runs `go install` for every Go manifest entry.
-  On a supported Linux desktop with the desktop baseline enabled, hook 22 also
-  reruns once because its font helper changed. It runs `apt-get update` and
+- On the next macOS, Linux, or Windows apply, hook 50 reruns once because its
+  stack selection helper changed. The Unix uv helper also changed. With the Go
+  stack enabled, hook 50 runs `go install` for every Go manifest entry.
+- On a supported Linux desktop with the desktop baseline enabled, hook 22 reruns
+  once because its font helper changed. It runs `apt-get update` and
   `apt-get install`, or `pacman -S --needed`, and can prompt for sudo.
+- Use the `Install desktop baseline` key for `--promptBool` whenever unattended
+  init asks the desktop question, including `chezmoi init --prompt`. Update
+  commands that use one of these previous keys.
+  - `Install desktop baseline (Ghostty + Maple Mono NF CN)`
+  - `Install macOS desktop baseline (Ghostty + Maple Mono NF CN + OrbStack)`
+  - `Install Windows desktop baseline (PowerToys + Windows Terminal settings + Maple Mono NF CN)`
+- After the upgrade, chezmoi warns that its config template changed. Run
+  `chezmoi init` to clear the warning and keep complete saved answers.
 - Windows hook 55 checks the completion target only when its command is
   selected and its application is on `PATH`. It stops at the first such target
   with a fingerprint header written by v0.3.0 through v0.9.0.
@@ -23,6 +32,10 @@ versioning and release policy lives in
 
 ### Fixed
 
+- The stack inventory readers enforce the same ASCII format. The Bash reader
+  applies case-sensitive matching even if the caller enables `nocasematch` or
+  `nocaseglob`. Init rejects a stack prompt that duplicates the desktop prompt
+  key.
 - The Git configuration always includes the overlay from the fixed `.config`
   root, even when a render inherits a custom `XDG_CONFIG_HOME`.
 - The Unix desktop font manifest loader requires one assignment per required key

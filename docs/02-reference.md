@@ -74,18 +74,22 @@ is the source of truth for exact packages and pinned versions.
 | Agent CLIs | Official vendor installers | [`bootstrap/manifests/ecosystem/agent-clis.txt`](../bootstrap/manifests/ecosystem/agent-clis.txt) | Codex CLI, Claude Code, Antigravity CLI, and Herdr TUI when the agents stack is enabled. |
 | Shell completions | native assets or CLI generators | [`bootstrap/manifests/shell/completions.txt`](../bootstrap/manifests/shell/completions.txt) | Bash and Zsh on Linux, Zsh on macOS, and PowerShell on Windows. An optional tab-separated stack column limits a row to that stack. |
 
-All four stacks are enabled by default. See the onboarding guide for
+All stacks are enabled by default. See the onboarding guide for
 [Go](01-onboarding.md#go-toolchain-stack),
 [Node.js and Python tools](01-onboarding.md#nodejs-toolchain-and-python-tools),
-and [AI agent CLIs](01-onboarding.md#ai-agent-cli-stack). The new prompt is
-`Install AI agent CLI stack`. See the
-[upgrade steps](03-maintenance.md#release--rollout) to add its saved choice to
-an existing configuration.
-The [stack manifest](../bootstrap/manifests/stacks.txt) lists accepted inventory
-owners.
+and [AI agent CLIs](01-onboarding.md#ai-agent-cli-stack).
 
-The desktop layer is controlled by the persisted `desktopBaseline` machine
-choice. It selects the full bundle for the platform.
+The [stack manifest](../bootstrap/manifests/stacks.txt) uses ASCII rows of
+`name<TAB>prompt` separated by LF. The final LF is optional. An empty file
+contains zero stacks. Blank rows are invalid. Names match `[a-z][a-z0-9-]*`.
+Prompts start with an ASCII letter and contain only ASCII letters, digits,
+spaces, and `. + / ( ) -`. Prompts cannot end with a space or contain two
+consecutive spaces. Names and prompts must each be unique. The desktop prompt
+key is reserved.
+
+The `Install desktop baseline` prompt sets the saved `desktopBaseline` choice.
+It selects the full bundle for the platform. See the
+[desktop manifests](../bootstrap/manifests/desktop/) for exact contents.
 
 - macOS includes Ghostty, Maple Mono NF CN, and OrbStack. Complete OrbStack's
   first-launch setup separately. Freelance, business, and professional use

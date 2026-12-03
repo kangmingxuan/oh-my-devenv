@@ -65,16 +65,10 @@ source "$bootstrap_dir/tests/smoke/output.sh"
 desktop_font_manifest="$repo_root/bootstrap/manifests/desktop/maple-mono-nf-cn.env"
 desktop_font_manifest_load "$desktop_font_manifest"
 tmp_data_file="$tmp_dir/chezmoi-data.toml"
-cat >"$tmp_data_file" <<EOF
-name = "Smoke Tests"
-email = "smoke@example.com"
-desktopBaseline = true
-[stacks]
-go = true
-node = true
-python-tools = true
-agents = true
-EOF
+{
+  printf 'name = "Smoke Tests"\nemail = "smoke@example.com"\ndesktopBaseline = true\n'
+  stack_fixture_data override-toml true
+} >"$tmp_data_file"
 
 # Source each part in phase order. Later phases reuse earlier fixtures.
 # shellcheck source=../tests/smoke/render.sh

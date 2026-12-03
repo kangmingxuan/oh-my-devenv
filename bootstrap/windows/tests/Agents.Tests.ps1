@@ -2,6 +2,7 @@ BeforeAll {
     $bootstrap = Join-Path $PSScriptRoot '..'
     . (Join-Path $bootstrap 'common.ps1')
     . (Join-Path $bootstrap 'install-agent-clis.ps1')
+    . (Join-Path $bootstrap 'stack-selection.ps1')
 
     function New-FixtureAgentManifest {
         [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '',
@@ -185,7 +186,8 @@ Describe 'Windows agent hook transitions' {
         ))
         $config = Join-Path $source 'fixture.toml'
         [IO.File]::WriteAllText($config, '')
-        $stacks = @{ go = $true; node = $true; 'python-tools' = $true; agents = $true }
+        $stacks = @{}
+        foreach ($knownStack in Get-KnownStack) { $stacks[$knownStack] = $true }
         $before = @{}
         foreach ($hook in $hooks.Keys) { $before[$hook] = Get-FixtureHookRender -Hook $hook -Stacks $stacks }
     }
