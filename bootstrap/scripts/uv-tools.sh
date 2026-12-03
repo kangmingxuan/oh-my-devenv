@@ -79,12 +79,9 @@ read_uv_tool_requirements() {
   done
 }
 
+# Extract the name from a row validated by read_uv_tool_requirements.
 uv_tool_binary_name() {
-  local tool="$1"
-
-  tool="$(printf '%s\n' "$tool" | sed -E 's/[[:space:]].*$//; s/\[.*$//; s/(===|==|~=|!=|<=|>=|<|>|@).*$//')"
-
-  printf '%s\n' "$tool"
+  printf '%s\n' "${1%%==*}"
 }
 
 # Set MISE_PYTHON and MISE_PYTHON_VERSION from global mise configuration.

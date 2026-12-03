@@ -7,6 +7,19 @@ versioning and release policy lives in
 
 ## [Unreleased]
 
+### Changed
+
+- If a Windows completion still has a fingerprint header written by v0.3.0
+  through v0.9.0, hook 55 stops at the first affected selected target.
+  Inspect the reported path, move the item aside, and rerun `chezmoi apply`.
+
+### Fixed
+
+- The Git configuration always includes the overlay from the fixed `.config`
+  root, even when a render inherits a custom `XDG_CONFIG_HOME`.
+- The Unix desktop font manifest loader rejects duplicate assignments for
+  required keys and reports the repeated key.
+
 ## [0.9.3] - 2026-12-02
 
 ### Changed

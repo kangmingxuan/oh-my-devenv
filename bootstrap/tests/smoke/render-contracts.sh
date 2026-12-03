@@ -401,8 +401,14 @@ uv_requirements="$(read_uv_tool_requirements "$repo_root/bootstrap/manifests/eco
   || fail_test 'the uv reader rejected the production manifest'
 [[ -n "$uv_requirements" ]] || fail_test 'the uv manifest declares no tools'
 while IFS= read -r requirement; do
-  [[ -n "$(uv_tool_binary_name "$requirement")" ]] || fail_test "Could not parse uv requirement: $requirement"
+  [[ "$(uv_tool_binary_name "$requirement")" == "${requirement%%==*}" ]] \
+    || fail_test "Could not extract the uv tool name from: $requirement"
 done <<<"$uv_requirements"
+# The reader rejects invalid requirements. The name helper only strips an exact pin.
+for unsupported_uv_spec in 'fixture[extra]' 'fixture @ https://example.invalid/tool.whl' 'fixture>=1'; do
+  [[ "$(uv_tool_binary_name "$unsupported_uv_spec")" == "$unsupported_uv_spec" ]] \
+    || fail_test "uv_tool_binary_name normalized an invalid requirement: $unsupported_uv_spec"
+done
 for valid_go_pin in \
   'example.com/tool/cmd/tool@v1.2.3' \
   'example.com/tool@v1.2.3-rc.1' \
@@ -456,6 +462,12 @@ font_manifest_load_command='source "$1/common.sh"; source "$1/desktop-font.sh"; 
 expect_failure "$font_manifest_errors" bash -c "$font_manifest_load_command" _ "$script_dir" "$tmp_dir/missing-font.env"
 assert_file_contains "$font_manifest_errors" "not found"
 invalid_font_manifest="$tmp_dir/font-manifest.invalid.env"
+{
+  cat "$desktop_font_manifest"
+  printf '\n%s\n' '  MAPLE_MONO_FAMILY="Fixture Typeface"'
+} >"$invalid_font_manifest"
+expect_failure "$font_manifest_errors" bash -c "$font_manifest_load_command" _ "$script_dir" "$invalid_font_manifest"
+assert_file_contains "$font_manifest_errors" 'Duplicate assignment for MAPLE_MONO_FAMILY'
 while IFS='|' read -r invalid_assignment expected_error; do
   {
     sed -e "/^${invalid_assignment%%=*}=/d" "$desktop_font_manifest"

@@ -114,8 +114,9 @@ function Invoke-PowerShellCompletion {
             continue
         }
         $item = Get-Item -LiteralPath $target -Force -ErrorAction SilentlyContinue
+        $unownedTargetError = "Refusing to overwrite unowned PowerShell completion '$target'. Inspect the reported path, move the item aside, and rerun chezmoi apply."
         if ($item -and -not (Test-OwnedPowerShellCompletion -Path $target)) {
-            throw "Refusing to overwrite unowned PowerShell completion '$target'."
+            throw $unownedTargetError
         }
 
         $content = if ($source.ContainsKey('Shipped')) {
@@ -145,7 +146,7 @@ function Invoke-PowerShellCompletion {
         try {
             [IO.File]::WriteAllBytes($temporary, $bytes)
             if ($item -and -not (Test-OwnedPowerShellCompletion -Path $target)) {
-                throw "Refusing to overwrite unowned PowerShell completion '$target'."
+                throw $unownedTargetError
             }
             [IO.File]::Move($temporary, $target, [bool]$item)
         } finally {

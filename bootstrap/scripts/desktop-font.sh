@@ -15,6 +15,14 @@ maple_mono_font_marker() {
 desktop_font_manifest_load() {
   local manifest="$1"
   local required_value=""
+  local required_values=(
+    MAPLE_MONO_FAMILY
+    MAPLE_MONO_POSTSCRIPT_NAMES
+    MAPLE_MONO_VERSION
+    MAPLE_MONO_ARCHIVE
+    MAPLE_MONO_URL
+    MAPLE_MONO_SHA256
+  )
   local postscript_name=""
   local family_pattern='^[A-Za-z0-9][A-Za-z0-9 -]*$'
   local postscript_pattern='^[A-Za-z0-9-]+$'
@@ -24,6 +32,13 @@ desktop_font_manifest_load() {
     log_error "$manifest not found"
     return 1
   fi
+
+  for required_value in "${required_values[@]}"; do
+    if [[ "$(grep -Ec "^[[:blank:]]*$required_value=" "$manifest")" -gt 1 ]]; then
+      log_error "Duplicate assignment for $required_value in desktop font manifest: $manifest"
+      return 1
+    fi
+  done
 
   MAPLE_MONO_FAMILY=""
   MAPLE_MONO_POSTSCRIPT_NAMES=""
@@ -41,13 +56,7 @@ desktop_font_manifest_load() {
   # shellcheck disable=SC1090
   source "$manifest"
 
-  for required_value in \
-    MAPLE_MONO_FAMILY \
-    MAPLE_MONO_POSTSCRIPT_NAMES \
-    MAPLE_MONO_VERSION \
-    MAPLE_MONO_ARCHIVE \
-    MAPLE_MONO_URL \
-    MAPLE_MONO_SHA256; do
+  for required_value in "${required_values[@]}"; do
     if [[ -z "${!required_value:-}" ]]; then
       log_error "$manifest does not define $required_value"
       return 1
