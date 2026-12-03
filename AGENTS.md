@@ -65,4 +65,4 @@ Follow the [local validation policy](CONTRIBUTING.md#local-validation). Finish t
 
 ## Commit & Pull Request Guidelines
 
-Do not stage, commit, push, or open a pull request unless requested. When asked, follow the [commit style](CONTRIBUTING.md#commit-style) and the pull-request template. Report smoke-suite and pre-commit results explicitly, and update durable documentation for user-visible behavior.
+Do not stage, commit, push, or open a pull request unless requested. When asked, write each commit subject and pull request title as a Conventional Commit, `<type>(<optional scope>): <summary>`. Follow the [commit style](CONTRIBUTING.md#commit-style) for the allowed types and the remaining rules. Use the pull-request template. Update the `Unreleased` section of `CHANGELOG.md` in the same pull request for every user-visible change, as the [changelog discipline](docs/design/01-release-and-versioning.en.md#3-changelog-discipline) requires. Report smoke-suite and pre-commit results explicitly, and update durable documentation for user-visible behavior.
