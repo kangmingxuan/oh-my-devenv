@@ -1,0 +1,5 @@
+{{- $names := list -}}
+{{- range includeTemplate "stack-inventory" . | mustFromJson -}}
+{{-   $names = append $names (index . 0) -}}
+{{- end -}}
+{{- $names | mustToJson -}}

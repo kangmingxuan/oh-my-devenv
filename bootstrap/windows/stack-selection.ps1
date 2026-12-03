@@ -2,7 +2,26 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
 function Get-KnownStack {
-    [IO.File]::ReadAllLines((Join-Path $PSScriptRoot '../manifests/stacks.txt'))
+    $path = Join-Path $PSScriptRoot '../manifests/stacks.txt'
+    $names = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    $prompts = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    $line = 0
+    $known = foreach ($row in [IO.File]::ReadAllLines($path)) {
+        $line++
+        $fields = $row.Split("`t")
+        if ($fields.Count -ne 2) {
+            throw "${path}:${line}: expected a name and a prompt separated by one TAB."
+        }
+        $name, $prompt = $fields
+        if ($name -cnotmatch '^[a-z][a-z0-9-]*$' -or [string]::IsNullOrWhiteSpace($prompt) -or $prompt -cmatch '[=,]') {
+            throw "${path}:${line}: invalid stack name or prompt."
+        }
+        if (-not $names.Add($name) -or -not $prompts.Add($prompt)) {
+            throw "${path}:${line}: duplicate stack name or prompt."
+        }
+        $name
+    }
+    $known
 }
 
 function Assert-EnabledStack {

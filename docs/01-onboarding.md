@@ -22,9 +22,11 @@ initialization remains in the documented
 
 ## What you'll be prompted for
 
-`chezmoi` will ask for a **Git author name**, **email address**, and whether to
-install the **desktop baseline**, **Go toolchain**, **Node.js toolchain**,
-**Python tools**, and **AI agent CLIs**. It stores the answers in this machine's local chezmoi configuration.
+`chezmoi` asks for a **Git author name**, **email address**, and whether to
+install the **Go toolchain**, **Node.js toolchain**, **Python tools**, and
+**AI agent CLIs**. The `Install desktop baseline` prompt selects the
+[desktop bundle for your platform](02-reference.md#what-gets-installed).
+`chezmoi` saves the answers in this machine's local configuration.
 
 The desktop choice defaults to yes on macOS and Windows, and on Arch Linux and
 Ubuntu 26.04+ outside WSL when the init process can see a graphical-session signal

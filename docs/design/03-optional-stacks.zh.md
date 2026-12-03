@@ -549,3 +549,8 @@ Windows：
 - `docs/design/README.md` 和两份设计文档的状态行。
 - `CHANGELOG.md`：新选项、hook 51 和 60 的变化、上线时的重跑，以及升级步骤。
 - `docs/design/03-optional-stacks.zh.md`：评审后同步本节。
+
+## 2026-12-03 栈清单决策
+
+Claude 在用户批准的 PR B 范围内决定将栈的提示文字移入
+`bootstrap/manifests/stacks.txt`。按照 P2，init 从这份清单读取栈名和提示文字。

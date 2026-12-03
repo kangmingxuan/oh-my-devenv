@@ -552,3 +552,9 @@ Each issue has a workaround, but together they mean working against each vendor'
 - `docs/design/README.md` and the status lines of both design files.
 - `CHANGELOG.md`: the new option, the hook 51 and 60 changes and the rollout reruns, and the upgrade step.
 - `docs/design/03-optional-stacks.zh.md`: sync this section after review.
+
+## 2026-12-03 stack inventory decision
+
+Claude decided, within the user's approval for PR B, to move the stack prompt
+texts into `bootstrap/manifests/stacks.txt`. Init reads the stack names and
+prompt texts from that inventory under P2.

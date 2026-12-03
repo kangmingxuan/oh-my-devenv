@@ -9,11 +9,18 @@ versioning and release policy lives in
 
 ### Changed
 
-- On the next Unix apply, hook 50 reruns once because its uv helper changed.
-  With the Go stack enabled, it runs `go install` for every Go manifest entry.
-  On a supported Linux desktop with the desktop baseline enabled, hook 22 also
-  reruns once because its font helper changed. It runs `apt-get update` and
+- On the next macOS, Linux, or Windows apply, hook 50 reruns once because its
+  stack selection helper changed. The Unix uv helper also changed. With the Go
+  stack enabled, hook 50 runs `go install` for every Go manifest entry.
+- On a supported Linux desktop with the desktop baseline enabled, hook 22 reruns
+  once because its font helper changed. It runs `apt-get update` and
   `apt-get install`, or `pacman -S --needed`, and can prompt for sudo.
+- For fresh unattended `chezmoi init`, use the `Install desktop baseline` key
+  for `--promptBool` on every platform. Update commands that use one of these
+  previous keys. Existing saved `desktopBaseline` answers are reused.
+  - `Install desktop baseline (Ghostty + Maple Mono NF CN)`
+  - `Install macOS desktop baseline (Ghostty + Maple Mono NF CN + OrbStack)`
+  - `Install Windows desktop baseline (PowerToys + Windows Terminal settings + Maple Mono NF CN)`
 - Windows hook 55 checks the completion target only when its command is
   selected and its application is on `PATH`. It stops at the first such target
   with a fingerprint header written by v0.3.0 through v0.9.0.

@@ -1,6 +1,6 @@
 {{- /* Validate every row, including disabled rows, before returning the hash input. */ -}}
 {{- $path := .path -}}
-{{- $known := splitList "\n" (include "bootstrap/manifests/stacks.txt" | trim) -}}
+{{- $known := (includeTemplate "known-stacks" . | mustFromJson) -}}
 {{- $enabled := splitList " " .enabled -}}
 {{- $namePattern := `[A-Za-z0-9]([A-Za-z0-9._-]*[A-Za-z0-9])?` -}}
 {{- $number := `(0|[1-9][0-9]*)` -}}

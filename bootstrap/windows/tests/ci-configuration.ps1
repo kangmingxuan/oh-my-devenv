@@ -673,8 +673,12 @@ $agentManifest = Join-Path $source 'bootstrap/manifests/ecosystem/agent-clis.txt
 $agentProbe = Join-Path $PSScriptRoot 'agent-acceptance.ps1'
 . $agentProbe
 . (Join-Path $helpers 'install-agent-clis.ps1')
+$allStacks = @{}
+foreach ($stack in Get-KnownStack) { $allStacks[$stack] = $true }
+$fixtureStacks = $allStacks.Clone()
+if ($fixtureStacks.ContainsKey('agents')) { $fixtureStacks.agents = ($Mode -eq 'apply' -and $Agents) }
 $fixtureConfig = @{
-    data = @{ name = 'Windows CI'; email = 'smoke@example.invalid'; desktopBaseline = $false; stacks = @{ go = $true; node = $true; 'python-tools' = $true; agents = ($Mode -eq 'apply' -and $Agents) } }
+    data = @{ name = 'Windows CI'; email = 'smoke@example.invalid'; desktopBaseline = $false; stacks = $fixtureStacks }
     persistentState = Join-Path $fixture 'state.boltdb'
     scriptEnv = @{ OH_MY_DEVENV_WINDOWS_BACKUP_ROOT = $backupRoot }
 }
@@ -841,9 +845,10 @@ function prompt {{ 'overlay prompt> ' }}
 
     if ($Mode -eq 'smoke') {
         $renderedRoot = Join-Path $fixture 'rendered'
+        $renderData = @{ desktopBaseline = $true; stacks = $allStacks } | ConvertTo-Json -Compress
         foreach ($hook in Get-ChildItem -LiteralPath (Join-Path $source '.chezmoiscripts') -Filter '*.ps1.tmpl') {
             $rendered = Invoke-FixtureChezmoi -Arguments @(
-                '--override-data', '{"desktopBaseline":true,"stacks":{"go":true,"node":true,"python-tools":true,"agents":true}}', 'execute-template', '--file', $hook.FullName
+                '--override-data', $renderData, 'execute-template', '--file', $hook.FullName
             )
             Set-FixtureText -Path (Join-Path $renderedRoot $hook.BaseName) -Content $rendered.Stdout
         }

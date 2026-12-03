@@ -1,5 +1,5 @@
 {{- $name := .name -}}
-{{- $known := splitList "\n" (include "bootstrap/manifests/stacks.txt" | trim) -}}
+{{- $known := (includeTemplate "known-stacks" .data | mustFromJson) -}}
 {{- if not (has $name $known) -}}
 {{-   fail (printf "unknown stack %q" $name) -}}
 {{- end -}}

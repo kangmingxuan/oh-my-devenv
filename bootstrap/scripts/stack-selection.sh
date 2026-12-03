@@ -1,8 +1,47 @@
 # shellcheck shell=bash
 # Source after common.sh. Resolve names from this script's source checkout.
 
+read_stack_inventory() {
+  local path="${BASH_SOURCE[0]%/*}/../manifests/stacks.txt"
+  local row name prompt names=$'\n' prompts=$'\n' line=0
+  local -a rows=()
+  local name_pattern='^[a-z][a-z0-9-]*$' nonblank='[^[:space:]]'
+
+  while IFS= read -r row || [[ -n "$row" ]]; do
+    line=$((line + 1))
+    row="${row%$'\r'}"
+    name="${row%%$'\t'*}"
+    prompt="${row#*$'\t'}"
+    if [[ "$row" != *$'\t'* || "$prompt" == *$'\t'* ]]; then
+      log_error "$path:$line: expected a name and a prompt separated by one TAB"
+      return 1
+    fi
+    if [[ ! "$name" =~ $name_pattern || ! "$prompt" =~ $nonblank || "$prompt" == *[=,]* || "$prompt" == *$'\r'* ]]; then
+      log_error "$path:$line: invalid stack name or prompt"
+      return 1
+    fi
+    if [[ "$names" == *$'\n'"$name"$'\n'* || "$prompts" == *$'\n'"$prompt"$'\n'* ]]; then
+      log_error "$path:$line: duplicate stack name or prompt"
+      return 1
+    fi
+    names+="$name"$'\n'
+    prompts+="$prompt"$'\n'
+    rows+=("$row")
+  done <"$path" || return 1
+
+  if (( ${#rows[@]} > 0 )); then
+    printf '%s\n' "${rows[@]}"
+  fi
+}
+
 read_known_stacks() {
-  cat "${BASH_SOURCE[0]%/*}/../manifests/stacks.txt"
+  local rows name
+  rows="$(read_stack_inventory)" || return 1
+  if [[ -n "$rows" ]]; then
+    while IFS=$'\t' read -r name _; do
+      printf '%s\n' "$name"
+    done <<<"$rows"
+  fi
 }
 
 validate_enabled_stacks() {

@@ -23,6 +23,9 @@ repo_root="$(cd "$script_dir/../.." && pwd)"
 
 # shellcheck disable=SC1091
 source "$script_dir/common.sh"
+# shellcheck source=bootstrap/scripts/stack-selection.sh
+source "$script_dir/stack-selection.sh"
+known_stacks="$(read_known_stacks)"
 
 work_dir="$(mktemp -d)"
 default_config_root="$HOME/.config"
@@ -56,16 +59,14 @@ printf '%s\n' 'unmanaged_sentinel = true' >"$default_config_root/mise/config.tom
 step "Render the chezmoi config at its default location"
 config_file="$default_config_root/chezmoi/chezmoi.toml"
 mkdir -p "$(dirname "$config_file")"
-cat >"$work_dir/data.toml" <<EOF
-name = "CI Runner"
-email = "ci@example.com"
-desktopBaseline = $desktop_baseline
-[stacks]
-go = true
-node = true
-python-tools = true
-agents = $agents
-EOF
+{
+  printf 'name = "CI Runner"\nemail = "ci@example.com"\ndesktopBaseline = %s\n[stacks]\n' "$desktop_baseline"
+  for stack in $known_stacks; do
+    value=true
+    if [[ "$stack" == agents ]]; then value="$agents"; fi
+    printf '%s = %s\n' "$stack" "$value"
+  done
+} >"$work_dir/data.toml"
 chezmoi execute-template --init \
   --source="$repo_root" \
   --override-data-file "$work_dir/data.toml" \
