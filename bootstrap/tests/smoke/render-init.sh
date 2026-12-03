@@ -120,9 +120,9 @@ for missing_value in false true; do
 done
 
 fixture_inventory="$partial_source/bootstrap/manifests/stacks.txt"
-printf 'collision\tInstall desktop baseline\n' >"$fixture_inventory"
+printf 'ordinary\tInstall ordinary stack\ncollision\tInstall desktop baseline\n' >"$fixture_inventory"
 expect_failure "$tmp_dir/desktop-prompt-collision.err" partial_chezmoi "$tmp_dir/collision.toml" --no-tty init </dev/null
-assert_file_contains "$tmp_dir/desktop-prompt-collision.err" 'bootstrap/manifests/stacks.txt:1:'
+assert_file_contains "$tmp_dir/desktop-prompt-collision.err" 'bootstrap/manifests/stacks.txt:2:'
 assert_file_contains "$tmp_dir/desktop-prompt-collision.err" 'Install desktop baseline'
 
 # Use the same byte fixtures and expected names as the Windows reader.
@@ -138,14 +138,14 @@ read_fixture_bash() {
     source "$2"
     shopt -s nocasematch nocaseglob
     result=0
-    read_stack_inventory || result=$?
+    read_known_stacks || result=$?
     if ! shopt -q nocasematch nocaseglob; then
       printf "%s\n" "read_stack_inventory changed caller case-matching options" >&2
       exit 2
     fi
     exit "$result"
   ' _ "$repo_root/bootstrap/scripts/common.sh" "$partial_source/bootstrap/scripts/stack-selection.sh" |
-    cut -f 1 | paste -sd ',' -
+    paste -sd ',' -
 }
 while IFS=$'\t' read -r fixture expected; do
   cp "$stack_fixtures/$fixture" "$fixture_inventory"
