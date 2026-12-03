@@ -9,6 +9,9 @@ versioning and release policy lives in
 
 ### Changed
 
+- On the next Unix apply, hook 50 reruns once because its uv helper changed.
+  On a supported Linux desktop with the desktop baseline enabled, hook 22 also
+  reruns once because its font helper changed.
 - If a Windows completion still has a fingerprint header written by v0.3.0
   through v0.9.0, hook 55 stops at the first affected selected target.
   Inspect the reported path, move the item aside, and rerun `chezmoi apply`.
