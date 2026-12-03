@@ -498,7 +498,7 @@ MAPLE_MONO_FAMILY="Fixture Typeface"
 MAPLE_MONO_POSTSCRIPT_NAMES="Fixture-Regular Fixture-Bold"
 MAPLE_MONO_VERSION=12.3
 MAPLE_MONO_ARCHIVE=Fixture_Font-12.3.zip
-MAPLE_MONO_URL=https://example.com/releases/fixture.zip
+MAPLE_MONO_URL="https://example.com/releases/fixture.zip"
 MAPLE_MONO_SHA256=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
 EOF
 
