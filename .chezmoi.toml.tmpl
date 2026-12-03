@@ -1,3 +1,10 @@
+{{- $desktopPrompt := "Install desktop baseline" -}}
+{{- $stacks := includeTemplate "stack-inventory" . | mustFromJson -}}
+{{- range $index, $stack := $stacks -}}
+{{-   if eq (index $stack 1) $desktopPrompt -}}
+{{-     fail (printf "bootstrap/manifests/stacks.txt:%d: stack prompt conflicts with desktop prompt %q" (add1 $index) $desktopPrompt) -}}
+{{-   end -}}
+{{- end -}}
 {{- $gitName := promptStringOnce . "name" "Git author name" "" -}}
 {{- $gitEmail := promptStringOnce . "email" "Git author email address" "" -}}
 {{- $isSupportedDesktop := eq (includeTemplate "desktop-platform-supported" .) "true" -}}
@@ -10,8 +17,7 @@
     (or (eq .chezmoi.os "darwin") (eq .chezmoi.os "windows"))
     (and $isSupportedDesktop $hasGraphicalSession)
 -}}
-{{- $desktopBaseline := promptBoolOnce . "desktopBaseline" "Install desktop baseline" $desktopBaselineDefault -}}
-{{- $stacks := includeTemplate "stack-inventory" . | mustFromJson -}}
+{{- $desktopBaseline := promptBoolOnce . "desktopBaseline" $desktopPrompt $desktopBaselineDefault -}}
 
 [status]
     # Keep routine run_* hooks out of `chezmoi status` so the output

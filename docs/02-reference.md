@@ -77,12 +77,15 @@ is the source of truth for exact packages and pinned versions.
 All stacks are enabled by default. See the onboarding guide for
 [Go](01-onboarding.md#go-toolchain-stack),
 [Node.js and Python tools](01-onboarding.md#nodejs-toolchain-and-python-tools),
-and [AI agent CLIs](01-onboarding.md#ai-agent-cli-stack). The new prompt is
-`Install AI agent CLI stack`. See the
-[upgrade steps](03-maintenance.md#release--rollout) to add its saved choice to
-an existing configuration.
-The [stack manifest](../bootstrap/manifests/stacks.txt) lists each stack name and
-its init prompt, separated by a tab.
+and [AI agent CLIs](01-onboarding.md#ai-agent-cli-stack).
+
+The [stack manifest](../bootstrap/manifests/stacks.txt) uses ASCII rows of
+`name<TAB>prompt` separated by LF. The final LF is optional. An empty file
+contains zero stacks. Blank rows are invalid. Names match `[a-z][a-z0-9-]*`.
+Prompts start with an ASCII letter and contain only ASCII letters, digits,
+spaces, and `. + / ( ) -`. Prompts cannot end with a space or contain two
+consecutive spaces. Names and prompts must each be unique. The desktop prompt
+key is reserved.
 
 The `Install desktop baseline` prompt sets the saved `desktopBaseline` choice.
 It selects the full bundle for the platform. See the

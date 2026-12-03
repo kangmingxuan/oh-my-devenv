@@ -1,1 +1,7 @@
 * text=auto eol=lf
+# Preserve deliberately invalid inventory bytes in every checkout.
+bootstrap/tests/fixtures/stack-inventory/*.txt -text
+bootstrap/tests/fixtures/stack-inventory/crlf.txt -diff
+bootstrap/tests/fixtures/stack-inventory/lone-cr.txt -diff
+bootstrap/tests/fixtures/stack-inventory/blank-line.txt -diff
+bootstrap/tests/fixtures/stack-inventory/trailing-space.txt -diff

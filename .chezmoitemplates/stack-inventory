@@ -1,5 +1,5 @@
 {{- $path := "bootstrap/manifests/stacks.txt" -}}
-{{- $content := include $path | replace "\r\n" "\n" -}}
+{{- $content := include $path -}}
 {{- $names := dict -}}
 {{- $prompts := dict -}}
 {{- $rows := list -}}
@@ -12,7 +12,7 @@
 {{-     end -}}
 {{-     $name := index $fields 0 -}}
 {{-     $prompt := index $fields 1 -}}
-{{-     if or (not (regexMatch "^[a-z][a-z0-9-]*$" $name)) (not (trim $prompt)) (regexMatch "[=,\r]" $prompt) -}}
+{{-     if or (not (regexMatch "^[a-z][a-z0-9-]*$" $name)) (not (regexMatch "^[A-Za-z]( ?[A-Za-z0-9.+/()-])*$" $prompt)) -}}
 {{-       fail (printf "%s: invalid stack name or prompt" $location) -}}
 {{-     end -}}
 {{-     if or (hasKey $names $name) (hasKey $prompts $prompt) -}}

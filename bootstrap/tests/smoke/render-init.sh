@@ -23,7 +23,7 @@ assert_toml_section_contains() {
 smoke_phase "Verifying the chezmoi init template..."
 # Values stored by an earlier init are reused; the prompt answers below would
 # only appear if the template asked again.
-tmp_chezmoi_toml="$tmp_dir/chezmoi-toml.rendered"
+tmp_chezmoi_toml="$tmp_dir/saved-init.toml"
 chezmoi execute-template --init \
   --source="$repo_root" \
   --override-data-file "$tmp_data_file" \
@@ -33,61 +33,75 @@ assert_toml_section_contains "$tmp_chezmoi_toml" "data" 'name = "Smoke Tests"'
 assert_toml_section_contains "$tmp_chezmoi_toml" "data" 'email = "smoke@example.com"'
 assert_file_not_contains "$tmp_chezmoi_toml" '[interpreters.ps1]'
 
-assert_init_booleans() {
-  local config="$1" choice="${2:-}" stack_name key
-  local -a keys
-  keys=('data:desktopBaseline')
-  for stack_name in $full_stacks; do
-    keys+=("data.stacks:$stack_name")
-  done
-  for key in "${keys[@]}"; do
-    if [[ -n "$choice" ]]; then
-      assert_toml_section_contains "$config" "${key%:*}" "${key#*:} = $choice"
-    elif ! awk -v section="[${key%:*}]" -v key="${key#*:}" '
-      $0 == section { in_section = 1; next }
-      /^\[/ && in_section { exit }
-      in_section && $1 == key && $2 == "=" && ($3 == "true" || $3 == "false") { found = 1 }
-      END { exit found ? 0 : 1 }
-    ' "$config"; then
-      fail_test "$config requires a boolean ${key%:*}.${key#*:}"
-    fi
-  done
+assert_init_choices() {
+  local config="$1" desktop="$2" default_stack_value="$3" expected
+  shift 3
+  expected="$(stack_fixture_data json "$default_stack_value" "$@")"
+
+  # Load the rendered TOML with the production parser, then compare every
+  # saved key and the JSON types. JSON serialization sorts the map keys.
+  chezmoi --source="$repo_root" --config="$config" execute-template "
+    {{- \$actualDesktop := mustToJson .desktopBaseline -}}
+    {{- if ne \$actualDesktop \`$desktop\` -}}
+      {{- fail (printf \"desktopBaseline = %s, expected $desktop\" \$actualDesktop) -}}
+    {{- end -}}
+    {{- \$expected := mustFromJson \`$expected\` | mustToJson -}}
+    {{- \$actual := mustToJson .stacks -}}
+    {{- if ne \$actual \$expected -}}
+      {{- fail (printf \"stacks = %s, expected %s\" \$actual \$expected) -}}
+    {{- end -}}"
 }
-assert_init_booleans "$tmp_chezmoi_toml"
+assert_init_choices "$tmp_chezmoi_toml" true true
 
 render_fresh_init() {
-  local platform="$1" output="$2"
-  shift 2
+  local platform="$1" output="$2" answers="$3"
   local override="{\"name\":\"Smoke Tests\",\"email\":\"smoke@example.com\",\"chezmoi\":$platform}"
-  chezmoi --source="$repo_root" --override-data "$override" \
-    execute-template --init --file "$repo_root/.chezmoi.toml.tmpl" "$@" >"$output"
+  XDG_CURRENT_DESKTOP=fixture chezmoi --source="$repo_root" --override-data "$override" \
+    execute-template --init --file "$repo_root/.chezmoi.toml.tmpl" --promptBool "$answers" >"$output"
 }
-render_fresh_init "$windows_chezmoi_data" "$tmp_dir/windows-init.toml"
-assert_init_booleans "$tmp_dir/windows-init.toml"
+
+stack_inventory="$(read_stack_inventory)"
+init_answers() {
+  local desktop="$1" default_value="$2" answers name prompt answer override
+  shift 2
+  answers="Install desktop baseline=$desktop"
+  while IFS=$'\t' read -r name prompt; do
+    answer="$default_value"
+    for override in "$@"; do
+      if [[ "${override%%=*}" == "$name" ]]; then
+        answer="${override#*=}"
+        break
+      fi
+    done
+    answers="$answers,$prompt=$answer"
+  done <<<"$stack_inventory"
+  printf '%s\n' "$answers"
+}
+
+for platform in "${hook_platforms[@]}" "windows|$windows_chezmoi_data"; do
+  explicit_config="$tmp_dir/${platform%%|*}-init.toml"
+  for value in true false; do
+    render_fresh_init "${platform#*|}" "$explicit_config" "$(init_answers "$value" "$value")"
+    assert_init_choices "$explicit_config" "$value" "$value"
+  done
+  for stack_name in $full_stacks; do
+    render_fresh_init "${platform#*|}" "$explicit_config" "$(init_answers false false "$stack_name=true")"
+    assert_init_choices "$explicit_config" false false "$stack_name=true"
+  done
+done
 assert_toml_section_contains "$tmp_dir/windows-init.toml" "interpreters.ps1" 'command = "pwsh"'
 assert_toml_section_contains "$tmp_dir/windows-init.toml" "interpreters.ps1" 'args = ["-NoLogo", "-NoProfile", "-File"]'
 
-stack_inventory="$(read_stack_inventory)"
-all_off_answers='Install desktop baseline=false'
-while IFS=$'\t' read -r _ stack_prompt; do
-  all_off_answers="$all_off_answers,$stack_prompt=false"
-done <<<"$stack_inventory"
-for platform in "$darwin_chezmoi_data" "$windows_chezmoi_data" "$supported_linux_chezmoi_data"; do
-  XDG_CURRENT_DESKTOP=fixture render_fresh_init "$platform" "$tmp_dir/explicit-init.toml" \
-    --promptBool "$all_off_answers"
-  assert_init_booleans "$tmp_dir/explicit-init.toml" false
-done
-
-# Omit one inventory choice. Saved choices must win over conflicting answers.
-IFS=$'\t' read -r missing_stack _ <<<"$stack_inventory"
+# Omit one choice and save both boolean values for the others.
+IFS=' ' read -r missing_stack saved_off_stack _ <<<"$full_stacks"
 partial_config="$tmp_dir/partial.toml"
 partial_source="$tmp_dir/partial-source"
 mkdir -p "$tmp_dir/partial-home" "$partial_source"
 cp "$repo_root/.chezmoi.toml.tmpl" "$repo_root/.chezmoiignore" "$partial_source/"
 cp -R "$repo_root/.chezmoitemplates" "$repo_root/bootstrap" "$partial_source/"
 {
-  printf '[data]\nname = "Smoke Tests"\nemail = "smoke@example.com"\ndesktopBaseline = true\n'
-  stack_fixture_data toml true "$missing_stack="
+  printf '[data]\nname = "Smoke Tests"\nemail = "smoke@example.com"\ndesktopBaseline = false\n'
+  stack_fixture_data toml true "$missing_stack=" "$saved_off_stack=false"
 } >"$partial_config"
 partial_chezmoi() {
   chezmoi --config="$partial_config" --source="$partial_source" --destination="$tmp_dir/partial-home" \
@@ -95,34 +109,43 @@ partial_chezmoi() {
 }
 expect_failure "$tmp_dir/partial-managed.err" partial_chezmoi managed
 assert_file_contains "$tmp_dir/partial-managed.err" "stacks.$missing_stack"
-partial_chezmoi init --promptBool "$all_off_answers"
-assert_toml_section_contains "$partial_config" data 'desktopBaseline = true'
-for stack_name in $full_stacks; do
-  value=true
-  if [[ "$stack_name" == "$missing_stack" ]]; then value=false; fi
-  assert_toml_section_contains "$partial_config" data.stacks "$stack_name = $value"
-done
+partial_chezmoi init --promptBool "$(init_answers true false "$missing_stack=true" "$saved_off_stack=true")"
+assert_init_choices "$partial_config" false true "$saved_off_stack=false"
 partial_chezmoi managed >/dev/null
 
-# Reject malformed inventories at both Unix reader entry points.
-for bad_stack_rows in \
-  $'fixture\n' \
-  $'fixture\tInstall fixture\textra\n' \
-  $'bad.name\tInstall fixture\n' \
-  $'fixture\t   \n' \
-  $'fixture\tInstall, fixture\n' \
-  $'fixture\tInstall=fixture\n' \
-  $'fixture\tInstall fixture\nfixture\tOther prompt\n' \
-  $'fixture\tInstall fixture\nother\tInstall fixture\n'; do
-  printf '%s' "$bad_stack_rows" >"$partial_source/bootstrap/manifests/stacks.txt"
-  expect_failure "$tmp_dir/invalid-stack-inventory.err" partial_chezmoi execute-template --init \
-    --file "$partial_source/.chezmoi.toml.tmpl"
-  assert_file_contains "$tmp_dir/invalid-stack-inventory.err" 'bootstrap/manifests/stacks.txt'
+fixture_inventory="$partial_source/bootstrap/manifests/stacks.txt"
+# Use exactly one row separator even when the source inventory has no final LF.
+printf '%s\nfixture-desktop-collision\tInstall desktop baseline\n' "$stack_inventory" >"$fixture_inventory"
+collision_line="$(wc -l <"$fixture_inventory" | tr -d ' ')"
+expect_failure "$tmp_dir/desktop-prompt-collision.err" partial_chezmoi execute-template --init \
+  --file "$partial_source/.chezmoi.toml.tmpl"
+assert_file_contains "$tmp_dir/desktop-prompt-collision.err" "bootstrap/manifests/stacks.txt:$collision_line:"
+assert_file_contains "$tmp_dir/desktop-prompt-collision.err" 'Install desktop baseline'
+
+# Use the same byte fixtures and expected names as the Windows reader.
+stack_fixtures="$bootstrap_dir/tests/fixtures/stack-inventory"
+read_fixture_template() {
+  partial_chezmoi execute-template '{{ printf "[%s]" (includeTemplate "known-stacks" . | mustFromJson | join ",") }}'
+}
+read_fixture_bash() {
   # shellcheck disable=SC2016
-  expect_failure "$tmp_dir/invalid-stack-inventory.err" bash -c '
-    source "$1/bootstrap/scripts/common.sh"
-    source "$1/bootstrap/scripts/stack-selection.sh"
+  bash -euo pipefail -c '
+    source "$1"
+    source "$2"
     read_known_stacks
-  ' _ "$partial_source"
-  assert_file_contains "$tmp_dir/invalid-stack-inventory.err" '/manifests/stacks.txt'
-done
+  ' _ "$repo_root/bootstrap/scripts/common.sh" "$partial_source/bootstrap/scripts/stack-selection.sh" | paste -sd ',' -
+}
+while IFS=$'\t' read -r fixture expected; do
+  cp "$stack_fixtures/$fixture" "$fixture_inventory"
+  if [[ "$expected" == - ]]; then
+    for reader in read_fixture_template read_fixture_bash; do
+      expect_failure "$tmp_dir/invalid-stack-inventory.err" "$reader" "$fixture"
+      assert_file_contains "$tmp_dir/invalid-stack-inventory.err" '/manifests/stacks.txt'
+    done
+  else
+    actual="$(read_fixture_template)"
+    [[ "$actual" == "$expected" ]] || fail_test "template $fixture: expected $expected, got $actual"
+    actual="[$(read_fixture_bash)]"
+    [[ "$actual" == "$expected" ]] || fail_test "Bash $fixture: expected $expected, got $actual"
+  fi
+done <"$stack_fixtures/cases.tsv"

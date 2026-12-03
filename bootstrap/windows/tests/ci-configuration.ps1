@@ -1149,7 +1149,7 @@ $env:OH_MY_DEVENV_PROFILE_LOADED = '1'
         Assert-FixturePathUnchanged
         $phase4Calls = @(Get-Content -LiteralPath (Join-Path $fixture 'phase4.log'))
         $manifestDirectory = Join-Path $source 'bootstrap/manifests/ecosystem'
-        $enabledStacks = @($fixtureConfig.data.stacks.Keys | Where-Object { $fixtureConfig.data.stacks[$_] })
+        $enabledStacks = @(Get-KnownStack | Where-Object { $fixtureConfig.data.stacks[$_] })
         $uvManifest = Join-Path $manifestDirectory 'uv-tools.txt'
         $allUvTools = @(Read-UvToolManifest -Path $uvManifest -EnabledStacks @(Get-KnownStack))
         $pythonTools = @($allUvTools | Where-Object { $_.Stack -ceq 'python-tools' })
@@ -1305,7 +1305,7 @@ $env:OH_MY_DEVENV_PROFILE_LOADED = '1'
             & (Join-Path $helpers 'check.ps1') @checkOptions
             if ($LASTEXITCODE -ne 0) { throw "Direct check failed with Python tools set to $enabled." }
         }
-        $effectiveStacks = @($fixtureConfig.data.stacks.Keys | Where-Object { $fixtureConfig.data.stacks[$_] })
+        $effectiveStacks = @(Get-KnownStack | Where-Object { $fixtureConfig.data.stacks[$_] })
         foreach ($stack in Get-KnownStack) {
             $saved = $fixtureConfig.data.stacks[$stack]
             $fixtureConfig.data.stacks.Remove($stack)
@@ -1405,7 +1405,7 @@ if ($env:OH_MY_DEVENV_PROFILE_LOADED -cne '1' -or $env:OH_MY_DEVENV_POSH_CONFIG 
     }
     Assert-FixturePathUnchanged
     Update-HookPath -Managed -Go
-    $enabledStacks = @($fixtureConfig.data.stacks.Keys | Where-Object { $fixtureConfig.data.stacks[$_] })
+    $enabledStacks = @(Get-KnownStack | Where-Object { $fixtureConfig.data.stacks[$_] })
     $installedTools = @(
         $installedAgents
         Get-PathApplication -Name mise.exe | ForEach-Object Source

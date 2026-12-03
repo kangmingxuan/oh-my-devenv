@@ -24,7 +24,8 @@ initialization remains in the documented
 
 `chezmoi` asks for a **Git author name**, **email address**, and whether to
 install the **Go toolchain**, **Node.js toolchain**, **Python tools**, and
-**AI agent CLIs**. The `Install desktop baseline` prompt selects the
+**AI agent CLIs**. The [stack manifest](../bootstrap/manifests/stacks.txt)
+lists the exact questions. The `Install desktop baseline` prompt selects the
 [desktop bundle for your platform](02-reference.md#what-gets-installed).
 `chezmoi` saves the answers in this machine's local configuration.
 
