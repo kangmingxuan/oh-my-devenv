@@ -725,7 +725,11 @@ for hook_platform in "${hook_platforms[@]}" "windows|$windows_chezmoi_data"; do
   XDG_CONFIG_HOME="$tmp_dir/custom-config" chezmoi --source="$repo_root" --destination="$HOME" \
     --override-data-file "$tmp_data_file" --override-data "$platform_override" \
     execute-template --file "$repo_root/dot_gitconfig.tmpl" >"$gitconfig_custom_xdg_render"
-  assert_file_contains "$gitconfig_custom_xdg_render" "$gitconfig_include_literal"
+  gitconfig_custom_xdg_paths="$gitconfig_custom_xdg_render.paths"
+  git config --no-includes -f "$gitconfig_custom_xdg_render" --get-all include.path >"$gitconfig_custom_xdg_paths" \
+    || fail_test 'Git config rendered with a custom XDG root must define include.path'
+  diff -u <(printf '%s\n' "$gitconfig_include_path") "$gitconfig_custom_xdg_paths" \
+    || fail_test 'Git config rendered with a custom XDG root must define only the fixed include path'
   assert_file_not_contains "$tmp_dir/$hook_platform_name-dot_gitconfig" 'insteadOf'
   assert_file_contains "$tmp_dir/$hook_platform_name-private_config" "$ssh_include_literal"
 

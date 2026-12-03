@@ -404,11 +404,13 @@ while IFS= read -r requirement; do
   [[ "$(uv_tool_binary_name "$requirement")" == "${requirement%%==*}" ]] \
     || fail_test "Could not extract the uv tool name from: $requirement"
 done <<<"$uv_requirements"
-# The reader rejects invalid requirements. The name helper only strips an exact pin.
-for unsupported_uv_spec in 'fixture[extra]' 'fixture @ https://example.invalid/tool.whl' 'fixture>=1'; do
-  [[ "$(uv_tool_binary_name "$unsupported_uv_spec")" == "$unsupported_uv_spec" ]] \
-    || fail_test "uv_tool_binary_name normalized an invalid requirement: $unsupported_uv_spec"
-done
+while IFS='|' read -r uv_spec expected_name; do
+  [[ "$(uv_tool_binary_name "$uv_spec")" == "$expected_name" ]] \
+    || fail_test "uv_tool_binary_name must return $expected_name for $uv_spec"
+done <<'EOF'
+Bare.Tool|Bare.Tool
+Fixture_Name==1.0|Fixture_Name
+EOF
 for valid_go_pin in \
   'example.com/tool/cmd/tool@v1.2.3' \
   'example.com/tool@v1.2.3-rc.1' \
@@ -459,15 +461,37 @@ assert_file_not_contains "$tmp_dir/dot_zshrc.without-completions" '/src")'
 font_manifest_errors="$tmp_dir/font-manifest.err"
 # shellcheck disable=SC2016
 font_manifest_load_command='source "$1/common.sh"; source "$1/desktop-font.sh"; desktop_font_manifest_load "$2"'
-expect_failure "$font_manifest_errors" bash -c "$font_manifest_load_command" _ "$script_dir" "$tmp_dir/missing-font.env"
-assert_file_contains "$font_manifest_errors" "not found"
+missing_font_manifest="$tmp_dir/missing-font.env"
+expect_failure "$font_manifest_errors" bash -euo pipefail -c "$font_manifest_load_command" _ "$script_dir" "$missing_font_manifest"
+assert_file_contains "$font_manifest_errors" "$missing_font_manifest not found"
+unreadable_font_manifest="$tmp_dir/unreadable-font.env"
+cp "$desktop_font_manifest" "$unreadable_font_manifest"
+chmod a-r "$unreadable_font_manifest"
+if [[ ! -r "$unreadable_font_manifest" ]]; then
+  expect_failure "$font_manifest_errors" bash -euo pipefail -c "$font_manifest_load_command" _ "$script_dir" "$unreadable_font_manifest"
+  assert_file_contains "$font_manifest_errors" "Could not read desktop font manifest: $unreadable_font_manifest"
+fi
 invalid_font_manifest="$tmp_dir/font-manifest.invalid.env"
+while IFS= read -r font_assignment; do
+  {
+    cat "$desktop_font_manifest"
+    printf '\n%s\n' "$font_assignment"
+  } >"$invalid_font_manifest"
+  expect_failure "$font_manifest_errors" bash -euo pipefail -c "$font_manifest_load_command" _ "$script_dir" "$invalid_font_manifest"
+  assert_file_contains "$font_manifest_errors" "Duplicate assignment for ${font_assignment%%=*}"
+done < <(grep '^MAPLE_MONO_[A-Z0-9_]*=' "$desktop_font_manifest")
+
+sed 's/^MAPLE_MONO_VERSION=.*/& MAPLE_MONO_FAMILY="Fixture Typeface"/' "$desktop_font_manifest" >"$invalid_font_manifest"
+expect_failure "$font_manifest_errors" bash -euo pipefail -c "$font_manifest_load_command" _ "$script_dir" "$invalid_font_manifest"
+assert_file_contains "$font_manifest_errors" 'Invalid assignment'
+
 {
   cat "$desktop_font_manifest"
-  printf '\n%s\n' '  MAPLE_MONO_FAMILY="Fixture Typeface"'
+  printf '\n%s\n' 'UNKNOWN_KEY=fixture'
 } >"$invalid_font_manifest"
-expect_failure "$font_manifest_errors" bash -c "$font_manifest_load_command" _ "$script_dir" "$invalid_font_manifest"
-assert_file_contains "$font_manifest_errors" 'Duplicate assignment for MAPLE_MONO_FAMILY'
+expect_failure "$font_manifest_errors" bash -euo pipefail -c "$font_manifest_load_command" _ "$script_dir" "$invalid_font_manifest"
+assert_file_contains "$font_manifest_errors" 'Unknown key UNKNOWN_KEY'
+
 while IFS='|' read -r invalid_assignment expected_error; do
   {
     sed -e "/^${invalid_assignment%%=*}=/d" "$desktop_font_manifest"
@@ -476,8 +500,19 @@ while IFS='|' read -r invalid_assignment expected_error; do
   expect_failure "$font_manifest_errors" bash -c "$font_manifest_load_command" _ "$script_dir" "$invalid_font_manifest"
   assert_file_contains "$font_manifest_errors" "$expected_error"
 done <<'EOF'
-MAPLE_MONO_FAMILY=|does not define MAPLE_MONO_FAMILY
+MAPLE_MONO_FAMILY=""|does not define MAPLE_MONO_FAMILY
+MAPLE_MONO_FAMILY=Unquoted|must be double-quoted
 MAPLE_MONO_FAMILY="Bad; Family"|must contain only letters, digits, spaces, and hyphens
 MAPLE_MONO_POSTSCRIPT_NAMES="Good-Face bad.face"|invalid PostScript name
 MAPLE_MONO_SHA256=ABC|not a lowercase SHA-256 digest
 EOF
+if ! bash -euo pipefail -c '
+  source "$1/common.sh"
+  source "$1/desktop-font.sh"
+  MAPLE_MONO_FAMILY="Previous Font"
+  MAPLE_MONO_SHA256="previous-digest"
+  if desktop_font_manifest_load "$2"; then exit 1; fi
+  [[ "$MAPLE_MONO_FAMILY" == "Previous Font" && "$MAPLE_MONO_SHA256" == "previous-digest" ]]
+' _ "$script_dir" "$invalid_font_manifest" 2>"$font_manifest_errors"; then
+  fail_test 'Rejecting the font manifest must preserve previously loaded values'
+fi

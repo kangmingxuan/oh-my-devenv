@@ -10,18 +10,23 @@ versioning and release policy lives in
 ### Changed
 
 - On the next Unix apply, hook 50 reruns once because its uv helper changed.
+  With the Go stack enabled, it runs `go install` for every Go manifest entry.
   On a supported Linux desktop with the desktop baseline enabled, hook 22 also
-  reruns once because its font helper changed.
-- If a Windows completion still has a fingerprint header written by v0.3.0
-  through v0.9.0, hook 55 stops at the first affected selected target.
+  reruns once because its font helper changed. It runs `apt-get update` and
+  `apt-get install`, or `pacman -S --needed`, and can prompt for sudo.
+- Windows hook 55 checks the completion target only when its command is
+  selected and its application is on `PATH`. It stops at the first such target
+  with a fingerprint header written by v0.3.0 through v0.9.0.
   Inspect the reported path, move the item aside, and rerun `chezmoi apply`.
+  Files with these headers for disabled, removed, or unavailable commands are
+  skipped at startup and stay on disk for manual inspection and removal.
 
 ### Fixed
 
 - The Git configuration always includes the overlay from the fixed `.config`
   root, even when a render inherits a custom `XDG_CONFIG_HOME`.
-- The Unix desktop font manifest loader rejects duplicate assignments for
-  required keys and reports the repeated key.
+- The Unix desktop font manifest loader accepts one fixed scalar assignment
+  per required key and reports duplicate keys and malformed lines.
 
 ## [0.9.3] - 2026-12-02
 

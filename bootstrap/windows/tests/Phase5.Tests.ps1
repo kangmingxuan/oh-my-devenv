@@ -91,8 +91,8 @@ Describe 'PowerShell completion lifecycle' {
         [IO.File]::Exists((Join-Path $directory "$Name.ps1")) | Should -BeFalse
     }
 
-    It 'lists obsolete owned files and reports missing and obsolete files in check' {
-        [IO.File]::WriteAllText($unowned, "$marker unexpected-suffix`n# local")
+    It 'lists obsolete owned files and reports missing and unowned selected targets in check' {
+        [IO.File]::WriteAllText($generated, "$marker unexpected-suffix`n# local")
         @(Invoke-PowerShellCompletion @options -Action list) | Should -Be @($stale)
         $expected = @(
             "  $missingLabel fixture-generated Owned PowerShell completion: $generated"
@@ -150,6 +150,15 @@ Describe 'PowerShell completion lifecycle' {
 
     It 'owns a completion whose first line is the exact marker' {
         Test-OwnedPowerShellCompletion -Path $stale | Should -BeTrue
+    }
+
+    It 'rejects a completion marker with <Change>' -ForEach @(
+        @{ Change = 'different letter case'; AlterMarker = { param($Text) $Text.ToUpperInvariant() } }
+        @{ Change = 'a soft hyphen suffix'; AlterMarker = { param($Text) $Text + [char]0x00AD } }
+    ) {
+        $header = & $AlterMarker $marker
+        [IO.File]::WriteAllText($unowned, "$header`n# local")
+        Test-OwnedPowerShellCompletion -Path $unowned | Should -BeFalse
     }
 
     It 'refuses a selected target whose marker has a suffix and preserves its bytes' {

@@ -14,8 +14,7 @@ maple_mono_font_marker() {
 # schema. The manifest is a repository-owned file of fixed scalar assignments.
 desktop_font_manifest_load() {
   local manifest="$1"
-  local required_value=""
-  local required_values=(
+  local keys=(
     MAPLE_MONO_FAMILY
     MAPLE_MONO_POSTSCRIPT_NAMES
     MAPLE_MONO_VERSION
@@ -23,6 +22,10 @@ desktop_font_manifest_load() {
     MAPLE_MONO_URL
     MAPLE_MONO_SHA256
   )
+  local values=() postscript_names=()
+  local contents="" line="" key="" value=""
+  local line_number=0 index=0
+  local assignment_pattern='^([A-Z0-9_]+)=("([^"]*)"|([^"[:space:]]*))$'
   local postscript_name=""
   local family_pattern='^[A-Za-z0-9][A-Za-z0-9 -]*$'
   local postscript_pattern='^[A-Za-z0-9-]+$'
@@ -32,51 +35,77 @@ desktop_font_manifest_load() {
     log_error "$manifest not found"
     return 1
   fi
-
-  for required_value in "${required_values[@]}"; do
-    if [[ "$(grep -Ec "^[[:blank:]]*$required_value=" "$manifest")" -gt 1 ]]; then
-      log_error "Duplicate assignment for $required_value in desktop font manifest: $manifest"
-      return 1
-    fi
-  done
-
-  MAPLE_MONO_FAMILY=""
-  MAPLE_MONO_POSTSCRIPT_NAMES=""
-  # MAPLE_MONO_VERSION, MAPLE_MONO_ARCHIVE, and MAPLE_MONO_URL are public
-  # outputs of this loader. This file only checks them for presence through
-  # the ${!required_value} indirection below; install-maple-mono-font.sh reads
-  # them after calling this function, so ShellCheck cannot see the consumers.
-  # shellcheck disable=SC2034
-  MAPLE_MONO_VERSION=""
-  # shellcheck disable=SC2034
-  MAPLE_MONO_ARCHIVE=""
-  # shellcheck disable=SC2034
-  MAPLE_MONO_URL=""
-  MAPLE_MONO_SHA256=""
-  # shellcheck disable=SC1090
-  source "$manifest"
-
-  for required_value in "${required_values[@]}"; do
-    if [[ -z "${!required_value:-}" ]]; then
-      log_error "$manifest does not define $required_value"
-      return 1
-    fi
-  done
-
-  if [[ ! "$MAPLE_MONO_FAMILY" =~ $family_pattern ]]; then
-    log_error "MAPLE_MONO_FAMILY must contain only letters, digits, spaces, and hyphens: $MAPLE_MONO_FAMILY"
+  # Bash discards NUL bytes in command substitutions. Keep them detectable.
+  if ! contents="$(LC_ALL=C tr '\000' '\001' 2>/dev/null <"$manifest")"; then
+    log_error "Could not read desktop font manifest: $manifest"
     return 1
   fi
 
-  for postscript_name in $MAPLE_MONO_POSTSCRIPT_NAMES; do
-    if [[ ! "$postscript_name" =~ $postscript_pattern ]]; then
-      log_error "MAPLE_MONO_POSTSCRIPT_NAMES contains an invalid PostScript name: $postscript_name"
+  while IFS= read -r line; do
+    line_number=$((line_number + 1))
+    if [[ "$line" == *$'\001'* ]]; then
+      log_error "Invalid data in desktop font manifest: $manifest:$line_number"
       return 1
     fi
+    if [[ "$line" =~ ^[[:space:]]*# || "$line" =~ ^[[:space:]]*$ ]]; then
+      continue
+    fi
+    if [[ ! "$line" =~ $assignment_pattern ]]; then
+      log_error "Invalid assignment in desktop font manifest: $manifest:$line_number"
+      return 1
+    fi
+    key="${BASH_REMATCH[1]}"
+    for ((index = 0; index < ${#keys[@]}; index++)); do
+      [[ "$key" == "${keys[index]}" ]] && break
+    done
+    if (( index == ${#keys[@]} )); then
+      log_error "Unknown key $key in desktop font manifest: $manifest:$line_number"
+      return 1
+    fi
+    if [[ "${values[index]+set}" ]]; then
+      log_error "Duplicate assignment for $key in desktop font manifest: $manifest:$line_number"
+      return 1
+    fi
+    if [[ "$key" == MAPLE_MONO_FAMILY && "${BASH_REMATCH[2]}" != \"* ]]; then
+      log_error "$key must be double-quoted in desktop font manifest: $manifest:$line_number"
+      return 1
+    fi
+    values[index]="${BASH_REMATCH[3]:-}${BASH_REMATCH[4]:-}"
+  done <<<"$contents"
+
+  for index in "${!keys[@]}"; do
+    key="${keys[index]}"
+    value="${values[index]:-}"
+    if [[ -z "$value" ]]; then
+      log_error "$manifest does not define $key"
+      return 1
+    fi
+    case "$key" in
+      MAPLE_MONO_FAMILY)
+        if [[ ! "$value" =~ $family_pattern ]]; then
+          log_error "$key must contain only letters, digits, spaces, and hyphens: $value"
+          return 1
+        fi
+        ;;
+      MAPLE_MONO_POSTSCRIPT_NAMES)
+        IFS=$' \t' read -r -a postscript_names <<<"$value"
+        for postscript_name in ${postscript_names[@]+"${postscript_names[@]}"}; do
+          if [[ ! "$postscript_name" =~ $postscript_pattern ]]; then
+            log_error "$key contains an invalid PostScript name: $postscript_name"
+            return 1
+          fi
+        done
+        ;;
+      MAPLE_MONO_SHA256)
+        if [[ ! "$value" =~ $sha256_pattern ]]; then
+          log_error "$key is not a lowercase SHA-256 digest"
+          return 1
+        fi
+        ;;
+    esac
   done
 
-  if [[ ! "$MAPLE_MONO_SHA256" =~ $sha256_pattern ]]; then
-    log_error "MAPLE_MONO_SHA256 is not a lowercase SHA-256 digest"
-    return 1
-  fi
+  for index in "${!keys[@]}"; do
+    printf -v "${keys[index]}" '%s' "${values[index]}"
+  done
 }
