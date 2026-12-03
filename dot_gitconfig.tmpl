@@ -1,8 +1,6 @@
-{{- $xdgConfigHome := env "XDG_CONFIG_HOME" -}}
+{{- $configRoot := joinPath .chezmoi.homeDir ".config" -}}
 {{- if eq .chezmoi.os "windows" -}}
-{{-   $xdgConfigHome = joinPath .chezmoi.destDir ".config" -}}
-{{- else if not (hasPrefix "/" $xdgConfigHome) -}}
-{{-   $xdgConfigHome = joinPath .chezmoi.homeDir ".config" -}}
+{{-   $configRoot = joinPath .chezmoi.destDir ".config" -}}
 {{- end -}}
 [user]
     name = {{ .name | quote }}
@@ -15,4 +13,4 @@
 {{- end }}
 
 [include]
-    path = {{ joinPath $xdgConfigHome "oh-my-devenv/git/config" | quote }}
+    path = {{ joinPath $configRoot "oh-my-devenv/git/config" | quote }}

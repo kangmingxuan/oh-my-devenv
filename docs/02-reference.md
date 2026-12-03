@@ -220,15 +220,16 @@ LocalApplicationData known folder. For an alternate destination, it uses
 
 Every generated file carries a stable ownership comment marker. On Unix, a leading
 `#compdef` line is preserved and the marker follows it; otherwise the marker
-is the first line. On Windows, a successful install replaces old fingerprint
-headers for selected commands on `PATH` with the bare ownership marker.
+is the first line. On Windows, the first line must consist of the exact
+ownership marker. The startup loader skips files whose first line differs.
 On every apply, hook 55 constructs selected completion content from its
 current source and compares the complete marked file byte for byte with the
 installed file. It writes only missing or changed files. Unix writes each asset
 atomically, so a failed generator leaves the previous valid file in place.
 Install replaces marked regular files and refuses unowned targets, including
 directories and symlinks. If a target is unowned, install reports the path and
-exits with an error before pruning.
+exits with an error before pruning. Inspect the reported path, move the item
+aside, and rerun `chezmoi apply`.
 
 The installers use the manifest for `install`, `check`, and `list`. When a
 command is no longer selected or a Unix native completion replaces a generated

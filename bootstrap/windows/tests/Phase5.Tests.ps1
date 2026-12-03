@@ -91,7 +91,8 @@ Describe 'PowerShell completion lifecycle' {
         [IO.File]::Exists((Join-Path $directory "$Name.ps1")) | Should -BeFalse
     }
 
-    It 'lists obsolete owned files and reports missing and obsolete files in check' {
+    It 'lists obsolete owned files and reports missing and unowned selected targets in check' {
+        [IO.File]::WriteAllText($generated, "$marker unexpected-suffix`n# local")
         @(Invoke-PowerShellCompletion @options -Action list) | Should -Be @($stale)
         $expected = @(
             "  $missingLabel fixture-generated Owned PowerShell completion: $generated"
@@ -147,13 +148,70 @@ Describe 'PowerShell completion lifecycle' {
         Should -Invoke Invoke-NativeCommand -Times 2 -Exactly
     }
 
-    It 'replaces an old ownership header when the generated body is identical' {
-        $output = '# generated completion'
-        Mock Invoke-NativeCommand { @{ Stdout = $output; ExitCode = 0 } }
-        [IO.File]::WriteAllText($generated, "$marker; sha256=$('a' * 64)`n$output")
-        @(Invoke-PowerShellCompletion @options -Action list) | Should -Contain $generated
+    It 'owns a completion whose first line is the exact marker' {
+        Test-OwnedPowerShellCompletion -Path $stale | Should -BeTrue
+    }
+
+    It 'rejects a completion marker with <Change>' -ForEach @(
+        @{ Change = 'different letter case'; AlterMarker = { param($Text) $Text.ToUpperInvariant() } }
+        @{ Change = 'a soft hyphen suffix'; AlterMarker = { param($Text) $Text + [char]0x00AD } }
+    ) {
+        $header = & $AlterMarker $marker
+        [IO.File]::WriteAllText($unowned, "$header`n# local")
+        Test-OwnedPowerShellCompletion -Path $unowned | Should -BeFalse
+    }
+
+    It 'refuses a selected target whose marker has a suffix and preserves its bytes' {
+        Set-Content -LiteralPath $manifest -Value 'fixture-generated'
+        [IO.File]::WriteAllText($generated, "$marker unexpected-suffix`r`n# local")
+        $before = [IO.File]::ReadAllBytes($generated)
+        Mock Invoke-NativeCommand { @{ Stdout = '# generated completion'; ExitCode = 0 } }
+
+        { Invoke-PowerShellCompletion @installOptions } | Should -Throw (
+            "Refusing to overwrite unowned PowerShell completion '$generated'. Inspect the reported path, move the item aside, and rerun chezmoi apply."
+        )
+        [Linq.Enumerable]::SequenceEqual[byte]([IO.File]::ReadAllBytes($generated), $before) | Should -BeTrue
+        [IO.File]::Exists($stale) | Should -BeTrue
+        Should -Invoke Invoke-NativeCommand -Times 0 -Exactly
+    }
+
+    It 'preserves a completion whose marker has a suffix when pruning' {
+        [IO.File]::WriteAllText($unowned, "$marker unexpected-suffix`r`n# local")
+        $before = [IO.File]::ReadAllBytes($unowned)
+        Mock Invoke-NativeCommand { @{ Stdout = '# generated completion'; ExitCode = 0 } }
+
         Invoke-PowerShellCompletion @installOptions
-        [IO.File]::ReadAllText($generated) | Should -BeExactly "$marker`n$output"
+        [IO.File]::Exists($stale) | Should -BeFalse
+        [Linq.Enumerable]::SequenceEqual[byte]([IO.File]::ReadAllBytes($unowned), $before) | Should -BeTrue
+        { Invoke-PowerShellCompletion @options -Action check -EnabledStacks @() } | Should -Not -Throw
+    }
+
+    It 'preserves a completion whose marker has a suffix during uninstall' -Skip:(-not $IsWindows) {
+        $destination = Join-Path $localData 'destination'
+        $completionDirectory = Get-PowerShellCompletionDirectory -LocalData (Join-Path $destination 'AppData/Local')
+        [void][IO.Directory]::CreateDirectory($completionDirectory)
+        $ownedPath = Join-Path $completionDirectory 'owned.ps1'
+        $unownedPath = Join-Path $completionDirectory 'local.ps1'
+        [IO.File]::WriteAllText($ownedPath, "$marker`n# owned")
+        [IO.File]::WriteAllText($unownedPath, "$marker unexpected-suffix`r`n# local")
+        $before = [IO.File]::ReadAllBytes($unownedPath)
+        $config = Join-Path $localData 'chezmoi.json'
+        $stacks = @{}
+        foreach ($stack in Get-KnownStack) { $stacks[$stack] = $false }
+        @{
+            persistentState = Join-Path $localData 'chezmoi.boltdb'
+            data = @{ name = 'Fixture'; email = 'fixture@example.invalid'; desktopBaseline = $false; stacks = $stacks }
+        } | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $config
+
+        $null = Invoke-NativeCommand -Executable (Join-Path $PSHOME 'pwsh.exe') -Arguments @(
+            '-NoProfile', '-File', (Join-Path $helpers 'uninstall.ps1'), '-Apply', '-Config', $config
+            '-Destination', $destination, '-ProfilePath', (Join-Path $localData 'profile.ps1')
+            '-BackupRoot', (Join-Path $localData 'backups'), '-RegistryPath', "Software\oh-my-devenv-tests\$([guid]::NewGuid())"
+            '-StatePath', (Join-Path $localData 'user-path.json')
+        ) -TimeoutSeconds 30
+
+        [IO.File]::Exists($ownedPath) | Should -BeFalse
+        [Linq.Enumerable]::SequenceEqual[byte]([IO.File]::ReadAllBytes($unownedPath), $before) | Should -BeTrue
     }
 
     It 'reconciles missing, present, and absent commands between applies' {
@@ -286,8 +344,8 @@ if ($env:OH_MY_DEVENV_PROBE_PROMPT -ceq '1') {
     }
 }
 '@)
-        [IO.File]::WriteAllText($unowned, 'throw "Loaded an unowned script"')
-        [IO.File]::WriteAllText($stale, "$marker; sha256=$('a' * 64)`n" + @'
+        [IO.File]::WriteAllText($unowned, "$marker unexpected-suffix`nthrow 'Loaded a script whose marker has a suffix.'")
+        [IO.File]::WriteAllText($stale, "$marker`n" + @'
 $env:OH_MY_DEVENV_COMPLETION_FIXTURE = 'loaded'
 function Get-FixtureCobraCompletion { 'apply' }
 Register-ArgumentCompleter -CommandName 'chezmoi' -ScriptBlock { Get-FixtureCobraCompletion }

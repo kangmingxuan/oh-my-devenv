@@ -191,7 +191,7 @@ categories:
   `bootstrap/scripts/install-shell-completions.sh` and
   `bootstrap/windows/completions.ps1`. Add an adapter only when no existing one
   fits the new command. If installation refuses an unowned target, inspect the
-  reported path and move the unowned item before retrying. Keep
+  reported path, move the item aside, and rerun `chezmoi apply`. Keep
   `zsh-completions` last in `fpath` as a fallback. See the
   [shell completion contract](02-reference.md#shell-completion-contract).
 - **Runtimes** (mise): pinned to complete versions in
