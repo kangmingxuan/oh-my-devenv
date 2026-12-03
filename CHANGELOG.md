@@ -14,8 +14,6 @@ versioning and release policy lives in
   On a supported Linux desktop with the desktop baseline enabled, hook 22 also
   reruns once because its font helper changed. It runs `apt-get update` and
   `apt-get install`, or `pacman -S --needed`, and can prompt for sudo.
-- On the next Windows apply with the desktop baseline enabled, hook 22 reruns
-  once because the shared font manifest changed.
 - Windows hook 55 checks the completion target only when its command is
   selected and its application is on `PATH`. It stops at the first such target
   with a fingerprint header written by v0.3.0 through v0.9.0.

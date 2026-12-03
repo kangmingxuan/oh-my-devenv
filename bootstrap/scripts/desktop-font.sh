@@ -12,6 +12,8 @@ maple_mono_font_marker() {
 
 # Load the desktop font manifest into MAPLE_MONO_* variables and validate its
 # schema. The manifest is a repository-owned file of fixed scalar assignments.
+# Unquoted values contain one or more ASCII letters, digits, or . _ : / -.
+# Double-quoted values also allow spaces.
 desktop_font_manifest_load() {
   local manifest="$1"
   local LC_ALL=C
