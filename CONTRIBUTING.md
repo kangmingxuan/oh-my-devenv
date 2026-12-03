@@ -25,10 +25,9 @@ in [`docs/local-overlay-examples/README.md`](docs/local-overlay-examples/README.
 [`bootstrap/manifests/local-overlays.tsv`](bootstrap/manifests/local-overlays.tsv)
 is the canonical inventory enforced by smoke tests and uninstall protection.
 
-The repository represents only the latest design. When a design changes, replace
-the old path in the same change; do not add compatibility aliases, fallback
-loaders, or parallel legacy configuration. Recovery belongs in backups and Git
-history, not runtime branches.
+Follow the [design principles](AGENTS.md#design-principles). Use backups and Git
+history for recovery. Consult the release entry in `CHANGELOG.md` for manual
+steps.
 
 ## Development Workflow
 
@@ -93,7 +92,7 @@ macOS provides all three tools.
 - Shell and application templates (`dot_*.tmpl`, `dot_*/env.*.tmpl`, and `dot_config/**/*.tmpl`) must render on macOS and Linux, with and without optional integrations.
 - The smoke suite renders templates with `chezmoi execute-template`, syntax-checks the output with the corresponding shell, and exercises selected behavior in temporary fixture directories.
 - The Bash smoke suite renders hooks for their applicable synthetic platforms and syntax-checks the Bash output. Windows CI analyzes rendered PowerShell hooks with PSScriptAnalyzer. When you add another template, register it in the applicable render phase under `bootstrap/tests/smoke/` so rendering and syntax checks are enforced on every change.
-- Tests verify parsing, rendering, syntax, permissions, management boundaries, and user-visible behavior. Do not duplicate literal configuration values in test code; the configuration file is their source of truth.
+- Tests follow [P2](AGENTS.md#p2-configuration-owns-choices): verify parsing, rendering, syntax, permissions, management boundaries, and user-visible behavior.
 
 Send user-facing bootstrap output through the renderer helpers in
 `bootstrap/scripts/common.sh` and `bootstrap/windows/common.ps1`. The smoke
@@ -107,30 +106,13 @@ dependency. Keep each phase-specific hash in the branch that uses the helper.
 
 ## Manifest Contracts
 
-The installer scripts and platform checkers consume the following source manifests. Keep both sides in sync.
+Installers, templates, checkers, and uninstallers consume the manifests under [`bootstrap/manifests/`](bootstrap/manifests/) and [`dot_config/mise/config.toml.tmpl`](dot_config/mise/config.toml.tmpl). Follow the [design principles](AGENTS.md#design-principles) to keep producers and consumers in sync.
 
-- `bootstrap/manifests/shell/oh-my-zsh-plugins.txt`
-- `bootstrap/manifests/shell/completions.txt` (Unix and Windows installers, checkers, and uninstallers)
-- `bootstrap/manifests/system/apt-packages.txt`
-- `bootstrap/manifests/system/pacman-packages.txt`
-- `bootstrap/manifests/system/Brewfile`
-- `bootstrap/manifests/system/winget-packages.json` (Windows installer and checker)
-- `bootstrap/manifests/desktop/apt-packages.txt`
-- `bootstrap/manifests/desktop/pacman-packages.txt`
-- `bootstrap/manifests/desktop/Brewfile`
-- `bootstrap/manifests/desktop/winget-packages.json` (Windows installer and checker)
-- `bootstrap/manifests/desktop/maple-mono-nf-cn.env`
-- `bootstrap/manifests/ecosystem/go-tools.txt`
-- `bootstrap/manifests/ecosystem/uv-tools.txt`
-- `bootstrap/manifests/ecosystem/agent-clis.txt` (Unix and Windows agent
-  installers, both checkers, and the full-apply CI probes)
-- `dot_config/mise/config.toml.tmpl` (validated natively by `mise`)
+When an entry changes:
 
-If you add, rename, or remove an entry, confirm that:
-
-- The corresponding installer handles the new entry. Add a generator adapter for each supported platform when the command needs one.
-- `run-smoke-tests.sh` still passes locally. Ordinary entry changes must not require test edits; the suite validates schemas, rendering, and behavior rather than current values.
-- The post-install environment check continues to recognize the tool.
+- Verify the change in each applicable consumer, including installation, checking, and removal where relevant.
+- Add a platform adapter when a tool requires a new invocation.
+- Run the smoke suite. An ordinary entry change must pass without test edits.
 
 ## Secret Hygiene
 
