@@ -65,4 +65,4 @@ Follow the [local validation policy](CONTRIBUTING.md#local-validation). Finish t
 
 ## Commit & Pull Request Guidelines
 
-Do not stage, commit, push, or open a pull request unless requested. When asked, follow the commit rules in `CONTRIBUTING.md` and the pull-request template. Recent history generally uses focused Conventional Commit subjects such as `fix(shell): ...` and `feat(ghostty): ...`. Report smoke-suite and pre-commit results explicitly, and update durable documentation for user-visible behavior.
+Do not stage, commit, push, or open a pull request unless requested. When asked, follow the [commit style](CONTRIBUTING.md#commit-style) and the pull-request template. Report smoke-suite and pre-commit results explicitly, and update durable documentation for user-visible behavior.
