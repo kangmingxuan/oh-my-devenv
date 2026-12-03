@@ -92,7 +92,7 @@ macOS provides all three tools.
 - Shell and application templates (`dot_*.tmpl`, `dot_*/env.*.tmpl`, and `dot_config/**/*.tmpl`) must render on macOS and Linux, with and without optional integrations.
 - The smoke suite renders templates with `chezmoi execute-template`, syntax-checks the output with the corresponding shell, and exercises selected behavior in temporary fixture directories.
 - The Bash smoke suite renders hooks for their applicable synthetic platforms and syntax-checks the Bash output. Windows CI analyzes rendered PowerShell hooks with PSScriptAnalyzer. When you add another template, register it in the applicable render phase under `bootstrap/tests/smoke/` so rendering and syntax checks are enforced on every change.
-- Tests follow [P2](AGENTS.md#p2-configuration-owns-choices): verify parsing, rendering, syntax, permissions, management boundaries, and user-visible behavior.
+- Follow [P2](AGENTS.md#p2-configuration-owns-choices) when writing tests. Verify parsing, rendering, syntax, permissions, management boundaries, and user-visible behavior.
 
 Send user-facing bootstrap output through the renderer helpers in
 `bootstrap/scripts/common.sh` and `bootstrap/windows/common.ps1`. The smoke
@@ -106,12 +106,14 @@ dependency. Keep each phase-specific hash in the branch that uses the helper.
 
 ## Manifest Contracts
 
-Installers, templates, checkers, and uninstallers consume the manifests under [`bootstrap/manifests/`](bootstrap/manifests/) and [`dot_config/mise/config.toml.tmpl`](dot_config/mise/config.toml.tmpl). Follow the [design principles](AGENTS.md#design-principles) to keep producers and consumers in sync.
+Installers, templates, checkers, and uninstallers read the applicable manifests under [`bootstrap/manifests/`](bootstrap/manifests/). [`dot_config/mise/config.toml.tmpl`](dot_config/mise/config.toml.tmpl) supplies the deployed runtime configuration. The runtime hooks and platform checkers use mise to install and check the tools declared by that configuration. Follow the [design principles](AGENTS.md#design-principles) to keep producers and consumers in sync.
+
+For consumer details, see the [shell completion contract](docs/02-reference.md#shell-completion-contract), the WinGet [system package](docs/design/02-native-windows.en.md#10-system-packages) and [desktop baseline](docs/design/02-native-windows.en.md#11-desktop-baseline) design, and the [agent-enabled full-apply checks](docs/03-maintenance.md#ci).
 
 When an entry changes:
 
 - Verify the change in each applicable consumer, including installation, checking, and removal where relevant.
-- Add a platform adapter when a tool requires a new invocation.
+- Add a generator adapter on each supported platform where the tool requires a new invocation.
 - Run the smoke suite. An ordinary entry change must pass without test edits.
 
 ## Secret Hygiene
