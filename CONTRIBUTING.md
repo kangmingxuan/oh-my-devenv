@@ -65,9 +65,9 @@ readiness until the signoff is available.
 - Write each subject as a [Conventional Commit](https://www.conventionalcommits.org/en/v1.0.0/): `<type>(<optional scope>): <summary>`, for example `fix(shell): ...` or `docs: ...`.
 - Use one of these types: `feat`, `fix`, `docs`, `refactor`, `test`, `ci`, `chore`, or `revert`.
 - Write the summary in the imperative mood. Start it with a lowercase letter, and end it without a period.
-- Mark a breaking change with `!` after the type or scope, and describe it in a `BREAKING CHANGE:` footer.
+- Describe each breaking change in a `BREAKING CHANGE:` footer. You can also put `!` immediately before the colon in the subject.
 - Keep the subject line under 72 characters.
-- Use the same format for the pull request title. When a pull request has more than one commit, the squash merge uses the title as the commit subject on `main`.
+- Use the Conventional Commit subject format for the pull request title. When you squash a pull request with multiple commits, GitHub bases the default subject on the pull request title. When you squash a pull request with one commit, GitHub bases the default subject on that commit's subject. You can edit the subject before merging.
 - Explain the "why" in the body when the change is not obvious from the diff.
 - Group related changes into a single commit when it helps review; split unrelated changes.
 
