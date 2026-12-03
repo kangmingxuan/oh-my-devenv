@@ -1,5 +1,6 @@
 lf.txt	[keys,fixture-2]
 no-final-lf.txt	[keys,fixture-2]
+case-distinct-prompts.txt	[demo-z,demo-a]
 empty.txt	[]
 lone-cr.txt	-
 cr-separator.txt	-

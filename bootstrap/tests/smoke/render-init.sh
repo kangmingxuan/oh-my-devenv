@@ -102,38 +102,50 @@ cp -R "$repo_root/.chezmoitemplates" "$repo_root/bootstrap" "$partial_source/"
 {
   printf '[data]\nname = "Smoke Tests"\nemail = "smoke@example.com"\ndesktopBaseline = false\n'
   stack_fixture_data toml true "$missing_stack=" "$saved_off_stack=false"
-} >"$partial_config"
+} >"$partial_config.seed"
 partial_chezmoi() {
-  chezmoi --config="$partial_config" --source="$partial_source" --destination="$tmp_dir/partial-home" \
+  local config="$1"
+  shift
+  chezmoi --config="$config" --source="$partial_source" --destination="$tmp_dir/partial-home" \
     --persistent-state="$tmp_dir/partial.boltdb" "$@"
 }
-expect_failure "$tmp_dir/partial-managed.err" partial_chezmoi managed
-assert_file_contains "$tmp_dir/partial-managed.err" "stacks.$missing_stack"
-partial_chezmoi init --promptBool "$(init_answers true false "$missing_stack=true" "$saved_off_stack=true")"
-assert_init_choices "$partial_config" false true "$saved_off_stack=false"
-partial_chezmoi managed >/dev/null
+for missing_value in false true; do
+  cp "$partial_config.seed" "$partial_config"
+  expect_failure "$tmp_dir/partial-managed.err" partial_chezmoi "$partial_config" managed
+  assert_file_contains "$tmp_dir/partial-managed.err" "stacks.$missing_stack"
+  partial_chezmoi "$partial_config" init \
+    --promptBool "$(init_answers true false "$missing_stack=$missing_value" "$saved_off_stack=true")"
+  assert_init_choices "$partial_config" false true "$missing_stack=$missing_value" "$saved_off_stack=false"
+  partial_chezmoi "$partial_config" managed >/dev/null
+done
 
 fixture_inventory="$partial_source/bootstrap/manifests/stacks.txt"
-# Use exactly one row separator even when the source inventory has no final LF.
-printf '%s\nfixture-desktop-collision\tInstall desktop baseline\n' "$stack_inventory" >"$fixture_inventory"
-collision_line="$(wc -l <"$fixture_inventory" | tr -d ' ')"
-expect_failure "$tmp_dir/desktop-prompt-collision.err" partial_chezmoi execute-template --init \
-  --file "$partial_source/.chezmoi.toml.tmpl"
-assert_file_contains "$tmp_dir/desktop-prompt-collision.err" "bootstrap/manifests/stacks.txt:$collision_line:"
+printf 'collision\tInstall desktop baseline\n' >"$fixture_inventory"
+expect_failure "$tmp_dir/desktop-prompt-collision.err" partial_chezmoi "$tmp_dir/collision.toml" --no-tty init </dev/null
+assert_file_contains "$tmp_dir/desktop-prompt-collision.err" 'bootstrap/manifests/stacks.txt:1:'
 assert_file_contains "$tmp_dir/desktop-prompt-collision.err" 'Install desktop baseline'
 
 # Use the same byte fixtures and expected names as the Windows reader.
 stack_fixtures="$bootstrap_dir/tests/fixtures/stack-inventory"
 read_fixture_template() {
-  partial_chezmoi execute-template '{{ printf "[%s]" (includeTemplate "known-stacks" . | mustFromJson | join ",") }}'
+  partial_chezmoi "$partial_config" execute-template \
+    '{{ printf "[%s]" (includeTemplate "known-stacks" . | mustFromJson | join ",") }}'
 }
 read_fixture_bash() {
   # shellcheck disable=SC2016
   bash -euo pipefail -c '
     source "$1"
     source "$2"
-    read_known_stacks
-  ' _ "$repo_root/bootstrap/scripts/common.sh" "$partial_source/bootstrap/scripts/stack-selection.sh" | paste -sd ',' -
+    shopt -s nocasematch nocaseglob
+    result=0
+    read_stack_inventory || result=$?
+    if ! shopt -q nocasematch nocaseglob; then
+      printf "%s\n" "read_stack_inventory changed caller case-matching options" >&2
+      exit 2
+    fi
+    exit "$result"
+  ' _ "$repo_root/bootstrap/scripts/common.sh" "$partial_source/bootstrap/scripts/stack-selection.sh" |
+    cut -f 1 | paste -sd ',' -
 }
 while IFS=$'\t' read -r fixture expected; do
   cp "$stack_fixtures/$fixture" "$fixture_inventory"
@@ -141,6 +153,7 @@ while IFS=$'\t' read -r fixture expected; do
     for reader in read_fixture_template read_fixture_bash; do
       expect_failure "$tmp_dir/invalid-stack-inventory.err" "$reader" "$fixture"
       assert_file_contains "$tmp_dir/invalid-stack-inventory.err" '/manifests/stacks.txt'
+      assert_file_not_contains "$tmp_dir/invalid-stack-inventory.err" 'read_stack_inventory changed caller case-matching options'
     done
   else
     actual="$(read_fixture_template)"

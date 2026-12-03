@@ -32,8 +32,10 @@ versioning and release policy lives in
 
 ### Fixed
 
-- The stack inventory readers enforce the same ASCII format. Init rejects a
-  stack prompt that duplicates the desktop prompt key.
+- The stack inventory readers enforce the same ASCII format. The Bash reader
+  applies case-sensitive matching even if the caller enables `nocasematch` or
+  `nocaseglob`. Init rejects a stack prompt that duplicates the desktop prompt
+  key.
 - The Git configuration always includes the overlay from the fixed `.config`
   root, even when a render inherits a custom `XDG_CONFIG_HOME`.
 - The Unix desktop font manifest loader requires one assignment per required key

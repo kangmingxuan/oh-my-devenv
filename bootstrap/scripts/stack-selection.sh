@@ -1,7 +1,9 @@
 # shellcheck shell=bash
 # Source after common.sh. Resolve names from this script's source checkout.
 
-read_stack_inventory() {
+read_stack_inventory() (
+  # Bash 3.2 can also use nocaseglob for regular expression matching.
+  shopt -u nocasematch nocaseglob
   local LC_ALL=C
   local path="${BASH_SOURCE[0]%/*}/../manifests/stacks.txt"
   local content='' row name prompt names=$'\n' prompts=$'\n' line=0
@@ -40,7 +42,7 @@ read_stack_inventory() {
   done <<<"${content%$'\n'}"
 
   printf '%s\n' "${rows[@]}"
-}
+)
 
 read_known_stacks() {
   local rows name
