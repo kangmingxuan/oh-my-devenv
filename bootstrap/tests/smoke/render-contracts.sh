@@ -546,6 +546,10 @@ MAPLE_MONO_VERSION=12.3/extra|must be a single release path segment
 MAPLE_MONO_ARCHIVE=../Fixture.zip|must be a single release path segment
 MAPLE_MONO_RELEASES_URL=http://example.com/releases|must be an HTTPS release base URL
 MAPLE_MONO_RELEASES_URL=https://example.com/releases/|must be an HTTPS release base URL
+MAPLE_MONO_RELEASES_URL=https://mirror.example:1/releases|must be an HTTPS release base URL
+MAPLE_MONO_RELEASES_URL=https://mirror.example:65535/releases|must be an HTTPS release base URL
+MAPLE_MONO_RELEASES_URL=https://mirror.example:65536/releases|must be an HTTPS release base URL
+MAPLE_MONO_RELEASES_URL=https://mirror..example/releases|must be an HTTPS release base URL
 EOF
 
 # Check all public values after success and after rejection.

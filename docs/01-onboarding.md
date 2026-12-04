@@ -137,8 +137,9 @@ stay on disk. Run `uv tool list` to see installed packages. For each package
 you no longer use from the `python-tools` rows in the
 [uv tool manifest](../bootstrap/manifests/ecosystem/uv-tools.txt), run
 `uv tool uninstall <package>` with its listed name.
-Run `mise ls node` to list installed Node.js versions
-and `mise uninstall node@<version>` for each version you no longer use.
+Run `mise ls` to list installed tool versions. Run
+`mise uninstall '<tool>@<version>'` for each Node.js toolchain version you
+no longer use. Substitute the tool name and version from the list.
 The local `npmrc` overlay stays user-owned. The environment check still
 includes Node.js when a local mise overlay selects it.
 
@@ -156,8 +157,8 @@ When upgrading from v0.8.0 or earlier to v0.9.0 or later, run
 `chezmoi update --init` once to save the new choice. See the
 [upgrade steps](03-maintenance.md#release--rollout).
 
-Start `codex`, `claude`, and `agy` in a new terminal and follow their
-first-run sign-in prompts. Herdr needs no account.
+In a new terminal, start each installed agent that requires sign-in.
+Follow its first-run prompts. Herdr needs no account.
 
 If `claude` does not resolve, the native installer may migrate older copies.
 The migration can remove the legacy local installation and matching profile
@@ -176,7 +177,7 @@ type -a '<launcher>'
 ```
 
 ```powershell
-Get-Command -All -Name '<launcher>'
+Get-Command -All -CommandType Application -Name '<launcher>' | Select-Object -ExpandProperty Path
 ```
 
 Identify the installer or package manager that owns the selected path before
@@ -321,8 +322,9 @@ Follow the [Windows quick start](../README.md#native-windows-quick-start). A
 successful apply configures Git, OpenSSH, and mise under your home directory
 and deploys the PowerShell profile body. It imports the user-scope packages in
 `bootstrap/manifests/system/winget-packages.json` from the built-in `winget`
-source and leaves installed versions in place. Update a package separately,
-for example with `winget upgrade --id Git.Git`.
+source and leaves installed versions in place. To update a package, run
+`winget list` and copy its installed package ID. Substitute that ID in
+`winget upgrade --id '<package-id>' --exact`.
 Apply installs mise with WinGet when it is missing. It also installs the
 runtimes in the shared mise configuration, the selected Go and uv tools in
 `bootstrap/manifests/ecosystem/`.

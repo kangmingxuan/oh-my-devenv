@@ -62,6 +62,7 @@ cat >"$font_fixture/bin/font-tool" <<'EOF'
 set -euo pipefail
 case "${0##*/}" in
   curl)
+    printf '%s\n' "${@: -1}" >>"$FONT_URL_LOG"
     while [[ $# -gt 0 ]]; do
       if [[ "$1" == --output ]]; then
         cp "$FONT_ARCHIVE" "$2"
@@ -92,10 +93,13 @@ run_font_installer() {
   env -i PATH="$font_fixture/bin:$PATH" HOME="$font_fixture/home" \
     XDG_CONFIG_HOME="$font_fixture/home/.config" XDG_DATA_HOME="$font_data" XDG_CACHE_HOME="$font_fixture/cache" \
     FONT_ARCHIVE="$font_fixture/fonts.zip" FONT_INSTALL_DIR="$font_install_dir" \
+    FONT_URL_LOG="$font_fixture/curl.urls" DOTFILES_MAPLE_MONO_URL="${2:-}" \
     FAIL_FONT_CACHE="${FAIL_FONT_CACHE:-0}" \
     bash "$script_dir/install-maple-mono-font.sh" "$1"
 }
 run_font_installer "$font_fixture/manifest.env" >"$font_fixture/install.log" 2>&1
+[[ "$(<"$font_fixture/curl.urls")" == "$MAPLE_MONO_URL" ]] \
+  || fail_test "font installer did not request the derived archive URL"
 assert_file_contains "$font_fixture/install.log" "$plain_ok_label $MAPLE_MONO_FAMILY $MAPLE_MONO_VERSION installed."
 assert_file_contains "$font_marker" "version=$MAPLE_MONO_VERSION sha256=$font_archive_sha"
 for font_face in $MAPLE_MONO_POSTSCRIPT_NAMES; do
@@ -110,16 +114,16 @@ cp "$font_marker" "$font_fixture/previous/$(basename "$font_marker")"
 bad_font_sha="$(printf 'invalid archive checksum\n' | "$font_fixture/bin/sha256sum" | awk '{print $1}')"
 sed "s/^MAPLE_MONO_SHA256=.*/MAPLE_MONO_SHA256=$bad_font_sha/" \
   "$desktop_font_manifest" >"$font_fixture/mismatch.env"
-expect_failure "$font_fixture/mismatch.err" run_font_installer "$font_fixture/mismatch.env"
+font_mirror_url=https://mirror.example/pinned.zip
+: >"$font_fixture/curl.urls"
+expect_failure "$font_fixture/mismatch.err" run_font_installer "$font_fixture/mismatch.env" "$font_mirror_url"
+[[ "$(<"$font_fixture/curl.urls")" == "$font_mirror_url" ]] \
+  || fail_test "font installer did not request the archive URL override"
 assert_file_contains "$font_fixture/mismatch.err" 'checksum verification failed'
 diff -r "$font_fixture/previous" "$font_install_dir" \
   || fail_test "checksum mismatch changed the existing font installation"
 [[ ! -e "$font_fixture/cache/oh-my-devenv/downloads/$MAPLE_MONO_ARCHIVE" ]] \
   || fail_test "checksum mismatch left a corrupt cached archive"
-expect_failure "$font_fixture/cache-failure.err" env -i \
-  PATH="$font_fixture/bin:$PATH" HOME="$font_fixture/home" XDG_CONFIG_HOME="$font_fixture/home/.config" \
-  XDG_DATA_HOME="$font_data" XDG_CACHE_HOME="$font_fixture/cache" \
-  FONT_ARCHIVE="$font_fixture/fonts.zip" FONT_INSTALL_DIR="$font_install_dir" FAIL_FONT_CACHE=1 \
-  bash "$script_dir/install-maple-mono-font.sh" "$font_fixture/manifest.env"
+FAIL_FONT_CACHE=1 expect_failure "$font_fixture/cache-failure.err" run_font_installer "$font_fixture/manifest.env"
 diff -r "$font_fixture/previous" "$font_install_dir" \
   || fail_test "failed Fontconfig refresh did not restore the previous installation"

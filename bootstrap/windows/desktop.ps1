@@ -51,9 +51,10 @@ function Read-DesktopFontManifest {
         }
     }
     $releasesUrl = $values['MAPLE_MONO_RELEASES_URL']
-    if ($releasesUrl -cnotmatch '^https://[A-Za-z0-9.-]+(:[0-9]+)?(/[A-Za-z0-9._-]+)*$' -or
-        -not [uri]::IsWellFormedUriString($releasesUrl, 'Absolute')) {
-        throw "MAPLE_MONO_RELEASES_URL must be an HTTPS release base URL without a trailing slash: $Path"
+    $hostLabelPattern = '[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?'
+    $releasesUrlPattern = '^https://{0}(\.{0})*(/[A-Za-z0-9._-]+)*$' -f $hostLabelPattern
+    if ($releasesUrl -cnotmatch $releasesUrlPattern) {
+        throw "MAPLE_MONO_RELEASES_URL must be an HTTPS release base URL without an explicit port or trailing slash: $Path"
     }
     $url = [uri]('{0}/v{1}/{2}' -f $releasesUrl, $values['MAPLE_MONO_VERSION'], $values['MAPLE_MONO_ARCHIVE'])
     @{ Family = $values['MAPLE_MONO_FAMILY']; Faces = $faces; Url = $url; Sha256 = $sha }

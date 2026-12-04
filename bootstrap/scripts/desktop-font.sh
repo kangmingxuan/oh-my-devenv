@@ -34,7 +34,8 @@ desktop_font_manifest_load() {
   local family_pattern='^[A-Za-z0-9][A-Za-z0-9 -]*$'
   local postscript_pattern='^[A-Za-z0-9-]+$'
   local release_segment_pattern='^[A-Za-z0-9][A-Za-z0-9._-]*$'
-  local releases_url_pattern='^https://[A-Za-z0-9.-]+(:[0-9]+)?(/[A-Za-z0-9._-]+)*$'
+  local host_label_pattern='[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?'
+  local releases_url_pattern="^https://$host_label_pattern(\.$host_label_pattern)*(/[A-Za-z0-9._-]+)*\$"
   local sha256_pattern='^[0-9a-f]{64}$'
 
   if [[ ! -f "$manifest" ]]; then
@@ -120,7 +121,7 @@ desktop_font_manifest_load() {
         ;;
       MAPLE_MONO_RELEASES_URL)
         if [[ ! "$value" =~ $releases_url_pattern ]]; then
-          log_error "$key must be an HTTPS release base URL without a trailing slash: $manifest"
+          log_error "$key must be an HTTPS release base URL without an explicit port or trailing slash: $manifest"
           return 1
         fi
         ;;

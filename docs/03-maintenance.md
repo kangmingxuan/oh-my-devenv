@@ -182,7 +182,8 @@ categories:
   desktop templates and the required faces to the desktop checks. The Linux and
   Windows installers build the archive URL from `MAPLE_MONO_RELEASES_URL`,
   `MAPLE_MONO_VERSION`, and `MAPLE_MONO_ARCHIVE`. They verify the archive
-  against the pinned SHA-256 digest. macOS installs
+  against the pinned SHA-256 digest. Use an HTTPS release base with a hostname
+  and optional path. Omit the port and trailing slash. macOS installs
   the font through the Brewfile cask. Other GUI apps and personal CLIs stay outside this
   repository's bootstrap contract.
 - **Shell assets** (oh-my-zsh and plugins): managed by explicit Git
@@ -338,9 +339,12 @@ change it. Record that uncertainty rather than calling a version mainstream.
   release notes for breaking changes and known regressions, including minor
   releases of tools still at version 0.x; do not assume every latest release is
   suitable.
-- **System packages and desktop assets**: Keep package-manager ownership. Check
-  separately pinned assets against upstream releases; update the archive URL and
-  digest together when needed.
+- **System packages and desktop assets**: Keep package-manager ownership.
+  Check separately pinned assets against upstream releases. For a Maple Mono
+  bump, update `MAPLE_MONO_VERSION` and `MAPLE_MONO_SHA256` with the new version
+  and verified archive digest. Change `MAPLE_MONO_ARCHIVE` only if upstream
+  renamed the asset. Change `MAPLE_MONO_RELEASES_URL` only if the release
+  location moved.
 
 #### Run the Review
 

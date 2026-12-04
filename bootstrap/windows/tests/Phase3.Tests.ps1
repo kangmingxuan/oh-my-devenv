@@ -170,6 +170,10 @@ MAPLE_MONO_SHA256=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcd
         @{ Assignment = 'MAPLE_MONO_ARCHIVE=../Fixture.zip'; Pattern = '*must be a single release path segment*' }
         @{ Assignment = 'MAPLE_MONO_RELEASES_URL=http://example.com/releases'; Pattern = '*must be an HTTPS release base URL*' }
         @{ Assignment = 'MAPLE_MONO_RELEASES_URL=https://example.com/releases/'; Pattern = '*must be an HTTPS release base URL*' }
+        @{ Assignment = 'MAPLE_MONO_RELEASES_URL=https://mirror.example:1/releases'; Pattern = '*must be an HTTPS release base URL*' }
+        @{ Assignment = 'MAPLE_MONO_RELEASES_URL=https://mirror.example:65535/releases'; Pattern = '*must be an HTTPS release base URL*' }
+        @{ Assignment = 'MAPLE_MONO_RELEASES_URL=https://mirror.example:65536/releases'; Pattern = '*must be an HTTPS release base URL*' }
+        @{ Assignment = 'MAPLE_MONO_RELEASES_URL=https://mirror..example/releases'; Pattern = '*must be an HTTPS release base URL*' }
         @{ Assignment = 'MAPLE_MONO_FIXTURE=fixture'; Pattern = '*Unknown key MAPLE_MONO_FIXTURE*' }
     ) {
         $path = Join-Path $TestDrive 'invalid.env'
