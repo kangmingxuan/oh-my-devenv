@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# Shared directory resolution for managed Bash/Zsh and bootstrap scripts.
+# Shared environment helpers for managed Bash/Zsh and bootstrap scripts.
 # This file is sourced by Bash and Zsh, so keep it portable between both.
 
 oh_my_devenv_resolve_xdg_config_home() {
@@ -56,6 +56,35 @@ oh_my_devenv_mise_shims_dir() {
 # Print the oh-my-zsh directory. Plugins live in its custom/ subdirectory.
 oh_my_devenv_oh_my_zsh_dir() {
   printf '%s\n' "$HOME/.oh-my-zsh"
+}
+
+# Prefer the Apple Silicon installation when both standard prefixes exist.
+oh_my_devenv_brew_command() {
+  local apple_silicon_brew="/opt/homebrew/bin/brew" intel_brew="/usr/local/bin/brew"
+  local brew_bin="" remaining="${PATH-}" path_entry=""
+
+  if [[ -f "$apple_silicon_brew" && -x "$apple_silicon_brew" ]]; then
+    printf '%s\n' "$apple_silicon_brew"
+    return
+  elif [[ -f "$intel_brew" && -x "$intel_brew" ]]; then
+    printf '%s\n' "$intel_brew"
+    return
+  fi
+
+  # Read each entry literally, including leading and trailing empty entries.
+  [[ ${PATH+x} ]] || return 1
+  while :; do
+    path_entry="${remaining%%:*}"
+    brew_bin="${path_entry:-.}/brew"
+    if [[ -f "$brew_bin" && -x "$brew_bin" ]]; then
+      printf '%s\n' "$brew_bin"
+      return
+    fi
+    case "$remaining" in
+      *:*) remaining="${remaining#*:}" ;;
+      *) return 1 ;;
+    esac
+  done
 }
 
 oh_my_devenv_source_env_file() {

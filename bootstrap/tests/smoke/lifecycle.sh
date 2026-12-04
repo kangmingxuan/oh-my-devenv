@@ -204,7 +204,14 @@ fi
 # Hook 10 must back up main-source config files before they are overwritten.
 backup_home="$tmp_dir/first-backup-home"
 backup_config="$tmp_dir/first-backup.toml"
-mkdir -p "$backup_home" "$tmp_dir/backup-bin"
+backup_source="$tmp_dir/backup-source"
+backup_brew="$tmp_dir/backup-prefixes/opt/homebrew/bin/brew"
+mkdir -p "$backup_home" "$backup_source" "$tmp_dir/backup-bin" "${backup_brew%/*}"
+cp -R "$repo_root"/{.chezmoiignore,.chezmoitemplates,bootstrap,dot_*,private_dot_*} "$backup_source/"
+map_smoke_brew_prefixes "$xdg_resolver" "$tmp_dir/backup-prefixes" \
+  >"$backup_source/dot_local/share/oh-my-devenv/xdg.sh"
+printf '#!/bin/sh\nexit 0\n' >"$backup_brew"
+chmod +x "$backup_brew"
 {
   cat <<'EOF'
 [data]
@@ -214,12 +221,12 @@ desktopBaseline = true
 EOF
   stack_fixture_data toml true
 } >"$backup_config"
-for backup_command in git curl brew; do
+for backup_command in git curl; do
   printf '#!/bin/sh\nexit 0\n' >"$tmp_dir/backup-bin/$backup_command"
   chmod +x "$tmp_dir/backup-bin/$backup_command"
 done
 backup_listing="$(HOME="$backup_home" XDG_CONFIG_HOME="$backup_home/.config" \
-  chezmoi --config="$backup_config" --source="$repo_root" managed \
+  chezmoi --config="$backup_config" --source="$backup_source" managed \
   --include=files --path-style=absolute --format= "$backup_home/.config")"
 while IFS= read -r backup_target; do
   backup_expected="$tmp_dir/backup-expected/${backup_target#"$backup_home/"}"
@@ -228,11 +235,14 @@ while IFS= read -r backup_target; do
   cp "$backup_expected" "$backup_target"
 done <<<"$backup_listing"
 HOME="$backup_home" XDG_CONFIG_HOME="$backup_home/.config" \
-  chezmoi --config="$backup_config" --source="$repo_root" execute-template \
+  chezmoi --config="$backup_config" --source="$backup_source" execute-template \
   --file "$repo_root/.chezmoiscripts/run_once_before_10-bootstrap.sh.tmpl" >"$tmp_dir/backup-hook.sh"
-env -i HOME="$backup_home" PATH="$tmp_dir/backup-bin:$PATH" \
+env -i HOME="$backup_home" PATH="$tmp_dir/backup-bin:/usr/bin:/bin" \
   XDG_CONFIG_HOME="$backup_home/.config" XDG_STATE_HOME="$backup_home/.local/state" \
-  bash "$tmp_dir/backup-hook.sh" >"$tmp_dir/backup-hook.log"
+  bash -x "$tmp_dir/backup-hook.sh" >"$tmp_dir/backup-hook.log" 2>"$tmp_dir/backup-hook.trace"
+if [[ "$(uname -s)" == Darwin ]]; then
+  assert_file_contains "$tmp_dir/backup-hook.trace" "printf '%s\n' $backup_brew"
+fi
 while IFS= read -r backup_target; do
   backup_copy="$(find "$backup_home/.local/state" -type f -path "*$backup_target")"
   [[ -n "$backup_copy" ]] || fail_test "hook 10 did not back up $backup_target"
@@ -242,7 +252,7 @@ while IFS= read -r backup_target; do
 done <<<"$backup_listing"
 
 smoke_phase "Testing uninstall previews, backups, deletion, and state reset..."
-uninstall_home="$tmp_dir/uninstall-home"
+uninstall_home="$tmp_dir/uninstall home"
 uninstall_config_home="$uninstall_home/.config"
 uninstall_data_home="$tmp_dir/uninstall-data"
 uninstall_state_home="$tmp_dir/uninstall-state"
@@ -361,7 +371,10 @@ for uninstall_bucket in scriptState entryState smokePreserved; do
     --bucket="$uninstall_bucket" --key=smoke --value='{"seeded":true}'
 done
 uninstall_preview="$(with_uninstall_fixture bash "$script_dir/uninstall.sh")"
-assert_file_contains <(printf '%s\n' "$uninstall_preview") "rm -r -- \"\$HOME/.oh-my-zsh\""
+uninstall_omz_quoted="$(printf '%q' "$uninstall_omz_dir")"
+uninstall_help="$(with_uninstall_fixture bash "$script_dir/uninstall.sh" --help)"
+assert_file_contains <(printf '%s\n' "$uninstall_help") "Oh My Zsh stays in $uninstall_omz_quoted."
+assert_file_contains <(printf '%s\n' "$uninstall_preview") "rm -r -- $uninstall_omz_quoted"
 assert_file_not_contains <(printf '%s\n' "$uninstall_preview") "$plain_would_label remove directory (whitelist): $uninstall_omz_dir"
 for uninstall_bucket in scriptState entryState; do
   assert_file_contains <(printf '%s\n' "$uninstall_preview") \
@@ -389,7 +402,7 @@ for uninstall_target in "$uninstall_unowned_completion" "$uninstall_linked_compl
 done
 
 # bootstrap.env may move the state root; the producer and uninstall must agree.
-uninstall_bootstrap_env="$uninstall_config_home/oh-my-devenv/bootstrap.env"
+uninstall_bootstrap_env="$(fixture_bootstrap_env "$uninstall_home")"
 uninstall_overlay_state_home="$tmp_dir/uninstall-overlay-state"
 printf 'export XDG_STATE_HOME=%q\n' "$uninstall_overlay_state_home" >"$uninstall_bootstrap_env"
 mkdir -p "$uninstall_overlay_state_home/chezmoi-first-run-backup"
@@ -415,7 +428,7 @@ with_uninstall_fixture env PATH="$uninstall_backup_stub_bin:$PATH" \
   UNINSTALL_TEST_TAR="$uninstall_real_tar" UNINSTALL_TEST_COMPLETION="$uninstall_replaced_completion" \
   bash "$script_dir/uninstall.sh" --confirm >"$uninstall_log"
 assert_file_contains "$uninstall_custom_plugin" '# keep existing custom plugin'
-assert_file_contains "$uninstall_log" "rm -r -- \"\$HOME/.oh-my-zsh\""
+assert_file_contains "$uninstall_log" "rm -r -- $uninstall_omz_quoted"
 assert_file_contains "$uninstall_log" "$plain_skip_label completion is no longer owned: $uninstall_replaced_completion"
 uninstall_archive="$(awk -v prefix="  $plain_ok_label backed-up " 'index($0,prefix)==1 {print substr($0,length(prefix)+1)}' "$uninstall_log" | sed -n '/\/managed-files\.tgz$/p')"
 [[ -f "$uninstall_archive" ]] || fail_test "confirmed uninstall did not create a file backup"

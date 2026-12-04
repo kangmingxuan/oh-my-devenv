@@ -23,6 +23,43 @@ render_template() {
     --file "$repo_root/$template_path" >"$output_path"
 }
 
+stage_smoke_shell_resolver() {
+  local fixture_home="$1" input="$2"
+  local fixture_brew="$fixture_home/opt/homebrew/bin/brew"
+
+  map_smoke_brew_prefixes "$input" "$fixture_home" >"$fixture_home/.local/share/oh-my-devenv/xdg.sh"
+  mkdir -p "${fixture_brew%/*}"
+  cat >"$fixture_brew" <<'STUB'
+#!/bin/sh
+printf '%s\n' "$*" >>"${SMOKE_BREW_LOG:-${0%/*}/brew.calls}"
+STUB
+  chmod +x "$fixture_brew"
+}
+
+assert_smoke_brew_call() {
+  local brew_log="$1"
+  if [[ "$(uname -s)" == Darwin ]]; then
+    [[ -f "$brew_log" && "$(<"$brew_log")" == shellenv ]] \
+      || fail_test "expected one fixture brew shellenv in $brew_log"
+  fi
+}
+
+run_smoke_shell() {
+  local brew_log="$1/opt/homebrew/bin/brew.calls" status=0
+  shift
+  rm -f "$brew_log"
+  "$@" || status=$?
+  assert_smoke_brew_call "$brew_log"
+  return "$status"
+}
+
+fixture_bootstrap_env() {
+  local fixture_home="$1"
+
+  HOME="$fixture_home" XDG_CONFIG_HOME="$fixture_home/.config" \
+    local_overlay_expand "$(local_overlay_location bootstrap_env)" exact
+}
+
 syntax_check() {
   local shell_name="$1"
   local file_path="$2"

@@ -369,6 +369,8 @@ Notes:
 
 ### `install-go-tools`
 
+> 2026-12-04 decision: On Unix, Go owns its install directory. The installer reads `go env GOBIN`. With the Go stack enabled, the managed mise configuration disables its `GOBIN` injection. This supersedes the defaults described below.
+
 - Validate `go` is available
 - Read `go-tools.txt` from a source-only manifest path under `bootstrap/manifests/`
 - Call `setup_go_env` from `bootstrap/scripts/common.sh` to keep Go tools on a stable install path

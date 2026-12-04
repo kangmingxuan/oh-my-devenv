@@ -19,14 +19,9 @@ if [[ ! -f "$MANIFEST" ]]; then
   exit 1
 fi
 
-# Resolve from / so project configuration and stale PATH entries cannot select Go.
-if ! go_executable="$(cd / 2>&1 && capture_probe mise which go)" ||
-  [[ "$go_executable" != /* || ! -x "$go_executable" ]]; then
-  log_error "could not resolve the mise-selected Go with 'mise which go' from /" "$go_executable"
-  exit 1
-fi
-
-setup_go_env
+go_executable="$(resolve_mise_go)"
+go_bin_dir="$(resolve_go_bin_dir "$go_executable")"
+mkdir -p "$go_bin_dir"
 
 tools=()
 while IFS= read -r tool; do
@@ -44,7 +39,7 @@ for tool in "${tools[@]}"; do
 done
 
 log_info "Syncing Go tools from $MANIFEST"
-log_info "Using GOBIN=$GOBIN"
+log_info "Using Go install directory $go_bin_dir"
 
 # Let the resolved executable derive GOROOT from its own toolchain.
 unset GOROOT

@@ -367,6 +367,8 @@ bat
 
 ### `install-go-tools`
 
+> 2026-12-04 决定：在 Unix 上，Go 自行决定安装目录。安装器读取 `go env GOBIN`。启用 Go 栈时，托管 mise 配置关闭其 `GOBIN` 注入。此决定取代下文记录的默认值。
+
 - 校验 `go` 可用
 - 从 `bootstrap/manifests/` 中的 source-only manifest 路径读取 `go-tools.txt`
 - 通过 `bootstrap/scripts/common.sh` 中的 `setup_go_env` 固定 Go 工具安装路径

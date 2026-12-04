@@ -151,6 +151,7 @@ awk '
 ' "${hash_script_files[@]}" >"$hash_dependencies" || fail_test "Invalid bootstrap script role headers"
 
 # Check direct scripts, transitive helpers, and manifest inputs in the template.
+shared_hash_template="$repo_root/.chezmoitemplates/common-bootstrap-hashes"
 for hook_template in "$repo_root"/.chezmoiscripts/run_onchange_*.sh.tmpl; do
   hash_scripts="$(awk -F '\t' '
     FILENAME == ARGV[1] { template = template $0 "\n"; next }
@@ -164,11 +165,13 @@ for hook_template in "$repo_root"/.chezmoiscripts/run_onchange_*.sh.tmpl; do
     }
   ' "$hook_template" "$hash_dependencies" | sort -u)"
   while IFS= read -r hash_script; do
-    case "$hash_script" in
-      "") ;;
-      common.sh) assert_file_contains "$hook_template" 'includeTemplate "common-bootstrap-hashes" .' ;;
-      *) assert_file_contains "$hook_template" "include \"bootstrap/scripts/$hash_script\" | sha256sum" ;;
-    esac
+    [[ -n "$hash_script" ]] || continue
+    hash_expression="include \"bootstrap/scripts/$hash_script\" | sha256sum"
+    if grep -Fq -- "$hash_expression" "$shared_hash_template"; then
+      assert_file_contains "$hook_template" 'includeTemplate "common-bootstrap-hashes" .'
+    else
+      assert_file_contains "$hook_template" "$hash_expression"
+    fi
   done <<<"$hash_scripts"
 
   # shellcheck disable=SC2016
@@ -271,22 +274,25 @@ while IFS= read -r hash_helper; do
   [[ -z "$hash_errors" ]] || fail_test "$hash_errors"
 done < <(awk -F '\t' 'NF == 2 && $2 != "common.sh" { print $2 }' "$hash_dependencies" | sort -u)
 
-# Changes to either shared source file must change a rendered hook. Use a
+# Changes to shared bootstrap source files must change a rendered hook. Use a
 # minimal source fixture so the working tree remains untouched.
 shared_hash_source="$tmp_dir/shared-hash-source"
 shared_hash_hook=.chezmoiscripts/run_onchange_after_30-install-mise.sh.tmpl
 mkdir -p "$shared_hash_source/.chezmoiscripts" "$shared_hash_source/.chezmoitemplates" \
-  "$shared_hash_source/bootstrap/scripts" "$shared_hash_source/dot_local/share/oh-my-devenv"
+  "$shared_hash_source/bootstrap/scripts" "$shared_hash_source/bootstrap/manifests" \
+  "$shared_hash_source/dot_local/share/oh-my-devenv"
 cp "$repo_root/$shared_hash_hook" "$shared_hash_source/$shared_hash_hook"
 cp "$repo_root"/.chezmoitemplates/{common-bootstrap-hashes,shell-literal} \
   "$shared_hash_source/.chezmoitemplates/"
-cp "$repo_root/bootstrap/scripts/common.sh" "$shared_hash_source/bootstrap/scripts/common.sh"
+cp "$repo_root"/bootstrap/scripts/{common,local-overlays}.sh "$shared_hash_source/bootstrap/scripts/"
+cp "$repo_root/bootstrap/manifests/local-overlays.tsv" "$shared_hash_source/bootstrap/manifests/"
 cp "$repo_root/dot_local/share/oh-my-devenv/xdg.sh" \
   "$shared_hash_source/dot_local/share/oh-my-devenv/xdg.sh"
 shared_hash_before="$tmp_dir/shared-hash.before"
 chezmoi --source="$shared_hash_source" execute-template \
   --file "$shared_hash_source/$shared_hash_hook" >"$shared_hash_before"
-for shared_hash_input in bootstrap/scripts/common.sh dot_local/share/oh-my-devenv/xdg.sh; do
+for shared_hash_input in bootstrap/scripts/common.sh bootstrap/scripts/local-overlays.sh \
+  bootstrap/manifests/local-overlays.tsv dot_local/share/oh-my-devenv/xdg.sh; do
   printf '\n# smoke hash change\n' >>"$shared_hash_source/$shared_hash_input"
   shared_hash_after="$tmp_dir/shared-hash.$(basename "$shared_hash_input").after"
   chezmoi --source="$shared_hash_source" execute-template \
@@ -381,7 +387,10 @@ chezmoi --source="$repo_root" \
 # owned by the template.
 for synthetic_ghostty in "$synthetic_macos_ghostty" "$synthetic_linux_ghostty"; do
   assert_file_contains "$synthetic_ghostty" "font-family = $MAPLE_MONO_FAMILY"
-  assert_file_contains "$synthetic_ghostty" "$ghostty_include_literal"
+  # Ghostty resolves this include relative to the containing config file.
+  ghostty_include="$(sed -n 's/^config-file = ?//p' "$synthetic_ghostty")"
+  [[ -n "$ghostty_include" && "$ghostty_config_dir/$ghostty_include" == "$ghostty_overlay_path" ]] \
+    || fail_test "Ghostty config does not include the inventory path: $ghostty_overlay_path"
   if [[ "$(grep -Ec '^font-family = ' "$synthetic_ghostty")" != 1 ]]; then
     fail_test "$synthetic_ghostty must set font-family exactly once"
   fi

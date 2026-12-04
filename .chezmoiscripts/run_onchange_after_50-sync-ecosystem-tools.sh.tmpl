@@ -27,12 +27,7 @@ manifests_dir="$bootstrap_dir/manifests"
 source "$scripts_dir/common.sh"
 install_error_trap "$0"
 
-{{ if $stackGo -}}
-setup_go_env
-export_tool_path "$GOBIN"
-{{ else -}}
 export_tool_path
-{{ end -}}
 
 log_phase "Syncing ecosystem tools..."
 

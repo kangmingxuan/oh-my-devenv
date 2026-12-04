@@ -303,6 +303,13 @@ ignore inherited `ZSH` and `ZSH_CUSTOM` values.
 | `MISE_DATA_DIR` | `$XDG_DATA_HOME/mise` | mise's data root. Its `shims` subdirectory is the default shim directory. |
 | `MISE_SHIMS_DIR` | `$MISE_DATA_DIR/shims` | mise's shim directory. On Unix, the managed shells and bootstrap hooks put it on `PATH`. |
 
+Interactive Bash and Zsh sessions use `mise activate` to put the selected
+install directories ahead of the shims. The shims serve non-interactive login
+shells and the agents, IDEs, and GUI apps that use their environment. Remote
+commands such as `ssh host cmd` use shims when their remote `PATH` includes
+the shim directory. Bootstrap hooks and the Windows GUI `Path` also use the
+shims. Each shim call resolves the version for its current project.
+
 On Unix, the managed shells and hooks resolve the shim directory with mise's own precedence:
 `MISE_SHIMS_DIR`, then `MISE_DATA_DIR`, then `XDG_DATA_HOME`. Export these
 variables before starting the shell or running `chezmoi`, or put them in

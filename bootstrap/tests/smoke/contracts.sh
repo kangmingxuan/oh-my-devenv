@@ -225,13 +225,13 @@ smoke_phase "Running shellcheck on bootstrap scripts..."
 standalone_sources=()
 while IFS= read -r standalone_source; do
   standalone_sources+=("$standalone_source")
-done < <(find "$script_dir" "$bootstrap_dir/tests" \
+done < <(find "$bootstrap_dir/scripts" "$bootstrap_dir/tests" \
   -path "$bootstrap_dir/tests/smoke" -prune -o \
-  -type f -name '*.sh' ! -path "$script_dir/run-smoke-tests.sh" -print)
+  -type f -name '*.sh' ! -path "$bootstrap_dir/scripts/run-smoke-tests.sh" -print)
 shellcheck -P "$repo_root" -x "${standalone_sources[@]}" \
   "$repo_root/docs/local-overlay-examples/git-pre-push.example"
 # Follow the entry point's sources so ShellCheck sees the shared fixture state.
-shellcheck -x -a "$script_dir/run-smoke-tests.sh"
+shellcheck -x -a "$bootstrap_dir/scripts/run-smoke-tests.sh"
 
 log_phase_done
 log_summary "Smoke tests passed."

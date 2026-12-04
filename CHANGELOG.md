@@ -9,12 +9,40 @@ versioning and release policy lives in
 
 ### Changed
 
-- On the next macOS, Linux, or Windows apply, hook 50 reruns once because its
-  stack selection helper changed. The Unix uv helper also changed. With the Go
-  stack enabled, hook 50 runs `go install` for every Go manifest entry.
-- On a supported Linux desktop with the desktop baseline enabled, hook 22 reruns
-  once because its font helper changed. It runs `apt-get update` and
-  `apt-get install`, or `pacman -S --needed`, and can prompt for sudo.
+- Unix shell startup and bootstrap use the same Homebrew lookup. On macOS, they
+  check `/opt/homebrew/bin/brew`, then `/usr/local/bin/brew`, then `PATH`.
+  A Mac with multiple installations now prefers the first available standard
+  prefix. A Mac with Homebrew only outside those prefixes uses the executable
+  on `PATH`.
+- On the next macOS apply, hook 10 runs once because its Homebrew check changed.
+  It backs up pre-existing managed files before applying the configuration.
+- On the next macOS or supported Linux apply, hooks 20, 25, 30, 40, and 50 rerun
+  once because the shared Unix bootstrap code changed. Hook 20 runs the system
+  package installer, which can prompt for sudo on Linux. Hook 25 syncs shell
+  assets. Hooks 30 and 40 set up mise and install selected runtimes. Hook 50
+  syncs ecosystem tools and runs `go install` for every Go manifest entry when
+  the Go stack is enabled.
+- Hook 22 reruns when the desktop baseline is selected. It can prompt for sudo
+  to install packages on a supported Linux desktop. It emits a warning where
+  desktop installation is unavailable. Hook 51 reruns agent CLI reconciliation
+  when the agents stack is enabled. It runs a vendor installer only when the
+  corresponding launcher is missing.
+- Unix shells no longer export `GOPATH` or `GOBIN`. Scripts that read these
+  variables see empty values unless another source sets them. The Go stack
+  disables mise's per-version `GOBIN` injection, so `go install` uses Go's
+  own defaults and honors `go env -w` settings. To use a custom `GOBIN` or
+  `GOPATH` set in `env.sh` or saved with `go env -w`, add the corresponding
+  binary directory to PATH in `env.sh` with `path_reorder_front`.
+- A shell started before the upgrade can still export the old `GOPATH` and
+  `GOBIN` values. The automatic hook 50 rerun then installs into that old
+  directory. To use your saved Go settings, run the upgrade from a clean
+  shell without those exports, or unset only `GOPATH` and `GOBIN` before
+  the upgrade. Keep deliberately exported overrides if you want to use them.
+  If you already upgraded with the old exports, clear them and run
+  `bash bootstrap/scripts/install-go-tools.sh bootstrap/manifests/ecosystem/go-tools.txt`
+  from the source root. Then run `bash bootstrap/scripts/check.sh`.
+- On the next Windows apply, hook 50 reruns once because its stack selection
+  helper changed. With the Go stack enabled, it installs every Go manifest entry.
 - Use the `Install desktop baseline` key for `--promptBool` whenever unattended
   init asks the desktop question, including `chezmoi init --prompt`. Update
   commands that use one of these previous keys.

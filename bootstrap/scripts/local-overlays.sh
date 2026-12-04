@@ -25,7 +25,9 @@ local_overlay_load() {
     return 1
   fi
 
-  if ! inventory="$(awk -F '\t' '
+  # Resolve awk even when bootstrap.env must supply the system PATH.
+  # shellcheck disable=SC2016
+  if ! inventory="$(command -p awk -F '\t' '
     /^#/ || /^[[:space:]]*$/ { next }
     {
       rows++
@@ -146,6 +148,7 @@ local_overlay_expand() {
 
 local_overlay_location() {
   local wanted_id="$1"
+  local required_match="${2:-}"
   local row=""
   local -a fields=()
 
@@ -153,6 +156,10 @@ local_overlay_location() {
   for row in "${OH_MY_DEVENV_LOCAL_OVERLAY_ROWS[@]}"; do
     IFS=$'\t' read -r -a fields <<<"$row"
     if [[ "${fields[0]}" == "$wanted_id" ]]; then
+      if [ -n "$required_match" ] && [ "${fields[3]}" != "$required_match" ]; then
+        log_error "local overlay $wanted_id requires an $required_match row: ${fields[2]}"
+        return 1
+      fi
       printf '%s\n' "${fields[2]}"
       return 0
     fi

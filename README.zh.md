@@ -154,7 +154,7 @@ apply 成功后，打开一个新的 `pwsh` 终端，加载提示符和补全。
 
 - **先预览。** 在还没有 chezmoi 源码的机器上，运行不带 `--apply` 的 `chezmoi init <仓库地址>`，再用 `chezmoi diff` 查看文件改动。准备好后运行 `chezmoi apply`。如果 chezmoi 源码目录里已经有 Git 仓库，`init` 会沿用它；继续之前先确认这个仓库和它的 remote。diff 不包含安装 hook；hook 的作用见 [hook 列表](docs/01-onboarding.md#what-to-expect-during-apply)。
 - **原有文件会备份。** 首次 apply 会把受管路径上已有文件的内容复制到 `${XDG_STATE_HOME:-$HOME/.local/state}/chezmoi-first-run-backup/<timestamp>/`。它会跟随符号链接，跳过失效的链接。
-- **一个脚本就能移除。** `bash "$(chezmoi source-path)/bootstrap/scripts/uninstall.sh"` 会预览将要移除的文件和目录。检查列表后，加上 `--confirm` 即可归档并移除。已安装的软件包、运行时和 `~/.oh-my-zsh` 会保留。要删除 Oh My Zsh，先备份自定义文件，再运行 `rm -r -- "$HOME/.oh-my-zsh"`。脚本不会恢复你原来的文件。要恢复首次 apply 时保存的文件，请把卸载备份目录中的 `tree-chezmoi-first-run-backup.tgz` 解压到一个单独的目录，再从其中带时间戳的备份里把需要的文件复制回原来的路径。详见 [disposable environment reset](docs/03-maintenance.md#disposable-environment-reset)。
+- **一个脚本就能移除。** `bash "$(chezmoi source-path)/bootstrap/scripts/uninstall.sh"` 会预览将要移除的文件和目录。检查列表后，加上 `--confirm` 即可归档并移除。已安装的软件包、运行时和 `~/.oh-my-zsh` 会保留。要删除 Oh My Zsh，先备份自定义文件，再运行卸载预览显示的命令。脚本不会恢复你原来的文件。要恢复首次 apply 时保存的文件，请把卸载备份目录中的 `tree-chezmoi-first-run-backup.tgz` 解压到一个单独的目录，再从其中带时间戳的备份里把需要的文件复制回原来的路径。详见 [disposable environment reset](docs/03-maintenance.md#disposable-environment-reset)。
 - **已经有别的 dotfiles 配置？** apply 之前先读上面链接的重置说明。在受限网络中，从[本地 overlay 示例](docs/local-overlay-examples/README.md)开始。
 
 ## 工作原理

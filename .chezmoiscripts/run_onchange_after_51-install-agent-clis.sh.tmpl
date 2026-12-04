@@ -4,6 +4,9 @@
 {{ includeTemplate "common-bootstrap-hashes" . -}}
 # agent-clis.txt hash: {{ include "bootstrap/manifests/ecosystem/agent-clis.txt" | sha256sum }}
 # Agent helper hash: {{ include "bootstrap/scripts/install-agent-clis.sh" | sha256sum }}
+{{ if $stackGo -}}
+# Go tools helper hash: {{ include "bootstrap/scripts/go-tools.sh" | sha256sum }}
+{{ end -}}
 
 set -euo pipefail
 
@@ -15,8 +18,8 @@ source "$scripts_dir/common.sh"
 install_error_trap "$0"
 
 {{ if $stackGo -}}
-setup_go_env
-export_tool_path "$GOBIN"
+source "$scripts_dir/go-tools.sh"
+setup_go_tool_path
 {{ else -}}
 export_tool_path
 {{ end -}}

@@ -3,7 +3,12 @@
 
 smoke_phase "Testing the Homebrew installer with a stubbed brew..."
 brew_fixture="$tmp_dir/brew-installer"
-mkdir -p "$brew_fixture/bin"
+brew_fixture_scripts="$brew_fixture/bootstrap/scripts"
+brew_fixture_xdg="$brew_fixture/dot_local/share/oh-my-devenv/xdg.sh"
+mkdir -p "$brew_fixture/bin" "$brew_fixture_scripts" "$brew_fixture/bootstrap/manifests" "${brew_fixture_xdg%/*}"
+cp "$script_dir"/{common,local-overlays,install-brew-packages}.sh "$brew_fixture_scripts/"
+cp "$repo_root/bootstrap/manifests/local-overlays.tsv" "$brew_fixture/bootstrap/manifests/"
+map_smoke_brew_prefixes "$xdg_resolver" "$brew_fixture" >"$brew_fixture_xdg"
 cat >"$brew_fixture/bin/brew" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
@@ -21,13 +26,13 @@ chmod +x "$brew_fixture/bin/brew"
 for brewfile in "$repo_root/bootstrap/manifests/system/Brewfile" "$repo_root/bootstrap/manifests/desktop/Brewfile"; do
   env -i PATH="$brew_fixture/bin:/usr/bin:/bin" HOME="$brew_fixture" \
     XDG_CONFIG_HOME="$brew_fixture/.config" BREW_CALLS="$brew_fixture/calls" \
-    bash "$script_dir/install-brew-packages.sh" "$brewfile" >"$brew_fixture/install.log"
+    bash "$brew_fixture_scripts/install-brew-packages.sh" "$brewfile" >"$brew_fixture/install.log"
   assert_file_contains "$brew_fixture/calls" "bundle install --file=$brewfile"
 done
 expect_failure "$brew_fixture/failure.err" env -i \
   PATH="$brew_fixture/bin:/usr/bin:/bin" HOME="$brew_fixture" XDG_CONFIG_HOME="$brew_fixture/.config" \
   BREW_CALLS="$brew_fixture/calls" FAIL_BREW=1 \
-  bash "$script_dir/install-brew-packages.sh" "$repo_root/bootstrap/manifests/system/Brewfile"
+  bash "$brew_fixture_scripts/install-brew-packages.sh" "$repo_root/bootstrap/manifests/system/Brewfile"
 
 smoke_phase "Testing the desktop font installer with a local archive..."
 require_command zip

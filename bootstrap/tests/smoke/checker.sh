@@ -44,11 +44,12 @@ write_checker_config() {
 
 check_root="$tmp_dir/check-fixture"
 check_stub_bin="$check_root/bin"
+check_go_bin_dir="$check_root/installed go tools"
 check_config="$check_root/home/.config/chezmoi/chezmoi.toml"
 mkdir -p "$check_stub_bin" "$check_root/bootstrap/scripts" "$check_root/.chezmoitemplates" \
   "$check_root/dot_local/share/oh-my-devenv" "$check_root/home/.config/mise" "$check_root/home/.config/chezmoi" \
   "$check_root/home/.config/ghostty" "$check_root/home/Library/Fonts"
-cp "$script_dir"/{check,common,desktop-font,go-tools,stack-selection,uv-tools,install-uv-tools,install-agent-clis}.sh \
+cp "$script_dir"/{check,common,local-overlays,desktop-font,go-tools,stack-selection,uv-tools,install-uv-tools,install-agent-clis}.sh \
   "$check_root/bootstrap/scripts/"
 cp -R "$repo_root/bootstrap/manifests" "$check_root/bootstrap/"
 check_go_manifest="$check_root/bootstrap/manifests/ecosystem/go-tools.txt"
@@ -65,7 +66,7 @@ cat >"$check_stub_bin/fixture-agent" <<'EOF'
 printf 'fixture agent version\n'
 EOF
 chmod +x "$check_stub_bin/fixture-agent"
-cp "$repo_root/dot_local/share/oh-my-devenv/xdg.sh" "$check_root/dot_local/share/oh-my-devenv/"
+map_smoke_brew_prefixes "$xdg_resolver" "$check_root" >"$check_root/dot_local/share/oh-my-devenv/xdg.sh"
 cp "$repo_root/.chezmoitemplates/system-package-manager" \
   "$repo_root/.chezmoitemplates/desktop-platform-supported" \
   "$repo_root"/.chezmoitemplates/{stack-enabled,enabled-stacks,known-stacks,stack-inventory} "$check_root/.chezmoitemplates/"
@@ -146,7 +147,12 @@ case "$name" in
     ;;
   pacman) [[ "$1" == -Q ]] ;;
   selected-go)
-    [[ "$#" == 3 && "$1 $2" == 'version -m' && "$3" == "$HOME/go/bin/"* && -x "$3" && -z "${GOROOT+x}" && "$GOTOOLCHAIN" == local ]]
+    if [[ "$*" == 'env GOBIN' ]]; then
+      [[ "$PWD" == / && -z "${GOROOT+x}" && "$GOTOOLCHAIN" == local ]]
+      printf '%s\n' "$CHECK_GO_BIN_DIR"
+      exit 0
+    fi
+    [[ "$#" == 3 && "$1 $2" == 'version -m' && "$3" == "$CHECK_GO_BIN_DIR/"* && -x "$3" && -z "${GOROOT+x}" && "$GOTOOLCHAIN" == local ]]
     if [[ "${FAIL_CHECK:-}" == "go-build-info-${3##*/}" ]]; then
       printf 'fixture could not read build info\n' >&2
       exit 1
@@ -226,7 +232,7 @@ mkdir -p "$check_root/go-build-info"
 : >"$check_root/uv-tool-list"
 for tool_manifest_kind in go uv; do
   case "$tool_manifest_kind" in
-    go) check_owned_bin="$check_root/home/go/bin" ;;
+    go) check_owned_bin="$check_go_bin_dir" ;;
     uv) check_owned_bin="$check_root/uv-bin" ;;
   esac
   mkdir -p "$check_owned_bin"
@@ -260,7 +266,7 @@ run_check_fixture() {
   shift
   env -i PATH="$check_stub_bin:$check_root/uv-bin:/usr/bin:/bin" HOME="$check_root/home" OSTYPE=linux \
     XDG_CONFIG_HOME="$check_root/home/.config" XDG_DATA_HOME="$check_root/data" \
-    XDG_STATE_HOME="$check_root/state" CHECK_ROOT="$check_root" CHECK_FONT_FAMILY="$MAPLE_MONO_FAMILY" \
+    XDG_STATE_HOME="$check_root/state" CHECK_ROOT="$check_root" CHECK_GO_BIN_DIR="$check_go_bin_dir" CHECK_FONT_FAMILY="$MAPLE_MONO_FAMILY" \
     REAL_CHEZMOI="$(command -v chezmoi)" REAL_AWK="$(command -v awk)" \
     CHEZMOI_EXECUTABLE="${CHECK_CHEZMOI_EXECUTABLE-$check_stub_bin/chezmoi}" \
     CHECK_PLATFORM_DATA="$platform_data" FAIL_CHECK="${FAIL_CHECK:-}" \
@@ -303,7 +309,7 @@ go_spec="$(checker_tool_specs go | sed -n '2p')"
 go_name="$(go_tool_binary_name "$go_spec")"
 go_path="${go_spec%%@*}"
 go_version="$(go_tool_version "$go_spec")"
-go_owned_binary="$check_root/home/go/bin/$go_name"
+go_owned_binary="$check_go_bin_dir/$go_name"
 go_build_info="$check_root/go-build-info/$go_name"
 cp "$go_build_info" "$go_build_info.valid"
 printf -v go_repair 'bash %q %q' "$check_root/bootstrap/scripts/install-go-tools.sh" "$check_go_manifest"
@@ -377,9 +383,11 @@ mv "$check_root/uv-tool-list.valid" "$check_root/uv-tool-list"
 [[ "$pin_failures" == 0 ]] || fail_test "$pin_failures ecosystem metadata checks unexpectedly passed"
 [[ "$(grep -Fxc 'mise which go' "$check_root/global-toolchain.calls")" == 1 ]] \
   || fail_test 'Environment check must resolve the global Go once'
+[[ "$(grep -Fxc 'selected-go env GOBIN' "$check_root/global-toolchain.calls")" == 1 ]] \
+  || fail_test 'Environment check must query the Go install directory once'
 while IFS= read -r tool_spec; do
   command_name="$(go_tool_binary_name "$tool_spec")"
-  [[ "$(grep -Fxc "selected-go version -m $check_root/home/go/bin/$command_name" "$check_root/global-toolchain.calls")" == 1 ]] \
+  [[ "$(grep -Fxc "selected-go version -m $check_go_bin_dir/$command_name" "$check_root/global-toolchain.calls")" == 1 ]] \
     || fail_test "Environment check must read build info for $command_name once"
 done < <(checker_tool_specs go)
 [[ "$(grep -Fxc 'selected-uv tool list' "$check_root/global-toolchain.calls")" == 1 ]] \
@@ -428,7 +436,7 @@ for tool_manifest_kind in go uv; do
   tool_spec="$(checker_tool_specs "$tool_manifest_kind" | sed -n '1p')"
   command_name="$("${tool_manifest_kind}_tool_binary_name" "$tool_spec")"
   case "$tool_manifest_kind" in
-    go) check_owned_bin="$check_root/home/go/bin" ;;
+    go) check_owned_bin="$check_go_bin_dir" ;;
     uv) check_owned_bin="$check_root/uv-bin" ;;
   esac
   shadow_path="$check_root/home/.local/bin/$command_name"
@@ -700,7 +708,7 @@ mv "$check_agent_manifest" "$check_agent_manifest.saved"
 
 # Leave the Go choice on in the saved config and remove its commands from PATH.
 # The explicitly empty selection must win. A direct check also supports opt-out.
-mv "$check_root/home/go/bin" "$check_root/home/go/old-bin"
+mv "$check_go_bin_dir" "$check_go_bin_dir.disabled"
 render_check_fixture_hook "$(stack_fixture_data json false)"
 : >"$check_root/calls"
 run_check_fixture "$darwin_chezmoi_data" bash "$check_root/hook.sh" >"$check_root/all-off-hook.log" 2>&1
@@ -708,19 +716,20 @@ assert_file_contains "$check_root/all-off-hook.log" 'All checks passed.'
 grep -Fxq 'completion stacks=' "$check_root/calls" || fail_test 'Hook lost the explicit empty selection'
 assert_file_not_contains "$check_root/calls" 'mise which go'
 assert_file_not_contains "$check_root/calls" 'selected-go version'
+assert_file_not_contains "$check_root/calls" 'selected-go env'
 
 write_checker_config true false
 run_check_fixture "$darwin_chezmoi_data" bash "$check_root/bootstrap/scripts/check.sh" \
   >"$check_root/all-off-direct.log" 2>&1
 assert_file_contains "$check_root/all-off-direct.log" 'All checks passed.'
-[[ ! -e "$check_root/home/go/bin" ]] || fail_test "Go-off environment checks created GOBIN"
+[[ ! -e "$check_go_bin_dir" ]] || fail_test "Go-off environment checks created GOBIN"
 if FAIL_CHECK=overlay-go run_check_fixture "$darwin_chezmoi_data" bash "$check_root/bootstrap/scripts/check.sh" \
   >"$check_root/overlay-go.log" 2>&1; then
   fail_test 'environment check accepted a missing overlay-selected Go'
 fi
 assert_file_contains "$check_root/overlay-go.log" "$plain_missing_label go overlay-version"
 mv "$check_agent_manifest.saved" "$check_agent_manifest"
-mv "$check_root/home/go/old-bin" "$check_root/home/go/bin"
+mv "$check_go_bin_dir.disabled" "$check_go_bin_dir"
 write_checker_config true true
 
 if FAIL_CHECK=mise run_check_fixture "$darwin_chezmoi_data" bash "$check_root/hook.sh" \

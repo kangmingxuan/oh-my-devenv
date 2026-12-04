@@ -1,6 +1,51 @@
 # shellcheck shell=bash
 # Source after common.sh for logging.
 
+# Resolve the global Go toolchain outside any project directory.
+resolve_mise_go() {
+  local go_executable=""
+  if ! go_executable="$(cd / 2>&1 && capture_probe mise which go)" ||
+    [[ "$go_executable" != /* || ! -f "$go_executable" || ! -x "$go_executable" ]]; then
+    log_error "could not resolve the mise-selected Go with 'mise which go' from /" "$go_executable"
+    return 1
+  fi
+  printf '%s\n' "$go_executable"
+}
+
+resolve_go_bin_dir() (
+  local go_executable="$1" go_bin_dir="" go_path=""
+  unset GOROOT
+  export GOTOOLCHAIN=local
+  cd / || return 1
+
+  if ! go_bin_dir="$(capture_probe "$go_executable" env GOBIN)" ||
+    [[ -n "$go_bin_dir" && ( "$go_bin_dir" != /* || "$go_bin_dir" == *$'\n'* ) ]]; then
+    log_error "could not resolve the Go install directory with 'go env GOBIN'" "$go_bin_dir"
+    return 1
+  fi
+  if [[ -z "$go_bin_dir" ]]; then
+    if ! go_path="$(capture_probe "$go_executable" env GOPATH)" ||
+      [[ "$go_path" != /* || "$go_path" == *$'\n'* ]]; then
+      log_error "could not resolve the Go install directory with 'go env GOPATH'" "$go_path"
+      return 1
+    fi
+    go_path="${go_path%%:*}"
+    go_bin_dir="${go_path%/}/bin"
+  fi
+  printf '%s\n' "$go_bin_dir"
+)
+
+# Prepare the hook PATH for callers that run Go-installed tools.
+setup_go_tool_path() {
+  local inherited_path="$PATH" go_executable="" go_bin_dir=""
+  export_tool_path
+  go_executable="$(resolve_mise_go)" || return 1
+  go_bin_dir="$(resolve_go_bin_dir "$go_executable")" || return 1
+  mkdir -p "$go_bin_dir" || return 1
+  PATH="$inherited_path"
+  export_tool_path "$go_bin_dir"
+}
+
 go_tool_binary_name() {
   local tool="$1"
   local name=""

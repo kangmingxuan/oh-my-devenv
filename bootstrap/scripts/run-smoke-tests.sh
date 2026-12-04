@@ -19,6 +19,25 @@ export XDG_STATE_HOME="$HOME/.local/state"
 export XDG_CACHE_HOME="$HOME/.cache"
 mkdir -p "$HOME"
 
+# Keep fixture lookup away from host Homebrew. Map the filesystem roots only
+# in copies that the smoke suite executes.
+map_smoke_brew_prefixes() {
+  local input="$1" fixture_root="$2"
+
+  sed -e "s|/opt/homebrew|$fixture_root/opt/homebrew|g" \
+    -e "s|/usr/local/bin/brew|$fixture_root/usr/local/bin/brew|g" "$input"
+}
+
+# Run standalone scripts and executable hook renders from an isolated source.
+smoke_source="$tmp_dir/bootstrap-source"
+mkdir -p "$smoke_source"
+cp -R "$repo_root"/{.chezmoi.toml.tmpl,.chezmoiignore,.chezmoiscripts,.chezmoitemplates,AppData,bootstrap,dot_*,private_dot_*} \
+  "$smoke_source/"
+script_dir="$smoke_source/bootstrap/scripts"
+xdg_resolver="$repo_root/dot_local/share/oh-my-devenv/xdg.sh"
+smoke_xdg_resolver="$smoke_source/dot_local/share/oh-my-devenv/xdg.sh"
+map_smoke_brew_prefixes "$xdg_resolver" "$smoke_source" >"$smoke_xdg_resolver"
+
 # shellcheck source=/dev/null
 source "$script_dir/common.sh"
 # shellcheck source=/dev/null
@@ -30,8 +49,6 @@ source "$script_dir/stack-selection.sh"
 # shellcheck source=/dev/null
 source "$script_dir/uv-tools.sh"
 full_stacks="$(read_known_stacks | paste -sd ' ' -)"
-# shellcheck source=/dev/null
-source "$script_dir/local-overlays.sh"
 
 require_command() {
   local command_name="$1"

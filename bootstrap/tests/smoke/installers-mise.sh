@@ -30,7 +30,7 @@ INSTALLER
 EOF
 chmod +x "$mise_stub_bin/curl"
 # Expose only fixture prerequisites, even on hosts with mise in /usr/bin.
-for fixture_command in bash sh dirname cat mkdir chmod mktemp rm; do
+for fixture_command in awk bash sh dirname cat mkdir chmod mktemp rm; do
   ln -s "$(command -v "$fixture_command")" "$mise_stub_bin/$fixture_command"
 done
 if env -i PATH="$mise_stub_bin" HOME="$mise_fake_home" \

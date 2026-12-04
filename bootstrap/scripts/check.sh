@@ -86,10 +86,13 @@ if [[ -z "$desktop_baseline" ]]; then
   log_error "chezmoi configuration lacks desktopBaseline. Run 'chezmoi init' first."
   exit 1
 fi
-if [[ " $enabled_stacks " == *" go "* ]]; then
-  setup_go_env
+go_executable=""
+go_bin_dir=""
+if [[ " $enabled_stacks " == *" go "* ]] &&
+  go_executable="$(resolve_mise_go)" && go_bin_dir="$(resolve_go_bin_dir "$go_executable")"; then
+  mkdir -p "$go_bin_dir"
   PATH="$inherited_path"
-  export_tool_path "$GOBIN"
+  export_tool_path "$go_bin_dir"
 fi
 
 log_phase "Running environment checks..."
@@ -305,7 +308,7 @@ check_desktop_font_macos() {
 }
 
 check_go_tools() {
-  local manifest="$1" entries="" go_bin="" repair=""
+  local manifest="$1" go_executable="$2" go_bin_dir="$3" entries="" repair=""
   local tool_spec="" name="" expected_path="" expected_version=""
   local build_info="" metadata="" actual_path="" actual_version="" problem=""
 
@@ -314,13 +317,6 @@ check_go_tools() {
     return 0
   fi
   [[ -n "$entries" ]] || return 0
-  # Resolve Go the same way as the installer, outside project configuration.
-  if ! go_bin="$(cd / 2>&1 && capture_probe mise which go)" ||
-    [[ "$go_bin" != /* || ! -x "$go_bin" ]]; then
-    log_error "could not resolve the mise-selected Go with 'mise which go' from /" "$go_bin"
-    errors=$((errors + 1))
-    go_bin=""
-  fi
   printf -v repair 'bash %q %q' "$scripts_dir/install-go-tools.sh" "$manifest"
 
   while IFS= read -r tool_spec; do
@@ -330,8 +326,7 @@ check_go_tools() {
       errors=$((errors + 1))
       continue
     fi
-    check_cmd "$name" "$GOBIN" || continue
-    [[ -n "$go_bin" ]] || continue
+    check_cmd "$name" "$go_bin_dir" || continue
     if ! expected_version="$(go_tool_version "$tool_spec")"; then
       errors=$((errors + 1))
       continue
@@ -341,7 +336,7 @@ check_go_tools() {
     # Use the resolved toolchain and the default text build-info format.
     if ! build_info="$(
       unset GOFLAGS GOROOT
-      GOTOOLCHAIN=local capture_probe "$go_bin" version -m "$GOBIN/$name"
+      GOTOOLCHAIN=local capture_probe "$go_executable" version -m "$go_bin_dir/$name"
     )"; then
       log_error "Go tool $name: could not read build info. Run \`$repair\` to reinstall it." "$build_info"
       errors=$((errors + 1))
@@ -492,7 +487,11 @@ check_mise_toolchain
 
 # Ecosystem tools
 if [[ " $enabled_stacks " == *" go "* ]]; then
-  check_go_tools "$manifests_dir/ecosystem/go-tools.txt"
+  if [[ -n "$go_bin_dir" ]]; then
+    check_go_tools "$manifests_dir/ecosystem/go-tools.txt" "$go_executable" "$go_bin_dir"
+  else
+    errors=$((errors + 1))
+  fi
 fi
 uv_manifest="$manifests_dir/ecosystem/uv-tools.txt"
 if uv_tools="$(read_uv_tool_requirements "$uv_manifest" "$enabled_stacks")" && uv_bin="$(resolve_mise_uv)"; then

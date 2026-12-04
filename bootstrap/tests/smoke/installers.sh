@@ -19,7 +19,7 @@ STUB
 chmod +x "$pacman_stub_bin/sudo"
 run_pacman_installer() {
   PATH="$pacman_stub_bin:$PATH" PACMAN_TEST_LOG="$pacman_log" \
-    bash "$repo_root/bootstrap/scripts/install-pacman-packages.sh" "$pacman_manifest"
+    bash "$script_dir/install-pacman-packages.sh" "$pacman_manifest"
 }
 printf '# test inventory\nexample-one\n\nexample-two # inline comment\n' >"$pacman_manifest"
 run_pacman_installer
@@ -112,7 +112,7 @@ run_uv_installer() {
     cd "$tmp_dir/uv-project"
     PATH="$uv_stub_bin:$tmp_dir/uv-shims:$PATH" UV_TEST_TOOL_DIR="$uv_tool_dir" UV_TEST_LOG="$uv_log" \
       UV_TEST_PYTHON="$tmp_dir/uv-python/python" \
-      bash "$repo_root/bootstrap/scripts/install-uv-tools.sh" "$uv_manifest" "" >/dev/null
+      bash "$script_dir/install-uv-tools.sh" "$uv_manifest" "" >/dev/null
   )
 }
 UV_TEST_TRACE="$tmp_dir/uv-selected-ops" run_uv_installer \
@@ -130,8 +130,9 @@ cmp -s "$tmp_dir/uv-expected" "$uv_log" \
 cmp -s "$tmp_dir/uv-selected-expected" "$tmp_dir/uv-selected-ops" \
   || fail_test 'The mise-selected uv must receive every tool operation'
 uv_force_home="$tmp_dir/uv-force-home"
-mkdir -p "$uv_force_home/.config/oh-my-devenv"
-printf '%s\n' 'DOTFILES_FORCE_REINSTALL=1' >"$uv_force_home/.config/oh-my-devenv/bootstrap.env"
+uv_force_bootstrap_env="$(fixture_bootstrap_env "$uv_force_home")"
+mkdir -p "${uv_force_bootstrap_env%/*}"
+printf '%s\n' 'DOTFILES_FORCE_REINSTALL=1' >"$uv_force_bootstrap_env"
 HOME="$uv_force_home" XDG_CONFIG_HOME="$uv_force_home/.config" run_uv_installer
 printf '%s\n' 'tool uninstall healthy' "tool install --python $tmp_dir/uv-python/python healthy==1.0" \
   'tool uninstall drifted' "tool install --python $tmp_dir/uv-python/python drifted==1.0" \
