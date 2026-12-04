@@ -149,11 +149,11 @@ Describe 'Windows agent hook transitions' {
         }
 
         function Get-FixtureHookRender {
-            param([string]$Hook, [hashtable]$Stacks)
-            $path = Join-Path $source ".chezmoiscripts/$($hooks[$Hook]).ps1.tmpl"
+            param([string]$Hook, [hashtable]$Stacks, [string]$SourceRoot = $source)
+            $path = Join-Path $SourceRoot ".chezmoiscripts/$($hooks[$Hook]).ps1.tmpl"
             if (-not [IO.File]::Exists($path)) { throw "Missing hook template '$path'." }
             $data = @{ chezmoi = @{ os = 'windows' }; desktopBaseline = $false; stacks = $Stacks } | ConvertTo-Json -Compress
-            $render = & $chezmoi "--source=$source" "--config=$config" --override-data $data execute-template --file $path
+            $render = & $chezmoi "--source=$SourceRoot" "--config=$config" --override-data $data execute-template --file $path
             if ($LASTEXITCODE -ne 0) { throw "Hook $Hook fixture could not render." }
             $render -join "`n"
         }
@@ -168,12 +168,26 @@ Describe 'Windows agent hook transitions' {
     }
 
     BeforeEach {
-        $repo = Join-Path $PSScriptRoot '../../..'
+        $repo = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..'))
         $source = [IO.Directory]::CreateDirectory((Join-Path $TestDrive ([Guid]::NewGuid().ToString()))).FullName
         foreach ($directory in '.chezmoiscripts', '.chezmoitemplates', 'bootstrap', 'dot_config') {
             Copy-Item -LiteralPath (Join-Path $repo $directory) -Destination $source -Recurse
         }
         $manifests = Join-Path $source 'bootstrap/manifests'
+        $stacks = @{ go = $true; node = $true; 'python-tools' = $true; agents = $true }
+        $stackRows = @($stacks.Keys | Sort-Object | ForEach-Object { "$_`tInstall fixture $_" })
+        [IO.File]::WriteAllText((Join-Path $manifests 'stacks.txt'), ($stackRows -join "`n") + "`n")
+        [IO.File]::WriteAllText((Join-Path $manifests 'ecosystem/agent-clis.txt'), "$(Get-FixtureAgentRow)`n")
+        [IO.File]::WriteAllText((Join-Path $source 'dot_config/mise/config.toml.tmpl'), @'
+[tools]
+uv = "1.2.3"
+{{- if eq (includeTemplate "stack-enabled" (dict "data" . "name" "go")) "true" }}
+go = "1.2.3"
+{{- end }}
+{{- if eq (includeTemplate "stack-enabled" (dict "data" . "name" "node")) "true" }}
+node = "1.2.3"
+{{- end }}
+'@)
         [IO.File]::WriteAllLines((Join-Path $manifests 'ecosystem/uv-tools.txt'), @(
             'fixture-core==1.2.3'
             "fixture-python==1.2.3`tpython-tools"
@@ -186,10 +200,16 @@ Describe 'Windows agent hook transitions' {
         ))
         $config = Join-Path $source 'fixture.toml'
         [IO.File]::WriteAllText($config, '')
-        $stacks = @{}
-        foreach ($knownStack in Get-KnownStack) { $stacks[$knownStack] = $true }
         $before = @{}
         foreach ($hook in $hooks.Keys) { $before[$hook] = Get-FixtureHookRender -Hook $hook -Stacks $stacks }
+    }
+
+    It 'renders every Windows transition hook with the real inventory' {
+        $realStacks = @{}
+        foreach ($stack in Get-KnownStack) { $realStacks[$stack] = $true }
+        foreach ($hook in $hooks.Keys) {
+            Get-FixtureHookRender -Hook $hook -Stacks $realStacks -SourceRoot $repo | Should -Not -BeNullOrEmpty
+        }
     }
 
     It 'changes only the agent install hook and checker wrapper when agents is toggled' {
