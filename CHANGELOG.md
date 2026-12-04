@@ -9,6 +9,19 @@ versioning and release policy lives in
 
 ### Changed
 
+- Unix shell startup and bootstrap use the same Homebrew lookup. On macOS, they
+  check `/opt/homebrew/bin/brew`, then `/usr/local/bin/brew`, then `PATH`.
+  A Mac with multiple installations now prefers the first available standard
+  prefix. A Mac with Homebrew only outside those prefixes uses the executable
+  on `PATH`.
+- On the next macOS apply, hook 10 runs once because its Homebrew check changed.
+  It backs up pre-existing managed files before applying the configuration.
+- On the next macOS or supported Linux apply, hooks 20, 25, 30, 40, and 50 rerun
+  once because the shared Unix bootstrap code changed. Hook 22 also reruns when
+  the desktop baseline is selected. It only warns on Linux platforms where
+  desktop installation is unavailable. Hook 51 also reruns when the agents
+  stack is enabled.
+
 - On the next macOS, Linux, or Windows apply, hook 50 reruns once because its
   stack selection helper changed. The Unix uv helper also changed. With the Go
   stack enabled, hook 50 runs `go install` for every Go manifest entry.

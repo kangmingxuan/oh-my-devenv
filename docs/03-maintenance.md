@@ -535,9 +535,9 @@ rather than shrinking the candidate list. Like the bootstrap hooks, the script
 sources `bootstrap/scripts/common.sh`, so it resolves the XDG directories and
 loads `bootstrap.env` before it computes any path.
 
-Uninstall preserves `~/.oh-my-zsh` because bootstrap can reuse an existing
-tree and the tree can contain custom plugins and themes. To remove Oh My Zsh,
-back up any custom files you want to keep, then run `rm -r -- "$HOME/.oh-my-zsh"`.
+Uninstall preserves the Oh My Zsh directory because bootstrap can reuse it and
+it can contain custom plugins and themes. To remove Oh My Zsh, back up your custom
+files and use the removal command from the uninstall preview.
 
 On Windows, uninstall keeps the agent binaries and vendor-specific Path
 entries. If the baseline added and recorded `%USERPROFILE%\.local\bin`,

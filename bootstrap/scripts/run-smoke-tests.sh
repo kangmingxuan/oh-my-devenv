@@ -30,8 +30,6 @@ source "$script_dir/stack-selection.sh"
 # shellcheck source=/dev/null
 source "$script_dir/uv-tools.sh"
 full_stacks="$(read_known_stacks | paste -sd ' ' -)"
-# shellcheck source=/dev/null
-source "$script_dir/local-overlays.sh"
 
 require_command() {
   local command_name="$1"

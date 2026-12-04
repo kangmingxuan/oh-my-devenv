@@ -242,7 +242,7 @@ while IFS= read -r backup_target; do
 done <<<"$backup_listing"
 
 smoke_phase "Testing uninstall previews, backups, deletion, and state reset..."
-uninstall_home="$tmp_dir/uninstall-home"
+uninstall_home="$tmp_dir/uninstall home"
 uninstall_config_home="$uninstall_home/.config"
 uninstall_data_home="$tmp_dir/uninstall-data"
 uninstall_state_home="$tmp_dir/uninstall-state"
@@ -361,7 +361,10 @@ for uninstall_bucket in scriptState entryState smokePreserved; do
     --bucket="$uninstall_bucket" --key=smoke --value='{"seeded":true}'
 done
 uninstall_preview="$(with_uninstall_fixture bash "$script_dir/uninstall.sh")"
-assert_file_contains <(printf '%s\n' "$uninstall_preview") "rm -r -- \"\$HOME/.oh-my-zsh\""
+uninstall_omz_quoted="$(printf '%q' "$uninstall_omz_dir")"
+uninstall_help="$(with_uninstall_fixture bash "$script_dir/uninstall.sh" --help)"
+assert_file_contains <(printf '%s\n' "$uninstall_help") "Oh My Zsh stays in $uninstall_omz_quoted."
+assert_file_contains <(printf '%s\n' "$uninstall_preview") "rm -r -- $uninstall_omz_quoted"
 assert_file_not_contains <(printf '%s\n' "$uninstall_preview") "$plain_would_label remove directory (whitelist): $uninstall_omz_dir"
 for uninstall_bucket in scriptState entryState; do
   assert_file_contains <(printf '%s\n' "$uninstall_preview") \
@@ -389,7 +392,7 @@ for uninstall_target in "$uninstall_unowned_completion" "$uninstall_linked_compl
 done
 
 # bootstrap.env may move the state root; the producer and uninstall must agree.
-uninstall_bootstrap_env="$uninstall_config_home/oh-my-devenv/bootstrap.env"
+uninstall_bootstrap_env="$(fixture_bootstrap_env "$uninstall_home")"
 uninstall_overlay_state_home="$tmp_dir/uninstall-overlay-state"
 printf 'export XDG_STATE_HOME=%q\n' "$uninstall_overlay_state_home" >"$uninstall_bootstrap_env"
 mkdir -p "$uninstall_overlay_state_home/chezmoi-first-run-backup"
@@ -415,7 +418,7 @@ with_uninstall_fixture env PATH="$uninstall_backup_stub_bin:$PATH" \
   UNINSTALL_TEST_TAR="$uninstall_real_tar" UNINSTALL_TEST_COMPLETION="$uninstall_replaced_completion" \
   bash "$script_dir/uninstall.sh" --confirm >"$uninstall_log"
 assert_file_contains "$uninstall_custom_plugin" '# keep existing custom plugin'
-assert_file_contains "$uninstall_log" "rm -r -- \"\$HOME/.oh-my-zsh\""
+assert_file_contains "$uninstall_log" "rm -r -- $uninstall_omz_quoted"
 assert_file_contains "$uninstall_log" "$plain_skip_label completion is no longer owned: $uninstall_replaced_completion"
 uninstall_archive="$(awk -v prefix="  $plain_ok_label backed-up " 'index($0,prefix)==1 {print substr($0,length(prefix)+1)}' "$uninstall_log" | sed -n '/\/managed-files\.tgz$/p')"
 [[ -f "$uninstall_archive" ]] || fail_test "confirmed uninstall did not create a file backup"

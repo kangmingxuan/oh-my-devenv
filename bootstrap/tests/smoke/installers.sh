@@ -130,8 +130,9 @@ cmp -s "$tmp_dir/uv-expected" "$uv_log" \
 cmp -s "$tmp_dir/uv-selected-expected" "$tmp_dir/uv-selected-ops" \
   || fail_test 'The mise-selected uv must receive every tool operation'
 uv_force_home="$tmp_dir/uv-force-home"
-mkdir -p "$uv_force_home/.config/oh-my-devenv"
-printf '%s\n' 'DOTFILES_FORCE_REINSTALL=1' >"$uv_force_home/.config/oh-my-devenv/bootstrap.env"
+uv_force_bootstrap_env="$(fixture_bootstrap_env "$uv_force_home")"
+mkdir -p "${uv_force_bootstrap_env%/*}"
+printf '%s\n' 'DOTFILES_FORCE_REINSTALL=1' >"$uv_force_bootstrap_env"
 HOME="$uv_force_home" XDG_CONFIG_HOME="$uv_force_home/.config" run_uv_installer
 printf '%s\n' 'tool uninstall healthy' "tool install --python $tmp_dir/uv-python/python healthy==1.0" \
   'tool uninstall drifted' "tool install --python $tmp_dir/uv-python/python drifted==1.0" \

@@ -54,7 +54,13 @@ ghostty_overlay_literal="$(local_overlay_location ghostty)"
 gitconfig_include_path="$(local_overlay_expand "$gitconfig_overlay_literal" exact)"
 gitconfig_include_literal="path = \"$gitconfig_include_path\""
 ssh_include_literal="Include ~/${ssh_overlay_literal#\$HOME/}"
-ghostty_include_literal="config-file = ?${ghostty_overlay_literal##*/}"
+ghostty_overlay_path="$(local_overlay_expand "$ghostty_overlay_literal" exact)"
+ghostty_config_dir="$XDG_CONFIG_HOME/ghostty"
+powershell_profile_source=dot_config/oh-my-devenv/powershell/profile.ps1
+powershell_overlay_literal="$(local_overlay_location powershell_profile)"
+powershell_overlay_path="$(local_overlay_expand "$powershell_overlay_literal" exact)"
+powershell_loader_dir="$HOME/.${powershell_profile_source#dot_}"
+powershell_loader_dir="${powershell_loader_dir%/*}"
 # shellcheck disable=SC2016
 xdg_source_literal='source "$HOME/.local/share/oh-my-devenv/xdg.sh"'
 
@@ -172,7 +178,9 @@ assert_file_contains "$tmp_dir/relative-xdg-data.err" "ignoring relative XDG_DAT
 
 mkdir -p "$tmp_dir/home/.config/oh-my-devenv"
 printf '%s\n' 'export OH_MY_DEVENV_SMOKE_SHELL=loaded' >"$tmp_dir/home/.config/oh-my-devenv/env.sh"
-printf '%s\n' 'export OH_MY_DEVENV_SMOKE_BOOTSTRAP=loaded' >"$tmp_dir/home/.config/oh-my-devenv/bootstrap.env"
+bootstrap_env_fixture="$(fixture_bootstrap_env "$tmp_dir/home")"
+mkdir -p "${bootstrap_env_fixture%/*}"
+printf '%s\n' 'export OH_MY_DEVENV_SMOKE_BOOTSTRAP=loaded' >"$bootstrap_env_fixture"
 # shellcheck disable=SC2016
 source_env_command='source "$1"; oh_my_devenv_setup_xdg_dirs; oh_my_devenv_source_env_file "$XDG_CONFIG_HOME/oh-my-devenv/env.sh"; printf "%s:%s\n" "${OH_MY_DEVENV_SMOKE_SHELL:-unset}" "${OH_MY_DEVENV_SMOKE_BOOTSTRAP:-unset}"'
 loaded_env="$(env -i PATH="/usr/bin:/bin" HOME="$tmp_dir/home" XDG_CONFIG_HOME="$tmp_dir/home/.config" \
@@ -210,8 +218,8 @@ done
 smoke_phase "Rendering and checking shell templates..."
 render_template dot_zshrc.tmpl "$tmp_dir/dot_zshrc"
 syntax_check zsh "$tmp_dir/dot_zshrc"
-assert_file_contains "$tmp_dir/dot_zshrc" "$shared_secrets_literal"
-assert_file_contains "$tmp_dir/dot_zshrc" "$zsh_overlay_literal"
+assert_file_contains "$tmp_dir/dot_zshrc" "source \"$shared_secrets_literal\""
+assert_file_contains "$tmp_dir/dot_zshrc" "source \"$zsh_overlay_literal\""
 synthetic_macos_zshrc="$tmp_dir/dot_zshrc.macos"
 chezmoi --source="$repo_root" \
   --override-data '{"chezmoi":{"os":"darwin","osRelease":null,"kernel":null}}' \
@@ -227,7 +235,7 @@ syntax_check zsh "$tmp_dir/env.zsh"
 assert_file_contains "$tmp_dir/env.zsh" "$xdg_source_literal"
 assert_file_contains "$tmp_dir/env.zsh" "oh_my_devenv_setup_xdg_dirs"
 assert_file_contains "$tmp_dir/env.zsh" "oh_my_devenv_source_env_file"
-assert_file_contains "$tmp_dir/env.zsh" "$env_overlay_literal"
+assert_file_contains "$tmp_dir/env.zsh" "oh_my_devenv_source_env_file \"$env_overlay_literal\""
 assert_file_not_contains "$tmp_dir/env.zsh" "$bootstrap_overlay_literal"
 assert_file_not_contains "$tmp_dir/env.zsh" "$shared_secrets_literal"
 assert_file_not_contains "$tmp_dir/env.zsh" "$zsh_overlay_literal"
@@ -294,16 +302,140 @@ if [[ "$(uname -s)" == Darwin ]]; then
 fi
 cp "$tmp_dir/bash-$bash_startup_platform-dot_bashrc" "$tmp_dir/dot_bashrc"
 cp "$tmp_dir/bash-$bash_startup_platform-env.bash" "$tmp_dir/env.bash"
-assert_file_contains "$tmp_dir/dot_bashrc" "$shared_secrets_literal"
-assert_file_contains "$tmp_dir/dot_bashrc" "$bash_overlay_literal"
+assert_file_contains "$tmp_dir/dot_bashrc" "source \"$shared_secrets_literal\""
+assert_file_contains "$tmp_dir/dot_bashrc" "source \"$bash_overlay_literal\""
 
 assert_file_contains "$tmp_dir/env.bash" "$xdg_source_literal"
 assert_file_contains "$tmp_dir/env.bash" "oh_my_devenv_setup_xdg_dirs"
 assert_file_contains "$tmp_dir/env.bash" "oh_my_devenv_source_env_file"
-assert_file_contains "$tmp_dir/env.bash" "$env_overlay_literal"
+assert_file_contains "$tmp_dir/env.bash" "oh_my_devenv_source_env_file \"$env_overlay_literal\""
+if [[ "$powershell_overlay_path" != "$powershell_loader_dir/"* ]]; then
+  fail_test "PowerShell profile loader directory does not match the overlay inventory: $powershell_overlay_path"
+fi
+# shellcheck disable=SC2016
+powershell_loader_line='$ohMyDevenvLocalProfile = Join-Path $PSScriptRoot'
+grep -Fxq "$powershell_loader_line '${powershell_overlay_path#"$powershell_loader_dir/"}'" "$repo_root/$powershell_profile_source" \
+  || fail_test "PowerShell profile loader does not use the inventory path: $powershell_overlay_path"
 assert_file_not_contains "$tmp_dir/env.bash" "$bootstrap_overlay_literal"
 assert_file_not_contains "$tmp_dir/env.bash" "$shared_secrets_literal"
 assert_file_not_contains "$tmp_dir/env.bash" "$bash_overlay_literal"
+
+smoke_phase "Checking shared Unix shell choices..."
+shared_choice_root="$tmp_dir/shared-shell-choices"
+shared_choice_scripts="$shared_choice_root/bootstrap/scripts"
+shared_choice_manifests="$shared_choice_root/bootstrap/manifests"
+shared_choice_xdg="$shared_choice_root/dot_local/share/oh-my-devenv/xdg.sh"
+shared_choice_home="$shared_choice_root/home"
+shared_choice_shell_xdg="$shared_choice_home/.local/share/oh-my-devenv/xdg.sh"
+shared_choice_path="$shared_choice_root/path"
+mkdir -p "$shared_choice_scripts" "$shared_choice_manifests" "${shared_choice_xdg%/*}" \
+  "${shared_choice_shell_xdg%/*}" "$shared_choice_path" "$shared_choice_home/.config"
+
+map_smoke_brew_prefixes "$script_dir/common.sh" "$shared_choice_root" >"$shared_choice_scripts/common.sh"
+cp "$script_dir/local-overlays.sh" "$shared_choice_scripts/"
+# shellcheck disable=SC2016
+printf '%s\t%s\t%s\t%s\n' bootstrap_env bootstrap.env.example '$XDG_CONFIG_HOME/fixture.env' exact \
+  >"$shared_choice_manifests/local-overlays.tsv"
+printf 'export BOOTSTRAP_FIXTURE=loaded\n' >"$shared_choice_home/.config/fixture.env"
+map_smoke_brew_prefixes "$xdg_resolver" "$shared_choice_root" >"$shared_choice_xdg"
+cp "$shared_choice_xdg" "$shared_choice_shell_xdg"
+
+for shell_name in bash zsh; do
+  mkdir -p "$shared_choice_home/.$shell_name"
+  chezmoi --source="$repo_root" --override-data-file "$tmp_data_file" \
+    --override-data "{\"chezmoi\":$darwin_chezmoi_data}" execute-template \
+    --file "$repo_root/dot_$shell_name/env.$shell_name.tmpl" >"$tmp_dir/shared-choice-$shell_name"
+  map_smoke_brew_prefixes "$tmp_dir/shared-choice-$shell_name" "$shared_choice_root" \
+    >"$shared_choice_home/.$shell_name/env.$shell_name"
+done
+
+cp "$repo_root/dot_bash_profile" "$shared_choice_home/.bash_profile"
+cp "$repo_root/dot_profile" "$shared_choice_home/.profile"
+cp "$repo_root/dot_zprofile" "$shared_choice_home/.zprofile"
+
+run_shared_choice_shell() {
+  local shell_name="$1" report="$2"
+  shift 2
+  local entry
+  local -a shell_options=()
+
+  case "$shell_name" in
+    bash) shell_options=(--noprofile --norc); entry=.bash_profile ;;
+    zsh) shell_options=(-f); entry=.zprofile ;;
+  esac
+  # shellcheck disable=SC2016
+  env -i HOME="$shared_choice_home" PATH="$shared_choice_path:/usr/bin:/bin" "$@" \
+    "$(command -v "$shell_name")" ${shell_options[@]+"${shell_options[@]}"} -c \
+    '. "$1"; eval "$2"' _ "$shared_choice_home/$entry" "$report"
+}
+
+run_shared_choice_bootstrap() {
+  local report="$1"
+  shift
+  # shellcheck disable=SC2016
+  env -i HOME="$shared_choice_home" PATH="$shared_choice_path:/usr/bin:/bin" "$@" \
+    bash -eu -c '. "$1"; eval "$2"' _ "$shared_choice_scripts/common.sh" "$report"
+}
+
+# Start with Intel and PATH installations. Add Apple Silicon, then check the
+# PATH-only case. The stubs report the executable each startup actually used.
+for brew_fixture in "$shared_choice_path/brew" "$shared_choice_root/usr/local/bin/brew" \
+  "$shared_choice_root/opt/homebrew/bin/brew"; do
+  mkdir -p "${brew_fixture%/*}"
+  # shellcheck disable=SC2016
+  printf '#!/bin/sh\n[ "$1" = shellenv ] || exit 1\nprintf "export BREW_FIXTURE=%%s\\n" "$0"\n' >"$brew_fixture"
+  chmod +x "$brew_fixture"
+done
+mv "$shared_choice_root/opt/homebrew/bin/brew" "$shared_choice_root/arm-brew"
+for brew_choice in intel arm path; do
+  case "$brew_choice" in
+    intel) expected_brew="$shared_choice_root/usr/local/bin/brew" ;;
+    arm)
+      expected_brew="$shared_choice_root/opt/homebrew/bin/brew"
+      mv "$shared_choice_root/arm-brew" "$expected_brew"
+      ;;
+    path)
+      rm "$shared_choice_root"/{opt/homebrew,usr/local}/bin/brew
+      expected_brew="$shared_choice_path/brew"
+      ;;
+  esac
+  bootstrap_brew="$(run_shared_choice_bootstrap brew_command)"
+  [[ "$bootstrap_brew" == "$expected_brew" ]] \
+    || fail_test "bootstrap chose $bootstrap_brew for $brew_choice Homebrew; expected $expected_brew"
+  for shell_name in bash zsh; do
+    # shellcheck disable=SC2016
+    shell_brew="$(run_shared_choice_shell "$shell_name" 'printf "%s\n" "${BREW_FIXTURE:-}"')"
+    [[ "$shell_brew" == "$expected_brew" ]] \
+      || fail_test "$shell_name chose $shell_brew for $brew_choice Homebrew; expected $expected_brew"
+  done
+done
+
+# The synthetic manifest carries the only overlay this bootstrap fixture reads.
+# shellcheck disable=SC2016
+bootstrap_fixture="$(run_shared_choice_bootstrap 'printf "%s\n" "${BOOTSTRAP_FIXTURE:-}"')"
+[[ "$bootstrap_fixture" == loaded ]] || fail_test "bootstrap.env did not follow the overlay inventory"
+
+# Change the shared Go path function in the source and deployed copies. All
+# three callers must follow it, and only bootstrap may create the bin directory.
+for fixture_xdg in "$shared_choice_xdg" "$shared_choice_shell_xdg"; do
+  cat >>"$fixture_xdg" <<'EOF'
+oh_my_devenv_setup_go_paths() {
+  export GOPATH="$HOME/fixture-go"
+  export GOBIN="$GOPATH/fixture-bin"
+}
+EOF
+done
+# shellcheck disable=SC2016
+go_report='sh -c '\''printf "%s|%s\n" "$GOPATH" "$GOBIN"'\'''
+expected_go="$shared_choice_home/fixture-go|$shared_choice_home/fixture-go/fixture-bin"
+for shell_name in bash zsh; do
+  shell_go="$(run_shared_choice_shell "$shell_name" "$go_report")"
+  [[ "$shell_go" == "$expected_go" ]] || fail_test "$shell_name did not use the shared Go path function: $shell_go"
+done
+[[ ! -e "${expected_go#*|}" ]] || fail_test "shell startup created GOBIN"
+bootstrap_go="$(run_shared_choice_bootstrap "setup_go_env; $go_report")"
+[[ "$bootstrap_go" == "$expected_go" && -d "${expected_go#*|}" ]] \
+  || fail_test "bootstrap did not use the shared Go path function and create GOBIN: $bootstrap_go"
 
 syntax_check sh "$repo_root/dot_profile"
 syntax_check bash "$repo_root/dot_bash_profile"
@@ -731,7 +863,8 @@ for hook_platform in "${hook_platforms[@]}" "windows|$windows_chezmoi_data"; do
   diff -u <(printf '%s\n' "$gitconfig_include_path") "$gitconfig_custom_xdg_paths" \
     || fail_test 'Git config rendered with a custom XDG root must define only the fixed include path'
   assert_file_not_contains "$tmp_dir/$hook_platform_name-dot_gitconfig" 'insteadOf'
-  assert_file_contains "$tmp_dir/$hook_platform_name-private_config" "$ssh_include_literal"
+  grep -Fxq "$ssh_include_literal" "$tmp_dir/$hook_platform_name-private_config" \
+    || fail_test "SSH config does not use the inventory include: $ssh_include_literal"
 
   managed_platform="$(chezmoi --source="$repo_root" --destination="$HOME" \
     --override-data-file "$tmp_data_file" --override-data "$platform_override" managed --format=)"
@@ -875,7 +1008,7 @@ done
 # unexpectedly reaches an installer fails instead of touching the host.
 hook_stub_bin="$tmp_dir/hook-stub-bin"
 mkdir -p "$hook_stub_bin" "$tmp_dir/hook-home"
-for fixture_command in bash dirname; do
+for fixture_command in awk bash dirname; do
   ln -s "$(command -v "$fixture_command")" "$hook_stub_bin/$fixture_command"
 done
 run_rendered_hook() {
@@ -910,12 +1043,14 @@ quoted_expected="$tmp_dir/quoted-expected"
 mkdir -p "$quoted_source/dot_config" "$quoted_home" "$quoted_bin" "$quoted_tmp"
 cp -R "$repo_root/.chezmoitemplates" "$repo_root/bootstrap" "$repo_root/dot_local" "$quoted_source/"
 cp -R "$repo_root/dot_config/mise" "$quoted_source/dot_config/"
+map_smoke_brew_prefixes "$xdg_resolver" "$tmp_dir/quoted-prefixes" \
+  >"$quoted_source/dot_local/share/oh-my-devenv/xdg.sh"
 printf '[data]\ndesktopBaseline = true\n' >"$quoted_config"
 stack_fixture_data toml true >>"$quoted_config"
 printf 'fixture-uv\tpython-tools\n' >"$quoted_manifests/ecosystem/uv-tools.txt"
 printf 'fixture-completion\tgo\n' >"$quoted_manifests/shell/completions.txt"
 
-for quoted_command in bash basename dirname mkdir rm; do
+for quoted_command in awk bash basename dirname mkdir rm; do
   ln -s "$(command -v "$quoted_command")" "$quoted_bin/$quoted_command"
 done
 for quoted_command in curl git; do
@@ -1055,7 +1190,7 @@ done
 installer_fixture="$tmp_dir/installer-output"
 mkdir -p "$installer_fixture/bin" "$installer_fixture/home" \
   "$installer_fixture/old-go/bin" "$installer_fixture/selected-go/bin"
-for fixture_command in bash dirname mkdir mktemp rm sed; do
+for fixture_command in awk bash dirname mkdir mktemp rm sed; do
   ln -s "$(command -v "$fixture_command")" "$installer_fixture/bin/$fixture_command"
 done
 cat >"$installer_fixture/bin/sudo" <<'EOF'
@@ -1102,8 +1237,9 @@ for path_go in old-go selected-go; do
     || fail_test "Go installer failed with $path_go first on PATH: $(<"$installer_fixture/go.out")"
   assert_file_contains "$installer_fixture/go.out" 'stub go: install example.com/fixture@v1.2.3'
 done
-mkdir -p "$installer_fixture/home/.config/oh-my-devenv"
-cat >"$installer_fixture/home/.config/oh-my-devenv/bootstrap.env" <<'EOF'
+installer_bootstrap_env="$(fixture_bootstrap_env "$installer_fixture/home")"
+mkdir -p "${installer_bootstrap_env%/*}"
+cat >"$installer_bootstrap_env" <<'EOF'
 export CI=true
 printf 'loaded\n' >"$HOME/ci-overlay-loaded"
 EOF

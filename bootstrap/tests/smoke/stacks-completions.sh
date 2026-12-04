@@ -102,8 +102,8 @@ cp "$repo_root"/.chezmoiscripts/run_onchange_after_{40,50,51}-*.sh.tmpl \
   "$repo_root/.chezmoiscripts/run_after_55-install-shell-completions.sh.tmpl" \
   "$repo_root/.chezmoiscripts/run_after_60-check.sh.tmpl" "$stack_source/.chezmoiscripts/"
 cp "$repo_root/dot_config/mise/config.toml.tmpl" "$stack_source/dot_config/mise/"
-cp "$repo_root/dot_local/share/oh-my-devenv/xdg.sh" "$stack_source/dot_local/share/oh-my-devenv/"
-cp "$script_dir"/{common,go-tools,stack-selection,uv-tools,install-shell-completions,install-agent-clis}.sh "$stack_source/bootstrap/scripts/"
+map_smoke_brew_prefixes "$xdg_resolver" "$stack_source" >"$stack_source/dot_local/share/oh-my-devenv/xdg.sh"
+cp "$script_dir"/{common,local-overlays,go-tools,stack-selection,uv-tools,install-shell-completions,install-agent-clis}.sh "$stack_source/bootstrap/scripts/"
 stack_agent_manifest="$stack_source/bootstrap/manifests/ecosystem/agent-clis.txt"
 printf 'agy\thttps://installer.invalid/unix\thttps://installer.invalid/windows\n' >"$stack_agent_manifest"
 mkdir -p "$stack_home/stubs"
@@ -883,7 +883,8 @@ run_completion_installer "$native_completion_data" install darwin "$tmp_dir/comp
 printf '# native uv\n' >"$completion_system_fixture/brew/share/zsh/site-functions/_uv"
 HOMEBREW_PREFIX='' OH_MY_DEVENV_SMOKE_COMPLETION_ROOT="$completion_system_fixture" \
   PATH="$completion_stub_bin:/usr/bin:/bin" XDG_DATA_HOME="$native_completion_data" FAIL_COMPLETION_FOR=uv \
-  bash "$completion_installer" install darwin "$tmp_dir/completions.native-macos.txt" go >/dev/null
+  bash "$stack_source/bootstrap/scripts/install-shell-completions.sh" install darwin \
+  "$tmp_dir/completions.native-macos.txt" go >/dev/null
 [[ ! -e "$native_completion_data/zsh/site-functions/_uv" ]] || fail_test "Homebrew native completion must replace the marked file"
 [[ ! -d "$native_completion_data/bash-completion/completions" || -z "$(find "$native_completion_data/bash-completion/completions" -type f -print)" ]] \
   || fail_test "macOS must not generate Bash assets"

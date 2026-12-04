@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# Shared directory resolution for managed Bash/Zsh and bootstrap scripts.
+# Shared environment helpers for managed Bash/Zsh and bootstrap scripts.
 # This file is sourced by Bash and Zsh, so keep it portable between both.
 
 oh_my_devenv_resolve_xdg_config_home() {
@@ -56,6 +56,23 @@ oh_my_devenv_mise_shims_dir() {
 # Print the oh-my-zsh directory. Plugins live in its custom/ subdirectory.
 oh_my_devenv_oh_my_zsh_dir() {
   printf '%s\n' "$HOME/.oh-my-zsh"
+}
+
+# Prefer the Apple Silicon installation when both standard prefixes exist.
+oh_my_devenv_brew_command() {
+  if [[ -x /opt/homebrew/bin/brew ]]; then
+    printf '%s\n' /opt/homebrew/bin/brew
+  elif [[ -x /usr/local/bin/brew ]]; then
+    printf '%s\n' /usr/local/bin/brew
+  else
+    command -v brew
+  fi
+}
+
+# Keep explicit Go paths and derive the binary directory from the chosen root.
+oh_my_devenv_setup_go_paths() {
+  export GOPATH="${GOPATH:-$HOME/go}"
+  export GOBIN="${GOBIN:-$GOPATH/bin}"
 }
 
 oh_my_devenv_source_env_file() {

@@ -23,6 +23,22 @@ render_template() {
     --file "$repo_root/$template_path" >"$output_path"
 }
 
+# Keep fixture lookup away from the host Homebrew installations. Replace only
+# the filesystem roots in copies that the smoke suite executes.
+map_smoke_brew_prefixes() {
+  local input="$1" fixture_root="$2"
+
+  sed -e "s|/opt/homebrew|$fixture_root/opt/homebrew|g" \
+    -e "s|/usr/local/bin/brew|$fixture_root/usr/local/bin/brew|g" "$input"
+}
+
+fixture_bootstrap_env() {
+  local fixture_home="$1"
+
+  HOME="$fixture_home" XDG_CONFIG_HOME="$fixture_home/.config" \
+    local_overlay_expand "$(local_overlay_location bootstrap_env)" exact
+}
+
 syntax_check() {
   local shell_name="$1"
   local file_path="$2"

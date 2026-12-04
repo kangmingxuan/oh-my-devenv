@@ -13,13 +13,16 @@ source "$script_dir/common.sh"
 # shellcheck disable=SC1091
 source "$script_dir/desktop-font.sh"
 
+oh_my_zsh_dir="$(oh_my_devenv_oh_my_zsh_dir)"
+oh_my_zsh_dir_quoted="$(printf '%q' "$oh_my_zsh_dir")"
+
 usage() {
   log_phase "Usage: uninstall.sh [--confirm] [--no-backup]"
   log_info "Default: preview the candidate paths and state buckets."
   log_info "--confirm: back up and remove the candidates, then clear scriptState and entryState."
   log_info "--no-backup: skip the pre-delete tarball with --confirm."
   log_info "The source checkout and installed packages, mise shims, and Go and uv tools stay in place."
-  log_info "Oh My Zsh stays in ~/.oh-my-zsh."
+  log_info "Oh My Zsh stays in $oh_my_zsh_dir_quoted."
   log_phase_done
 }
 
@@ -45,10 +48,6 @@ while [[ $# -gt 0 ]]; do
   esac
   shift
 done
-
-# shellcheck disable=SC1091
-source "$script_dir/local-overlays.sh"
-local_overlay_load
 
 install_error_trap "$0"
 if (( CONFIRM )); then
@@ -163,9 +162,8 @@ while IFS= read -r p; do
   report_uninstall_skip "overlay-protected: $p"
 done < <(local_overlay_existing_paths)
 
-oh_my_zsh_dir="$(oh_my_devenv_oh_my_zsh_dir)"
 if [[ -e "$oh_my_zsh_dir" || -L "$oh_my_zsh_dir" ]]; then
-  log_info "Oh My Zsh stays in ~/.oh-my-zsh. Back up custom files before running rm -r -- \"\$HOME/.oh-my-zsh\"."
+  log_info "Oh My Zsh stays in $oh_my_zsh_dir_quoted. Back up custom files before running rm -r -- $oh_my_zsh_dir_quoted"
 fi
 
 if (( CONFIRM == 0 )); then

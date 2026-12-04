@@ -180,10 +180,9 @@ manifest_entries() {
   sed -e 's/#.*//' -e '/^[[:space:]]*$/d' "$manifest"
 }
 
-# Go installs binaries into GOBIN, which defaults beneath GOPATH.
+# Create the chosen binary directory before installing Go tools.
 setup_go_env() {
-  export GOPATH="${GOPATH:-$HOME/go}"
-  export GOBIN="${GOBIN:-$GOPATH/bin}"
+  oh_my_devenv_setup_go_paths
   mkdir -p "$GOBIN"
 }
 
@@ -206,15 +205,9 @@ export_tool_path() {
   export PATH
 }
 
-# Resolve the Homebrew executable from PATH or its standard install prefixes.
+# Report a missing Homebrew installation to bootstrap callers.
 brew_command() {
-  if command -v brew >/dev/null 2>&1; then
-    command -v brew
-  elif [[ -x /opt/homebrew/bin/brew ]]; then
-    printf '/opt/homebrew/bin/brew\n'
-  elif [[ -x /usr/local/bin/brew ]]; then
-    printf '/usr/local/bin/brew\n'
-  else
+  if ! oh_my_devenv_brew_command; then
     log_error "brew not found in PATH or common install locations"
     return 1
   fi
@@ -226,7 +219,12 @@ common_repo_root="$(cd "$common_script_dir/../.." && pwd)"
 # Resolve XDG directories before bootstrap reads any local configuration.
 # shellcheck disable=SC1091
 source "$common_repo_root/dot_local/share/oh-my-devenv/xdg.sh"
+# shellcheck disable=SC1091
+source "$common_script_dir/local-overlays.sh"
 oh_my_devenv_setup_xdg_dirs
-oh_my_devenv_source_env_file "$XDG_CONFIG_HOME/oh-my-devenv/bootstrap.env"
+local_overlay_load || return 1
+bootstrap_env_location="$(local_overlay_location bootstrap_env)" || return 1
+bootstrap_env_path="$(local_overlay_expand "$bootstrap_env_location" exact)" || return 1
+oh_my_devenv_source_env_file "$bootstrap_env_path" || return 1
 
-unset common_script_dir
+unset common_script_dir bootstrap_env_location bootstrap_env_path
