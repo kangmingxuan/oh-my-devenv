@@ -279,18 +279,20 @@ done < <(awk -F '\t' 'NF == 2 && $2 != "common.sh" { print $2 }' "$hash_dependen
 shared_hash_source="$tmp_dir/shared-hash-source"
 shared_hash_hook=.chezmoiscripts/run_onchange_after_30-install-mise.sh.tmpl
 mkdir -p "$shared_hash_source/.chezmoiscripts" "$shared_hash_source/.chezmoitemplates" \
-  "$shared_hash_source/bootstrap/scripts" "$shared_hash_source/dot_local/share/oh-my-devenv"
+  "$shared_hash_source/bootstrap/scripts" "$shared_hash_source/bootstrap/manifests" \
+  "$shared_hash_source/dot_local/share/oh-my-devenv"
 cp "$repo_root/$shared_hash_hook" "$shared_hash_source/$shared_hash_hook"
 cp "$repo_root"/.chezmoitemplates/{common-bootstrap-hashes,shell-literal} \
   "$shared_hash_source/.chezmoitemplates/"
 cp "$repo_root"/bootstrap/scripts/{common,local-overlays}.sh "$shared_hash_source/bootstrap/scripts/"
+cp "$repo_root/bootstrap/manifests/local-overlays.tsv" "$shared_hash_source/bootstrap/manifests/"
 cp "$repo_root/dot_local/share/oh-my-devenv/xdg.sh" \
   "$shared_hash_source/dot_local/share/oh-my-devenv/xdg.sh"
 shared_hash_before="$tmp_dir/shared-hash.before"
 chezmoi --source="$shared_hash_source" execute-template \
   --file "$shared_hash_source/$shared_hash_hook" >"$shared_hash_before"
 for shared_hash_input in bootstrap/scripts/common.sh bootstrap/scripts/local-overlays.sh \
-  dot_local/share/oh-my-devenv/xdg.sh; do
+  bootstrap/manifests/local-overlays.tsv dot_local/share/oh-my-devenv/xdg.sh; do
   printf '\n# smoke hash change\n' >>"$shared_hash_source/$shared_hash_input"
   shared_hash_after="$tmp_dir/shared-hash.$(basename "$shared_hash_input").after"
   chezmoi --source="$shared_hash_source" execute-template \

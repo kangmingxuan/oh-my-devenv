@@ -24,13 +24,23 @@ versioning and release policy lives in
   the Go stack is enabled.
 - Hook 22 reruns when the desktop baseline is selected. It can prompt for sudo
   to install packages on a supported Linux desktop. It emits a warning where
-  desktop installation is unavailable. Hook 51 reruns the agent CLI installers
-  when the agents stack is enabled.
+  desktop installation is unavailable. Hook 51 reruns agent CLI reconciliation
+  when the agents stack is enabled. It runs a vendor installer only when the
+  corresponding launcher is missing.
 - Unix shells no longer export `GOPATH` or `GOBIN`. Scripts that read these
   variables see empty values unless another source sets them. The Go stack
   disables mise's per-version `GOBIN` injection, so `go install` uses Go's
-  own defaults and honors `go env -w` settings. Export a saved custom `GOBIN`
-  in the shell `env.sh` overlay to use that directory on PATH.
+  own defaults and honors `go env -w` settings. To use a custom `GOBIN` or
+  `GOPATH` set in `env.sh` or saved with `go env -w`, add the corresponding
+  binary directory to PATH in `env.sh` with `path_reorder_front`.
+- A shell started before the upgrade can still export the old `GOPATH` and
+  `GOBIN` values. The automatic hook 50 rerun then installs into that old
+  directory. To use your saved Go settings, run the upgrade from a clean
+  shell without those exports, or unset only `GOPATH` and `GOBIN` before
+  the upgrade. Keep deliberately exported overrides if you want to use them.
+  If you already upgraded with the old exports, clear them and run
+  `bash bootstrap/scripts/install-go-tools.sh bootstrap/manifests/ecosystem/go-tools.txt`
+  from the source root. Then run `bash bootstrap/scripts/check.sh`.
 - On the next Windows apply, hook 50 reruns once because its stack selection
   helper changed. With the Go stack enabled, it installs every Go manifest entry.
 - Use the `Install desktop baseline` key for `--promptBool` whenever unattended

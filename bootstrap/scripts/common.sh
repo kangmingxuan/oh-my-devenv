@@ -217,8 +217,12 @@ source "$common_repo_root/dot_local/share/oh-my-devenv/xdg.sh"
 source "$common_script_dir/local-overlays.sh"
 oh_my_devenv_setup_xdg_dirs
 local_overlay_load || return 1
-bootstrap_env_location="$(local_overlay_location bootstrap_env)" || return 1
+bootstrap_env_location="$(local_overlay_location bootstrap_env exact)" || return 1
 bootstrap_env_path="$(local_overlay_expand "$bootstrap_env_location" exact)" || return 1
-oh_my_devenv_source_env_file "$bootstrap_env_path" || return 1
+oh_my_devenv_source_env_file "$bootstrap_env_path"
+bootstrap_env_status=$?
+if (( bootstrap_env_status != 0 )); then
+  return "$bootstrap_env_status"
+fi
 
-unset common_script_dir bootstrap_env_location bootstrap_env_path
+unset common_script_dir bootstrap_env_location bootstrap_env_path bootstrap_env_status

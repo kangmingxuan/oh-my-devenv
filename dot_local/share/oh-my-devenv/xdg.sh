@@ -60,12 +60,21 @@ oh_my_devenv_oh_my_zsh_dir() {
 
 # Prefer the Apple Silicon installation when both standard prefixes exist.
 oh_my_devenv_brew_command() {
-  if [[ -x /opt/homebrew/bin/brew ]]; then
-    printf '%s\n' /opt/homebrew/bin/brew
-  elif [[ -x /usr/local/bin/brew ]]; then
-    printf '%s\n' /usr/local/bin/brew
+  local apple_silicon_brew="/opt/homebrew/bin/brew" intel_brew="/usr/local/bin/brew"
+  local brew_bin=""
+
+  if [[ -f "$apple_silicon_brew" && -x "$apple_silicon_brew" ]]; then
+    printf '%s\n' "$apple_silicon_brew"
+  elif [[ -f "$intel_brew" && -x "$intel_brew" ]]; then
+    printf '%s\n' "$intel_brew"
   else
-    command -v brew
+    if [[ -n "${ZSH_VERSION:-}" ]]; then
+      brew_bin="$(whence -p brew)" || return 1
+    else
+      brew_bin="$(type -P brew)" || return 1
+    fi
+    [[ -f "$brew_bin" && -x "$brew_bin" ]] || return 1
+    printf '%s\n' "$brew_bin"
   fi
 }
 

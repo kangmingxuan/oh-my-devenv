@@ -87,6 +87,7 @@ if [[ "$agents" == true ]]; then
   # Homebrew, and unrelated runner directories available to its startup files.
   managed_paths=(
     "$HOME/bin" "$HOME/.local/bin" "$(oh_my_devenv_go_path_entry)"
+    "$(unset GOPATH GOBIN; oh_my_devenv_go_path_entry)"
     "$HOME/.local/share/mise/shims" "$(oh_my_devenv_mise_shims_dir)"
     "${CODEX_INSTALL_DIR:-}" "${HERDR_INSTALL_DIR:-}"
   )

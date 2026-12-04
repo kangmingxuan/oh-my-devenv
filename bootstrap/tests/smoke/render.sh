@@ -218,7 +218,8 @@ done
 smoke_phase "Rendering and checking shell templates..."
 render_template dot_zshrc.tmpl "$tmp_dir/dot_zshrc"
 syntax_check zsh "$tmp_dir/dot_zshrc"
-assert_file_contains "$tmp_dir/dot_zshrc" "source \"$shared_secrets_literal\""
+assert_file_contains "$tmp_dir/dot_zshrc" "[[ -f \"$shared_secrets_literal\" ]] && source \"$shared_secrets_literal\""
+assert_file_contains "$tmp_dir/dot_zshrc" "if [[ -f \"$zsh_overlay_literal\" ]]; then"
 assert_file_contains "$tmp_dir/dot_zshrc" "source \"$zsh_overlay_literal\""
 synthetic_macos_zshrc="$tmp_dir/dot_zshrc.macos"
 chezmoi --source="$repo_root" \
@@ -245,7 +246,7 @@ assert_file_not_contains "$tmp_dir/env.zsh" "$zsh_overlay_literal"
 omz_home="$tmp_dir/omz-home"
 omz_elsewhere="$tmp_dir/omz-elsewhere"
 mkdir -p "$omz_home/.zsh" "$omz_home/.local/share/oh-my-devenv" "$tmp_dir/omz-empty-config"
-cp "$xdg_resolver" "$omz_home/.local/share/oh-my-devenv/xdg.sh"
+stage_smoke_shell_resolver "$omz_home" "$xdg_resolver"
 cp "$tmp_dir/env.zsh" "$omz_home/.zsh/env.zsh"
 cp "$tmp_dir/dot_zshrc" "$omz_home/.zshrc"
 omz_dir="$(HOME="$omz_home" bash -c 'source "$1"; oh_my_devenv_oh_my_zsh_dir' _ "$xdg_resolver")"
@@ -260,6 +261,7 @@ omz_loaded="$(env -i HOME="$omz_home" PATH=/usr/bin:/bin XDG_CONFIG_HOME="$omz_h
   zsh -fc 'source "$HOME/.zshrc"')"
 [[ "$omz_loaded" == "$omz_dir|$omz_dir/custom" ]] \
   || fail_test "zshrc loaded oh-my-zsh as '$omz_loaded'; expected '$omz_dir|$omz_dir/custom'"
+assert_smoke_shell_brew "$omz_home"
 
 omz_stub_bin="$tmp_dir/omz-stub-bin"
 omz_git_log="$tmp_dir/omz-git.log"
@@ -302,7 +304,8 @@ if [[ "$(uname -s)" == Darwin ]]; then
 fi
 cp "$tmp_dir/bash-$bash_startup_platform-dot_bashrc" "$tmp_dir/dot_bashrc"
 cp "$tmp_dir/bash-$bash_startup_platform-env.bash" "$tmp_dir/env.bash"
-assert_file_contains "$tmp_dir/dot_bashrc" "source \"$shared_secrets_literal\""
+assert_file_contains "$tmp_dir/dot_bashrc" "[[ -f \"$shared_secrets_literal\" ]] && source \"$shared_secrets_literal\""
+assert_file_contains "$tmp_dir/dot_bashrc" "if [[ -f \"$bash_overlay_literal\" ]]; then"
 assert_file_contains "$tmp_dir/dot_bashrc" "source \"$bash_overlay_literal\""
 
 assert_file_contains "$tmp_dir/env.bash" "$xdg_source_literal"
@@ -366,7 +369,8 @@ run_shared_choice_shell() {
   # shellcheck disable=SC2016
   env -i HOME="$shared_choice_home" PATH="$shared_choice_path:/usr/bin:/bin" "$@" \
     "$(command -v "$shell_name")" ${shell_options[@]+"${shell_options[@]}"} -c \
-    '. "$1"; eval "$2"' _ "$shared_choice_home/$entry" "$report"
+    'if [[ -n ${BREW_FUNCTION_FIXTURE:-} ]]; then eval "$BREW_FUNCTION_FIXTURE"; fi; . "$1"; eval "$2"' \
+    _ "$shared_choice_home/$entry" "$report"
 }
 
 run_shared_choice_bootstrap() {
@@ -404,7 +408,8 @@ for brew_choice in intel arm path; do
     || fail_test "bootstrap chose $bootstrap_brew for $brew_choice Homebrew; expected $expected_brew"
   for shell_name in bash zsh; do
     # shellcheck disable=SC2016
-    shell_brew="$(run_shared_choice_shell "$shell_name" 'printf "%s\n" "${BREW_FIXTURE:-}"')"
+    shell_brew="$(run_shared_choice_shell "$shell_name" 'printf "%s\n" "${BREW_FIXTURE:-}"' \
+      'BREW_FUNCTION_FIXTURE=brew() { printf "export BREW_FIXTURE=function\n"; }')"
     [[ "$shell_brew" == "$expected_brew" ]] \
       || fail_test "$shell_name chose $shell_brew for $brew_choice Homebrew; expected $expected_brew"
   done
@@ -414,6 +419,48 @@ done
 # shellcheck disable=SC2016
 bootstrap_fixture="$(run_shared_choice_bootstrap 'printf "%s\n" "${BOOTSTRAP_FIXTURE:-}"')"
 [[ "$bootstrap_fixture" == loaded ]] || fail_test "bootstrap.env did not follow the overlay inventory"
+
+restricted_bootstrap_bin="$shared_choice_root/restricted-bin"
+mkdir -p "$restricted_bootstrap_bin"
+for fixture_command in bash dirname; do
+  ln -s "$(command -v "$fixture_command")" "$restricted_bootstrap_bin/$fixture_command"
+done
+# shellcheck disable=SC2016
+bootstrap_fixture="$(run_shared_choice_bootstrap 'printf "%s\n" "${BOOTSTRAP_FIXTURE:-}"' \
+  PATH="$restricted_bootstrap_bin")" || fail_test 'bootstrap overlay requires awk on incoming PATH'
+[[ "$bootstrap_fixture" == loaded ]] || fail_test 'restricted PATH prevented bootstrap overlay loading'
+
+bootstrap_fixture_manifest="$shared_choice_manifests/local-overlays.tsv"
+cp "$bootstrap_fixture_manifest" "$bootstrap_fixture_manifest.exact"
+# shellcheck disable=SC2016
+bootstrap_fixture_glob='$XDG_CONFIG_HOME/fixture*.env'
+printf '%s\t%s\t%s\t%s\n' bootstrap_env bootstrap.env.example "$bootstrap_fixture_glob" glob \
+  >"$bootstrap_fixture_manifest"
+expect_failure "$tmp_dir/bootstrap-glob.err" run_shared_choice_bootstrap ':'
+assert_file_contains "$tmp_dir/bootstrap-glob.err" "bootstrap_env"
+assert_file_contains "$tmp_dir/bootstrap-glob.err" "$bootstrap_fixture_glob"
+mv "$bootstrap_fixture_manifest.exact" "$bootstrap_fixture_manifest"
+
+strict_bootstrap_bash=""
+while IFS= read -r bash_candidate; do
+  if "$bash_candidate" -c '(( BASH_VERSINFO[0] >= 5 ))'; then
+    strict_bootstrap_bash="$bash_candidate"
+    break
+  fi
+done < <(type -ap bash)
+if [[ -n "$strict_bootstrap_bash" ]]; then
+  cat >"$shared_choice_home/.config/fixture.env" <<'EOF'
+BOOTSTRAP_FIXTURE=$(false)
+export BOOTSTRAP_FIXTURE
+EOF
+  # shellcheck disable=SC2016
+  expect_failure "$tmp_dir/bootstrap-errexit.err" env -i HOME="$shared_choice_home" PATH=/usr/bin:/bin \
+    "$strict_bootstrap_bash" -eu -c '. "$1"; : >"$HOME/bootstrap-continued"' _ "$shared_choice_scripts/common.sh"
+  [[ ! -e "$shared_choice_home/bootstrap-continued" ]] || fail_test 'bootstrap continued after an overlay failure'
+  rm "$shared_choice_home/.config/fixture.env"
+else
+  log_skip "Bootstrap overlay errexit regression requires Bash 5 on PATH."
+fi
 
 syntax_check bash "$script_dir/go-path.sh"
 syntax_check zsh "$script_dir/go-path.sh"
@@ -429,9 +476,10 @@ chmod +x "$shared_choice_path/go"
 go_fixture_first="$shared_choice_home/first-go"
 go_fixture_second="$shared_choice_home/second-go"
 go_fixture_explicit="$shared_choice_home/explicit go bin"
-go_fixture_overlay="$shared_choice_home/overlay go bin"
+go_fixture_overlay="$shared_choice_home/overlay first"
+go_fixture_overlay_gobin="$shared_choice_home/overlay go bin"
 mkdir -p "$shared_choice_home/go/bin" "$go_fixture_first/bin" "$go_fixture_second/bin" \
-  "$go_fixture_explicit" "$go_fixture_overlay"
+  "$go_fixture_explicit" "$go_fixture_overlay" "$go_fixture_overlay_gobin"
 for go_fixture_dir in "$shared_choice_home/go/bin" "$go_fixture_first/bin" "$go_fixture_second/bin" \
   "$go_fixture_explicit" "$go_fixture_overlay"; do
   printf '#!/bin/sh\nexit 0\n' >"$go_fixture_dir/fixture-go-tool"
@@ -463,11 +511,12 @@ done
 go_env_overlay="$(HOME="$shared_choice_home" XDG_CONFIG_HOME="$shared_choice_home/.config" \
   local_overlay_expand "$env_overlay_literal" exact)"
 mkdir -p "${go_env_overlay%/*}"
-printf 'export GOBIN=%q\n' "$go_fixture_overlay" >"$go_env_overlay"
+printf 'export GOBIN=%q\npath_reorder_front %q\n' "$go_fixture_overlay_gobin" "$go_fixture_overlay" >"$go_env_overlay"
 for shell_name in bash zsh; do
-  startup_go_tool="$(run_shared_choice_shell "$shell_name" 'command -v fixture-go-tool' || true)"
-  [[ "$startup_go_tool" == "$go_fixture_overlay/fixture-go-tool" ]] \
-    || fail_test "$shell_name did not use GOBIN from the env overlay"
+  # shellcheck disable=SC2016
+  startup_go_path="$(run_shared_choice_shell "$shell_name" 'printf "%s\n" "$PATH"')"
+  [[ "$startup_go_path" == "$go_fixture_overlay:"* && ":$startup_go_path:" == *":$shared_choice_home/go/bin:"* ]] \
+    || fail_test "$shell_name env overlay PATH prefix did not stay ahead of the baseline Go entry"
 done
 [[ ! -e "$go_startup_log" ]] || fail_test 'shell startup invoked Go'
 
@@ -481,14 +530,15 @@ login_home="$tmp_dir/login-home"
 mkdir -p "$login_home/.bash" "$login_home/.config/oh-my-devenv" "$login_home/.local/share/oh-my-devenv"
 cp "$repo_root/dot_bash_profile" "$login_home/.bash_profile"
 cp "$repo_root/dot_profile" "$login_home/.profile"
-cp "$xdg_resolver" "$login_home/.local/share/oh-my-devenv/xdg.sh"
+stage_smoke_shell_resolver "$login_home" "$xdg_resolver"
 cp "$tmp_dir/env.bash" "$login_home/.bash/env.bash"
 cp "$tmp_dir/dot_bashrc" "$login_home/.bashrc"
 printf 'overlay_probe() { printf "loaded"; }\n' >"$login_home/.config/oh-my-devenv/env.sh"
 # shellcheck disable=SC2016
-login_overlay="$(env -u __BASH_ENV_DONE HOME="$login_home" XDG_CONFIG_HOME="$login_home/.config" \
+login_overlay="$(env -i HOME="$login_home" PATH=/usr/bin:/bin XDG_CONFIG_HOME="$login_home/.config" \
   bash --noprofile --norc -c '. "$HOME/.bash_profile"; overlay_probe')"
 [[ "$login_overlay" == loaded ]] || fail_test "non-interactive login shells must load the env.sh overlay"
+assert_smoke_shell_brew "$login_home"
 
 # path_reorder_front is the PATH API for the shared env.sh overlay. Both shells
 # run the same overlay and scenario through their deployed login entry in a
@@ -612,7 +662,7 @@ zsh_bin="$(command -v zsh)"
 for path_shell in bash zsh; do
   path_home="$tmp_dir/path-home-$path_shell"
   mkdir -p "$path_home/.config/oh-my-devenv" "$path_home/.local/share/oh-my-devenv"
-  cp "$xdg_resolver" "$path_home/.local/share/oh-my-devenv/xdg.sh"
+  stage_smoke_shell_resolver "$path_home" "$xdg_resolver"
   cp "$path_overlay" "$path_home/.config/oh-my-devenv/env.sh"
   if [[ "$path_shell" == bash ]]; then
     mkdir -p "$path_home/.bash"
@@ -656,6 +706,7 @@ for f in $('"$path_functions"'); do printf "functions|%s\n" "$f"; done
     || fail_test "$path_shell path_reorder_front scenario exited with status $?"
   [[ ! -s "$tmp_dir/path-$path_shell.err" ]] \
     || fail_test "$path_shell path_reorder_front scenario wrote to stderr: $(cat "$tmp_dir/path-$path_shell.err")"
+  assert_smoke_shell_brew "$path_home"
   path_actual="$(path_projection "$path_output")"
   if [[ "$path_actual" != "$path_shell_expected" ]]; then
     printf 'Expected:\n%s\nActual:\n%s\n' "$path_shell_expected" "$path_actual" >&2
@@ -720,7 +771,7 @@ mkdir -p "$mise_default_data/mise/shims" "$mise_root/xdg-data/mise/shims" \
 cp "$tmp_dir/env.bash" "$mise_root/env.bash"
 cp "$tmp_dir/env.zsh" "$mise_root/env.zsh"
 mkdir -p "$mise_home/.local/share/oh-my-devenv"
-cp "$xdg_resolver" "$mise_home/.local/share/oh-my-devenv/xdg.sh"
+stage_smoke_shell_resolver "$mise_home" "$xdg_resolver"
 for mise_case in default xdg-data mise-data shims-dir; do
   mise_env=()
   case "$mise_case" in
@@ -749,6 +800,7 @@ for mise_case in default xdg-data mise-data shims-dir; do
       || fail_test "$mise_shell mise shims for $mise_case resolved to '$actual_shims'; expected '$expected_shims'"
   done
 done
+assert_smoke_shell_brew "$mise_home"
 
 smoke_phase "Rendering and checking chezmoi hooks..."
 render_stack_template_cases() {
@@ -785,15 +837,20 @@ check_rendered_toml() {
 }
 
 mise_template=dot_config/mise/config.toml.tmpl
-render_stack_template_cases "$mise_template" "$tmp_dir/mise-config" '{}' true false missing '"false"'
+render_stack_template_cases "$mise_template" "$tmp_dir/mise-config" "$supported_linux_chezmoi_data" true false missing '"false"'
 render_stack_template_cases "$mise_template" "$tmp_dir/windows-mise-config" "$windows_chezmoi_data" true false missing '"false"'
-assert_file_not_contains "$tmp_dir/windows-mise-config.true" 'set_gobin'
 assert_file_contains "$tmp_dir/mise-config.true" 'go = '
 assert_file_not_contains "$tmp_dir/mise-config.false" 'go = '
-assert_file_contains "$tmp_dir/mise-config.true" '[settings.go]'
-assert_file_contains "$tmp_dir/mise-config.true" 'set_gobin = false'
-assert_file_not_contains "$tmp_dir/mise-config.false" 'set_gobin'
-check_rendered_toml "$tmp_dir/mise-config.true" "$mise_template"
+for mise_config in "$tmp_dir"/{mise-config,windows-mise-config}.{true,false}; do
+  go_gobin_setting="$(chezmoi --source="$repo_root" execute-template --with-stdin \
+    '{{ .chezmoi.stdin | fromToml | dig "settings" "go" "set_gobin" nil | toJson }}' <"$mise_config")"
+  expected_go_gobin_setting=null
+  if [[ "$mise_config" == "$tmp_dir/mise-config.true" ]]; then
+    expected_go_gobin_setting=false
+  fi
+  [[ "$go_gobin_setting" == "$expected_go_gobin_setting" ]] \
+    || fail_test "settings.go.set_gobin in ${mise_config##*/} is $go_gobin_setting; expected $expected_go_gobin_setting"
+done
 mise_sha256=(sha256sum)
 if ! command -v sha256sum >/dev/null 2>&1; then
   require_command shasum
@@ -1095,10 +1152,6 @@ printf 'fixture-completion\tgo\n' >"$quoted_manifests/shell/completions.txt"
 for quoted_command in awk bash basename dirname mkdir rm; do
   ln -s "$(command -v "$quoted_command")" "$quoted_bin/$quoted_command"
 done
-for quoted_command in curl git; do
-  printf '#!/bin/bash\nexit 99\n' >"$quoted_bin/$quoted_command"
-  chmod +x "$quoted_bin/$quoted_command"
-done
 cat >"$quoted_bin/mktemp" <<'STUB'
 #!/bin/bash
 set -eu
@@ -1123,13 +1176,14 @@ set -eu
 source "$HOOK_RECORD"
 record_quoted_invocation "$0" "$@" >>"$HOOK_ARGV"
 case "${0##*/}:$*" in
+  curl:* | git:*) exit 99 ;;
   mise:--version) printf 'fixture mise\n' ;;
   mise:which\ go) printf '%s/go\n' "${0%/*}" ;;
   go:env\ GOBIN) printf '%s/go tools\n' "$HOME" ;;
 esac
 STUB
 chmod +x "$quoted_bin/mktemp" "$quoted_executable"
-for quoted_command in brew go mise; do
+for quoted_command in brew curl git go mise; do
   ln -s "$quoted_executable" "$quoted_bin/$quoted_command"
 done
 for quoted_child in check install-{apt,pacman,brew}-packages install-maple-mono-font \
@@ -1233,6 +1287,12 @@ for hook_platform in "${hook_platforms[@]}"; do
   done
 done
 
+# Darwin hook 10 must accept an Intel-prefix installation outside PATH.
+quoted_intel_brew="$tmp_dir/quoted-prefixes/usr/local/bin/brew"
+mkdir -p "${quoted_intel_brew%/*}"
+mv "$quoted_bin/brew" "$quoted_intel_brew"
+check_quoted_hook macos "$darwin_chezmoi_data" "$repo_root/.chezmoiscripts/run_once_before_10-bootstrap.sh.tmpl"
+
 # These installers must parse and execute on Bash 3.2 through their normal CLI.
 # Put only fixture commands on PATH, so the apt and Go commands cannot escape.
 installer_fixture="$tmp_dir/installer-output"
@@ -1263,13 +1323,28 @@ if [[ ${GOROOT+x} ]]; then
   printf 'selected Go inherited GOROOT=%s\n' "$GOROOT" >&2
   exit 1
 fi
-if [[ "$*" == 'env GOBIN' ]]; then
-  printf '%s\n' "$HOME/install tools"
-else
-  printf 'stub go: %s\n' "$*"
-  [[ ! ${GOBIN+x} && ! ${GOPATH+x} ]] || exit 1
-fi
 printf '%s\n' "$*" >>"$HOME/go.calls"
+case "$*" in
+  'env GOBIN')
+    [[ "$PWD" == / && "$GOTOOLCHAIN" == local ]] || exit 1
+    case "${GO_QUERY_FIXTURE:-explicit}" in
+      explicit) printf '%s\n' "$HOME/install tools" ;;
+      failure) printf 'fixture GOBIN query failed\n' >&2; exit 7 ;;
+    esac
+    ;;
+  'env GOPATH')
+    [[ "$PWD" == / && "$GOTOOLCHAIN" == local ]] || exit 1
+    if [[ "$GO_QUERY_FIXTURE" == gopath-failure ]]; then
+      printf 'fixture GOPATH query failed\n' >&2
+      exit 7
+    fi
+    printf '%s\n' "$HOME/first Go path:$HOME/second Go path"
+    ;;
+  *)
+    printf 'stub go: %s\n' "$*"
+    [[ ! ${GOBIN+x} && ! ${GOPATH+x} ]] || exit 1
+    ;;
+esac
 EOF
 chmod +x "$installer_fixture/bin/sudo" "$installer_fixture/bin/mise" \
   "$installer_fixture/old-go/bin/go" "$installer_fixture/selected-go/bin/go"
@@ -1296,6 +1371,28 @@ for path_go in old-go selected-go; do
   [[ "$(grep -Fxc 'env GOBIN' "$installer_fixture/home/go.calls")" == 1 ]] \
     || fail_test 'Go installer must query the selected Go for GOBIN once'
 done
+: >"$installer_fixture/home/go.calls"
+env -i PATH="$installer_fixture/bin" HOME="$installer_fixture/home" NO_COLOR=1 GO_QUERY_FIXTURE=empty \
+  bash "$script_dir/install-go-tools.sh" "$installer_fixture/go.txt" >"$installer_fixture/go.out" 2>&1 \
+  || fail_test "Go installer failed when GOBIN was empty: $(<"$installer_fixture/go.out")"
+assert_file_contains "$installer_fixture/go.out" 'stub go: install example.com/fixture@v1.2.3'
+[[ -d "$installer_fixture/home/first Go path/bin" && ! -e "$installer_fixture/home/second Go path" ]] \
+  || fail_test 'Go installer did not use the first GOPATH entry when GOBIN was empty'
+[[ "$(grep -Fxc 'env GOPATH' "$installer_fixture/home/go.calls")" == 1 ]] \
+  || fail_test 'Go installer must query the selected Go for GOPATH once when GOBIN is empty'
+for go_failed_query in failure gopath-failure; do
+  : >"$installer_fixture/home/go.calls"
+  expect_failure "$installer_fixture/go.err" env -i PATH="$installer_fixture/bin" \
+    HOME="$installer_fixture/home" NO_COLOR=1 GO_QUERY_FIXTURE="$go_failed_query" \
+    bash "$script_dir/install-go-tools.sh" "$installer_fixture/go.txt"
+  if [[ "$go_failed_query" == failure ]]; then
+    assert_file_contains "$installer_fixture/go.err" 'fixture GOBIN query failed'
+    assert_file_not_contains "$installer_fixture/home/go.calls" 'env GOPATH'
+  else
+    assert_file_contains "$installer_fixture/go.err" 'fixture GOPATH query failed'
+  fi
+  assert_file_not_contains "$installer_fixture/home/go.calls" 'install '
+done
 installer_bootstrap_env="$(fixture_bootstrap_env "$installer_fixture/home")"
 mkdir -p "${installer_bootstrap_env%/*}"
 cat >"$installer_bootstrap_env" <<'EOF'
@@ -1306,6 +1403,42 @@ expect_failure "$installer_fixture/ci-guard.err" env -i PATH="$installer_fixture
   HOME="$installer_fixture/home" bash "$script_dir/ci-apply.sh" false false
 assert_file_contains "$installer_fixture/ci-guard.err" "$plain_error_label $script_dir/ci-apply.sh applies to"
 [[ ! -e "$installer_fixture/home/ci-overlay-loaded" ]] || fail_test "CI guard loaded bootstrap.env before refusing"
+
+# Run CI up to its fresh-shell invocation with both Go directories on PATH.
+# Stub the apply, checker, and env commands to keep the probe fixture-only.
+ci_probe="$tmp_dir/ci-probe"
+ci_probe_scripts="$ci_probe/bootstrap/scripts"
+ci_probe_bin="$ci_probe/bin"
+ci_probe_home="$ci_probe/home"
+mkdir -p "$ci_probe_scripts" "$ci_probe_bin" "$ci_probe_home"/{go,custom-go}/bin
+cp "$script_dir"/{ci-apply,common,go-path,install-agent-clis,local-overlays,stack-selection}.sh "$ci_probe_scripts/"
+cp -R "$repo_root/bootstrap/manifests" "$ci_probe/bootstrap/"
+mkdir -p "$ci_probe/dot_local/share/oh-my-devenv"
+map_smoke_brew_prefixes "$xdg_resolver" "$ci_probe" >"$ci_probe/dot_local/share/oh-my-devenv/xdg.sh"
+printf 'fixture-cli\thttps://example.com/install.sh\thttps://example.com/install.ps1\n' \
+  >"$ci_probe/bootstrap/manifests/ecosystem/agent-clis.txt"
+printf '#!/bin/bash\nexit 0\n' >"$ci_probe_scripts/check.sh"
+cat >"$ci_probe_bin/chezmoi" <<'EOF'
+#!/bin/bash
+case "$1" in
+  execute-template) exit 0 ;;
+  apply) printf '%s\n' 'Installing shell completions...' 'All checks passed.' \
+    'Agent CLI fixture-cli: installed; launcher fixture-cli' ;;
+  *) exit 1 ;;
+esac
+EOF
+cat >"$ci_probe_bin/env" <<'EOF'
+#!/bin/bash
+[[ "$1" == -i && "$2" == HOME=* && "$3" == PATH=* ]] || exit 1
+printf '%s\n' "${3#PATH=}" >"$HOME/probe-path"
+exit 7
+EOF
+chmod +x "$ci_probe_bin"/{chezmoi,env}
+expect_failure "$ci_probe/ci.err" env -i CI=true HOME="$ci_probe_home" TMPDIR="$ci_probe" \
+  GOPATH="$ci_probe_home/custom-go" PATH="$ci_probe_home/go/bin:$ci_probe_home/custom-go/bin:$ci_probe_bin:/usr/bin:/bin" \
+  bash "$ci_probe_scripts/ci-apply.sh" false true
+[[ -f "$ci_probe_home/probe-path" && "$(<"$ci_probe_home/probe-path")" == "$ci_probe_bin:/usr/bin:/bin" ]] \
+  || fail_test 'CI fresh shell PATH must omit both the inherited Go bin and the clean-shell Go bin'
 
 # The runtime hook finds mise through the resolved shim directory before any
 # runtime exists and without GOBIN.

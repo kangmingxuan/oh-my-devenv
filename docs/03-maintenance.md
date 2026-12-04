@@ -242,15 +242,18 @@ contains the persisted desktop and stack choices. Omit it to use the normal chez
 The check fails when PATH selects an executable for a Go or uv manifest entry
 other than the one its installer owns. It evaluates the hook PATH built by `check.sh`: user-local bin
 (`$HOME/.local/bin`), mise shims, Homebrew's executable directory on macOS, then
-the directory from `go env GOBIN` when the Go stack is enabled. These directories
+the Go install directory when the Go stack is enabled. These directories
 precede the inherited PATH.
 For selected Go tools, the checker compares the command path and module version
 in `go version -m` output with the manifest. The checker and installer each
 resolve the Go executable once from `/` with `mise which go` and ask that
 executable for its install directory. On Unix, Go's defaults apply and the
-managed mise config disables its `GOBIN` injection for the Go stack.
-If you set `GOBIN` only with `go env -w`, also export it in your `env.sh`
-overlay to make the shell PATH follow it.
+managed mise config disables its `GOBIN` injection for the Go stack. When
+`go env GOBIN` succeeds with an empty value, the checker and installer use
+the first entry of `go env GOPATH` plus `/bin`.
+Shell startup uses inherited Go variables to select its baseline PATH entry.
+If you customize `GOBIN` or `GOPATH` in `env.sh` or with `go env -w`, add
+the Go binary directory to PATH in `env.sh` with `path_reorder_front`.
 For selected uv tools, the checker reads `uv tool list` once using the global
 mise-selected uv executable. A pinned row requires the listed version to
 match its pin. An unpinned row only requires a listing.

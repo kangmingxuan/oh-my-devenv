@@ -12,17 +12,28 @@ resolve_mise_go() {
   printf '%s\n' "$go_executable"
 }
 
-resolve_go_bin_dir() {
-  local go_executable="$1" go_bin_dir=""
-  if ! go_bin_dir="$(
-    unset GOROOT
-    cd / 2>&1 && GOTOOLCHAIN=local capture_probe "$go_executable" env GOBIN
-  )" || [[ "$go_bin_dir" != /* || "$go_bin_dir" == *$'\n'* ]]; then
+resolve_go_bin_dir() (
+  local go_executable="$1" go_bin_dir="" go_path=""
+  unset GOROOT
+  export GOTOOLCHAIN=local
+  cd / || return 1
+
+  if ! go_bin_dir="$(capture_probe "$go_executable" env GOBIN)" ||
+    [[ -n "$go_bin_dir" && ( "$go_bin_dir" != /* || "$go_bin_dir" == *$'\n'* ) ]]; then
     log_error "could not resolve the Go install directory with 'go env GOBIN'" "$go_bin_dir"
     return 1
   fi
+  if [[ -z "$go_bin_dir" ]]; then
+    if ! go_path="$(capture_probe "$go_executable" env GOPATH)" ||
+      [[ "$go_path" != /* || "$go_path" == *$'\n'* ]]; then
+      log_error "could not resolve the Go install directory with 'go env GOPATH'" "$go_path"
+      return 1
+    fi
+    go_path="${go_path%%:*}"
+    go_bin_dir="${go_path%/}/bin"
+  fi
   printf '%s\n' "$go_bin_dir"
-}
+)
 
 # Prepare the hook PATH for callers that run Go-installed tools.
 setup_go_tool_path() {

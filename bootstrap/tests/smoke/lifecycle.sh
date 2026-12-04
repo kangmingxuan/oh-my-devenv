@@ -204,7 +204,14 @@ fi
 # Hook 10 must back up main-source config files before they are overwritten.
 backup_home="$tmp_dir/first-backup-home"
 backup_config="$tmp_dir/first-backup.toml"
-mkdir -p "$backup_home" "$tmp_dir/backup-bin"
+backup_source="$tmp_dir/backup-source"
+backup_brew="$tmp_dir/backup-prefixes/opt/homebrew/bin/brew"
+mkdir -p "$backup_home" "$backup_source" "$tmp_dir/backup-bin" "${backup_brew%/*}"
+cp -R "$repo_root"/{.chezmoiignore,.chezmoitemplates,bootstrap,dot_*,private_dot_*} "$backup_source/"
+map_smoke_brew_prefixes "$xdg_resolver" "$tmp_dir/backup-prefixes" \
+  >"$backup_source/dot_local/share/oh-my-devenv/xdg.sh"
+printf '#!/bin/sh\nexit 0\n' >"$backup_brew"
+chmod +x "$backup_brew"
 {
   cat <<'EOF'
 [data]
@@ -214,12 +221,12 @@ desktopBaseline = true
 EOF
   stack_fixture_data toml true
 } >"$backup_config"
-for backup_command in git curl brew; do
+for backup_command in git curl; do
   printf '#!/bin/sh\nexit 0\n' >"$tmp_dir/backup-bin/$backup_command"
   chmod +x "$tmp_dir/backup-bin/$backup_command"
 done
 backup_listing="$(HOME="$backup_home" XDG_CONFIG_HOME="$backup_home/.config" \
-  chezmoi --config="$backup_config" --source="$repo_root" managed \
+  chezmoi --config="$backup_config" --source="$backup_source" managed \
   --include=files --path-style=absolute --format= "$backup_home/.config")"
 while IFS= read -r backup_target; do
   backup_expected="$tmp_dir/backup-expected/${backup_target#"$backup_home/"}"
@@ -228,11 +235,14 @@ while IFS= read -r backup_target; do
   cp "$backup_expected" "$backup_target"
 done <<<"$backup_listing"
 HOME="$backup_home" XDG_CONFIG_HOME="$backup_home/.config" \
-  chezmoi --config="$backup_config" --source="$repo_root" execute-template \
+  chezmoi --config="$backup_config" --source="$backup_source" execute-template \
   --file "$repo_root/.chezmoiscripts/run_once_before_10-bootstrap.sh.tmpl" >"$tmp_dir/backup-hook.sh"
-env -i HOME="$backup_home" PATH="$tmp_dir/backup-bin:$PATH" \
+env -i HOME="$backup_home" PATH="$tmp_dir/backup-bin:/usr/bin:/bin" \
   XDG_CONFIG_HOME="$backup_home/.config" XDG_STATE_HOME="$backup_home/.local/state" \
-  bash "$tmp_dir/backup-hook.sh" >"$tmp_dir/backup-hook.log"
+  bash -x "$tmp_dir/backup-hook.sh" >"$tmp_dir/backup-hook.log" 2>"$tmp_dir/backup-hook.trace"
+if [[ "$(uname -s)" == Darwin ]]; then
+  assert_file_contains "$tmp_dir/backup-hook.trace" "printf '%s\n' $backup_brew"
+fi
 while IFS= read -r backup_target; do
   backup_copy="$(find "$backup_home/.local/state" -type f -path "*$backup_target")"
   [[ -n "$backup_copy" ]] || fail_test "hook 10 did not back up $backup_target"

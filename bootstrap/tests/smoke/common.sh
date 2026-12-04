@@ -32,6 +32,25 @@ map_smoke_brew_prefixes() {
     -e "s|/usr/local/bin/brew|$fixture_root/usr/local/bin/brew|g" "$input"
 }
 
+stage_smoke_shell_resolver() {
+  local fixture_home="$1" input="$2"
+  local fixture_brew="$fixture_home/opt/homebrew/bin/brew"
+
+  map_smoke_brew_prefixes "$input" "$fixture_home" >"$fixture_home/.local/share/oh-my-devenv/xdg.sh"
+  mkdir -p "${fixture_brew%/*}"
+  cat >"$fixture_brew" <<'STUB'
+#!/bin/sh
+printf '%s\n' "$*" >>"${0%/*}/brew.calls"
+STUB
+  chmod +x "$fixture_brew"
+}
+
+assert_smoke_shell_brew() {
+  if [[ "$(uname -s)" == Darwin ]]; then
+    assert_file_contains "$1/opt/homebrew/bin/brew.calls" shellenv
+  fi
+}
+
 fixture_bootstrap_env() {
   local fixture_home="$1"
 
