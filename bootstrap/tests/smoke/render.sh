@@ -1342,12 +1342,12 @@ check_quoted_hook() {
 
   : >"$quoted_argv"
   env -i HOME="$quoted_home" PATH="$quoted_bin" TMPDIR="$quoted_tmp" NO_COLOR=1 \
-    HOOK_ARGV="$quoted_argv" HOOK_RECORD="$quoted_record" bash "$rendered" >"$tmp_dir/quoted-hook.out" \
+    HOOK_ARGV="$quoted_argv" HOOK_RECORD="$quoted_record" bash "$rendered" >"$rendered.out" \
     || fail_test "$platform $hook_name failed with special-character paths"
   cmp -s "$quoted_expected" "$quoted_argv" \
     || fail_test "$platform $hook_name changed child paths or arguments"
   if [[ -n "$phase_message" ]]; then
-    assert_file_contains "$tmp_dir/quoted-hook.out" "$(output_label stdout phase) $phase_message"
+    assert_file_contains "$rendered.out" "$(output_label stdout phase) $phase_message"
   fi
 }
 
@@ -1489,8 +1489,8 @@ expect_failure "$installer_fixture/ci-guard.err" env -i PATH="$installer_fixture
 assert_file_contains "$installer_fixture/ci-guard.err" "$plain_error_label $script_dir/ci-apply.sh applies to"
 [[ ! -e "$installer_fixture/home/ci-overlay-loaded" ]] || fail_test "CI guard loaded bootstrap.env before refusing"
 
-# Run CI up to its fresh-shell invocation with both Go directories on PATH.
-# Stub the apply, checker, and env commands to keep the probe fixture-only.
+# Exercise the desktop round trip and the fresh-shell PATH probe with stubbed
+# apply, checker, uninstall, and env commands.
 ci_probe="$tmp_dir/ci-probe"
 ci_probe_scripts="$ci_probe/bootstrap/scripts"
 ci_probe_bin="$ci_probe/bin"
@@ -1502,13 +1502,41 @@ mkdir -p "$ci_probe/dot_local/share/oh-my-devenv"
 map_smoke_brew_prefixes "$xdg_resolver" "$ci_probe" >"$ci_probe/dot_local/share/oh-my-devenv/xdg.sh"
 printf 'fixture-cli\thttps://example.com/install.sh\thttps://example.com/install.ps1\n' \
   >"$ci_probe/bootstrap/manifests/ecosystem/agent-clis.txt"
-printf '#!/bin/bash\nexit 0\n' >"$ci_probe_scripts/check.sh"
+cat >"$ci_probe_scripts/check.sh" <<'EOF'
+#!/bin/bash
+[[ ! -f "$HOME/uninstalled" ]]
+EOF
+cat >"$ci_probe_scripts/uninstall.sh" <<'EOF'
+#!/bin/bash
+: >"$HOME/uninstalled"
+EOF
 cat >"$ci_probe_bin/chezmoi" <<'EOF'
 #!/bin/bash
+set -euo pipefail
 case "$1" in
   execute-template) exit 0 ;;
-  apply) printf '%s\n' 'Installing shell completions...' 'All checks passed.' \
-    'Agent CLI fixture-cli: installed; launcher fixture-cli' ;;
+  apply)
+    if [[ -n "${CI_PROBE_DESKTOP_LOG:-}" ]]; then
+      backup="$HOME/.local/state/chezmoi-first-run-backup/fixture$HOME"
+      if [[ -f "$HOME/uninstalled" ]]; then
+        rm "$HOME/uninstalled"
+        if [[ "${CI_PROBE_SKIP_RESTORE:-}" != true ]]; then
+          cat "$CI_PROBE_DESKTOP_LOG"
+        fi
+      elif [[ ! -d "$backup" ]]; then
+        mkdir -p "$backup/.config/mise"
+        cp "$HOME/.zshrc" "$backup/"
+        cp "$HOME/.config/mise/config.toml" "$backup/.config/mise/"
+        cat "$CI_PROBE_DESKTOP_LOG"
+      fi
+    fi
+    printf '%s\n' 'Installing shell completions...' 'All checks passed.' \
+      'Agent CLI fixture-cli: installed; launcher fixture-cli'
+    ;;
+  --source=*)
+    [[ "$2 $3" == 'state get-bucket' && -f "$HOME/uninstalled" ]]
+    printf '{}\n'
+    ;;
   *) exit 1 ;;
 esac
 EOF
@@ -1519,6 +1547,27 @@ printf '%s\n' "${3#PATH=}" >"$HOME/probe-path"
 exit 7
 EOF
 chmod +x "$ci_probe_bin"/{chezmoi,env}
+run_ci_desktop_probe() {
+  local probe_home="$ci_probe/$1"
+  mkdir -p "$probe_home"
+  env -i CI=true HOME="$probe_home" TMPDIR="$ci_probe" PATH="$ci_probe_bin:/usr/bin:/bin" \
+    CI_PROBE_DESKTOP_LOG="$2" CI_PROBE_SKIP_RESTORE="${3:-false}" \
+    bash "$ci_probe_scripts/ci-apply.sh" true false
+}
+desktop_hook_template=run_onchange_after_22-install-desktop-assets.sh.tmpl
+for desktop_platform in ubuntu macos; do
+  desktop_hook_log="$tmp_dir/quoted-$desktop_platform-$desktop_hook_template.out"
+  run_ci_desktop_probe "$desktop_platform" "$desktop_hook_log" >"$ci_probe/$desktop_platform.log" 2>&1 \
+    || fail_test "$desktop_platform desktop CI round trip failed: $(<"$ci_probe/$desktop_platform.log")"
+  assert_file_contains "$ci_probe/$desktop_platform.log" 'Round trip passed.'
+done
+expect_failure "$ci_probe/desktop-skipped.err" run_ci_desktop_probe skipped "$tmp_dir/wsl-desktop.err"
+assert_file_contains "$ci_probe/desktop-skipped.err" 'apply-first.log.'
+assert_file_contains "$ci_probe/desktop-skipped.err" 'the desktop installation branch did not run'
+expect_failure "$ci_probe/desktop-restore.err" run_ci_desktop_probe restore-skipped \
+  "$tmp_dir/quoted-ubuntu-$desktop_hook_template.out" true
+assert_file_contains "$ci_probe/desktop-restore.err" 'apply-restore.log.'
+assert_file_contains "$ci_probe/desktop-restore.err" 'the desktop installation branch did not run'
 expect_failure "$ci_probe/ci.err" env -i CI=true HOME="$ci_probe_home" TMPDIR="$ci_probe" \
   GOPATH="$ci_probe_home/custom-go" PATH="$ci_probe_home/go/bin:$ci_probe_home/custom-go/bin:$ci_probe_bin:/usr/bin:/bin" \
   bash "$ci_probe_scripts/ci-apply.sh" false true

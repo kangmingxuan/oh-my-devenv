@@ -344,7 +344,7 @@ Notes:
 ### `install-maple-mono-font`
 
 - Run only from the supported Linux desktop path (the Arch Linux family and Ubuntu)
-- Load the font family, required PostScript faces, pinned release URL, and SHA-256 digest from `bootstrap/manifests/desktop/maple-mono-nf-cn.env` through the shared loader in `desktop-font.sh`; the same manifest feeds the environment check and the Ghostty and Fontconfig templates through the `desktop-font-family` partial
+- Load the font family, required PostScript faces, release base URL, version, archive name, and SHA-256 digest from `bootstrap/manifests/desktop/maple-mono-nf-cn.env`. The shared loader in `desktop-font.sh` builds the archive URL. The checker uses the same manifest. The `desktop-font-family` partial reads the family for the Ghostty and Fontconfig templates.
 - Reuse a compatible existing font installation instead of creating a duplicate
 - Resume interrupted downloads, verify the digest and required PostScript names, and only replace a directory marked as baseline-owned
 - Install under `${XDG_DATA_HOME:-$HOME/.local/share}/fonts` and refresh Fontconfig

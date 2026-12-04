@@ -6,19 +6,23 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates curl git sudo unzip zsh \
  && rm -rf /var/lib/apt/lists/*
 
-# Render the recording in the project font, pinned by the desktop font manifest.
-COPY src/bootstrap/manifests/desktop/maple-mono-nf-cn.env /tmp/maple.env
-RUN . /tmp/maple.env \
- && curl -fsSL -o /tmp/maple.zip "$MAPLE_MONO_URL" \
- && echo "$MAPLE_MONO_SHA256  /tmp/maple.zip" | sha256sum -c - \
- && mkdir -p /usr/share/fonts/truetype/maple \
- && unzip -q -j /tmp/maple.zip '*.ttf' -d /usr/share/fonts/truetype/maple \
- && rm /tmp/maple.zip && fc-cache -f
-
 RUN mkdir -p /root/.local/bin && sh -c "$(curl -fsLS get.chezmoi.io)" -- -b /root/.local/bin
 ENV PATH=/root/.local/bin:$PATH
 
 COPY src/ /root/.local/share/chezmoi/
+# Render the recording in the project font, pinned by the desktop font manifest.
+RUN bash -euo pipefail -c '\
+    cd /root/.local/share/chezmoi; \
+    source bootstrap/scripts/common.sh; \
+    source bootstrap/scripts/desktop-font.sh; \
+    desktop_font_manifest_load bootstrap/manifests/desktop/maple-mono-nf-cn.env; \
+    curl -fsSL -o /tmp/maple.zip "$MAPLE_MONO_URL"; \
+    printf "%s  /tmp/maple.zip\n" "$MAPLE_MONO_SHA256" | sha256sum -c -; \
+    mkdir -p /usr/share/fonts/truetype/maple; \
+    unzip -q -j /tmp/maple.zip "*.ttf" -d /usr/share/fonts/truetype/maple; \
+    rm /tmp/maple.zip; \
+    fc-cache -f'
+
 RUN git -C /root/.local/share/chezmoi init -q -b main \
  && git -C /root/.local/share/chezmoi add -A \
  && git -C /root/.local/share/chezmoi -c user.name=Demo -c user.email=demo@example.com \

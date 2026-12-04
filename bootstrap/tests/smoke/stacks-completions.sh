@@ -514,20 +514,48 @@ rm "$stack_native_target"
 
 smoke_phase "Checking completion ownership and generator adapters..."
 
-# The generators stay on PATH for every selection.
+# Use known generators with synthetic owners to exercise Darwin stack transitions.
+selection_manifest="$tmp_dir/completions.selection.txt"
+printf 'uv\tgo\nruff\tpython-tools\n' >"$selection_manifest"
+for selection_command in uv ruff; do
+  if [[ ! -e "$completion_stub_bin/$selection_command" ]]; then
+    ln -s completion-generator "$completion_stub_bin/$selection_command"
+  fi
+done
+selection_data="$tmp_dir/completion-selection"
+selection_errors="$tmp_dir/completion-selection.err"
+missing_generator_bin="$tmp_dir/missing-generator-bin"
+mkdir -p "$missing_generator_bin"
+for fixture_command in bash dirname tr; do
+  ln -s "$(command -v "$fixture_command")" "$missing_generator_bin/$fixture_command"
+done
+PATH="$missing_generator_bin" XDG_DATA_HOME="$selection_data" HOMEBREW_PREFIX="$completion_brew_prefix" \
+  expect_failure "$selection_errors" bash "$completion_installer" install darwin "$selection_manifest" go
+assert_file_contains "$selection_errors" 'completion generator is not on PATH: uv'
+selection_listing="$(run_completion_installer "$selection_data" list darwin "$selection_manifest")"
+[[ -z "$selection_listing" ]] \
+  || fail_test 'Darwin listed a completion with its generator missing'
+FAIL_COMPLETION_FOR=uv expect_failure "$selection_errors" \
+  run_completion_installer "$selection_data" install darwin "$selection_manifest" go
+assert_file_contains "$selection_errors" 'uv zsh completion generation failed'
+selection_listing="$(run_completion_installer "$selection_data" list darwin "$selection_manifest")"
+[[ -z "$selection_listing" ]] \
+  || fail_test 'Darwin listed a completion after its generator failed'
+
 for completion_selection in go python-tools "go python-tools" ""; do
-  selection_data="$tmp_dir/completion-selection"
-  run_completion_installer "$selection_data" install darwin "$completion_manifest" "$completion_selection"
-  run_completion_installer "$selection_data" check darwin "$completion_manifest" "$completion_selection"
+  run_completion_installer "$selection_data" install darwin "$selection_manifest" "$completion_selection"
+  run_completion_installer "$selection_data" check darwin "$selection_manifest" "$completion_selection"
+  selection_listing="$(run_completion_installer "$selection_data" list darwin "$selection_manifest")"
   while IFS=$'\t' read -r stack_command stack_owner; do
-    [[ -n "$stack_owner" ]] || continue
     selection_file="$selection_data/zsh/site-functions/_$stack_command"
     if [[ " $completion_selection " == *" $stack_owner "* ]]; then
-      [[ -s "$selection_file" ]] || fail_test "Completion missing for $stack_command with '$completion_selection'"
+      assert_file_contains "$selection_file" "#compdef $stack_command"
+      grep -Fxq "$selection_file" <<<"$selection_listing" \
+        || fail_test "Generated completion not listed for $stack_command with '$completion_selection'"
     else
       [[ ! -e "$selection_file" ]] || fail_test "Unexpected completion for $stack_command with '$completion_selection'"
     fi
-  done <<<"$(manifest_entries "$completion_manifest")"
+  done <"$selection_manifest"
 done
 
 # `list` reports existing owned assets, not hypothetical manifest targets.
@@ -554,16 +582,37 @@ if grep -Fxq bat <<<"$production_completion_commands"; then
   bash -c 'source "$1"; complete -p bat' _ "$completion_linux_data/bash-completion/completions/bat.bash" >/dev/null
 fi
 
-run_completion_installer "$completion_macos_data" install darwin "$completion_manifest"
-run_completion_installer "$completion_macos_data" check darwin "$completion_manifest"
-macos_completion_listing="$(run_completion_installer "$completion_macos_data" list darwin "$completion_manifest" | sort)"
-macos_installed_files="$(find "$completion_macos_data" -type f | sort)"
-if [[ "$macos_installed_files" != "$macos_completion_listing" ]]; then
-  fail_test "macOS completion install must create exactly the listed targets; got: $macos_installed_files"
-fi
-if run_completion_installer "$tmp_dir/completion-empty-data" check darwin "$completion_manifest" >/dev/null 2>&1; then
-  fail_test "completion check must fail while the listed assets are missing"
-fi
+check_darwin_inventory() {
+  local manifest="$1" data_home="$2"
+  local command_name owner rows expected listing installed=""
+
+  rows="$(manifest_entries "$manifest")"
+  expected="$(while read -r command_name owner; do
+    [[ -n "$command_name" ]] || continue
+    [[ -z "$owner" || " $full_stacks " == *" $owner "* ]] || continue
+    [[ ! -f "$completion_brew_prefix/share/zsh/site-functions/_$command_name" ]] || continue
+    printf '%s/zsh/site-functions/_%s\n' "$data_home" "$command_name"
+  done <<<"$rows" | sort)"
+  if [[ -n "$expected" ]]; then
+    expect_failure "$tmp_dir/darwin-missing-assets.err" run_completion_installer "$data_home" check darwin "$manifest"
+  fi
+
+  run_completion_installer "$data_home" install darwin "$manifest"
+  run_completion_installer "$data_home" check darwin "$manifest"
+  listing="$(run_completion_installer "$data_home" list darwin "$manifest" | sort)"
+  if [[ -d "$data_home" ]]; then
+    installed="$(find "$data_home" ! -type d -print | sort)"
+  fi
+  [[ "$installed" == "$expected" ]] \
+    || fail_test "Darwin files differ from the selected non-native targets in $manifest"$'\n'"Expected: $expected"$'\n'"Found: $installed"
+  [[ "$listing" == "$expected" ]] \
+    || fail_test "Darwin listing differs from the selected non-native targets in $manifest"$'\n'"Expected: $expected"$'\n'"Found: $listing"
+}
+
+check_darwin_inventory "$completion_manifest" "$completion_macos_data"
+native_only_manifest="$tmp_dir/completions.native-only.txt"
+printf 'bat\n' >"$native_only_manifest"
+check_darwin_inventory "$native_only_manifest" "$tmp_dir/completion-native-only-data"
 
 # A synthetic manifest exercises native detection, adapters, and failure
 # handling independently of the commands the baseline currently selects.

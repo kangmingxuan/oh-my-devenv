@@ -342,7 +342,7 @@ bat
 ### `install-maple-mono-font`
 
 - 仅由受支持的 Linux 桌面路径（Arch Linux 家族与 Ubuntu）调用
-- 通过 `desktop-font.sh` 中的共享加载函数，从 `bootstrap/manifests/desktop/maple-mono-nf-cn.env` 读取字体族、所需 PostScript 字面、固定版本的发布 URL 与 SHA-256 摘要；同一份清单也供环境检查使用，并由 `desktop-font-family` partial 为 Ghostty 与 Fontconfig 模板提供字体族
+- 通过 `desktop-font.sh` 中的共享加载函数，从 `bootstrap/manifests/desktop/maple-mono-nf-cn.env` 读取字体族、所需 PostScript 字面、发布基址、版本、归档名和 SHA-256 摘要。加载函数构建归档 URL。环境检查使用同一份清单。`desktop-font-family` partial 为 Ghostty 和 Fontconfig 模板读取字体族。
 - 复用兼容的已有字体安装，避免制造副本
 - 支持断点续传，校验摘要与所需 PostScript 名称，并且只替换带 baseline 所有权标记的目录
 - 安装到 `${XDG_DATA_HOME:-$HOME/.local/share}/fonts` 并刷新 Fontconfig

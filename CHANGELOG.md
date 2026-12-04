@@ -9,6 +9,28 @@ versioning and release policy lives in
 
 ### Changed
 
+- The Maple Mono manifest now uses `MAPLE_MONO_RELEASES_URL` for the HTTPS
+  release base without an explicit port or trailing slash. Linux and Windows
+  derive the archive URL from the base, version, and archive name.
+  In a custom manifest, replace the `MAPLE_MONO_URL` assignment with the
+  release base.
+  Use one path segment each for `MAPLE_MONO_VERSION` and `MAPLE_MONO_ARCHIVE`.
+  Start with an ASCII letter or digit. Use only ASCII letters, digits, dots,
+  underscores, and hyphens after the first character. Remove extra
+  `MAPLE_MONO_*` assignments from custom manifests. The Windows reader now
+  rejects unknown keys. If you read the manifest directly, use the new key and
+  derive the full URL.
+  The Bash loader still provides the derived `MAPLE_MONO_URL`. On Linux, use
+  `DOTFILES_MAPLE_MONO_URL` to override the full URL.
+- With the desktop baseline enabled, the font change reruns hook 22 once on
+  native Windows and on supported Ubuntu and the Arch Linux family outside WSL.
+  Compared with the previous source, it changes no hook bodies on
+  macOS, Debian, Ubuntu below
+  the desktop support floor, WSL, or with the desktop baseline disabled.
+- The onboarding cleanup commands use the installed tool names and
+  source inventories. The demo image cleanup reads the VHS tag from the
+  Dockerfile.
+
 - Unix shell startup and bootstrap use the same Homebrew lookup. On macOS, they
   check `/opt/homebrew/bin/brew`, then `/usr/local/bin/brew`, then `PATH`.
   A Mac with multiple installations now prefers the first available standard
@@ -90,6 +112,10 @@ versioning and release policy lives in
   skipped at startup and stay on disk for manual inspection and removal.
 
 ### Fixed
+
+- Desktop apply CI requires evidence that hook 22 entered the desktop
+  installation branch on first apply and restore. The Darwin smoke test also
+  distinguishes selected shell completions from generated files.
 
 - The Windows checker probes completions only for selected commands with an
   application on the fresh PowerShell profile's `PATH`. The success detail
