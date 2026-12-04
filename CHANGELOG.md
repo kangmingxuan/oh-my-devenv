@@ -7,6 +7,8 @@ versioning and release policy lives in
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-04
+
 ### Changed
 
 - The Maple Mono manifest now uses `MAPLE_MONO_RELEASES_URL` for the HTTPS
@@ -689,7 +691,8 @@ Before the next apply, migrate manually:
   again when the mise configuration changes, and the environment check reports
   stale uv tool environments.
 
-[Unreleased]: https://github.com/kangmingxuan/oh-my-devenv/compare/v0.9.3...HEAD
+[Unreleased]: https://github.com/kangmingxuan/oh-my-devenv/compare/v0.10.0...HEAD
+[0.10.0]: https://github.com/kangmingxuan/oh-my-devenv/compare/v0.9.3...v0.10.0
 [0.9.3]: https://github.com/kangmingxuan/oh-my-devenv/compare/v0.9.2...v0.9.3
 [0.9.2]: https://github.com/kangmingxuan/oh-my-devenv/compare/v0.9.1...v0.9.2
 [0.9.1]: https://github.com/kangmingxuan/oh-my-devenv/compare/v0.9.0...v0.9.1
