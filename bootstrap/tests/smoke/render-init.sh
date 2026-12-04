@@ -144,7 +144,7 @@ read_fixture_bash() {
       exit 2
     fi
     exit "$result"
-  ' _ "$repo_root/bootstrap/scripts/common.sh" "$partial_source/bootstrap/scripts/stack-selection.sh" |
+  ' _ "$script_dir/common.sh" "$partial_source/bootstrap/scripts/stack-selection.sh" |
     paste -sd ',' -
 }
 while IFS=$'\t' read -r fixture expected; do

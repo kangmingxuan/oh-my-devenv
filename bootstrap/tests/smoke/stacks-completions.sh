@@ -2,7 +2,7 @@
 # Stack transitions and completion generation, ownership and reconciliation.
 
 smoke_phase "Preparing stubbed shell completion assets..."
-completion_installer="$repo_root/bootstrap/scripts/install-shell-completions.sh"
+completion_installer="$script_dir/install-shell-completions.sh"
 completion_manifest="$repo_root/bootstrap/manifests/shell/completions.txt"
 completion_stub_bin="$tmp_dir/completion-stub-bin"
 completion_linux_data="$tmp_dir/completion-linux-data"

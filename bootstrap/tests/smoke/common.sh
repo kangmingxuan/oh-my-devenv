@@ -23,15 +23,6 @@ render_template() {
     --file "$repo_root/$template_path" >"$output_path"
 }
 
-# Keep fixture lookup away from the host Homebrew installations. Replace only
-# the filesystem roots in copies that the smoke suite executes.
-map_smoke_brew_prefixes() {
-  local input="$1" fixture_root="$2"
-
-  sed -e "s|/opt/homebrew|$fixture_root/opt/homebrew|g" \
-    -e "s|/usr/local/bin/brew|$fixture_root/usr/local/bin/brew|g" "$input"
-}
-
 stage_smoke_shell_resolver() {
   local fixture_home="$1" input="$2"
   local fixture_brew="$fixture_home/opt/homebrew/bin/brew"
@@ -40,15 +31,26 @@ stage_smoke_shell_resolver() {
   mkdir -p "${fixture_brew%/*}"
   cat >"$fixture_brew" <<'STUB'
 #!/bin/sh
-printf '%s\n' "$*" >>"${0%/*}/brew.calls"
+printf '%s\n' "$*" >>"${SMOKE_BREW_LOG:-${0%/*}/brew.calls}"
 STUB
   chmod +x "$fixture_brew"
 }
 
-assert_smoke_shell_brew() {
+assert_smoke_brew_call() {
+  local brew_log="$1"
   if [[ "$(uname -s)" == Darwin ]]; then
-    assert_file_contains "$1/opt/homebrew/bin/brew.calls" shellenv
+    [[ -f "$brew_log" && "$(<"$brew_log")" == shellenv ]] \
+      || fail_test "expected one fixture brew shellenv in $brew_log"
   fi
+}
+
+run_smoke_shell() {
+  local brew_log="$1/opt/homebrew/bin/brew.calls" status=0
+  shift
+  rm -f "$brew_log"
+  "$@" || status=$?
+  assert_smoke_brew_call "$brew_log"
+  return "$status"
 }
 
 fixture_bootstrap_env() {

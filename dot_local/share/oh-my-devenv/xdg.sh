@@ -61,21 +61,30 @@ oh_my_devenv_oh_my_zsh_dir() {
 # Prefer the Apple Silicon installation when both standard prefixes exist.
 oh_my_devenv_brew_command() {
   local apple_silicon_brew="/opt/homebrew/bin/brew" intel_brew="/usr/local/bin/brew"
-  local brew_bin=""
+  local brew_bin="" remaining="${PATH-}" path_entry=""
 
   if [[ -f "$apple_silicon_brew" && -x "$apple_silicon_brew" ]]; then
     printf '%s\n' "$apple_silicon_brew"
+    return
   elif [[ -f "$intel_brew" && -x "$intel_brew" ]]; then
     printf '%s\n' "$intel_brew"
-  else
-    if [[ -n "${ZSH_VERSION:-}" ]]; then
-      brew_bin="$(whence -p brew)" || return 1
-    else
-      brew_bin="$(type -P brew)" || return 1
-    fi
-    [[ -f "$brew_bin" && -x "$brew_bin" ]] || return 1
-    printf '%s\n' "$brew_bin"
+    return
   fi
+
+  # Read each entry literally, including leading and trailing empty entries.
+  [[ ${PATH+x} ]] || return 1
+  while :; do
+    path_entry="${remaining%%:*}"
+    brew_bin="${path_entry:-.}/brew"
+    if [[ -f "$brew_bin" && -x "$brew_bin" ]]; then
+      printf '%s\n' "$brew_bin"
+      return
+    fi
+    case "$remaining" in
+      *:*) remaining="${remaining#*:}" ;;
+      *) return 1 ;;
+    esac
+  done
 }
 
 oh_my_devenv_source_env_file() {

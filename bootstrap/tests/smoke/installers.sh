@@ -19,7 +19,7 @@ STUB
 chmod +x "$pacman_stub_bin/sudo"
 run_pacman_installer() {
   PATH="$pacman_stub_bin:$PATH" PACMAN_TEST_LOG="$pacman_log" \
-    bash "$repo_root/bootstrap/scripts/install-pacman-packages.sh" "$pacman_manifest"
+    bash "$script_dir/install-pacman-packages.sh" "$pacman_manifest"
 }
 printf '# test inventory\nexample-one\n\nexample-two # inline comment\n' >"$pacman_manifest"
 run_pacman_installer
@@ -112,7 +112,7 @@ run_uv_installer() {
     cd "$tmp_dir/uv-project"
     PATH="$uv_stub_bin:$tmp_dir/uv-shims:$PATH" UV_TEST_TOOL_DIR="$uv_tool_dir" UV_TEST_LOG="$uv_log" \
       UV_TEST_PYTHON="$tmp_dir/uv-python/python" \
-      bash "$repo_root/bootstrap/scripts/install-uv-tools.sh" "$uv_manifest" "" >/dev/null
+      bash "$script_dir/install-uv-tools.sh" "$uv_manifest" "" >/dev/null
   )
 }
 UV_TEST_TRACE="$tmp_dir/uv-selected-ops" run_uv_installer \

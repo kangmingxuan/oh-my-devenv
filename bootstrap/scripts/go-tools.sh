@@ -5,7 +5,7 @@
 resolve_mise_go() {
   local go_executable=""
   if ! go_executable="$(cd / 2>&1 && capture_probe mise which go)" ||
-    [[ "$go_executable" != /* || ! -x "$go_executable" ]]; then
+    [[ "$go_executable" != /* || ! -f "$go_executable" || ! -x "$go_executable" ]]; then
     log_error "could not resolve the mise-selected Go with 'mise which go' from /" "$go_executable"
     return 1
   fi

@@ -43,7 +43,7 @@ wsl_chezmoi_data='{"os":"linux","osRelease":{"id":"ubuntu","versionID":"99.04","
 unsupported_chezmoi_data='{"os":"linux","osRelease":{"id":"unsupported-smoke-distro","idLike":"","versionID":""},"kernel":{"osrelease":"linux"}}'
 
 # Literal strings asserted against rendered templates.
-shared_secrets_literal="$(local_overlay_location secrets)"
+shared_secrets_literal="$(local_overlay_location secrets exact)"
 env_overlay_literal="$(local_overlay_location env)"
 bootstrap_overlay_literal="$(local_overlay_location bootstrap_env)"
 zsh_overlay_literal="$(local_overlay_location zshrc)"
@@ -67,7 +67,8 @@ xdg_source_literal='source "$HOME/.local/share/oh-my-devenv/xdg.sh"'
 # The renderer test closed its own phase.
 unset log_phase_started
 smoke_phase "Checking unsupported XDG_CONFIG_HOME rejection..."
-render_template .chezmoiscripts/run_before_00-banner.sh.tmpl "$tmp_dir/xdg-banner.sh"
+chezmoi --source="$smoke_source" execute-template \
+  --file "$smoke_source/.chezmoiscripts/run_before_00-banner.sh.tmpl" >"$tmp_dir/xdg-banner.sh"
 for unsupported_xdg in "$tmp_dir/custom-config" "relative/config" "" "$tmp_dir/home/.config/"; do
   for xdg_entrypoint in "$tmp_dir/xdg-banner.sh" "$script_dir/check.sh"; do
     expect_failure "$tmp_dir/unsupported-xdg.err" env -i PATH="$PATH" HOME="$tmp_dir/home" \
@@ -113,7 +114,6 @@ for supported_xdg_mode in unset default; do
 done
 
 smoke_phase "Checking XDG directory resolution..."
-xdg_resolver="$repo_root/dot_local/share/oh-my-devenv/xdg.sh"
 syntax_check bash "$xdg_resolver"
 syntax_check zsh "$xdg_resolver"
 shellcheck -s bash "$xdg_resolver"
@@ -122,14 +122,14 @@ resolve_xdg_command='source "$1"; oh_my_devenv_setup_xdg_config_home; printf "%s
 
 default_xdg="$(env -i PATH="/usr/bin:/bin" HOME="$tmp_dir/home" \
   bash -c "$resolve_xdg_command" \
-  _ "$xdg_resolver")"
+  _ "$smoke_xdg_resolver")"
 if [[ "$default_xdg" != "$tmp_dir/home/.config" ]]; then
   fail_test "unset XDG_CONFIG_HOME resolved to '$default_xdg'"
 fi
 
 empty_xdg="$(env -i PATH="/usr/bin:/bin" HOME="$tmp_dir/home" XDG_CONFIG_HOME="" \
   bash -c "$resolve_xdg_command" \
-  _ "$xdg_resolver" 2>"$tmp_dir/empty-xdg.err")"
+  _ "$smoke_xdg_resolver" 2>"$tmp_dir/empty-xdg.err")"
 if [[ "$empty_xdg" != "$tmp_dir/home/.config" ]]; then
   fail_test "empty XDG_CONFIG_HOME resolved to '$empty_xdg'"
 fi
@@ -138,7 +138,7 @@ assert_file_contains "$tmp_dir/empty-xdg.err" "ignoring unsupported XDG_CONFIG_H
 custom_xdg="$(env -i PATH="/usr/bin:/bin" HOME="$tmp_dir/home" \
   XDG_CONFIG_HOME="$tmp_dir/custom-config" \
   bash -c "$resolve_xdg_command" \
-  _ "$xdg_resolver" 2>"$tmp_dir/custom-xdg.err")"
+  _ "$smoke_xdg_resolver" 2>"$tmp_dir/custom-xdg.err")"
 if [[ "$custom_xdg" != "$tmp_dir/home/.config" ]]; then
   fail_test "absolute XDG_CONFIG_HOME resolved to '$custom_xdg'"
 fi
@@ -148,7 +148,7 @@ assert_file_contains "$tmp_dir/custom-xdg.err" "ignoring unsupported XDG_CONFIG_
 relative_xdg="$(env -i PATH="/usr/bin:/bin" HOME="$tmp_dir/home" \
   XDG_CONFIG_HOME="relative/config" \
   bash -c "$resolve_xdg_command" \
-  _ "$xdg_resolver" 2>"$tmp_dir/relative-xdg.err")"
+  _ "$smoke_xdg_resolver" 2>"$tmp_dir/relative-xdg.err")"
 if [[ "$relative_xdg" != "$tmp_dir/home/.config" ]]; then
   fail_test "relative XDG_CONFIG_HOME resolved to '$relative_xdg'"
 fi
@@ -158,19 +158,19 @@ for resolver_shell in bash zsh; do
   # shellcheck disable=SC2016
   env -i PATH="/usr/bin:/bin" HOME="$tmp_dir/home" XDG_CONFIG_HOME="$tmp_dir/custom-config" \
     "$resolver_shell" -c 'source "$1"; oh_my_devenv_setup_xdg_config_home; oh_my_devenv_setup_xdg_config_home' \
-    _ "$xdg_resolver" 2>"$tmp_dir/xdg-once.err"
+    _ "$smoke_xdg_resolver" 2>"$tmp_dir/xdg-once.err"
   [[ "$(wc -l <"$tmp_dir/xdg-once.err")" -eq 1 ]] || fail_test "$resolver_shell must warn once after normalizing XDG_CONFIG_HOME"
 done
 
 # shellcheck disable=SC2016
 resolve_xdg_data_command='source "$1"; oh_my_devenv_setup_xdg_data_home; printf "%s\n" "$XDG_DATA_HOME"'
 default_xdg_data="$(env -i PATH="/usr/bin:/bin" HOME="$tmp_dir/home" \
-  bash -c "$resolve_xdg_data_command" _ "$xdg_resolver")"
+  bash -c "$resolve_xdg_data_command" _ "$smoke_xdg_resolver")"
 if [[ "$default_xdg_data" != "$tmp_dir/home/.local/share" ]]; then
   fail_test "unset XDG_DATA_HOME resolved to '$default_xdg_data'"
 fi
 relative_xdg_data="$(env -i PATH="/usr/bin:/bin" HOME="$tmp_dir/home" XDG_DATA_HOME="relative/data" \
-  bash -c "$resolve_xdg_data_command" _ "$xdg_resolver" 2>"$tmp_dir/relative-xdg-data.err")"
+  bash -c "$resolve_xdg_data_command" _ "$smoke_xdg_resolver" 2>"$tmp_dir/relative-xdg-data.err")"
 if [[ "$relative_xdg_data" != "$tmp_dir/home/.local/share" ]]; then
   fail_test "relative XDG_DATA_HOME resolved to '$relative_xdg_data'"
 fi
@@ -185,7 +185,7 @@ printf '%s\n' 'export OH_MY_DEVENV_SMOKE_BOOTSTRAP=loaded' >"$bootstrap_env_fixt
 source_env_command='source "$1"; oh_my_devenv_setup_xdg_dirs; oh_my_devenv_source_env_file "$XDG_CONFIG_HOME/oh-my-devenv/env.sh"; printf "%s:%s\n" "${OH_MY_DEVENV_SMOKE_SHELL:-unset}" "${OH_MY_DEVENV_SMOKE_BOOTSTRAP:-unset}"'
 loaded_env="$(env -i PATH="/usr/bin:/bin" HOME="$tmp_dir/home" XDG_CONFIG_HOME="$tmp_dir/home/.config" \
   bash -c "$source_env_command" \
-  _ "$xdg_resolver")"
+  _ "$smoke_xdg_resolver")"
 if [[ "$loaded_env" != "loaded:unset" ]]; then
   fail_test "shell env consumer boundary returned '$loaded_env'"
 fi
@@ -194,7 +194,7 @@ fi
 source_bootstrap_command='source "$1"; printf "%s:%s\n" "${OH_MY_DEVENV_SMOKE_SHELL:-unset}" "${OH_MY_DEVENV_SMOKE_BOOTSTRAP:-unset}"'
 loaded_bootstrap="$(env -i PATH="/usr/bin:/bin" HOME="$tmp_dir/home" XDG_CONFIG_HOME="$tmp_dir/home/.config" \
   bash -c "$source_bootstrap_command" \
-  _ "$repo_root/bootstrap/scripts/common.sh")"
+  _ "$script_dir/common.sh")"
 if [[ "$loaded_bootstrap" != "unset:loaded" ]]; then
   fail_test "bootstrap env consumer boundary returned '$loaded_bootstrap'"
 fi
@@ -208,7 +208,7 @@ for guarded_env_name in env.sh bootstrap.env; do
   source_moving_env_command='source "$1"; oh_my_devenv_setup_xdg_dirs; if oh_my_devenv_source_env_file "$XDG_CONFIG_HOME/oh-my-devenv/$2"; then exit 1; fi; printf "%s\n" "$XDG_CONFIG_HOME"'
   restored_xdg="$(HOME="$guarded_env_home" XDG_CONFIG_HOME="$guarded_env_root" \
     bash -c "$source_moving_env_command" \
-    _ "$xdg_resolver" "$guarded_env_name" 2>"$tmp_dir/$guarded_env_name-moved-xdg.err")"
+    _ "$smoke_xdg_resolver" "$guarded_env_name" 2>"$tmp_dir/$guarded_env_name-moved-xdg.err")"
   if [[ "$restored_xdg" != "$guarded_env_root" ]]; then
     fail_test "$guarded_env_name changed XDG_CONFIG_HOME to '$restored_xdg' despite the guard"
   fi
@@ -249,19 +249,18 @@ mkdir -p "$omz_home/.zsh" "$omz_home/.local/share/oh-my-devenv" "$tmp_dir/omz-em
 stage_smoke_shell_resolver "$omz_home" "$xdg_resolver"
 cp "$tmp_dir/env.zsh" "$omz_home/.zsh/env.zsh"
 cp "$tmp_dir/dot_zshrc" "$omz_home/.zshrc"
-omz_dir="$(HOME="$omz_home" bash -c 'source "$1"; oh_my_devenv_oh_my_zsh_dir' _ "$xdg_resolver")"
+omz_dir="$(HOME="$omz_home" bash -c 'source "$1"; oh_my_devenv_oh_my_zsh_dir' _ "$smoke_xdg_resolver")"
 mkdir -p "$omz_dir"
 # The stub stops the shell after reporting, so the rest of the zshrc never
 # initializes host tools such as mise or fzf.
 # shellcheck disable=SC2016
 printf 'print -r -- "$ZSH|$ZSH_CUSTOM"\nexit 0\n' >"$omz_dir/oh-my-zsh.sh"
 # shellcheck disable=SC2016
-omz_loaded="$(env -i HOME="$omz_home" PATH=/usr/bin:/bin XDG_CONFIG_HOME="$omz_home/.config" \
+omz_loaded="$(run_smoke_shell "$omz_home" env -i HOME="$omz_home" PATH=/usr/bin:/bin XDG_CONFIG_HOME="$omz_home/.config" \
   ZSH="$omz_elsewhere" ZSH_CUSTOM="$omz_elsewhere/custom" \
   zsh -fc 'source "$HOME/.zshrc"')"
 [[ "$omz_loaded" == "$omz_dir|$omz_dir/custom" ]] \
   || fail_test "zshrc loaded oh-my-zsh as '$omz_loaded'; expected '$omz_dir|$omz_dir/custom'"
-assert_smoke_shell_brew "$omz_home"
 
 omz_stub_bin="$tmp_dir/omz-stub-bin"
 omz_git_log="$tmp_dir/omz-git.log"
@@ -278,7 +277,7 @@ ln -s "$(command -v zsh)" "$omz_stub_bin/zsh"
 printf '%s\n' 'example/plugin plugins/example-plugin' >"$tmp_dir/omz-plugins.txt"
 env -i HOME="$omz_home" PATH="$omz_stub_bin:/usr/bin:/bin" XDG_CONFIG_HOME="$omz_home/.config" \
   ZSH="$omz_elsewhere" ZSH_CUSTOM="$omz_elsewhere/custom" OMZ_GIT_LOG="$omz_git_log" \
-  bash "$repo_root/bootstrap/scripts/install-oh-my-zsh-assets.sh" "$tmp_dir/omz-plugins.txt" >/dev/null
+  bash "$script_dir/install-oh-my-zsh-assets.sh" "$tmp_dir/omz-plugins.txt" >/dev/null
 printf '%s\n' "$omz_dir/custom/plugins/example-plugin" >"$tmp_dir/omz-git.expected"
 # The fixture oh-my-zsh directory already exists without .git, so only the
 # plugin is cloned; the installer must target the resolved custom directory.
@@ -323,6 +322,26 @@ assert_file_not_contains "$tmp_dir/env.bash" "$bootstrap_overlay_literal"
 assert_file_not_contains "$tmp_dir/env.bash" "$shared_secrets_literal"
 assert_file_not_contains "$tmp_dir/env.bash" "$bash_overlay_literal"
 
+# Exercise the actual interactive rc files with a marker at the inventory path.
+secrets_home="$tmp_dir/secrets-home"
+secrets_fixture="$(HOME="$secrets_home" XDG_CONFIG_HOME="$secrets_home/.config" \
+  local_overlay_expand "$shared_secrets_literal" exact)"
+mkdir -p "${secrets_fixture%/*}" "$secrets_home"/{.bash,.zsh,.local/share/oh-my-devenv,bin}
+printf 'export SECRETS_SMOKE_MARKER=loaded\n' >"$secrets_fixture"
+stage_smoke_shell_resolver "$secrets_home" "$xdg_resolver"
+for shell_name in bash zsh; do
+  cp "$tmp_dir/env.$shell_name" "$secrets_home/.$shell_name/env.$shell_name"
+  shell_flags=(-fi)
+  if [[ "$shell_name" == bash ]]; then
+    shell_flags=(--noprofile --norc -i)
+  fi
+  # shellcheck disable=SC2016
+  secrets_marker="$(run_smoke_shell "$secrets_home" env -i HOME="$secrets_home" PATH="$secrets_home/bin" TERM=dumb \
+    "$(command -v "$shell_name")" "${shell_flags[@]}" -c \
+    '. "$1"; printf "%s\n" "${SECRETS_SMOKE_MARKER:-}"' _ "$tmp_dir/dot_${shell_name}rc" </dev/null)"
+  [[ "$secrets_marker" == loaded ]] || fail_test "$shell_name interactive rc did not load secrets from $secrets_fixture"
+done
+
 smoke_phase "Checking shared Unix shell choices..."
 shared_choice_root="$tmp_dir/shared-shell-choices"
 shared_choice_scripts="$shared_choice_root/bootstrap/scripts"
@@ -350,6 +369,67 @@ for shell_name in bash zsh; do
     --file "$repo_root/dot_$shell_name/env.$shell_name.tmpl" >"$tmp_dir/shared-choice-$shell_name"
   map_smoke_brew_prefixes "$tmp_dir/shared-choice-$shell_name" "$shared_choice_root" \
     >"$shared_choice_home/.$shell_name/env.$shell_name"
+done
+
+# Invoke the resolved executable in each shell. A bare name would dispatch to
+# a function when an empty PATH entry refers to the current directory.
+for shell_name in bash zsh; do
+  brew_path_root="$shared_choice_root/brew-path-$shell_name"
+  mkdir -p "$brew_path_root"/{cache,"second bin",directory/brew,non-executable}
+  for brew_path_stub in brew cache/brew "second bin/brew"; do
+    printf '#!/bin/sh\nprintf "%%s\\n" "%s"\n' "$brew_path_stub" >"$brew_path_root/$brew_path_stub"
+    chmod +x "$brew_path_root/$brew_path_stub"
+  done
+  : >"$brew_path_root/non-executable/brew"
+  for brew_path_case in empty trailing function version ordered stale missing unset; do
+    brew_path_expected='second bin/brew'
+    brew_path_status=0
+    # shellcheck disable=SC2016
+    brew_path_actual="$(env -i HOME="$brew_path_root" ZSH_VERSION=fixture "$(command -v "$shell_name")" -c '
+      source "$1"
+      cd "$HOME" || exit 2
+      case "$2" in
+        empty) PATH=:/usr/bin:/bin ;;
+        trailing) PATH=missing: ;;
+        function | version) PATH="second bin" ;;
+        ordered | stale)
+          PATH="$HOME/cache:$HOME/second bin"
+          if [[ "$2" == stale ]]; then
+            hash brew || exit 2
+            /bin/mv cache/brew cache/absent || exit 2
+          fi
+          ;;
+        missing) PATH=directory:non-executable:missing ;;
+        unset) unset PATH ;;
+      esac
+      if [[ "$2" != stale && "$2" != version ]]; then
+        brew() { printf "function\n"; }
+      fi
+      if [[ "$2" != version && -n ${BASH_VERSION:-} ]]; then
+        unset ZSH_VERSION
+      fi
+      IFS=,
+      flags=$-
+      oh_my_devenv_brew_command >resolved
+      lookup_rc=$?
+      [[ "$IFS" == , && "$-" == "$flags" ]] || exit 3
+      (( lookup_rc == 0 )) || exit "$lookup_rc"
+      IFS= read -r selected <resolved
+      "$selected"
+    ' _ "$shared_choice_xdg" "$brew_path_case")" || brew_path_status=$?
+    case "$brew_path_case" in
+      empty | trailing) brew_path_expected=brew ;;
+      ordered) brew_path_expected=cache/brew ;;
+      missing | unset) brew_path_expected='' ;;
+    esac
+    if [[ "$brew_path_case" == missing || "$brew_path_case" == unset ]]; then
+      [[ "$brew_path_status" == 1 && -z "$brew_path_actual" ]] \
+        || fail_test "$shell_name Homebrew lookup returned $brew_path_status and '$brew_path_actual' with no executable"
+    else
+      [[ "$brew_path_status" == 0 && "$brew_path_actual" == "$brew_path_expected" ]] \
+        || fail_test "$shell_name Homebrew lookup ($brew_path_case) invoked '$brew_path_actual', exit $brew_path_status"
+    fi
+  done
 done
 
 cp "$repo_root/dot_bash_profile" "$shared_choice_home/.bash_profile"
@@ -517,6 +597,8 @@ for shell_name in bash zsh; do
   startup_go_path="$(run_shared_choice_shell "$shell_name" 'printf "%s\n" "$PATH"')"
   [[ "$startup_go_path" == "$go_fixture_overlay:"* && ":$startup_go_path:" == *":$shared_choice_home/go/bin:"* ]] \
     || fail_test "$shell_name env overlay PATH prefix did not stay ahead of the baseline Go entry"
+  [[ ":$startup_go_path:" != *":$go_fixture_overlay_gobin:"* ]] \
+    || fail_test "$shell_name startup added the overlay GOBIN to PATH"
 done
 [[ ! -e "$go_startup_log" ]] || fail_test 'shell startup invoked Go'
 
@@ -535,10 +617,9 @@ cp "$tmp_dir/env.bash" "$login_home/.bash/env.bash"
 cp "$tmp_dir/dot_bashrc" "$login_home/.bashrc"
 printf 'overlay_probe() { printf "loaded"; }\n' >"$login_home/.config/oh-my-devenv/env.sh"
 # shellcheck disable=SC2016
-login_overlay="$(env -i HOME="$login_home" PATH=/usr/bin:/bin XDG_CONFIG_HOME="$login_home/.config" \
+login_overlay="$(run_smoke_shell "$login_home" env -i HOME="$login_home" PATH=/usr/bin:/bin XDG_CONFIG_HOME="$login_home/.config" \
   bash --noprofile --norc -c '. "$HOME/.bash_profile"; overlay_probe')"
 [[ "$login_overlay" == loaded ]] || fail_test "non-interactive login shells must load the env.sh overlay"
-assert_smoke_shell_brew "$login_home"
 
 # path_reorder_front is the PATH API for the shared env.sh overlay. Both shells
 # run the same overlay and scenario through their deployed login entry in a
@@ -568,7 +649,8 @@ report() { printf '%s|%s\n' "$1" "$2"; }
 root="$OH_MY_DEVENV_SMOKE_PATH_ROOT"
 report before-overlay "$path_before_overlay"
 report overlay "$PATH"
-report child "$("$OH_MY_DEVENV_SMOKE_SHELL" "$OH_MY_DEVENV_SMOKE_SHELL_FLAG" -c '. "$HOME/$1"; printf "%s" "$PATH"' _ "$OH_MY_DEVENV_SMOKE_ENTRY")"
+report child "$(SMOKE_BREW_LOG="$HOME/child-brew.calls" \
+  "$OH_MY_DEVENV_SMOKE_SHELL" "$OH_MY_DEVENV_SMOKE_SHELL_FLAG" -c '. "$HOME/$1"; printf "%s" "$PATH"' _ "$OH_MY_DEVENV_SMOKE_ENTRY")"
 path_reorder_front "$root/g*" "$root/q?" "$root/[c]" "$root/with space"
 report literal "$PATH"
 path_reorder_front "$root/g*" "$root/q?" "$root/[c]" "$root/with space"
@@ -698,7 +780,7 @@ $path_expected_edges_zsh"
 . "$HOME/$OH_MY_DEVENV_SMOKE_ENTRY"
 for f in $('"$path_functions"'); do printf "functions|%s\n" "$f"; done
 . "$1"'
-  path_output="$(env -i HOME="$path_home" PATH="$path_inherited" \
+  path_output="$(run_smoke_shell "$path_home" env -i HOME="$path_home" PATH="$path_inherited" \
     OH_MY_DEVENV_SMOKE_PATH_ROOT="$path_root" OH_MY_DEVENV_SMOKE_SHELL="$path_shell_bin" \
     OH_MY_DEVENV_SMOKE_SHELL_FLAG="$path_shell_flag" \
     OH_MY_DEVENV_SMOKE_ENTRY="$path_entry" OH_MY_DEVENV_SMOKE_ENV="$path_env" \
@@ -706,7 +788,7 @@ for f in $('"$path_functions"'); do printf "functions|%s\n" "$f"; done
     || fail_test "$path_shell path_reorder_front scenario exited with status $?"
   [[ ! -s "$tmp_dir/path-$path_shell.err" ]] \
     || fail_test "$path_shell path_reorder_front scenario wrote to stderr: $(cat "$tmp_dir/path-$path_shell.err")"
-  assert_smoke_shell_brew "$path_home"
+  assert_smoke_brew_call "$path_home/child-brew.calls"
   path_actual="$(path_projection "$path_output")"
   if [[ "$path_actual" != "$path_shell_expected" ]]; then
     printf 'Expected:\n%s\nActual:\n%s\n' "$path_shell_expected" "$path_actual" >&2
@@ -736,7 +818,7 @@ path_reorder_front "$r/foo"; printf "disabled|%s\n" "$PATH"
 shopt -q nocasematch || printf "option|disabled\n"'
 path_case_output="$(
   ulimit -t 10
-  env -i HOME="$tmp_dir/path-home-bash" PATH="$path_inherited" \
+  run_smoke_shell "$tmp_dir/path-home-bash" env -i HOME="$tmp_dir/path-home-bash" PATH="$path_inherited" \
     OH_MY_DEVENV_SMOKE_PATH_ROOT="$path_root" \
     "$bash_bin" --norc -c "$path_case_command" 2>"$tmp_dir/path-case.err"
 )" || fail_test "bash nocasematch path_reorder_front scenario exited with status $?"
@@ -765,7 +847,7 @@ mise_home="$mise_root/home"
 # The default data root comes from the XDG resolver, which has its own tests;
 # only mise's "<data root>/mise/shims" layout is asserted here.
 # shellcheck disable=SC2016
-mise_default_data="$(env -i HOME="$mise_home" bash -c 'source "$1"; oh_my_devenv_resolve_xdg_data_home' _ "$xdg_resolver")"
+mise_default_data="$(env -i HOME="$mise_home" bash -c 'source "$1"; oh_my_devenv_resolve_xdg_data_home' _ "$smoke_xdg_resolver")"
 mkdir -p "$mise_default_data/mise/shims" "$mise_root/xdg-data/mise/shims" \
   "$mise_root/mise-data/shims" "$mise_root/shims-override" "$mise_root/empty-config"
 cp "$tmp_dir/env.bash" "$mise_root/env.bash"
@@ -793,14 +875,13 @@ for mise_case in default xdg-data mise-data shims-dir; do
   esac
   for mise_shell in bash zsh; do
     # shellcheck disable=SC2016
-    actual_shims="$(env -i HOME="$mise_home" PATH=/usr/bin:/bin XDG_CONFIG_HOME="$mise_home/.config" \
+    actual_shims="$(run_smoke_shell "$mise_home" env -i HOME="$mise_home" PATH=/usr/bin:/bin XDG_CONFIG_HOME="$mise_home/.config" \
       ${mise_env[@]+"${mise_env[@]}"} \
       "$mise_shell" -c '. "$1"; printf "%s\n" "${PATH%%:*}"' _ "$mise_root/env.$mise_shell")"
     [[ "$actual_shims" == "$expected_shims" ]] \
       || fail_test "$mise_shell mise shims for $mise_case resolved to '$actual_shims'; expected '$expected_shims'"
   done
 done
-assert_smoke_shell_brew "$mise_home"
 
 smoke_phase "Rendering and checking chezmoi hooks..."
 render_stack_template_cases() {
@@ -1084,7 +1165,7 @@ for hook_platform in "${hook_platforms[@]}" "windows|$windows_chezmoi_data"; do
   fi
   for hook_template in "$repo_root"/.chezmoiscripts/*.sh.tmpl; do
     rendered_hook="$tmp_dir/hook-$hook_platform_name-$(basename "$hook_template" .tmpl)"
-    chezmoi --source="$repo_root" \
+    chezmoi --source="$smoke_source" \
       --override-data "$platform_override" \
       execute-template --file "$hook_template" >"$rendered_hook"
     syntax_check bash "$rendered_hook"
@@ -1310,7 +1391,7 @@ EOF
 cat >"$installer_fixture/bin/mise" <<'EOF'
 #!/bin/bash
 [[ "$PWD" == / && "$*" == "which go" ]] || exit 1
-printf '%s\n' "$HOME/../selected-go/bin/go"
+printf '%s\n' "${GO_EXECUTABLE_FIXTURE:-$HOME/../selected-go/bin/go}"
 EOF
 cat >"$installer_fixture/old-go/bin/go" <<'EOF'
 #!/bin/bash
@@ -1371,6 +1452,10 @@ for path_go in old-go selected-go; do
   [[ "$(grep -Fxc 'env GOBIN' "$installer_fixture/home/go.calls")" == 1 ]] \
     || fail_test 'Go installer must query the selected Go for GOBIN once'
 done
+expect_failure "$installer_fixture/go.err" env -i PATH="$installer_fixture/bin" \
+  HOME="$installer_fixture/home" NO_COLOR=1 GO_EXECUTABLE_FIXTURE="$installer_fixture/selected-go/bin" \
+  bash "$script_dir/install-go-tools.sh" "$installer_fixture/go.txt"
+assert_file_contains "$installer_fixture/go.err" "could not resolve the mise-selected Go"
 : >"$installer_fixture/home/go.calls"
 env -i PATH="$installer_fixture/bin" HOME="$installer_fixture/home" NO_COLOR=1 GO_QUERY_FIXTURE=empty \
   bash "$script_dir/install-go-tools.sh" "$installer_fixture/go.txt" >"$installer_fixture/go.out" 2>&1 \
