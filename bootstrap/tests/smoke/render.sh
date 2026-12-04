@@ -415,27 +415,61 @@ done
 bootstrap_fixture="$(run_shared_choice_bootstrap 'printf "%s\n" "${BOOTSTRAP_FIXTURE:-}"')"
 [[ "$bootstrap_fixture" == loaded ]] || fail_test "bootstrap.env did not follow the overlay inventory"
 
-# Change the shared Go path function in the source and deployed copies. All
-# three callers must follow it, and only bootstrap may create the bin directory.
-for fixture_xdg in "$shared_choice_xdg" "$shared_choice_shell_xdg"; do
-  cat >>"$fixture_xdg" <<'EOF'
-oh_my_devenv_setup_go_paths() {
-  export GOPATH="$HOME/fixture-go"
-  export GOBIN="$GOPATH/fixture-bin"
-}
+syntax_check bash "$script_dir/go-path.sh"
+syntax_check zsh "$script_dir/go-path.sh"
+shellcheck -s bash "$script_dir/go-path.sh"
+# The startup entries use the environment and must work without invoking Go.
+go_startup_log="$shared_choice_home/go-invoked"
+cat >"$shared_choice_path/go" <<'EOF'
+#!/bin/sh
+touch "$HOME/go-invoked"
+exit 99
 EOF
+chmod +x "$shared_choice_path/go"
+go_fixture_first="$shared_choice_home/first-go"
+go_fixture_second="$shared_choice_home/second-go"
+go_fixture_explicit="$shared_choice_home/explicit go bin"
+go_fixture_overlay="$shared_choice_home/overlay go bin"
+mkdir -p "$shared_choice_home/go/bin" "$go_fixture_first/bin" "$go_fixture_second/bin" \
+  "$go_fixture_explicit" "$go_fixture_overlay"
+for go_fixture_dir in "$shared_choice_home/go/bin" "$go_fixture_first/bin" "$go_fixture_second/bin" \
+  "$go_fixture_explicit" "$go_fixture_overlay"; do
+  printf '#!/bin/sh\nexit 0\n' >"$go_fixture_dir/fixture-go-tool"
+  chmod +x "$go_fixture_dir/fixture-go-tool"
 done
 # shellcheck disable=SC2016
-go_report='sh -c '\''printf "%s|%s\n" "$GOPATH" "$GOBIN"'\'''
-expected_go="$shared_choice_home/fixture-go|$shared_choice_home/fixture-go/fixture-bin"
+go_env_report='sh -c '\''printf "%s|%s\n" "${GOPATH-unset}" "${GOBIN-unset}"'\'''
 for shell_name in bash zsh; do
-  shell_go="$(run_shared_choice_shell "$shell_name" "$go_report")"
-  [[ "$shell_go" == "$expected_go" ]] || fail_test "$shell_name did not use the shared Go path function: $shell_go"
+  shell_go_env="$(run_shared_choice_shell "$shell_name" "$go_env_report")"
+  [[ "$shell_go_env" == 'unset|unset' ]] || fail_test "$shell_name exported Go defaults: $shell_go_env"
+  for go_case in default list explicit; do
+    go_inputs=()
+    case "$go_case" in
+      default) expected_go_dir="$shared_choice_home/go/bin" ;;
+      list)
+        go_inputs=(GOPATH="$go_fixture_first:$go_fixture_second")
+        expected_go_dir="$go_fixture_first/bin"
+        ;;
+      explicit)
+        go_inputs=(GOPATH="$go_fixture_first:$go_fixture_second" GOBIN="$go_fixture_explicit")
+        expected_go_dir="$go_fixture_explicit"
+        ;;
+    esac
+    startup_go_tool="$(run_shared_choice_shell "$shell_name" 'command -v fixture-go-tool' ${go_inputs[@]+"${go_inputs[@]}"} || true)"
+    [[ "$startup_go_tool" == "$expected_go_dir/fixture-go-tool" ]] \
+      || fail_test "$shell_name did not select '$expected_go_dir' for $go_case Go paths"
+  done
 done
-[[ ! -e "${expected_go#*|}" ]] || fail_test "shell startup created GOBIN"
-bootstrap_go="$(run_shared_choice_bootstrap "setup_go_env; $go_report")"
-[[ "$bootstrap_go" == "$expected_go" && -d "${expected_go#*|}" ]] \
-  || fail_test "bootstrap did not use the shared Go path function and create GOBIN: $bootstrap_go"
+go_env_overlay="$(HOME="$shared_choice_home" XDG_CONFIG_HOME="$shared_choice_home/.config" \
+  local_overlay_expand "$env_overlay_literal" exact)"
+mkdir -p "${go_env_overlay%/*}"
+printf 'export GOBIN=%q\n' "$go_fixture_overlay" >"$go_env_overlay"
+for shell_name in bash zsh; do
+  startup_go_tool="$(run_shared_choice_shell "$shell_name" 'command -v fixture-go-tool' || true)"
+  [[ "$startup_go_tool" == "$go_fixture_overlay/fixture-go-tool" ]] \
+    || fail_test "$shell_name did not use GOBIN from the env overlay"
+done
+[[ ! -e "$go_startup_log" ]] || fail_test 'shell startup invoked Go'
 
 syntax_check sh "$repo_root/dot_profile"
 syntax_check bash "$repo_root/dot_bash_profile"
@@ -752,17 +786,19 @@ check_rendered_toml() {
 
 mise_template=dot_config/mise/config.toml.tmpl
 render_stack_template_cases "$mise_template" "$tmp_dir/mise-config" '{}' true false missing '"false"'
-render_stack_template_cases "$mise_template" "$tmp_dir/windows-mise-config" "$windows_chezmoi_data" missing '"false"'
+render_stack_template_cases "$mise_template" "$tmp_dir/windows-mise-config" "$windows_chezmoi_data" true false missing '"false"'
+assert_file_not_contains "$tmp_dir/windows-mise-config.true" 'set_gobin'
 assert_file_contains "$tmp_dir/mise-config.true" 'go = '
 assert_file_not_contains "$tmp_dir/mise-config.false" 'go = '
+assert_file_contains "$tmp_dir/mise-config.true" '[settings.go]'
+assert_file_contains "$tmp_dir/mise-config.true" 'set_gobin = false'
+assert_file_not_contains "$tmp_dir/mise-config.false" 'set_gobin'
 check_rendered_toml "$tmp_dir/mise-config.true" "$mise_template"
 mise_sha256=(sha256sum)
 if ! command -v sha256sum >/dev/null 2>&1; then
   require_command shasum
   mise_sha256=(shasum -a 256)
 fi
-mise_hash_on="$("${mise_sha256[@]}" <"$tmp_dir/mise-config.true" | cut -d ' ' -f 1)"
-mise_hash_off="$("${mise_sha256[@]}" <"$tmp_dir/mise-config.false" | cut -d ' ' -f 1)"
 
 # Render every hook for synthetic platforms so each package-manager and desktop
 # template arm is syntax-checked and linted on any host.
@@ -822,7 +858,13 @@ for hook_platform in "${hook_platforms[@]}" "windows|$windows_chezmoi_data"; do
       fail_test "$stack_template rendered identically with Go on and off for $hook_platform_name"
     fi
     if [[ "$stack_template" == */run_onchange_after_40-install-runtimes.*.tmpl ]]; then
-      # Reuse the config hashes already embedded in both rendered hooks.
+      # Use the reference configuration from the same platform family.
+      mise_reference="$tmp_dir/mise-config"
+      if [[ "$hook_platform_name" == windows ]]; then
+        mise_reference="$tmp_dir/windows-mise-config"
+      fi
+      mise_hash_on="$("${mise_sha256[@]}" <"$mise_reference.true" | cut -d ' ' -f 1)"
+      mise_hash_off="$("${mise_sha256[@]}" <"$mise_reference.false" | cut -d ' ' -f 1)"
       [[ "$(sed -n "s/^# $mise_hash_label: //p" "$stack_true_render")" == "$mise_hash_on" ]] \
         || fail_test "$hook_platform_name mise config differs from the reference with Go on"
       [[ "$(sed -n "s/^# $mise_hash_label: //p" "$stack_render.false")" == "$mise_hash_off" ]] \
@@ -1080,12 +1122,14 @@ cat >"$quoted_executable" <<'STUB'
 set -eu
 source "$HOOK_RECORD"
 record_quoted_invocation "$0" "$@" >>"$HOOK_ARGV"
-if [[ "${0##*/}" == mise && "$*" == --version ]]; then
-  printf 'fixture mise\n'
-fi
+case "${0##*/}:$*" in
+  mise:--version) printf 'fixture mise\n' ;;
+  mise:which\ go) printf '%s/go\n' "${0%/*}" ;;
+  go:env\ GOBIN) printf '%s/go tools\n' "$HOME" ;;
+esac
 STUB
 chmod +x "$quoted_bin/mktemp" "$quoted_executable"
-for quoted_command in brew mise; do
+for quoted_command in brew go mise; do
   ln -s "$quoted_executable" "$quoted_bin/$quoted_command"
 done
 for quoted_child in check install-{apt,pacman,brew}-packages install-maple-mono-font \
@@ -1146,10 +1190,14 @@ check_quoted_hook() {
       record_quoted_invocation "$quoted_scripts/install-uv-tools.sh" "$quoted_manifests/ecosystem/uv-tools.txt" python-tools
       ;;
     51-*)
+      record_quoted_invocation "$quoted_bin/mise" which go
+      record_quoted_invocation "$quoted_bin/go" env GOBIN
       phase_message='Installing agent CLIs...'
       record_quoted_invocation "$quoted_scripts/install-agent-clis.sh" "$quoted_manifests/ecosystem/agent-clis.txt"
       ;;
     55-*)
+      record_quoted_invocation "$quoted_bin/mise" which go
+      record_quoted_invocation "$quoted_bin/go" env GOBIN
       phase_message='Installing shell completions...'
       record_quoted_invocation "$quoted_scripts/install-shell-completions.sh" install linux "$quoted_manifests/shell/completions.txt" go
       ;;
@@ -1215,7 +1263,13 @@ if [[ ${GOROOT+x} ]]; then
   printf 'selected Go inherited GOROOT=%s\n' "$GOROOT" >&2
   exit 1
 fi
-printf 'stub go: %s\n' "$*"
+if [[ "$*" == 'env GOBIN' ]]; then
+  printf '%s\n' "$HOME/install tools"
+else
+  printf 'stub go: %s\n' "$*"
+  [[ ! ${GOBIN+x} && ! ${GOPATH+x} ]] || exit 1
+fi
+printf '%s\n' "$*" >>"$HOME/go.calls"
 EOF
 chmod +x "$installer_fixture/bin/sudo" "$installer_fixture/bin/mise" \
   "$installer_fixture/old-go/bin/go" "$installer_fixture/selected-go/bin/go"
@@ -1231,11 +1285,16 @@ sed -n '/^stub sudo: <-v>$/d; /^stub sudo:/p' "$installer_fixture/apt.out" >"$in
 cmp -s "$installer_fixture/apt.expected" "$installer_fixture/apt.calls" \
   || fail_test "Unexpected apt package installer arguments: $(cat "$installer_fixture/apt.calls")"
 for path_go in old-go selected-go; do
+  : >"$installer_fixture/home/go.calls"
   env -i PATH="$installer_fixture/$path_go/bin:$installer_fixture/bin" HOME="$installer_fixture/home" \
     GOROOT="$installer_fixture/old-go" NO_COLOR=1 \
     bash "$script_dir/install-go-tools.sh" "$installer_fixture/go.txt" >"$installer_fixture/go.out" 2>&1 \
     || fail_test "Go installer failed with $path_go first on PATH: $(<"$installer_fixture/go.out")"
   assert_file_contains "$installer_fixture/go.out" 'stub go: install example.com/fixture@v1.2.3'
+  [[ -d "$installer_fixture/home/install tools" && ! -e "$installer_fixture/home/go/bin" ]] \
+    || fail_test 'Go installer did not create the directory from go env GOBIN'
+  [[ "$(grep -Fxc 'env GOBIN' "$installer_fixture/home/go.calls")" == 1 ]] \
+    || fail_test 'Go installer must query the selected Go for GOBIN once'
 done
 installer_bootstrap_env="$(fixture_bootstrap_env "$installer_fixture/home")"
 mkdir -p "${installer_bootstrap_env%/*}"

@@ -180,12 +180,6 @@ manifest_entries() {
   sed -e 's/#.*//' -e '/^[[:space:]]*$/d' "$manifest"
 }
 
-# Create the chosen binary directory before installing Go tools.
-setup_go_env() {
-  oh_my_devenv_setup_go_paths
-  mkdir -p "$GOBIN"
-}
-
 # Put user-local binaries, mise shims, Homebrew on macOS, and any extra
 # directories ahead of PATH for hooks that run mise-managed tools. Directories
 # need not exist yet.

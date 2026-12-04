@@ -56,18 +56,26 @@ golangci-lint and dlv, and the baseline Go environment.
 For unattended init, pass `--promptBool 'Install Go toolchain stack=false'`
 along with the answers for the other prompts.
 
+On Unix, Go's own defaults apply. The managed mise configuration disables
+mise's `GOBIN` injection when the Go stack is on. Shell startup builds the Go
+`PATH` entry from the environment. If you set `GOBIN` only with `go env -w`,
+also export the same `GOBIN` in your local `env.sh` overlay so the shell
+`PATH` follows it.
+
 To change the selection, run `chezmoi init --prompt` and answer again. You can
 also run `chezmoi edit-config` and change `go` under `[data.stacks]` in the TOML
 configuration. Run `chezmoi apply` after either method. When upgrading from a
 version before this prompt, run `chezmoi update --init`.
 
-After you turn Go off and apply, the baseline stops managing
-`GOPATH`, `GOBIN`, and its Go binary directory on `PATH`. Apply prunes the
-generated Go completions it owns. Installed mise versions and Go tool binaries
-stay on disk. An existing Windows user `Path` entry also stays, with its
-ownership record so the baseline uninstaller can remove it.
+After you turn Go off and apply, Unix shell startup stops adding the Go
+binary directory to `PATH`. The Windows profile stops setting `GOPATH` and
+`GOBIN` and stops adding the Go binary directory. An existing Windows user
+`Path` entry stays with its ownership record for the baseline uninstaller.
+Apply prunes the generated Go completions it owns. Installed mise versions and
+Go tool binaries stay on disk.
 
-For manual cleanup, record the Go binary directory before opting out. List the
+For manual cleanup, record the Go binary directory before opting out. On Unix,
+read it with `go env GOBIN`. List the
 installed versions with `mise ls go golangci-lint`. Run
 `mise uninstall go@<version> golangci-lint@<version>` for the versions you no
 longer use, or use `mise prune` to remove versions unused by all tracked

@@ -108,6 +108,8 @@ The upgrade path for an existing machine is one command: `chezmoi update --init`
 | Unix hooks 50 and 55, `check.sh` | They call `setup_go_env` and add `GOBIN` to `PATH` only when the stack is on. `setup_go_env` creates the `GOBIN` directory, so an off machine must not call it. `check.sh` sets up the core `PATH` first, reads the flag, and then sets up Go if needed. |
 | Windows PowerShell helpers | See D10. |
 
+> 2026-12-04 decision: Unix drops the environment defaults recorded in this table. Go-aware bootstrap steps query Go for its install directory, and shell startup derives a PATH entry from the inherited or overlay environment. The Go stack disables mise's `GOBIN` injection on Unix.
+
 The completions column changes a manifest format. Update every consumer of that contract in the same change:
 
 - `install-shell-completions.sh` and the Windows `completions.ps1` reader validate the whole manifest before any change: column count, duplicates, and unknown stack names.

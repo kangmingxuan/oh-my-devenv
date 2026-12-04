@@ -74,6 +74,8 @@ cp -R "$repo_root/bootstrap/manifests" "$stack_source/bootstrap/"
 stack_uv_manifest="$stack_source/bootstrap/manifests/ecosystem/uv-tools.txt"
 stack_shell_manifest="$stack_source/bootstrap/manifests/shell/completions.txt"
 stack_completion_dir="$stack_home/.local/share/zsh/site-functions"
+stack_go_bin_dir="$stack_home/go tool binaries"
+printf 'example.invalid/smoke/fixture-tool@v1.2.3\n' >"$stack_source/bootstrap/manifests/ecosystem/go-tools.txt"
 cat >"$stack_shell_manifest" <<'EOF'
 uv
 dlv	go
@@ -103,7 +105,7 @@ cp "$repo_root"/.chezmoiscripts/run_onchange_after_{40,50,51}-*.sh.tmpl \
   "$repo_root/.chezmoiscripts/run_after_60-check.sh.tmpl" "$stack_source/.chezmoiscripts/"
 cp "$repo_root/dot_config/mise/config.toml.tmpl" "$stack_source/dot_config/mise/"
 map_smoke_brew_prefixes "$xdg_resolver" "$stack_source" >"$stack_source/dot_local/share/oh-my-devenv/xdg.sh"
-cp "$script_dir"/{common,local-overlays,go-tools,stack-selection,uv-tools,install-shell-completions,install-agent-clis}.sh "$stack_source/bootstrap/scripts/"
+cp "$script_dir"/{common,local-overlays,go-tools,stack-selection,uv-tools,install-go-tools,install-shell-completions,install-agent-clis}.sh "$stack_source/bootstrap/scripts/"
 stack_agent_manifest="$stack_source/bootstrap/manifests/ecosystem/agent-clis.txt"
 printf 'agy\thttps://installer.invalid/unix\thttps://installer.invalid/windows\n' >"$stack_agent_manifest"
 mkdir -p "$stack_home/stubs"
@@ -137,17 +139,30 @@ if [[ "$*" == "install --yes" ]]; then
   else
     printf 'mise install from %s\n' "$PWD" >>"$STACK_CALLS"
   fi
+elif [[ "$*" == "which go" && "$PWD" == / ]]; then
+  printf '%s/stubs/go\n' "$HOME"
 else
   printf '#compdef mise\n'
 fi
 EOF
 chmod +x "$stack_home/.local/bin/mise"
-cat >"$stack_source/bootstrap/scripts/install-go-tools.sh" <<'EOF'
+cat >"$stack_home/stubs/go" <<'EOF'
 #!/bin/bash
 set -euo pipefail
-printf 'go tools\n' >>"$STACK_CALLS"
-printf 'retained binary\n' >"$GOBIN/fixture-tool"
+[[ ! ${GOBIN+x} && ! ${GOPATH+x} ]]
+case "$*" in
+  'env GOBIN')
+    printf '%s\n' "$*" >>"$HOME/go.env.calls"
+    printf '%s\n' "$STACK_GO_BIN_DIR"
+    ;;
+  'install example.invalid/smoke/fixture-tool@v1.2.3')
+    printf 'go tools\n' >>"$STACK_CALLS"
+    printf 'retained binary\n' >"$STACK_GO_BIN_DIR/fixture-tool"
+    ;;
+  *) exit 99 ;;
+esac
 EOF
+chmod +x "$stack_home/stubs/go"
 cat >"$stack_source/bootstrap/scripts/install-uv-tools.sh" <<'EOF'
 #!/bin/bash
 set -euo pipefail
@@ -186,7 +201,7 @@ apply_stack_fixture() {
     downloads_before="$(grep -Fxc 'agent download' "$stack_calls" || true)"
   fi
   env -i HOME="$stack_home" PATH="$stack_home/stubs:/usr/bin:/bin" NO_COLOR=1 STACK_CALLS="$stack_calls" \
-    XDG_DATA_HOME="$stack_home/.local/share" OH_MY_DEVENV_SMOKE_COMPLETION_ROOT="$completion_system_fixture" \
+    STACK_GO_BIN_DIR="$stack_go_bin_dir" XDG_DATA_HOME="$stack_home/.local/share" OH_MY_DEVENV_SMOKE_COMPLETION_ROOT="$completion_system_fixture" \
     "$stack_chezmoi" --config="$stack_config" --source="$stack_source" --destination="$stack_home" \
     --persistent-state="$stack_home.boltdb" --override-data "{\"chezmoi\":$supported_linux_chezmoi_data$override_stacks}" apply || apply_status=$?
   if [[ "$agents_enabled" == false && "$(grep -Fxc 'agent download' "$stack_calls" || true)" != "$downloads_before" ]]; then
@@ -226,7 +241,8 @@ assert_python_completions() {
   done <<<"$python_completion_paths"
 }
 apply_stack_fixture false >"$tmp_dir/stack-clean-off.log" 2>&1
-[[ ! -e "$stack_home/go/bin" ]] || fail_test 'Go-off apply created GOBIN'
+[[ ! -e "$stack_go_bin_dir" && ! -e "$stack_home/go.env.calls" ]] \
+  || fail_test 'Go-off apply queried Go or created its bin directory'
 assert_uv_sync "$core_uv_specs" 0
 for optional_uv_tool in ruff basedpyright; do
   [[ ! -e "$stack_home/uv-bin/$optional_uv_tool" ]] || fail_test "Clean Python-tools-off apply installed $optional_uv_tool"
@@ -234,9 +250,11 @@ done
 assert_python_completions absent 'Clean Python-tools-off apply'
 assert_file_not_contains "$stack_calls" 'go tools'
 apply_stack_fixture true >"$tmp_dir/stack-on.log" 2>&1
+[[ "$(grep -Fxc 'env GOBIN' "$stack_home/go.env.calls")" == 2 && ! -e "$stack_home/go/bin" ]] \
+  || fail_test 'Go-on apply must query Go once in the installer and once in hook 55'
 printf '# user\n' >"$stack_completion_dir/_stack-neighbor"
 apply_stack_fixture false >"$tmp_dir/stack-off.log" 2>&1
-assert_file_contains "$stack_home/go/bin/fixture-tool" 'retained binary'
+assert_file_contains "$stack_go_bin_dir/fixture-tool" 'retained binary'
 assert_file_contains "$stack_completion_dir/_stack-neighbor" '# user'
 while IFS=$'\t' read -r stack_command stack_owner; do
   if [[ "$stack_owner" == go ]]; then
@@ -476,8 +494,8 @@ printf '%s\n' "$stack_native_command" >"$stack_home/native-command"
 cat >>"$stack_source/bootstrap/scripts/check.sh" <<'EOF'
 bootstrap_dir="${BASH_SOURCE[0]%/*}/.."
 source "$bootstrap_dir/scripts/common.sh"
-setup_go_env
-export_tool_path "$GOBIN"
+source "$bootstrap_dir/scripts/go-tools.sh"
+setup_go_tool_path
 bash "$bootstrap_dir/scripts/install-shell-completions.sh" check linux \
   "$bootstrap_dir/manifests/shell/completions.txt" "$2"
 EOF

@@ -107,6 +107,8 @@ chezmoi 逐个 apply 条目，并在 apply 某个条目时才渲染它。所以�
 | Unix hook 50 和 55、`check.sh` | 只在栈开启时调用 `setup_go_env` 并把 `GOBIN` 加入 `PATH`。`setup_go_env` 会创建 `GOBIN` 目录，所以关闭状态的机器不能调用它。`check.sh` 先设置核心 `PATH`，读取开关，再按需设置 Go。 |
 | Windows PowerShell 辅助脚本 | 见 D10。 |
 
+> 2026-12-04 决定：Unix 停止设置表中记录的环境变量默认值。使用 Go 的引导步骤向 Go 查询安装目录，shell 启动时根据继承的环境或 overlay 确定 PATH 条目。Unix 的 Go 栈关闭 mise 的 `GOBIN` 注入。
+
 补全的新列改变了清单格式。在同一个改动中更新这个契约的所有使用方：
 
 - `install-shell-completions.sh` 和 Windows 的 `completions.ps1` 读取器在任何改动之前校验整个清单：列数、重复项和未知的栈名。

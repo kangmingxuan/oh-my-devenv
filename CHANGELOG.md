@@ -17,17 +17,22 @@ versioning and release policy lives in
 - On the next macOS apply, hook 10 runs once because its Homebrew check changed.
   It backs up pre-existing managed files before applying the configuration.
 - On the next macOS or supported Linux apply, hooks 20, 25, 30, 40, and 50 rerun
-  once because the shared Unix bootstrap code changed. Hook 22 also reruns when
-  the desktop baseline is selected. It only warns on Linux platforms where
-  desktop installation is unavailable. Hook 51 also reruns when the agents
-  stack is enabled.
-
-- On the next macOS, Linux, or Windows apply, hook 50 reruns once because its
-  stack selection helper changed. The Unix uv helper also changed. With the Go
-  stack enabled, hook 50 runs `go install` for every Go manifest entry.
-- On a supported Linux desktop with the desktop baseline enabled, hook 22 reruns
-  once because its font helper changed. It runs `apt-get update` and
-  `apt-get install`, or `pacman -S --needed`, and can prompt for sudo.
+  once because the shared Unix bootstrap code changed. Hook 20 runs the system
+  package installer, which can prompt for sudo on Linux. Hook 25 syncs shell
+  assets. Hooks 30 and 40 set up mise and install selected runtimes. Hook 50
+  syncs ecosystem tools and runs `go install` for every Go manifest entry when
+  the Go stack is enabled.
+- Hook 22 reruns when the desktop baseline is selected. It can prompt for sudo
+  to install packages on a supported Linux desktop. It emits a warning where
+  desktop installation is unavailable. Hook 51 reruns the agent CLI installers
+  when the agents stack is enabled.
+- Unix shells no longer export `GOPATH` or `GOBIN`. Scripts that read these
+  variables see empty values unless another source sets them. The Go stack
+  disables mise's per-version `GOBIN` injection, so `go install` uses Go's
+  own defaults and honors `go env -w` settings. Export a saved custom `GOBIN`
+  in the shell `env.sh` overlay to use that directory on PATH.
+- On the next Windows apply, hook 50 reruns once because its stack selection
+  helper changed. With the Go stack enabled, it installs every Go manifest entry.
 - Use the `Install desktop baseline` key for `--promptBool` whenever unattended
   init asks the desktop question, including `chezmoi init --prompt`. Update
   commands that use one of these previous keys.

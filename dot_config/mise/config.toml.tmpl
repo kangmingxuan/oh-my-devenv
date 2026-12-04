@@ -1,3 +1,4 @@
+{{- $stackGo := eq (includeTemplate "stack-enabled" (dict "data" . "name" "go")) "true" -}}
 # Shared egress IPs (VMs, CI, corporate NAT) routinely exhaust GitHub's
 # anonymous API rate limit during attestation verification.
 [settings]
@@ -10,8 +11,14 @@ idiomatic_version_file_enable_tools = ["python"]
 [settings.aqua]
 github_attestations = false
 
+{{ if and $stackGo (ne .chezmoi.os "windows") -}}
+[settings.go]
+# Let Go choose its own install directory.
+set_gobin = false
+
+{{ end -}}
 [tools]
-{{- if eq (includeTemplate "stack-enabled" (dict "data" . "name" "go")) "true" }}
+{{- if $stackGo }}
 go = "1.27.1"
 golangci-lint = "v2.14.0"
 {{- end }}

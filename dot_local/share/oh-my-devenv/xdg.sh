@@ -69,12 +69,6 @@ oh_my_devenv_brew_command() {
   fi
 }
 
-# Keep explicit Go paths and derive the binary directory from the chosen root.
-oh_my_devenv_setup_go_paths() {
-  export GOPATH="${GOPATH:-$HOME/go}"
-  export GOBIN="${GOBIN:-$GOPATH/bin}"
-}
-
 oh_my_devenv_source_env_file() {
   local env_file="$1"
   local expected_xdg_config_home="$XDG_CONFIG_HOME"

@@ -147,8 +147,7 @@ binary cannot pass the preflight:
   go_entries=""
   if [[ " $enabled_stacks " == *" go "* ]]; then
     go_entries="$(manifest_entries bootstrap/manifests/ecosystem/go-tools.txt)" || exit 1
-    setup_go_env
-    export_tool_path "$GOBIN"
+    setup_go_tool_path || exit 1
   else
     export_tool_path
   fi

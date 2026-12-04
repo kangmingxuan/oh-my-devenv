@@ -81,10 +81,12 @@ if [[ "$agents" == true ]]; then
   step "Verify agent CLIs in a fresh managed Bash session"
   # shellcheck source=bootstrap/scripts/install-agent-clis.sh
   source "$script_dir/install-agent-clis.sh"
+  # shellcheck source=bootstrap/scripts/go-path.sh
+  source "$script_dir/go-path.sh"
   # Let the fresh shell load its own managed and vendor paths. Keep system,
   # Homebrew, and unrelated runner directories available to its startup files.
   managed_paths=(
-    "$HOME/bin" "$HOME/.local/bin" "$HOME/go/bin" "${GOBIN:-${GOPATH:-$HOME/go}/bin}"
+    "$HOME/bin" "$HOME/.local/bin" "$(oh_my_devenv_go_path_entry)"
     "$HOME/.local/share/mise/shims" "$(oh_my_devenv_mise_shims_dir)"
     "${CODEX_INSTALL_DIR:-}" "${HERDR_INSTALL_DIR:-}"
   )
