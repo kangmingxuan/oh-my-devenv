@@ -265,7 +265,7 @@ Describe 'Windows phase 4 helpers' -Skip:(-not $IsWindows) {
         }
 
         It 'uses the quoted first workspace reported by Go when GOBIN is empty' {
-            $first = Join-Path $TestDrive 'first; workspace'
+            $first = Join-Path $TestDrive 'first workspace'
             $second = Join-Path $TestDrive 'second workspace'
             Mock Invoke-NativeCommand { @{ Stdout = "`n" } } -ParameterFilter {
                 $Executable -ceq 'managed-go.exe' -and ($Arguments -join ' ') -ceq 'env GOBIN'
@@ -274,6 +274,25 @@ Describe 'Windows phase 4 helpers' -Skip:(-not $IsWindows) {
                 $Executable -ceq 'managed-go.exe' -and ($Arguments -join ' ') -ceq 'env GOPATH'
             }
             Get-GoToolBin -GoExecutable 'managed-go.exe' | Should -BeExactly (Join-Path $first 'bin')
+        }
+
+        It 'rejects <Setting> with a semicolon before creating the Go bin or installing tools' -ForEach @(
+            @{ Setting = 'GOBIN'; UseGoBin = $true }
+            @{ Setting = 'GOPATH'; UseGoBin = $false }
+        ) {
+            $workspace = Join-Path $TestDrive 'first; workspace'
+            $directory = Join-Path $workspace 'bin'
+            [IO.File]::WriteAllText($manifest, 'example.com/fixture@v1.2.3')
+            Mock Invoke-NativeCommand {
+                @{ Stdout = if ($UseGoBin) { "$directory`n" } else { "`n" } }
+            } -ParameterFilter { ($Arguments -join ' ') -ceq 'env GOBIN' }
+            Mock Invoke-NativeCommand {
+                @{ Stdout = '"{0}";{1}' -f $workspace, (Join-Path $TestDrive 'another workspace') }
+            } -ParameterFilter { ($Arguments -join ' ') -ceq 'env GOPATH' }
+            $failure = "*'$directory' contains a semicolon. Set GOBIN or the first GOPATH workspace*"
+            { Install-GoTool -ManifestPath $manifest } | Should -Throw $failure
+            [IO.Directory]::Exists($directory) | Should -BeFalse
+            Should -Invoke Invoke-NativeCommand -Times 0 -Exactly -ParameterFilter { $Arguments[0] -ceq 'install' }
         }
 
         It 'rejects an empty first Go workspace without selecting a later entry' {

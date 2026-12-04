@@ -49,6 +49,9 @@ versioning and release policy lives in
   `profile.local.ps1` when it must take precedence. In a new PowerShell
   session, verify the selected executable with `(Get-Command gopls).Source`
   if `gopls` is installed.
+- Windows bootstrap rejects Go bin directories that contain a semicolon.
+  PowerShell startup skips the directory and warns once. Set `GOBIN` or the
+  first `GOPATH` workspace to a directory without semicolons.
 - A Windows shell started before the upgrade can still export the old Go
   defaults. Clear those inherited defaults in the shell that runs the upgrade
   to use your saved Go settings. Keep deliberately exported overrides.
@@ -69,6 +72,8 @@ versioning and release policy lives in
   enabled. It reconciles WinGet desktop packages and the managed font. Hook
   51 reruns with the agents stack enabled and installs agents with missing
   launchers. The shared mise template change leaves Unix hooks unchanged.
+  Hook 15 still runs on every apply. It checks the Go Path entry before
+  editing the profile or writing the user Path.
 - Use the `Install desktop baseline` key for `--promptBool` whenever unattended
   init asks the desktop question, including `chezmoi init --prompt`. Update
   commands that use one of these previous keys.

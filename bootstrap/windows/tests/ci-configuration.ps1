@@ -25,6 +25,7 @@ $helpers = Split-Path -Parent $PSScriptRoot
 # Isolate in-process information-stream captures from the runner's terminal.
 $env:NO_COLOR = '1'
 . (Join-Path $PSScriptRoot 'fixtures/output-expected.ps1')
+. (Join-Path $PSScriptRoot 'fixtures/go-profile-path.ps1')
 $fixtureOutput = @(Read-OutputGolden)
 
 function Get-FixtureOutputLabel {
@@ -79,8 +80,36 @@ function Set-FixtureText {
     [IO.File]::WriteAllText($Path, $Content)
 }
 
+function Assert-FixtureGoDefault {
+    param(
+        [string]$ReportedGoBin,
+        [string]$ReportedGoPath,
+        [string]$MiseInstallDirectory,
+        [string]$ResolvedGoBin,
+        [string]$UserGoBin
+    )
+
+    $workspace = Get-FirstGoWorkspace -PathList $ReportedGoPath
+    if (-not $workspace -or -not $MiseInstallDirectory) {
+        throw "Expected a Go workspace and a mise install directory. Found '$ReportedGoPath' and '$MiseInstallDirectory'."
+    }
+    $expected = Join-Path $workspace 'bin'
+    $expectedKey = ConvertTo-PathKey $expected
+    $miseKey = ConvertTo-PathKey $MiseInstallDirectory
+    $actualKey = ConvertTo-PathKey $(if ($ReportedGoBin) { $ReportedGoBin } else { $expected })
+    if ($actualKey -ceq $miseKey -or $actualKey.StartsWith("$miseKey/", [StringComparison]::Ordinal)) {
+        throw "Go reported a bin directory under the mise install directory '$MiseInstallDirectory'. Reported '$ReportedGoBin'."
+    }
+    if ($actualKey -cne $expectedKey) {
+        throw "Go reported GOBIN '$ReportedGoBin'. Expected an empty value or '$expected'."
+    }
+    if ((ConvertTo-PathKey $ResolvedGoBin) -cne $expectedKey -or (ConvertTo-PathKey $UserGoBin) -cne $expectedKey) {
+        throw "Expected Go's default '$expected'. The production lookup returned '$ResolvedGoBin' and the user Path entry is '$UserGoBin'."
+    }
+}
+
 function Assert-FixtureGoEnvironment {
-    param([string]$GoExecutable, [string]$Directory)
+    param([string]$GoExecutable, [string]$Directory, [string]$ProfileSource)
 
     $originalSettings = @{ GOENV = $env:GOENV; GOBIN = $env:GOBIN; GOPATH = $env:GOPATH }
     try {
@@ -97,18 +126,50 @@ function Assert-FixtureGoEnvironment {
 
         if ($IsWindows) {
             $env:GOENV = 'off'
-            $workspace = Join-Path $Directory 'Go; workspace'
-            $env:GOPATH = '"{0}";{1}' -f $workspace, (Join-Path $Directory 'another workspace')
+            $workspace = Join-Path $Directory 'Go workspace'
+            $second = Join-Path $Directory 'another workspace'
+            $env:GOPATH = '"{0}";{1}' -f $workspace, $second
             $expected = Join-Path $workspace 'bin'
             $actual = Get-GoToolBin -GoExecutable $GoExecutable
             if ((ConvertTo-PathKey $actual) -cne (ConvertTo-PathKey $expected) -or
                 (ConvertTo-PathKey (Get-DefaultGoBin)) -cne (ConvertTo-PathKey $expected)) {
                 throw "Expected the Go install and profile PATH directories to use the first quoted workspace '$expected'."
             }
+
+            $workspace = Join-Path $Directory 'Go; workspace'
+            $env:GOPATH = '"{0}";{1}' -f $workspace, $second
+            $bin = Join-Path $workspace 'bin'
+            $diagnostic = Get-GoBinPathError -Directory $bin
+            foreach ($lookup in @({ Get-GoToolBin -GoExecutable $GoExecutable }, { Get-ManagedProfilePathEntry -Go })) {
+                try {
+                    $null = & $lookup
+                    throw "Expected the Go Path validation to reject '$bin'."
+                } catch {
+                    if ($_.Exception.Message -cne $diagnostic) { throw }
+                }
+            }
+            $profileDirectory = Join-Path $Directory 'isolated-go-profile'
+            $probe = Get-FixtureGoProfileState -Source $ProfileSource -Directory $profileDirectory -GoPath $env:GOPATH
+            $expectedPath = (@(Get-ManagedProfilePathEntry) + $probe.InitialPath) -join ';'
+            if ($probe.Path -cne $expectedPath -or $probe.Warnings.Count -ne 1 -or $probe.Warnings[0] -cne $diagnostic) {
+                throw "Expected startup to warn once and skip the Go directory '$bin'."
+            }
         }
     } finally {
         foreach ($name in $originalSettings.Keys) {
-            [Environment]::SetEnvironmentVariable($name, $originalSettings[$name])
+            $variable = "Env:$name"
+            $originalValue = $originalSettings[$name]
+            if ($null -eq $originalValue) {
+                Remove-Item -LiteralPath $variable -ErrorAction SilentlyContinue
+            } else {
+                Set-Item -LiteralPath $variable -Value $originalValue
+            }
+        }
+        foreach ($name in $originalSettings.Keys) {
+            if ((Test-Path -LiteralPath "Env:$name") -ne ($null -ne $originalSettings[$name]) -or
+                [Environment]::GetEnvironmentVariable($name) -cne $originalSettings[$name]) {
+                throw "Could not restore environment variable '$name' after probing Go settings."
+            }
         }
     }
 }
@@ -842,7 +903,8 @@ try {
     $sshOverlayRow = $overlays | Where-Object { $_.Id -ceq 'ssh_config' }
     if (-not $sshOverlayRow) { throw "Missing ssh_config row in '$overlayManifest'. Update the CI SSH overlay fixture." }
     $sshRelativePath = (Expand-LocalOverlayLocation -Location $sshOverlayRow.Location).Replace('*', 'oh-my-devenv-fixture')
-    if (-not (Test-LocalOverlay -RelativePath $sshRelativePath -Overlays @($sshOverlayRow))) {
+    if ($sshRelativePath -match '[?*\[\]]' -or
+        -not (Test-LocalOverlay -RelativePath $sshRelativePath -Overlays @($sshOverlayRow))) {
         throw "SSH fixture '$sshRelativePath' does not match row '$($sshOverlayRow.Id)' at '$($sshOverlayRow.Location)' in '$overlayManifest'. Update the CI SSH fixture name."
     }
     $sshOverlay = Join-Path $destination $sshRelativePath
@@ -1057,15 +1119,27 @@ function prompt {{ 'overlay prompt> ' }}
             WorkingDirectory = "$env:SystemDrive\"
         }
         $goBinSetting = (Invoke-NativeCommand @goDefaults -Arguments @('exec', '--', 'go', 'env', 'GOBIN')).Stdout.Trim()
-        if ($goBinSetting) { throw "mise injected GOBIN. Expected Go's empty default. Reported '$goBinSetting'." }
         $goWorkspace = (Invoke-NativeCommand @goDefaults -Arguments @('exec', '--', 'go', 'env', 'GOPATH')).Stdout.Trim()
-        if (-not $goWorkspace -or
-            (ConvertTo-PathKey (Join-Path $goWorkspace 'bin')) -cne (ConvertTo-PathKey $managedPath[-1])) {
-            throw "The persisted Go Path entry '$($managedPath[-1])' differs from Go's default workspace '$goWorkspace'."
+        $miseGoDirectory = (Invoke-NativeCommand @goDefaults -Arguments @('where', 'go')).Stdout.Trim()
+        $goExecutable = Get-MiseToolExecutable -Name go
+        $originalGoEnv = $env:GOENV
+        try {
+            $env:GOENV = 'off'
+            $resolvedGoBin = Get-GoToolBin -GoExecutable $goExecutable
+        } finally {
+            $env:GOENV = $originalGoEnv
+        }
+        $userGoBin = $managedPath[-1]
+        Assert-FixtureGoDefault -ReportedGoBin $goBinSetting -ReportedGoPath $goWorkspace -MiseInstallDirectory $miseGoDirectory `
+            -ResolvedGoBin $resolvedGoBin -UserGoBin $userGoBin
+        $userPath = Read-UserPath -RegistryPath $pathTarget.RegistryPath
+        if (@(Get-MissingUserPathEntry -PathValue $userPath -Entries @($userGoBin)).Count) {
+            throw "Go's default directory '$userGoBin' is missing from the persisted user Path."
         }
         Write-Host 'mise Go reported its default GOBIN and GOPATH.'
-        Assert-FixtureGoEnvironment -GoExecutable (Get-MiseToolExecutable -Name go) -Directory $fixture
-        Write-Host 'mise Go honored saved GOBIN and the first quoted GOPATH workspace.'
+        Assert-FixtureGoEnvironment -GoExecutable $goExecutable -Directory $fixture `
+            -ProfileSource (Split-Path -Parent $profileBody)
+        Write-Host 'mise Go honored saved GOBIN and quoted GOPATH. Bootstrap rejected a semicolon in the Go bin directory.'
     } else {
         $fixtureGoBin = Get-GoToolBin -GoExecutable (Get-MiseToolExecutable -Name go)
         Update-HookPath -Managed -GoBin $fixtureGoBin

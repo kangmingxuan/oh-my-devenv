@@ -11,6 +11,7 @@ BeforeAll {
     . (Join-Path $helpers 'backup.ps1')
     . (Join-Path $helpers 'profile.ps1')
     . (Join-Path $helpers 'local-overlays.ps1')
+    . (Join-Path $PSScriptRoot 'fixtures/go-profile-path.ps1')
 }
 
 Describe 'PowerShell version floor' {
@@ -31,25 +32,38 @@ Describe 'PowerShell version floor' {
         $floor = $owner.Groups['floor'].Value
 
         function Assert-FixturePowerShellFloor {
-            param([string]$Content, [string]$Site)
+            param([string]$Content, [string]$Site, [switch]$RequirePair)
 
             $guards = [regex]::Matches($Content, $guard)
             $diagnostics = [regex]::Matches($Content, $message)
-            if ($guards.Count -ne 1 -or $diagnostics.Count -ne 1) {
+            if ($RequirePair -and ($guards.Count -ne 1 -or $diagnostics.Count -ne 1)) {
                 throw "Expected one recognizable PowerShell guard and diagnostic in '$Site'."
             }
-            if ($guards[0].Groups['floor'].Value -cne $floor) {
-                throw "The PowerShell guard in '$Site' must require $floor."
+            foreach ($copy in $guards) {
+                if ($copy.Groups['floor'].Value -cne $floor) {
+                    throw "The PowerShell guard in '$Site' must require $floor."
+                }
             }
-            if ($diagnostics[0].Groups['floor'].Value -cne $floor) {
-                throw "The PowerShell diagnostic in '$Site' must name $floor."
+            foreach ($copy in $diagnostics) {
+                if ($copy.Groups['floor'].Value -cne $floor) {
+                    throw "The PowerShell diagnostic in '$Site' must name $floor."
+                }
             }
         }
     }
 
     It 'keeps executable checks and their messages aligned with the Windows banner' {
         foreach ($site in $sites) {
-            Assert-FixturePowerShellFloor -Content ([IO.File]::ReadAllText((Join-Path $root $site))) -Site $site
+            Assert-FixturePowerShellFloor -Content ([IO.File]::ReadAllText((Join-Path $root $site))) -Site $site -RequirePair
+        }
+        $directories = '.chezmoiscripts', 'bootstrap/windows', '.github/workflows', 'dot_config/oh-my-devenv/powershell'
+        $paths = $directories | ForEach-Object { Join-Path $root $_ }
+        foreach ($file in Get-ChildItem -LiteralPath $paths -Recurse -File -Include '*.ps1', '*.ps1.tmpl', '*.yml', '*.yaml') {
+            $site = [IO.Path]::GetRelativePath($root, $file.FullName).Replace('\', '/')
+            if ($site.StartsWith('bootstrap/windows/tests/', [StringComparison]::OrdinalIgnoreCase) -or $site -cin $sites) {
+                continue
+            }
+            Assert-FixturePowerShellFloor -Content ([IO.File]::ReadAllText($file.FullName)) -Site $site
         }
     }
 
@@ -57,7 +71,7 @@ Describe 'PowerShell version floor' {
         $site = 'bootstrap/windows/check.ps1'
         $content = [IO.File]::ReadAllText((Join-Path $root $site))
         $mutant = [regex]::Replace($content, $message, 'PowerShell 8 or later')
-        { Assert-FixturePowerShellFloor -Content $mutant -Site $site } | Should -Throw '*PowerShell diagnostic*'
+        { Assert-FixturePowerShellFloor -Content $mutant -Site $site -RequirePair } | Should -Throw '*PowerShell diagnostic*'
     }
 }
 
@@ -332,7 +346,7 @@ Describe 'Go binary directory' {
     }
 
     It 'uses the quoted first Windows GOPATH entry and skips an empty first entry' {
-        $first = Join-Path $TestDrive 'first; Go workspace'
+        $first = Join-Path $TestDrive 'first Go workspace'
         $second = Join-Path $TestDrive 'second Go workspace'
         $originalGoPath = $env:GOPATH
         $originalGoBin = $env:GOBIN
@@ -350,6 +364,30 @@ Describe 'Go binary directory' {
 }
 
 Describe 'Fresh profile probe' {
+    It 'skips a Go directory with a semicolon from <Setting> and warns once' -ForEach @(
+        @{ Setting = 'quoted GOPATH'; SetByOverlay = $false }
+        @{ Setting = 'overlay GOBIN'; SetByOverlay = $true }
+    ) {
+        $source = Join-Path $PSScriptRoot '../../../dot_config/oh-my-devenv/powershell'
+        $directory = Join-Path $TestDrive 'isolated profile'
+        $workspace = Join-Path $TestDrive 'first; Go workspace'
+        $badBin = Join-Path $workspace 'bin'
+        $other = Join-Path $TestDrive 'another workspace'
+        $safe = Join-Path $TestDrive 'safe Go bin'
+        $settings = @{ Source = $source; Directory = $directory; GoPath = ('"{0}";{1}' -f $workspace, $other) }
+        $expectedPath = @(Get-ManagedProfilePathEntry)
+        if ($SetByOverlay) {
+            $settings.GoBin = $safe
+            $settings.Overlay = '$env:GOBIN = ''{0}''' -f $badBin.Replace("'", "''")
+            $expectedPath += $safe
+        }
+        $probe = Get-FixtureGoProfileState @settings
+        $probe.Path | Should -BeExactly (($expectedPath + $probe.InitialPath) -join ';')
+        $probe.Warnings.Count | Should -Be 1
+        $probe.Warnings[0] | Should -Match ([regex]::Escape($badBin))
+        $probe.Warnings[0] | Should -Match 'Set GOBIN or the first GOPATH workspace'
+    }
+
     It 'reports generated completions only when the child ran a probe' {
         $profilePath = Join-Path $TestDrive 'profile.ps1'
         $directory = Join-Path $TestDrive '.config/oh-my-devenv/powershell'

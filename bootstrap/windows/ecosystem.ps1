@@ -29,11 +29,12 @@ function Get-GoToolBin {
         if (-not $firstWorkspace -or -not [IO.Path]::IsPathFullyQualified($firstWorkspace) -or $goPath -match '[\r\n]') {
             throw "'$GoExecutable env GOPATH' did not report a valid workspace. Reported '$goPath'."
         }
-        return Join-Path $firstWorkspace 'bin'
-    }
-    if (-not [IO.Path]::IsPathFullyQualified($directory) -or $directory -match '[\r\n]') {
+        $directory = Join-Path $firstWorkspace 'bin'
+    } elseif (-not [IO.Path]::IsPathFullyQualified($directory) -or $directory -match '[\r\n]') {
         throw "'$GoExecutable env GOBIN' did not report a valid install directory. Reported '$directory'."
     }
+    $pathError = Get-GoBinPathError -Directory $directory
+    if ($pathError) { throw $pathError }
     $directory
 }
 

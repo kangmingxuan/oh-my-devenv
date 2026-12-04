@@ -52,7 +52,7 @@ function Get-MissingUserPathEntry {
         [void]$keys.Add((Get-UserPathEntryKey -Entry $entry -PathValue $PathValue))
     }
     foreach ($entry in $Entries) {
-        if (-not [IO.Path]::IsPathFullyQualified($entry) -or $entry.Contains(';')) {
+        if (-not [IO.Path]::IsPathFullyQualified($entry) -or (Test-PathEntryHasSeparator -Entry $entry)) {
             throw "Managed Path entry '$entry' must be a fully qualified directory without semicolons."
         }
         $resolved = [IO.Path]::GetFullPath($entry)
@@ -69,7 +69,7 @@ function Read-UserPathRecord {
         return
     }
     if ($record -isnot [array] -or ($record | Where-Object {
-        $_ -isnot [string] -or -not [IO.Path]::IsPathFullyQualified($_) -or $_.Contains(';')
+        $_ -isnot [string] -or -not [IO.Path]::IsPathFullyQualified($_) -or (Test-PathEntryHasSeparator -Entry $_)
     })) {
         throw "Invalid managed user Path record '$StatePath'."
     }
