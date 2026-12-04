@@ -23,7 +23,15 @@ if ($PSVersionTable.PSVersion -lt [version]'7.6') { throw 'PowerShell 7.6 or lat
 $options = @{ Action = $Action; ManifestPath = $ManifestPath; LocalData = Get-CompletionLocalData -Destination $Destination }
 if ($PSBoundParameters.ContainsKey('EnabledStacks')) {
     $options.EnabledStacks = $EnabledStacks
-    if ($Action -ne 'list') { Update-HookPath -Managed -Go:('go' -cin $EnabledStacks) }
+    if ($Action -ne 'list') {
+        Update-HookPath -Managed
+        if ('go' -cin $EnabledStacks) {
+            . (Join-Path $PSScriptRoot 'mise.ps1')
+            . (Join-Path $PSScriptRoot 'ecosystem.ps1')
+            $go = Get-MiseToolExecutable -Name go
+            Update-HookPath -Managed -GoBin (Get-GoToolBin -GoExecutable $go)
+        }
+    }
 }
 if ($Action -eq 'install') { Write-LogPhase -Message 'Installing shell completions...' }
 Invoke-PowerShellCompletion @options

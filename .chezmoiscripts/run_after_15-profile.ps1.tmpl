@@ -20,9 +20,10 @@ $homeDirectory = {{ includeTemplate "powershell-literal" .chezmoi.homeDir }}
 $profilePath = Get-HookProfilePath -Destination $destination -HomeDirectory $homeDirectory
 $backupRoot = Get-HookBackupRoot -Destination $destination -HomeDirectory $homeDirectory
 $pathTarget = Get-HookUserPathTarget -Destination $destination -HomeDirectory $homeDirectory
+$entries = @(Get-ManagedProfilePathEntry -Go:${{ $stackGo }})
 Add-ManagedProfileLine -ProfilePath $profilePath -Destination $destination -BackupRoot $backupRoot
 if ($pathTarget.RegistryPath -ne 'Environment') {
-    Add-ManagedUserPath @pathTarget -Entries @(Get-ManagedProfilePathEntry -Go:${{ $stackGo }}) -Notify {}
+    Add-ManagedUserPath @pathTarget -Entries $entries -Notify {}
 } else {
-    Add-ManagedUserPath @pathTarget -Entries @(Get-ManagedProfilePathEntry -Go:${{ $stackGo }})
+    Add-ManagedUserPath @pathTarget -Entries $entries
 }

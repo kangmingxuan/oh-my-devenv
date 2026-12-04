@@ -17,7 +17,7 @@ function Get-CompletionLocalData {
 }
 
 function Read-CompletionManifest {
-    param([Parameter(Mandatory)][string]$Path)
+    param([Parameter(Mandatory)][string]$Path, [string[]]$EnabledStacks)
 
     $known = @(Get-KnownStack)
     $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
@@ -39,7 +39,9 @@ function Read-CompletionManifest {
             if ($owner -cnotin $known) { throw "Unknown completion stack in '$Path': '$owner'." }
             $owner
         }
-        @{ Name = $name; Stack = $stack }
+        if (-not $PSBoundParameters.ContainsKey('EnabledStacks') -or -not $stack -or $stack -cin $EnabledStacks) {
+            @{ Name = $name; Stack = $stack }
+        }
     }
 }
 
@@ -87,17 +89,17 @@ function Invoke-PowerShellCompletion {
         if (-not $hasSelection) { throw 'EnabledStacks is required for completion install and check.' }
         Assert-EnabledStack -EnabledStacks $EnabledStacks
     }
-    $entries = @(Read-CompletionManifest -Path $ManifestPath)
     $directory = Get-PowerShellCompletionDirectory -LocalData $LocalData
     if ($Action -eq 'list') {
+        $null = Read-CompletionManifest -Path $ManifestPath
         Get-OwnedPowerShellCompletion -Directory $directory | ForEach-Object FullName
         return
     }
 
+    $entries = @(Read-CompletionManifest -Path $ManifestPath -EnabledStacks $EnabledStacks)
     $targets = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     $missing = 0
     foreach ($entry in $entries) {
-        if ($entry.Stack -and $entry.Stack -cnotin $EnabledStacks) { continue }
         $name = $entry.Name
         $source = Get-PowerShellCompletionSource -Name $name -LocalData $LocalData
         if (-not $source) { continue }

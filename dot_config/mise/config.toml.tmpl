@@ -11,7 +11,7 @@ idiomatic_version_file_enable_tools = ["python"]
 [settings.aqua]
 github_attestations = false
 
-{{ if and $stackGo (ne .chezmoi.os "windows") -}}
+{{ if $stackGo -}}
 [settings.go]
 # Let Go choose its own install directory.
 set_gobin = false

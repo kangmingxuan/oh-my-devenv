@@ -16,13 +16,44 @@ function ConvertTo-PathKey {
     ($Path.Trim('"') -replace '[\\/]+', '/').TrimEnd('/').ToUpperInvariant()
 }
 
+function Test-PathEntryHasSeparator {
+    param([string]$Entry)
+
+    $Entry.Contains(';')
+}
+
+function Get-GoBinPathError {
+    param([string]$Directory)
+
+    if (Test-PathEntryHasSeparator -Entry $Directory) {
+        "Go bin directory '$Directory' contains a semicolon. Set GOBIN or the first GOPATH workspace to a directory without semicolons."
+    }
+}
+
+function Get-FirstGoWorkspace {
+    param([string]$PathList)
+
+    # Go's Windows filepath.SplitList keeps empty entries and strips quotes after splitting.
+    $quoted = $false
+    $end = $PathList.Length
+    for ($i = 0; $i -lt $PathList.Length; $i++) {
+        if ($PathList[$i] -ceq '"') {
+            $quoted = -not $quoted
+        } elseif (-not $quoted -and $PathList[$i] -ceq ';') {
+            $end = $i
+            break
+        }
+    }
+    $PathList.Substring(0, $end).Replace('"', '')
+}
+
 function Get-DefaultGoBin {
     $goPath = $env:GOPATH
     if (-not $goPath) {
         $goPath = Join-Path $HOME 'go'
     }
-    $firstGoPath = ($goPath -split ';', 2)[0]
-    Join-Path $firstGoPath 'bin'
+    $workspace = Get-FirstGoWorkspace -PathList $goPath
+    if ($workspace) { Join-Path $workspace 'bin' }
 }
 
 function Read-ManagedGoStack {
@@ -37,13 +68,18 @@ function Read-ManagedGoStack {
     throw "Go stack data '$Path' is missing or invalid. Run chezmoi apply."
 }
 
-function Initialize-ManagedGoEnvironment {
-    if (-not $env:GOPATH) { $env:GOPATH = Join-Path $HOME 'go' }
-    if (-not $env:GOBIN) { $env:GOBIN = Get-DefaultGoBin }
-}
-
 function Get-ManagedProfilePathEntry {
-    param([switch]$Go)
+    param([switch]$Go, [Collections.Generic.HashSet[string]]$GoPathWarnings)
+
+    $goBin = if ($Go) {
+        if ($env:GOBIN) { $env:GOBIN } else { Get-DefaultGoBin }
+    }
+    $pathError = Get-GoBinPathError -Directory $goBin
+    if ($pathError) {
+        if ($null -eq $GoPathWarnings) { throw $pathError }
+        [void]$GoPathWarnings.Add($pathError)
+        $goBin = $null
+    }
 
     $localData = [Environment]::GetFolderPath('LocalApplicationData')
     if (-not $localData) {
@@ -51,7 +87,5 @@ function Get-ManagedProfilePathEntry {
     }
     Join-Path $localData 'mise/shims'
     Join-Path $HOME '.local/bin'
-    if ($Go) {
-        if ($env:GOBIN) { $env:GOBIN } else { Get-DefaultGoBin }
-    }
+    if ($goBin) { $goBin }
 }

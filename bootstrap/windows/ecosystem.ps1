@@ -14,6 +14,30 @@ function Read-EcosystemManifest {
     }
 }
 
+function Get-GoToolBin {
+    param([Parameter(Mandatory)][string]$GoExecutable)
+
+    $options = @{
+        Executable = $GoExecutable
+        Environment = @{ GOROOT = $null; GOTOOLCHAIN = 'local' }
+        WorkingDirectory = "$env:SystemDrive\"
+    }
+    $directory = (Invoke-NativeCommand @options -Arguments @('env', 'GOBIN')).Stdout.TrimEnd("`r", "`n")
+    if (-not $directory) {
+        $goPath = (Invoke-NativeCommand @options -Arguments @('env', 'GOPATH')).Stdout.TrimEnd("`r", "`n")
+        $firstWorkspace = Get-FirstGoWorkspace -PathList $goPath
+        if (-not $firstWorkspace -or -not [IO.Path]::IsPathFullyQualified($firstWorkspace) -or $goPath -match '[\r\n]') {
+            throw "'$GoExecutable env GOPATH' did not report a valid workspace. Reported '$goPath'."
+        }
+        $directory = Join-Path $firstWorkspace 'bin'
+    } elseif (-not [IO.Path]::IsPathFullyQualified($directory) -or $directory -match '[\r\n]') {
+        throw "'$GoExecutable env GOBIN' did not report a valid install directory. Reported '$directory'."
+    }
+    $pathError = Get-GoBinPathError -Directory $directory
+    if ($pathError) { throw $pathError }
+    $directory
+}
+
 function Read-GoToolManifest {
     param([Parameter(Mandatory)][string]$Path)
 
@@ -128,10 +152,12 @@ function Confirm-EcosystemTool {
 
     $goTools = @(if ($GoManifest) { Read-GoToolManifest -Path $GoManifest })
     $uvTools = @(Read-UvToolManifest -Path $UvManifest -EnabledStacks $EnabledStacks)
-    if ($goTools.Count) {
+    if ($GoManifest) {
         $go = Get-MiseToolExecutable -Name go
+        $goBin = Get-GoToolBin -GoExecutable $go
+        Update-HookPath -Managed -GoBin $goBin
         foreach ($tool in $goTools) {
-            $binary = Confirm-ToolBinary -Name $tool.Name -Directory $env:GOBIN
+            $binary = Confirm-ToolBinary -Name $tool.Name -Directory $goBin
             $result = Invoke-NativeCommand -Executable $go -Arguments @('version', '-m', $binary) `
                 -Environment @{ GOROOT = $null }
             $buildInfo = $result.Stdout -split '\r?\n'

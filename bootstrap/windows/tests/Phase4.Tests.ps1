@@ -228,15 +228,15 @@ Describe 'Windows phase 4 helpers' -Skip:(-not $IsWindows) {
             [void][IO.Directory]::CreateDirectory($venv)
             [IO.File]::WriteAllText((Join-Path $venv '../pyvenv.cfg'), "version_info = 3.13.4`n")
             $oldForce = $env:DOTFILES_FORCE_REINSTALL
-            $oldGoBin = $env:GOBIN
             $env:DOTFILES_FORCE_REINSTALL = $null
-            $env:GOBIN = Join-Path $TestDrive 'go-bin'
+            $expectedGoBin = Join-Path $TestDrive 'go-bin'
             Mock Get-MiseToolExecutable { "managed-$Name.exe" }
             Mock Invoke-NativeCommand {
                 $stdout = switch ($Arguments -join ' ') {
                     'tool list' { "fixture v1.2.3`n- fixture" }
                     'tool dir' { $TestDrive }
                     'env GOARCH' { "amd64`n" }
+                    'env GOBIN' { "$expectedGoBin`n" }
                     default { '' }
                 }
                 @{ ExitCode = 0; Stdout = $stdout; Stderr = '' }
@@ -248,7 +248,6 @@ Describe 'Windows phase 4 helpers' -Skip:(-not $IsWindows) {
 
         AfterEach {
             $env:DOTFILES_FORCE_REINSTALL = $oldForce
-            $env:GOBIN = $oldGoBin
         }
 
         It 'rebuilds all Go entries on each installer invocation' {
@@ -258,6 +257,62 @@ Describe 'Windows phase 4 helpers' -Skip:(-not $IsWindows) {
             Should -Invoke Invoke-NativeCommand -Times 4 -Exactly -ParameterFilter {
                 $Executable -eq 'managed-go.exe' -and $Arguments[0] -eq 'install'
             }
+            Should -Invoke Invoke-NativeCommand -Times 2 -Exactly -ParameterFilter {
+                $Executable -ceq 'managed-go.exe' -and ($Arguments -join ' ') -ceq 'env GOBIN' -and
+                $Environment.GOTOOLCHAIN -ceq 'local'
+            }
+            [IO.Directory]::Exists($expectedGoBin) | Should -BeTrue
+        }
+
+        It 'uses the quoted first workspace reported by Go when GOBIN is empty' {
+            $first = Join-Path $TestDrive 'first workspace'
+            $second = Join-Path $TestDrive 'second workspace'
+            Mock Invoke-NativeCommand { @{ Stdout = "`n" } } -ParameterFilter {
+                $Executable -ceq 'managed-go.exe' -and ($Arguments -join ' ') -ceq 'env GOBIN'
+            }
+            Mock Invoke-NativeCommand { @{ Stdout = ('"{0}";{1}' -f $first, $second) + "`n" } } -ParameterFilter {
+                $Executable -ceq 'managed-go.exe' -and ($Arguments -join ' ') -ceq 'env GOPATH'
+            }
+            Get-GoToolBin -GoExecutable 'managed-go.exe' | Should -BeExactly (Join-Path $first 'bin')
+        }
+
+        It 'rejects <Setting> with a semicolon before creating the Go bin or installing tools' -ForEach @(
+            @{ Setting = 'GOBIN'; UseGoBin = $true }
+            @{ Setting = 'GOPATH'; UseGoBin = $false }
+        ) {
+            $workspace = Join-Path $TestDrive 'first; workspace'
+            $directory = Join-Path $workspace 'bin'
+            [IO.File]::WriteAllText($manifest, 'example.com/fixture@v1.2.3')
+            Mock Invoke-NativeCommand {
+                @{ Stdout = if ($UseGoBin) { "$directory`n" } else { "`n" } }
+            } -ParameterFilter { ($Arguments -join ' ') -ceq 'env GOBIN' }
+            Mock Invoke-NativeCommand {
+                @{ Stdout = '"{0}";{1}' -f $workspace, (Join-Path $TestDrive 'another workspace') }
+            } -ParameterFilter { ($Arguments -join ' ') -ceq 'env GOPATH' }
+            $failure = "*'$directory' contains a semicolon. Set GOBIN or the first GOPATH workspace*"
+            { Install-GoTool -ManifestPath $manifest } | Should -Throw $failure
+            [IO.Directory]::Exists($directory) | Should -BeFalse
+            Should -Invoke Invoke-NativeCommand -Times 0 -Exactly -ParameterFilter { $Arguments[0] -ceq 'install' }
+        }
+
+        It 'rejects an empty first Go workspace without selecting a later entry' {
+            $second = Join-Path $TestDrive 'second workspace'
+            Mock Invoke-NativeCommand { @{ Stdout = "`n" } } -ParameterFilter {
+                ($Arguments -join ' ') -ceq 'env GOBIN'
+            }
+            Mock Invoke-NativeCommand { @{ Stdout = ";$second`n" } } -ParameterFilter {
+                ($Arguments -join ' ') -ceq 'env GOPATH'
+            }
+            { Get-GoToolBin -GoExecutable 'managed-go.exe' } | Should -Throw '*did not report a valid workspace*'
+        }
+
+        It 'stops before installing when Go cannot report its install directory' {
+            [IO.File]::WriteAllText($manifest, 'example.com/fixture@v1.2.3')
+            Mock Invoke-NativeCommand { throw 'fixture go env exit 29' } -ParameterFilter {
+                ($Arguments -join ' ') -ceq 'env GOBIN'
+            }
+            { Install-GoTool -ManifestPath $manifest } | Should -Throw '*fixture go env exit 29*'
+            Should -Invoke Invoke-NativeCommand -Times 0 -Exactly -ParameterFilter { $Arguments[0] -ceq 'install' }
         }
 
         It 'removes inherited GOROOT from the resolved Go probe and install only' {
@@ -267,7 +322,7 @@ Describe 'Windows phase 4 helpers' -Skip:(-not $IsWindows) {
             $env:GOROOT = $staleGoRoot
             try {
                 Install-GoTool -ManifestPath $manifest
-                Should -Invoke Invoke-NativeCommand -Times 2 -Exactly -ParameterFilter {
+                Should -Invoke Invoke-NativeCommand -Times 3 -Exactly -ParameterFilter {
                     $Executable -eq 'managed-go.exe' -and $Arguments[0] -in 'env', 'install' -and
                     $Environment -and $Environment.ContainsKey('GOROOT') -and $null -eq $Environment.GOROOT
                 }
@@ -362,19 +417,17 @@ Describe 'Windows phase 4 helpers' -Skip:(-not $IsWindows) {
         }
 
         It 'checks a commented uv pin against the installed version' {
-            $goManifest = Join-Path $TestDrive 'empty-go.txt'
-            [IO.File]::WriteAllText($goManifest, '')
             [IO.File]::WriteAllText($manifest, 'fixture==1.2.3  # pinned for the fixture')
             Mock Confirm-ToolBinary { Join-Path $TestDrive 'fixture.exe' }
             Mock Invoke-NativeCommand { @{ Stdout = $TestDrive } } -ParameterFilter { ($Arguments -join ' ') -ceq 'tool dir --bin' }
-            $commands = @(Confirm-EcosystemTool -GoManifest $goManifest -UvManifest $manifest -EnabledStacks @())
+            $commands = @(Confirm-EcosystemTool -UvManifest $manifest -EnabledStacks @())
             $commands.Count | Should -Be 1
             $commands[0].Path | Should -BeExactly (Join-Path $TestDrive 'fixture.exe')
 
             Mock Invoke-NativeCommand {
                 @{ ExitCode = 0; Stdout = "fixture v2.0.0`n- fixture"; Stderr = '' }
             } -ParameterFilter { ($Arguments -join ' ') -ceq 'tool list' }
-            { Confirm-EcosystemTool -GoManifest $goManifest -UvManifest $manifest -EnabledStacks @() } |
+            { Confirm-EcosystemTool -UvManifest $manifest -EnabledStacks @() } |
                 Should -Throw "*has version '2.0.0'. Expected 'fixture==1.2.3'.*"
         }
 
@@ -382,7 +435,8 @@ Describe 'Windows phase 4 helpers' -Skip:(-not $IsWindows) {
             $uvManifest = Join-Path $TestDrive 'empty-uv.txt'
             [IO.File]::WriteAllText($uvManifest, '')
             [IO.File]::WriteAllText($manifest, 'example.com/module/cmd/tool@v1.2.3')
-            Mock Confirm-ToolBinary { Join-Path $env:GOBIN 'tool.exe' }
+            Mock Update-HookPath {}
+            Mock Confirm-ToolBinary { Join-Path $Directory 'tool.exe' }
             $buildPath = 'example.com/module/cmd/tool'
             Mock Invoke-NativeCommand {
                 @{ Stdout = "`tpath`t$buildPath`n`tmod`texample.com/module`tv1.2.3" }
@@ -390,7 +444,8 @@ Describe 'Windows phase 4 helpers' -Skip:(-not $IsWindows) {
 
             $commands = @(Confirm-EcosystemTool -GoManifest $manifest -UvManifest $uvManifest -EnabledStacks @('go'))
             $commands.Count | Should -Be 1
-            $commands[0].Path | Should -BeExactly (Join-Path $env:GOBIN 'tool.exe')
+            $commands[0].Path | Should -BeExactly (Join-Path $expectedGoBin 'tool.exe')
+            Should -Invoke Update-HookPath -Times 1 -Exactly -ParameterFilter { $Managed -and $GoBin -ceq $expectedGoBin }
             Should -Invoke Invoke-NativeCommand -Times 1 -Exactly -ParameterFilter {
                 $Executable -eq 'managed-go.exe' -and ($Arguments -join ' ') -like 'version -m *' -and
                 $Environment -and $Environment.ContainsKey('GOROOT') -and $null -eq $Environment.GOROOT

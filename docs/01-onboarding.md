@@ -52,25 +52,45 @@ instead of duplicating the machine-wide default in a shared overlay.
 
 The `Install Go toolchain stack` prompt defaults to yes on every supported
 platform. It controls Go, golangci-lint, gopls, Delve, managed completions for
-golangci-lint and dlv, and the baseline Go environment.
+golangci-lint and dlv, and the managed shell `PATH` entry for Go.
 For unattended init, pass `--promptBool 'Install Go toolchain stack=false'`
 along with the answers for the other prompts.
 
-On Unix, Go's own defaults apply. The managed mise configuration disables
-mise's `GOBIN` injection when the Go stack is on. Shell startup builds the Go
-`PATH` entry from the inherited environment. If you set `GOBIN` or `GOPATH`
-in your local `env.sh` overlay, also add the Go binary directory to `PATH`
-there with `path_reorder_front`. Do the same for custom settings saved with
-`go env -w`. Use `GOBIN` when set, or the first `GOPATH` entry plus `/bin`.
+Go's own defaults apply on every platform. The managed mise configuration
+disables mise's `GOBIN` injection when the Go stack is on. Shell startup
+builds the Go `PATH` entry from the inherited environment.
+
+On Unix, if you set `GOBIN` or `GOPATH` in your local `env.sh` overlay, also
+add the Go binary directory to `PATH` there with `path_reorder_front`. Do the
+same for custom settings saved with `go env -w`. Use `GOBIN` when set, or the
+first `GOPATH` entry plus `/bin`.
+
+On Windows, the managed profile and the user `Path` writer derive their Go
+entry from the environment. They use `GOBIN` when set. Otherwise they use
+the `bin` directory under the first `GOPATH` entry, or `$HOME\go\bin` when
+`GOPATH` is unset.
+
+If you customize `GOBIN` or `GOPATH` with `go env -w`, prepend the Go binary
+directory to `PATH` in `profile.local.ps1` when it must take precedence.
+Use the saved `GOBIN` when set, or the first saved `GOPATH` entry plus
+`\bin`. Substitute your directory for the example below.
+
+```powershell
+$goBin = 'D:\dev\go-bin'
+$env:PATH = "$goBin;$env:PATH"
+```
+
+Open a new PowerShell session and run `(Get-Command gopls).Source` to
+confirm the resolved path for an installed `gopls`. To make the custom
+directory available to other Windows applications, add it to the user `Path`.
 
 To change the selection, run `chezmoi init --prompt` and answer again. You can
 also run `chezmoi edit-config` and change `go` under `[data.stacks]` in the TOML
 configuration. Run `chezmoi apply` after either method. When upgrading from a
 version before this prompt, run `chezmoi update --init`.
 
-After you turn Go off and apply, Unix shell startup stops adding the Go
-binary directory to `PATH`. The Windows profile stops setting `GOPATH` and
-`GOBIN` and stops adding the Go binary directory. An existing Windows user
+After you turn Go off and apply, Unix and Windows shell startup stop adding
+the Go binary directory to `PATH`. An existing Windows user
 `Path` entry stays with its ownership record for the baseline uninstaller.
 Apply prunes the generated Go completions it owns. Installed mise versions and
 Go tool binaries stay on disk.

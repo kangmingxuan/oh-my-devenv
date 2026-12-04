@@ -338,7 +338,10 @@ if (-not [Console]::IsOutputRedirected) { throw 'Expected redirected output.' }
 . (Join-Path $PSScriptRoot 'profile.ps1')
 [Console]::WriteLine($env:OH_MY_DEVENV_COMPLETION_FIXTURE)
 if ($env:OH_MY_DEVENV_PROBE_PROMPT -ceq '1') {
-    & $CompletionProbe
+    $probed = @(& $CompletionProbe -Names @('uv'))
+    if ($probed.Count -ne 1 -or $probed[0] -cne 'uv') { throw 'Expected one probe of uv.' }
+    if (@(& $CompletionProbe -Names @('chezmoi')).Count) { throw 'Probed an application missing from PATH.' }
+    if (@(& $CompletionProbe -Names @()).Count) { throw 'Probed a command outside the selection.' }
     if (Get-Variable -Name 'ohMyDevenvCompletion*' -ErrorAction SilentlyContinue) {
         throw 'The profile left completion loader variables in scope.'
     }
@@ -347,15 +350,16 @@ if ($env:OH_MY_DEVENV_PROBE_PROMPT -ceq '1') {
         [IO.File]::WriteAllText($unowned, "$marker unexpected-suffix`nthrow 'Loaded a script whose marker has a suffix.'")
         [IO.File]::WriteAllText($stale, "$marker`n" + @'
 $env:OH_MY_DEVENV_COMPLETION_FIXTURE = 'loaded'
-function Get-FixtureCobraCompletion { 'apply' }
-Register-ArgumentCompleter -CommandName 'chezmoi' -ScriptBlock { Get-FixtureCobraCompletion }
-Register-ArgumentCompleter -Native -CommandName 'uv' -ScriptBlock { 'tool' }
+function Get-FixtureCompletion { 'tool' }
+Register-ArgumentCompleter -Native -CommandName 'uv' -ScriptBlock { Get-FixtureCompletion }
 '@)
         $pwsh = Join-Path $PSHOME $(if ($IsWindows) { 'pwsh.exe' } else { 'pwsh' })
+        $applicationName = if ($IsWindows) { 'uv.exe' } else { 'uv' }
+        [IO.File]::Copy($pwsh, (Join-Path $localData $applicationName))
         $arguments = @('-NoProfile', '-File', (Join-Path $localData 'probe.ps1'), '-CompletionProbe',
             (Join-Path $helpers 'completion-probe.ps1'))
         $environment = @{
-            GOBIN = $localData
+            PATH = $localData
             OH_MY_DEVENV_COMPLETION_FIXTURE = $null
             OH_MY_DEVENV_PROBE_COMPLETION_LOCAL_DATA = $localData
             OH_MY_DEVENV_PROBE_PROMPT = $null

@@ -175,9 +175,16 @@ function Get-ProfileProbePath {
     } | Select-Object -Unique) -join [IO.Path]::PathSeparator
 }
 
+function Get-ManagedPoshThemeName {
+    $directory = Join-Path $PSScriptRoot '../../dot_config/oh-my-devenv/powershell'
+    $themes = @(Get-ChildItem -LiteralPath $directory -Filter '*.omp.json' -File)
+    if ($themes.Count -ne 1) { throw "Expected one managed Oh My Posh theme in '$directory'. Found $($themes.Count)." }
+    $themes[0].Name
+}
+
 function Confirm-ManagedProfile {
     param([string]$ProfilePath, [string]$Destination, [hashtable[]]$Commands = @(), [string]$FixtureBin,
-        [string]$CompletionLocalData, [switch]$Go)
+        [string]$CompletionLocalData, [string[]]$CompletionNames = @(), [switch]$Go)
 
     $stackPath = Join-Path $Destination '.config/oh-my-devenv/powershell/stack-go.txt'
     if ((Read-ManagedGoStack -Path $stackPath) -ne [bool]$Go) {
@@ -193,13 +200,15 @@ function Confirm-ManagedProfile {
     $successMarker = "oh-my-devenv-profile-probe-$(New-Guid)"
     $arguments += @('-File', (Join-Path $PSScriptRoot 'profile-probe.ps1'), '-SuccessMarker', $successMarker)
     $arguments += '-Go:$' + ([bool]$Go).ToString().ToLowerInvariant()
-    $arguments += @('-ExpectedPoshConfig', (Join-Path $Destination '.config/oh-my-devenv/powershell/robbyrussell.omp.json'))
+    $themeDirectory = Join-Path $Destination '.config/oh-my-devenv/powershell'
+    $arguments += @('-ExpectedPoshConfig', (Join-Path $themeDirectory (Get-ManagedPoshThemeName)))
     if ($fixtureProfile) {
         $arguments += @('-FixtureProfilePath', $ProfilePath)
     }
     $probeEnvironment = @{
         PATH = Get-ProfileProbePath -FixtureBin $FixtureBin -Go:$Go
         OH_MY_DEVENV_PROBE_COMMANDS = ConvertTo-Json -InputObject $Commands -Compress
+        OH_MY_DEVENV_PROBE_COMPLETIONS = ConvertTo-Json -InputObject $CompletionNames -Compress
         OH_MY_DEVENV_PROFILE_LOADED = $null
         OH_MY_DEVENV_PROBE_PROMPT = '1'
         OH_MY_DEVENV_PROBE_COMPLETION_LOCAL_DATA = $CompletionLocalData
@@ -213,11 +222,17 @@ function Confirm-ManagedProfile {
     try {
         $result = Invoke-NativeCommand -Executable $pwsh -Arguments $arguments -Environment $probeEnvironment `
             -WorkingDirectory $root -TimeoutSeconds 90
-        if (($result.Stdout -split '\r?\n') -cnotcontains $successMarker) {
+        $lines = $result.Stdout -split '\r?\n'
+        if ($lines -cnotcontains $successMarker) {
             throw 'The child PowerShell did not report the profile probe success marker.'
         }
     } catch {
         throw [InvalidOperationException]::new("PowerShell profile check failed for '$ProfilePath'. $($_.Exception.Message)", $_.Exception)
     }
-    Write-LogOk -Name 'PowerShell profile' -Detail 'Loaded managed settings, PATH, Oh My Posh, and chezmoi and uv completions.'
+    $detail = if ($lines -ccontains "$successMarker completions") {
+        'Loaded managed settings, PATH, Oh My Posh, and generated completions.'
+    } else {
+        'Loaded managed settings, PATH, and Oh My Posh.'
+    }
+    Write-LogOk -Name 'PowerShell profile' -Detail $detail
 }

@@ -109,6 +109,9 @@ chezmoi 逐个 apply 条目，并在 apply 某个条目时才渲染它。所以�
 
 > 2026-12-04 决定：Unix 停止设置表中记录的环境变量默认值。使用 Go 的引导步骤向 Go 查询安装目录，shell 启动时根据继承的环境或 overlay 确定 PATH 条目。Unix 的 Go 栈关闭 mise 的 `GOBIN` 注入。
 
+> 2026-12-04 决定。Windows 采用同样的 Go 默认值。参见
+> [Windows 环境设计](02-native-windows.zh.md#hook-中的环境)。
+
 > 2026-12-04，Claude 在用户批准的 PR C 范围内修订了 shell PATH 规则。
 > shell 启动时只根据继承的值确定 Go 的 PATH 条目。
 > 如果在 `env.sh` 中设置 `GOBIN` 或 `GOPATH`，也在该文件中将 Go 二进制目录加入 PATH。

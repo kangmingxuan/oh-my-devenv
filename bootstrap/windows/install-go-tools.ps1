@@ -34,8 +34,9 @@ function Install-GoTool {
     $targetArchitecture = (Invoke-NativeCommand -Executable $go -Arguments @('env', 'GOARCH') `
             -Environment $goEnvironment -WorkingDirectory "$env:SystemDrive\").Stdout.Trim()
     if (-not $targetArchitecture) { throw "'$go env GOARCH' reported no target architecture." }
-    [void][IO.Directory]::CreateDirectory($env:GOBIN)
-    Write-LogInfo -Message "Syncing Go tools from '$ManifestPath' into '$env:GOBIN'."
+    $goBin = Get-GoToolBin -GoExecutable $go
+    [void][IO.Directory]::CreateDirectory($goBin)
+    Write-LogInfo -Message "Syncing Go tools from '$ManifestPath' into '$goBin'."
     foreach ($tool in $tools) {
         # Rebuild every tool when the hook inputs change, including the Go version.
         Write-LogInfo -Message "Installing $($tool.Spec)"

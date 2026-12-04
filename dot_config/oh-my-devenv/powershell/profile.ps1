@@ -6,6 +6,7 @@ $ohMyDevenvGo = & {
     . (Join-Path $PSScriptRoot 'environment.ps1')
     Read-ManagedGoStack -Path (Join-Path $PSScriptRoot 'stack-go.txt')
 }
+$ohMyDevenvGoPathWarnings = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
 
 # Interactive hosts import PSReadLine before the profile runs; script hosts skip this.
 # Match the Emacs line editing and menu completion of the Unix Oh My Zsh baseline. Set the edit
@@ -20,9 +21,7 @@ $ohMyDevenvMiseActivation = & {
     $ErrorActionPreference = 'Stop'
 
     . (Join-Path $PSScriptRoot 'environment.ps1')
-    if ($ohMyDevenvGo) { Initialize-ManagedGoEnvironment }
-
-    $managedPath = @(Get-ManagedProfilePathEntry -Go:$ohMyDevenvGo)
+    $managedPath = @(Get-ManagedProfilePathEntry -Go:$ohMyDevenvGo -GoPathWarnings $ohMyDevenvGoPathWarnings)
     $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     $env:PATH = ($managedPath + ($env:PATH -split ';') |
         Where-Object { $_ -and $seen.Add($_) }) -join ';'
@@ -199,12 +198,14 @@ Remove-Variable -Name ohMyDevenvLocalProfile
     foreach ($entry in ($env:PATH -split ';')) {
         [void]$pathKeys.Add((ConvertTo-PathKey -Path $entry))
     }
-    $missing = @(Get-ManagedProfilePathEntry -Go:$ohMyDevenvGo | Where-Object { $pathKeys.Add((ConvertTo-PathKey -Path $_)) })
+    $missing = @(Get-ManagedProfilePathEntry -Go:$ohMyDevenvGo -GoPathWarnings $ohMyDevenvGoPathWarnings |
+        Where-Object { $pathKeys.Add((ConvertTo-PathKey -Path $_)) })
     if ($missing.Count) {
         $env:PATH = ($missing + $env:PATH) -join ';'
     }
 }
-Remove-Variable -Name ohMyDevenvGo
+if ($ohMyDevenvGoPathWarnings.Count) { Write-Warning ($ohMyDevenvGoPathWarnings -join "`n") }
+Remove-Variable -Name ohMyDevenvGo, ohMyDevenvGoPathWarnings
 
 # Wrap the final prompt so that a prompt defined by the local overlay also tracks directories.
 $ohMyDevenvZoxideActivation = & {

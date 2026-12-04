@@ -29,6 +29,7 @@ function Read-LocalOverlay {
             throw "Duplicate overlay ID, example, or location on row ${lineNumber}: '$Manifest'."
         }
         @{
+            Id = $id
             Location = $location
             Match = $match
         }
@@ -38,12 +39,18 @@ function Read-LocalOverlay {
     }
 }
 
+function Expand-LocalOverlayLocation {
+    param([string]$Location)
+
+    $Location -creplace '^\$HOME/', '' -creplace '^\$XDG_CONFIG_HOME/', '.config/'
+}
+
 function Test-LocalOverlay {
     param([string]$RelativePath, [hashtable[]]$Overlays)
 
     $relative = $RelativePath.Replace('\', '/')
     foreach ($overlay in $Overlays) {
-        $location = $overlay.Location -creplace '^\$HOME/', '' -creplace '^\$XDG_CONFIG_HOME/', '.config/'
+        $location = Expand-LocalOverlayLocation -Location $overlay.Location
         if (($overlay.Match -eq 'exact' -and $relative -eq $location) -or
             ($overlay.Match -eq 'glob' -and $relative -like $location)) {
             return $true

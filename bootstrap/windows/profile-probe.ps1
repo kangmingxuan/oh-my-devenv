@@ -47,5 +47,7 @@ if ($env:OH_MY_DEVENV_PROBE_COMMANDS) {
 if ($env:OH_MY_DEVENV_COMPLETIONS_LOADED -cne '1') {
     throw 'The managed PowerShell profile did not load owned completions. Run chezmoi apply.'
 }
-& (Join-Path $PSScriptRoot 'completion-probe.ps1')
+$completionNames = ConvertFrom-Json -InputObject $env:OH_MY_DEVENV_PROBE_COMPLETIONS -NoEnumerate
+$probed = @(& (Join-Path $PSScriptRoot 'completion-probe.ps1') -Names $completionNames)
+if ($probed.Count) { [Console]::WriteLine("`n$SuccessMarker completions") }
 [Console]::WriteLine("`n$SuccessMarker")

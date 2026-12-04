@@ -57,6 +57,9 @@ static class Phase4Stub
         }
         if (program == "go")
         {
+            if (Environment.GetEnvironmentVariable("GOBIN") != null || Environment.GetEnvironmentVariable("GOPATH") != null)
+                return 88;
+            string bin = Environment.GetEnvironmentVariable("OH_MY_DEVENV_TEST_GO_BIN");
             if (args.Length == 2 && args[0] == "install")
             {
                 string spec = args[1];
@@ -64,13 +67,17 @@ static class Phase4Stub
                 string package = spec.Substring(0, separator);
                 string name = Regex.Replace(package, @"/v([2-9]|[1-9][0-9]+)$", "");
                 name = name.Substring(name.LastIndexOf('/') + 1);
-                string bin = Environment.GetEnvironmentVariable("GOBIN");
                 CopyExecutable(bin, name);
                 File.WriteAllLines(Path.Combine(bin, name + ".fixture-build-info"), new[] {
                     "\tpath\t" + package,
                     "\tmod\t" + package + "\t" + spec.Substring(separator + 1)
                 });
                 Log("go install " + spec);
+                return 0;
+            }
+            if (command == "env GOBIN")
+            {
+                Console.WriteLine(bin);
                 return 0;
             }
             if (args.Length == 2 && args[0] == "env" && args[1] == "GOARCH")
