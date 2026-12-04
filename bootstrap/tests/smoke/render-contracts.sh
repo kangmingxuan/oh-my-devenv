@@ -509,7 +509,7 @@ MAPLE_MONO_FAMILY="Fixture Typeface"
 MAPLE_MONO_POSTSCRIPT_NAMES="Fixture-Regular Fixture-Bold"
 MAPLE_MONO_VERSION=12.3
 MAPLE_MONO_ARCHIVE=Fixture_Font-12.3.zip
-MAPLE_MONO_URL="https://example.com/releases/fixture.zip"
+MAPLE_MONO_RELEASES_URL="https://example.com/releases"
 MAPLE_MONO_SHA256=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
 EOF
 
@@ -523,7 +523,7 @@ while IFS= read -r invalid_assignment; do
 done <<'EOF'
 MAPLE_MONO_VERSION=7.9;MAPLE_MONO_VERSION=8.0
 MAPLE_MONO_ARCHIVE=Fixture'.zip
-MAPLE_MONO_URL='https://example.com/releases/fixture.zip'
+MAPLE_MONO_RELEASES_URL='https://example.com/releases'
 MAPLE_MONO_FAMILY="Bad; Family"
 MAPLE_MONO_POSTSCRIPT_NAMES="\t\t"
 EOF
@@ -542,6 +542,10 @@ MAPLE_MONO_FAMILY="Bad.Family"|must contain only letters, digits, spaces, and hy
 MAPLE_MONO_POSTSCRIPT_NAMES="Good-Face bad.face"|invalid PostScript name
 MAPLE_MONO_POSTSCRIPT_NAMES="  "|MAPLE_MONO_POSTSCRIPT_NAMES must contain at least one name
 MAPLE_MONO_SHA256=ABC|not a lowercase SHA-256 digest
+MAPLE_MONO_VERSION=12.3/extra|must be a single release path segment
+MAPLE_MONO_ARCHIVE=../Fixture.zip|must be a single release path segment
+MAPLE_MONO_RELEASES_URL=http://example.com/releases|must be an HTTPS release base URL
+MAPLE_MONO_RELEASES_URL=https://example.com/releases/|must be an HTTPS release base URL
 EOF
 
 # Check all public values after success and after rejection.
@@ -553,13 +557,14 @@ font_manifest_publication_command='
   MAPLE_MONO_POSTSCRIPT_NAMES="Previous-Regular Previous-Bold"
   MAPLE_MONO_VERSION=0.1
   MAPLE_MONO_ARCHIVE=previous.zip
+  MAPLE_MONO_RELEASES_URL=https://example.com/previous
   MAPLE_MONO_URL=https://example.com/previous.zip
   MAPLE_MONO_SHA256="previous-digest"
   load_status=0
   desktop_font_manifest_load "$2" || load_status=$?
   [[ "$load_status" == "$3" ]] || exit 1
   printf "%s\n" "$MAPLE_MONO_FAMILY" "$MAPLE_MONO_POSTSCRIPT_NAMES" "$MAPLE_MONO_VERSION" \
-    "$MAPLE_MONO_ARCHIVE" "$MAPLE_MONO_URL" "$MAPLE_MONO_SHA256"
+    "$MAPLE_MONO_ARCHIVE" "$MAPLE_MONO_RELEASES_URL" "$MAPLE_MONO_URL" "$MAPLE_MONO_SHA256"
 '
 font_manifest_output="$tmp_dir/font-manifest.out"
 bash -euo pipefail -c "$font_manifest_publication_command" _ "$script_dir" "$valid_font_manifest" 0 >"$font_manifest_output"
@@ -568,9 +573,14 @@ Fixture Typeface
 Fixture-Regular Fixture-Bold
 12.3
 Fixture_Font-12.3.zip
-https://example.com/releases/fixture.zip
+https://example.com/releases
+https://example.com/releases/v12.3/Fixture_Font-12.3.zip
 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
 EOF
+version_bump_font_manifest="$tmp_dir/font-manifest.version-bump.env"
+sed 's/^MAPLE_MONO_VERSION=12\.3$/MAPLE_MONO_VERSION=12.4/' "$valid_font_manifest" >"$version_bump_font_manifest"
+bash -euo pipefail -c "$font_manifest_publication_command" _ "$script_dir" "$version_bump_font_manifest" 0 >"$font_manifest_output"
+assert_file_contains "$font_manifest_output" 'https://example.com/releases/v12.4/Fixture_Font-12.3.zip'
 
 previous_font_manifest_output="$tmp_dir/font-manifest.previous"
 cat >"$previous_font_manifest_output" <<'EOF'
@@ -578,6 +588,7 @@ Previous Font
 Previous-Regular Previous-Bold
 0.1
 previous.zip
+https://example.com/previous
 https://example.com/previous.zip
 previous-digest
 EOF

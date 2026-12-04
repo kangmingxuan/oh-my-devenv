@@ -142,12 +142,35 @@ Describe 'The shared desktop font manifest' {
         { Read-DesktopFontManifest -Path (Join-Path $TestDrive 'missing.env') } | Should -Throw '*not found*'
     }
 
+    It 'derives the archive URL when only the version changes' {
+        $path = Join-Path $TestDrive 'version.env'
+        $fixture = @'
+MAPLE_MONO_FAMILY="Fixture Typeface"
+MAPLE_MONO_POSTSCRIPT_NAMES="Fixture-Regular Fixture-Bold"
+MAPLE_MONO_VERSION=12.3
+MAPLE_MONO_ARCHIVE=Fixture_Font-12.3.zip
+MAPLE_MONO_RELEASES_URL=https://example.com/releases
+MAPLE_MONO_SHA256=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+'@
+        Set-Content -LiteralPath $path -Value $fixture
+        (Read-DesktopFontManifest -Path $path).Url.AbsoluteUri |
+            Should -BeExactly 'https://example.com/releases/v12.3/Fixture_Font-12.3.zip'
+        Set-Content -LiteralPath $path -Value ($fixture.Replace('VERSION=12.3', 'VERSION=12.4'))
+        (Read-DesktopFontManifest -Path $path).Url.AbsoluteUri |
+            Should -BeExactly 'https://example.com/releases/v12.4/Fixture_Font-12.3.zip'
+    }
+
     # Keep these cases in sync with the font manifest cases in bootstrap/tests/smoke/render-contracts.sh.
     It 'rejects <assignment>' -ForEach @(
         @{ Assignment = 'MAPLE_MONO_FAMILY='; Pattern = '*does not define MAPLE_MONO_FAMILY*' }
         @{ Assignment = 'MAPLE_MONO_FAMILY="Bad; Family"'; Pattern = '*must contain only letters, digits, spaces, and hyphens*' }
         @{ Assignment = 'MAPLE_MONO_POSTSCRIPT_NAMES="Good-Face bad.face"'; Pattern = '*invalid PostScript name*' }
         @{ Assignment = 'MAPLE_MONO_SHA256=ABC'; Pattern = '*not a lowercase SHA-256 digest*' }
+        @{ Assignment = 'MAPLE_MONO_VERSION=12.3/extra'; Pattern = '*must be a single release path segment*' }
+        @{ Assignment = 'MAPLE_MONO_ARCHIVE=../Fixture.zip'; Pattern = '*must be a single release path segment*' }
+        @{ Assignment = 'MAPLE_MONO_RELEASES_URL=http://example.com/releases'; Pattern = '*must be an HTTPS release base URL*' }
+        @{ Assignment = 'MAPLE_MONO_RELEASES_URL=https://example.com/releases/'; Pattern = '*must be an HTTPS release base URL*' }
+        @{ Assignment = 'MAPLE_MONO_FIXTURE=fixture'; Pattern = '*Unknown key MAPLE_MONO_FIXTURE*' }
     ) {
         $path = Join-Path $TestDrive 'invalid.env'
         $key = ($assignment -split '=', 2)[0]

@@ -11,7 +11,8 @@ maple_mono_font_marker() {
 }
 
 # Load the desktop font manifest into MAPLE_MONO_* variables and validate its
-# schema. The manifest is a repository-owned file of fixed scalar assignments.
+# schema, then publish the derived archive URL as MAPLE_MONO_URL.
+# The manifest is a repository-owned file of fixed scalar assignments.
 # Unquoted values contain one or more ASCII letters, digits, or . _ : / -.
 # Double-quoted values also allow spaces.
 desktop_font_manifest_load() {
@@ -22,7 +23,7 @@ desktop_font_manifest_load() {
     MAPLE_MONO_POSTSCRIPT_NAMES
     MAPLE_MONO_VERSION
     MAPLE_MONO_ARCHIVE
-    MAPLE_MONO_URL
+    MAPLE_MONO_RELEASES_URL
     MAPLE_MONO_SHA256
   )
   local values=() postscript_names=()
@@ -32,6 +33,8 @@ desktop_font_manifest_load() {
   local postscript_name=""
   local family_pattern='^[A-Za-z0-9][A-Za-z0-9 -]*$'
   local postscript_pattern='^[A-Za-z0-9-]+$'
+  local release_segment_pattern='^[A-Za-z0-9][A-Za-z0-9._-]*$'
+  local releases_url_pattern='^https://[A-Za-z0-9.-]+(:[0-9]+)?(/[A-Za-z0-9._-]+)*$'
   local sha256_pattern='^[0-9a-f]{64}$'
 
   if [[ ! -f "$manifest" ]]; then
@@ -109,10 +112,25 @@ desktop_font_manifest_load() {
           return 1
         fi
         ;;
+      MAPLE_MONO_VERSION|MAPLE_MONO_ARCHIVE)
+        if [[ ! "$value" =~ $release_segment_pattern ]]; then
+          log_error "$key must be a single release path segment: $manifest"
+          return 1
+        fi
+        ;;
+      MAPLE_MONO_RELEASES_URL)
+        if [[ ! "$value" =~ $releases_url_pattern ]]; then
+          log_error "$key must be an HTTPS release base URL without a trailing slash: $manifest"
+          return 1
+        fi
+        ;;
     esac
   done
 
   for index in "${!keys[@]}"; do
     printf -v "${keys[index]}" '%s' "${values[index]}"
   done
+  # The Linux installer and demo image consume this value.
+  # shellcheck disable=SC2034
+  printf -v MAPLE_MONO_URL '%s/v%s/%s' "$MAPLE_MONO_RELEASES_URL" "$MAPLE_MONO_VERSION" "$MAPLE_MONO_ARCHIVE"
 }

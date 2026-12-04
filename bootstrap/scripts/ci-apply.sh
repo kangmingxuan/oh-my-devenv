@@ -51,6 +51,14 @@ assert_hooks_ran() {
   fi
 }
 
+assert_desktop_hook_ran() {
+  if [[ "$desktop_baseline" == true ]] &&
+    ! grep -Eq '^==> Installing the (Linux desktop baseline|desktop baseline via Homebrew)\.\.\.$' "$1"; then
+    log_error "the desktop baseline was requested, but the desktop installation branch did not run in $1."
+    exit 1
+  fi
+}
+
 step "Seed pre-existing user files"
 mkdir -p "$HOME" "$default_config_root/mise"
 printf '%s\n' '# pre-existing zshrc' >"$HOME/.zshrc"
@@ -75,6 +83,7 @@ chezmoi execute-template --init \
 step "First apply"
 apply_baseline "$work_dir/apply-first.log"
 assert_hooks_ran "$work_dir/apply-first.log"
+assert_desktop_hook_ran "$work_dir/apply-first.log"
 bash "$script_dir/check.sh"
 
 if [[ "$agents" == true ]]; then
@@ -162,6 +171,7 @@ fi
 step "Restore with apply"
 apply_baseline "$work_dir/apply-restore.log"
 assert_hooks_ran "$work_dir/apply-restore.log"
+assert_desktop_hook_ran "$work_dir/apply-restore.log"
 bash "$script_dir/check.sh"
 
 log_phase_done

@@ -7,6 +7,8 @@ function Read-DesktopFontManifest {
     if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) {
         throw "Desktop font manifest '$Path' not found."
     }
+    $keys = @('MAPLE_MONO_FAMILY', 'MAPLE_MONO_POSTSCRIPT_NAMES', 'MAPLE_MONO_VERSION',
+        'MAPLE_MONO_ARCHIVE', 'MAPLE_MONO_RELEASES_URL', 'MAPLE_MONO_SHA256')
     $values = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]::Ordinal)
     foreach ($line in Get-Content -LiteralPath $Path) {
         if ($line -match '^\s*(?:#.*)?$') { continue }
@@ -14,15 +16,17 @@ function Read-DesktopFontManifest {
             throw "Invalid assignment in desktop font manifest '$Path': $line"
         }
         $key = $Matches[1]
+        if ($key -cnotin $keys) {
+            throw "Unknown key $key in desktop font manifest '$Path'."
+        }
         $value = if ($Matches.ContainsKey(2)) { $Matches[2] } else { $Matches[3] }
         if (-not $values.TryAdd($key, $value)) {
             throw "Duplicate assignment '$key' in desktop font manifest '$Path'."
         }
     }
-    foreach ($key in @('FAMILY', 'POSTSCRIPT_NAMES', 'VERSION', 'ARCHIVE', 'URL', 'SHA256')) {
-        $name = "MAPLE_MONO_$key"
-        if (-not $values.ContainsKey($name) -or -not $values[$name]) {
-            throw "Desktop font manifest '$Path' does not define $name."
+    foreach ($key in $keys) {
+        if (-not $values.ContainsKey($key) -or -not $values[$key]) {
+            throw "Desktop font manifest '$Path' does not define $key."
         }
     }
     if ($values['MAPLE_MONO_FAMILY'] -cnotmatch '^[A-Za-z0-9][A-Za-z0-9 -]*$') {
@@ -41,10 +45,17 @@ function Read-DesktopFontManifest {
     if ($sha -cnotmatch '^[0-9a-f]{64}$') {
         throw 'MAPLE_MONO_SHA256 is not a lowercase SHA-256 digest.'
     }
-    $url = [uri]$values['MAPLE_MONO_URL']
-    if (-not $url.IsAbsoluteUri -or $url.Scheme -ne 'https') {
-        throw 'MAPLE_MONO_URL must be an absolute HTTPS URL.'
+    foreach ($key in @('MAPLE_MONO_VERSION', 'MAPLE_MONO_ARCHIVE')) {
+        if ($values[$key] -cnotmatch '^[A-Za-z0-9][A-Za-z0-9._-]*$') {
+            throw "$key must be a single release path segment: $Path"
+        }
     }
+    $releasesUrl = $values['MAPLE_MONO_RELEASES_URL']
+    if ($releasesUrl -cnotmatch '^https://[A-Za-z0-9.-]+(:[0-9]+)?(/[A-Za-z0-9._-]+)*$' -or
+        -not [uri]::IsWellFormedUriString($releasesUrl, 'Absolute')) {
+        throw "MAPLE_MONO_RELEASES_URL must be an HTTPS release base URL without a trailing slash: $Path"
+    }
+    $url = [uri]('{0}/v{1}/{2}' -f $releasesUrl, $values['MAPLE_MONO_VERSION'], $values['MAPLE_MONO_ARCHIVE'])
     @{ Family = $values['MAPLE_MONO_FAMILY']; Faces = $faces; Url = $url; Sha256 = $sha }
 }
 

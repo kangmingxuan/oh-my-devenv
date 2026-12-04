@@ -514,20 +514,44 @@ rm "$stack_native_target"
 
 smoke_phase "Checking completion ownership and generator adapters..."
 
-# The generators stay on PATH for every selection.
+# Use known generators with synthetic owners to exercise Darwin stack transitions.
+selection_manifest="$tmp_dir/completions.selection.txt"
+printf 'uv\tgo\nruff\tpython-tools\n' >"$selection_manifest"
+for selection_command in uv ruff; do
+  if [[ ! -e "$completion_stub_bin/$selection_command" ]]; then
+    ln -s completion-generator "$completion_stub_bin/$selection_command"
+  fi
+done
+selection_data="$tmp_dir/completion-selection"
+selection_errors="$tmp_dir/completion-selection.err"
+mv "$completion_stub_bin/uv" "$completion_stub_bin/uv.disabled"
+expect_failure "$selection_errors" run_completion_installer "$selection_data" install darwin "$selection_manifest" go
+assert_file_contains "$selection_errors" 'completion generator is not on PATH: uv'
+mv "$completion_stub_bin/uv.disabled" "$completion_stub_bin/uv"
+selection_listing="$(run_completion_installer "$selection_data" list darwin "$selection_manifest")"
+[[ -z "$selection_listing" ]] \
+  || fail_test 'Darwin listed a completion with its generator missing'
+FAIL_COMPLETION_FOR=uv expect_failure "$selection_errors" \
+  run_completion_installer "$selection_data" install darwin "$selection_manifest" go
+assert_file_contains "$selection_errors" 'uv zsh completion generation failed'
+selection_listing="$(run_completion_installer "$selection_data" list darwin "$selection_manifest")"
+[[ -z "$selection_listing" ]] \
+  || fail_test 'Darwin listed a completion after its generator failed'
+
 for completion_selection in go python-tools "go python-tools" ""; do
-  selection_data="$tmp_dir/completion-selection"
-  run_completion_installer "$selection_data" install darwin "$completion_manifest" "$completion_selection"
-  run_completion_installer "$selection_data" check darwin "$completion_manifest" "$completion_selection"
+  run_completion_installer "$selection_data" install darwin "$selection_manifest" "$completion_selection"
+  run_completion_installer "$selection_data" check darwin "$selection_manifest" "$completion_selection"
+  selection_listing="$(run_completion_installer "$selection_data" list darwin "$selection_manifest")"
   while IFS=$'\t' read -r stack_command stack_owner; do
-    [[ -n "$stack_owner" ]] || continue
     selection_file="$selection_data/zsh/site-functions/_$stack_command"
     if [[ " $completion_selection " == *" $stack_owner "* ]]; then
-      [[ -s "$selection_file" ]] || fail_test "Completion missing for $stack_command with '$completion_selection'"
+      assert_file_contains "$selection_file" "#compdef $stack_command"
+      grep -Fxq "$selection_file" <<<"$selection_listing" \
+        || fail_test "Generated completion not listed for $stack_command with '$completion_selection'"
     else
       [[ ! -e "$selection_file" ]] || fail_test "Unexpected completion for $stack_command with '$completion_selection'"
     fi
-  done <<<"$(manifest_entries "$completion_manifest")"
+  done <"$selection_manifest"
 done
 
 # `list` reports existing owned assets, not hypothetical manifest targets.

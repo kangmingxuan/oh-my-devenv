@@ -139,8 +139,13 @@ bash docs/assets/demo/record.sh
   directory that it removes on exit, and writes `docs/assets/demo.gif` in the
   checkout.
 - Leave free disk space for the demo image, the VHS base image, and the build
-  cache. When you are done, remove the images with
-  `docker rmi oh-my-devenv-demo ghcr.io/charmbracelet/vhs:v0.12.1`.
+  cache. When you are done, run this command from the checkout root to remove
+  the images.
+
+  ```bash
+  docker rmi oh-my-devenv-demo "$(awk '$1 == "FROM" { print $2; exit }' docs/assets/demo/Dockerfile)"
+  ```
+
   `docker builder prune` also frees the build cache, but it applies to the
   whole builder, including other projects' cache.
 - Watch the new GIF before you commit it.
@@ -175,7 +180,9 @@ categories:
   own Ghostty and Fontconfig; `winget-packages.json` declares Windows desktop
   packages. `maple-mono-nf-cn.env` supplies the font family to the managed
   desktop templates and the required faces to the desktop checks. The Linux and
-  Windows installers use its pinned archive URL and SHA-256 digest. macOS installs
+  Windows installers build the archive URL from `MAPLE_MONO_RELEASES_URL`,
+  `MAPLE_MONO_VERSION`, and `MAPLE_MONO_ARCHIVE`. They verify the archive
+  against the pinned SHA-256 digest. macOS installs
   the font through the Brewfile cask. Other GUI apps and personal CLIs stay outside this
   repository's bootstrap contract.
 - **Shell assets** (oh-my-zsh and plugins): managed by explicit Git
@@ -498,7 +505,9 @@ the pull request cannot merge.
 1. Seed pre-existing user files and render the chezmoi config at its default
    location.
 2. Apply, then require `All checks passed.` from the final hook and a passing
-   `bootstrap/scripts/check.sh`. Confirm the first-run backup contains the
+   `bootstrap/scripts/check.sh`. When the job selects the desktop baseline,
+   require evidence that hook 22 entered the desktop installation branch
+   on the first apply and on restore. Confirm the first-run backup contains the
    seeded Zsh and mise files.
 3. Apply again without changes. Hook 60 must report success. Hooks 50 and 51
    must stay skipped. Hook 55 runs on every apply. The standalone check must

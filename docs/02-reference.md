@@ -288,7 +288,7 @@ ignore inherited `ZSH` and `ZSH_CUSTOM` values.
 
 | Variable | Default | Effect |
 |----------|---------|--------|
-| `DOTFILES_MAPLE_MONO_URL` | pinned upstream release URL | Alternate URL on supported Linux desktops for the exact Maple Mono archive named in the manifest. The fixed SHA-256 digest still has to match. |
+| `DOTFILES_MAPLE_MONO_URL` | release URL derived from the font manifest | Alternate URL on supported Linux desktops for the exact Maple Mono archive named in the manifest. The fixed SHA-256 digest still has to match. |
 
 ### Tool installation
 

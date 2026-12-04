@@ -1507,8 +1507,13 @@ cat >"$ci_probe_bin/chezmoi" <<'EOF'
 #!/bin/bash
 case "$1" in
   execute-template) exit 0 ;;
-  apply) printf '%s\n' 'Installing shell completions...' 'All checks passed.' \
-    'Agent CLI fixture-cli: installed; launcher fixture-cli' ;;
+  apply)
+    if [[ "${CI_PROBE_DESKTOP:-}" == skipped ]]; then
+      printf '%s\n' '  [warn] Desktop baseline requested, but automatic installation is not supported on this platform. No desktop assets were installed.'
+    fi
+    printf '%s\n' 'Installing shell completions...' 'All checks passed.' \
+      'Agent CLI fixture-cli: installed; launcher fixture-cli'
+    ;;
   *) exit 1 ;;
 esac
 EOF
@@ -1519,6 +1524,10 @@ printf '%s\n' "${3#PATH=}" >"$HOME/probe-path"
 exit 7
 EOF
 chmod +x "$ci_probe_bin"/{chezmoi,env}
+expect_failure "$ci_probe/desktop-skipped.err" env -i CI=true HOME="$ci_probe_home" TMPDIR="$ci_probe" \
+  CI_PROBE_DESKTOP=skipped PATH="$ci_probe_bin:/usr/bin:/bin" \
+  bash "$ci_probe_scripts/ci-apply.sh" true false
+assert_file_contains "$ci_probe/desktop-skipped.err" 'the desktop installation branch did not run'
 expect_failure "$ci_probe/ci.err" env -i CI=true HOME="$ci_probe_home" TMPDIR="$ci_probe" \
   GOPATH="$ci_probe_home/custom-go" PATH="$ci_probe_home/go/bin:$ci_probe_home/custom-go/bin:$ci_probe_bin:/usr/bin:/bin" \
   bash "$ci_probe_scripts/ci-apply.sh" false true

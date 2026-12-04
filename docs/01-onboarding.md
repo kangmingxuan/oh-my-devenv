@@ -80,8 +80,10 @@ $goBin = 'D:\dev\go-bin'
 $env:PATH = "$goBin;$env:PATH"
 ```
 
-Open a new PowerShell session and run `(Get-Command gopls).Source` to
-confirm the resolved path for an installed `gopls`. To make the custom
+Open a new PowerShell session and run `(Get-Command '<go-tool>').Source`.
+Replace `<go-tool>` with an installed command from the
+[Go tools manifest](../bootstrap/manifests/ecosystem/go-tools.txt) to confirm
+its resolved path. To make the custom
 directory available to other Windows applications, add it to the user `Path`.
 
 To change the selection, run `chezmoi init --prompt` and answer again. You can
@@ -100,15 +102,14 @@ resolve the global Go executable with `mise which go` from `/`. From `/`,
 query that executable with `env -u GOROOT GOTOOLCHAIN=local` and the arguments
 `env GOBIN`. If it succeeds with an empty value, query `env GOPATH` in the
 same way and append `/bin` to its first colon-separated entry. List the
-installed versions with `mise ls go golangci-lint`. Run
-`mise uninstall go@<version> golangci-lint@<version>` for the versions you no
+installed versions with `mise ls`. Run
+`mise uninstall <tool>@<version>` for each Go stack tool version you no
 longer use, or use `mise prune` to remove versions unused by all tracked
 configurations. On Unix, run
-`rm -- "/path/to/go/bin/gopls" "/path/to/go/bin/dlv"` with your recorded path.
+`rm -- "/path/to/go/bin/<go-tool>"` with your recorded path.
 On Windows, use
-`Remove-Item -LiteralPath 'C:\path\to\go\bin\gopls.exe', 'C:\path\to\go\bin\dlv.exe'`.
-Remove only the binaries you no longer need. Keep any other files in that
-directory.
+`Remove-Item -LiteralPath 'C:\path\to\go\bin\<go-tool>.exe'`.
+Replace `<go-tool>` with the name of each binary you no longer need.
 
 You can select Go in the local mise overlay while the stack is off. Set any
 Go variables and add your binary directory to `PATH` in the local `env.sh`
@@ -132,8 +133,11 @@ to turn off both stacks.
 
 Apply stops installing and checking disabled tools and prunes the owned
 `ruff` completion when Python tools are off. Installed versions and tools
-stay on disk. Run `uv tool uninstall ruff basedpyright` to remove the Python
-tools you no longer use. Run `mise ls node` to list installed Node.js versions
+stay on disk. Run `uv tool list` to see installed packages. For each package
+you no longer use from the `python-tools` rows in the
+[uv tool manifest](../bootstrap/manifests/ecosystem/uv-tools.txt), run
+`uv tool uninstall <package>` with its listed name.
+Run `mise ls node` to list installed Node.js versions
 and `mise uninstall node@<version>` for each version you no longer use.
 The local `npmrc` overlay stays user-owned. The environment check still
 includes Node.js when a local mise overlay selects it.
@@ -143,7 +147,9 @@ includes Node.js when a local mise overlay selects it.
 `Install AI agent CLI stack` defaults to yes on macOS, Linux, and native
 Windows. Apply installs missing Codex CLI (`codex`), Claude Code (`claude`),
 Google Antigravity CLI (`agy`), and Herdr TUI (`herdr`) from their official
-installers. An eligible launcher already on PATH is kept with its existing
+installers. See the
+[agent CLI manifest](../bootstrap/manifests/ecosystem/agent-clis.txt) for the
+current launchers. An eligible launcher already on PATH is kept with its existing
 update mechanism. The environment check runs each launcher's `--version`.
 
 When upgrading from v0.8.0 or earlier to v0.9.0 or later, run
@@ -161,15 +167,16 @@ before apply if you intend to keep it.
 Set `agents = false` under `[data.stacks]` with `chezmoi edit-config`, then run
 `chezmoi apply`, to stop installing and checking the stack. For unattended init,
 pass `--promptBool 'Install AI agent CLI stack=false'`. Opt-out keeps installed
-copies and their account and configuration data. To remove a copy, first list
-matching commands in precedence order:
+copies and their account and configuration data. To remove a copy, replace
+`<launcher>` with its command name from the agent CLI manifest. Run the
+command for your shell to list matching paths in precedence order.
 
 ```bash
-type -a codex claude agy herdr
+type -a '<launcher>'
 ```
 
 ```powershell
-Get-Command -All -Name codex, claude, agy, herdr
+Get-Command -All -Name '<launcher>'
 ```
 
 Identify the installer or package manager that owns the selected path before
@@ -377,8 +384,9 @@ uv does not read `pip.ini` or `PIP_INDEX_URL`. If the public package file host
 is blocked, the index must serve the package files as well as the package list.
 Apply installs uv before the uv tools. If apply stops while it installs the uv
 tools, open a new PowerShell session and run
-`uvx --isolated --no-cache ruff --version` to check that uv can download and
-run a package, then apply again. `--isolated` ignores an installed Ruff.
+`uvx --isolated --no-cache <tool> --version` with a command from the uv tool
+manifest that supports `--version`. This checks that uv can download and run
+the tool. `--isolated` ignores an installed copy. Apply again after the check.
 [uv configuration files](https://docs.astral.sh/uv/concepts/configuration-files/),
 [uv indexes](https://docs.astral.sh/uv/concepts/indexes/),
 [pip compatibility](https://docs.astral.sh/uv/pip/compatibility/#configuration-files-and-environment-variables)
