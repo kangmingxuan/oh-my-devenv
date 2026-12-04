@@ -16,13 +16,30 @@ function ConvertTo-PathKey {
     ($Path.Trim('"') -replace '[\\/]+', '/').TrimEnd('/').ToUpperInvariant()
 }
 
+function Get-FirstGoWorkspace {
+    param([string]$PathList)
+
+    # Go's Windows filepath.SplitList keeps empty entries and strips quotes after splitting.
+    $quoted = $false
+    $end = $PathList.Length
+    for ($i = 0; $i -lt $PathList.Length; $i++) {
+        if ($PathList[$i] -ceq '"') {
+            $quoted = -not $quoted
+        } elseif (-not $quoted -and $PathList[$i] -ceq ';') {
+            $end = $i
+            break
+        }
+    }
+    $PathList.Substring(0, $end).Replace('"', '')
+}
+
 function Get-DefaultGoBin {
     $goPath = $env:GOPATH
     if (-not $goPath) {
         $goPath = Join-Path $HOME 'go'
     }
-    $firstGoPath = ($goPath -split ';', 2)[0]
-    Join-Path $firstGoPath 'bin'
+    $workspace = Get-FirstGoWorkspace -PathList $goPath
+    if ($workspace) { Join-Path $workspace 'bin' }
 }
 
 function Read-ManagedGoStack {

@@ -278,8 +278,8 @@ chezmoi 可以通过 `.chezmoiexternal` 用配置数据计算目标路径。Clau
 主体在适用于 Windows 的范围内对齐 Unix env 模板：
 
 - 已加载 PSReadLine 时，先于其他初始化把编辑模式设为 Emacs，并把 Tab 绑定到 `MenuComplete`。交互式宿主在运行 profile 前加载 PSReadLine；脚本宿主跳过这一步。PSReadLine 在 Windows 上默认使用 Windows 编辑模式。Unix 基线使用 Oh My Zsh，它选用 Emacs 键位和菜单式补全。用户于 2026-11-23 做出这个选择。本地 overlay 可以覆盖这两项设置。[PSReadLine 选项](https://learn.microsoft.com/powershell/module/psreadline/set-psreadlineoption)、[PSReadLine 按键处理](https://learn.microsoft.com/powershell/module/psreadline/set-psreadlinekeyhandler)、[Oh My Zsh 键位](https://github.com/ohmyzsh/ohmyzsh/blob/master/lib/key-bindings.zsh)、[Oh My Zsh 补全](https://github.com/ohmyzsh/ohmyzsh/blob/master/lib/completion.zsh)
-- 启用 Go 栈时，`GOPATH` 默认为 `~/go`。`GOBIN` 默认为 `GOPATH` 中第一个分号分隔条目下的 `bin` 目录。
-- 把 mise shims 目录和 `~/.local/bin` 放到 `PATH` 最前面。启用 Go 栈时，也加入 `$GOBIN`。
+- 原设计在变量未设置时，将 `GOPATH` 设为 `~/go`，并将 `GOBIN` 设为第一个工作区下的 `bin` 目录。第 7 节中 2026-12-04 的决定取代了这两项 profile 导出。
+- 把 mise shims 目录和 `~/.local/bin` 放到 `PATH` 最前面。启用 Go 栈时，也加入根据继承的 `GOBIN`、第一个 `GOPATH` 条目或主目录下的 Go 默认工作区推导出的 Go 目录。
 - 把 `BAT_THEME` 设为与 Unix env 模板相同的值。
 - 仅在 `mise` 位于 `PATH` 上时，用 `(&mise activate pwsh) | Out-String | Invoke-Expression` 激活 mise。Unix rc 文件也用同样方式保护激活。
 - 激活 mise 后，查找 `PATH` 上第一个 `oh-my-posh` 应用程序。找到时，使用受管文件 `~/.config/oh-my-devenv/powershell/robbyrussell.omp.json` 初始化。这个本地主题沿用 Unix 的 `robbyrussell` 提示符。主题和 MIT 许可证声明来自 [Oh My Posh v33.0.0](https://github.com/JanDeDobbeleer/oh-my-posh/tree/v33.0.0)。
@@ -288,7 +288,7 @@ chezmoi 可以通过 `.chezmoiexternal` 用配置数据计算目标路径。Clau
 - 初始化脚本导出解析后的 `POSH_CONFIG` 和 `POSH_SESSION_ID`。生成的脚本注册提示符函数后，profile 在运行 overlay 前记录该配置路径。检查器在新 PowerShell 进程中清除继承值，并要求记录的路径与已部署主题一致。[会话变量](https://github.com/JanDeDobbeleer/oh-my-posh/blob/v33.0.0/src/shell/init.go#L315-L326)、[注册提示符](https://github.com/JanDeDobbeleer/oh-my-posh/blob/v33.0.0/src/shell/scripts/omp.ps1#L981-L996)。
 - 已加载 PSReadLine 且 `fzf` 位于 `PATH` 上时，profile 在设置 Emacs 编辑模式后绑定 Ctrl+R、Ctrl+T 和 Alt+C。Ctrl+R 的 `--highlight-line` 选项要求 fzf 0.52.0 或更高版本。Ctrl+R 搜索 PSReadLine 历史记录，用所选命令替换缓冲区，保留多行内容且不执行命令。Ctrl+T 在光标处插入所选路径，按需加引号。Alt+C 切换到所选目录并重绘提示符。路径遍历包含隐藏条目并跟随链接。fzf 直接读取 `FZF_DEFAULT_OPTS`。[fzf 更新日志](https://github.com/junegunn/fzf/blob/0.52.0/CHANGELOG.md)、[fzf Zsh 键位](https://github.com/junegunn/fzf/blob/v0.75.0/shell/key-bindings.zsh)
 - Unix 的 fzf 键位默认使用 `--height 40%`，Windows 的 fzf 键位使用全屏（`--no-height`），因为 fzf 在 Windows 上仅能在全屏模式下读取非 ASCII 输入。[fzf 0.54.2 更新日志](https://github.com/junegunn/fzf/blob/v0.54.2/CHANGELOG.md#0542)、[问题 #3799](https://github.com/junegunn/fzf/issues/3799)
-- 在本地 overlay 之前，将受管 PowerShell 补全脚本 dot-source 到 profile 的会话作用域。补全运行时可以调用脚本定义的辅助函数。控制台输入和输出均未重定向，或 `OH_MY_DEVENV_PROBE_PROMPT=1` 时，加载补全脚本。检查器在有重定向的新 PowerShell 进程中设置此标志。profile 返回后，检查器用 `TabExpansion2` 验证 `chezmoi` 和 `uv` 的子命令补全。
+- 在本地 overlay 之前，将受管 PowerShell 补全脚本 dot-source 到 profile 的会话作用域。补全运行时可以调用脚本定义的辅助函数。控制台输入和输出均未重定向，或 `OH_MY_DEVENV_PROBE_PROMPT=1` 时，加载补全脚本。检查器在有重定向的新 PowerShell 进程中设置此标志。profile 返回后，检查器用 `TabExpansion2` 验证每个已选中且在子会话 `PATH` 上可用的受支持命令。现有探测验证 `chezmoi` 和 `uv` 的子命令补全。
 - 本地 overlay `~/.config/oh-my-devenv/powershell/profile.local.ps1` 存在时加载它。overlay 可以重绑键位，也可以指定会话显示的提示符。最后的 zoxide 步骤负责目录跟踪的包装，并在 overlay 之后定义默认的 `z` 和 `zi` 别名。
 - 每次加载 profile 时，在可选的 overlay 步骤后，把缺失的受管目录放到 `PATH` 最前面，包括启用 Go 栈时实际生效的 `GOBIN`。保留已有的 `PATH` 条目及其顺序。
 - 恢复 `PATH` 后，如果能找到 `zoxide`，在提示符初始化的最后一步运行 `zoxide init powershell`。生成的脚本包装最终的提示符以跟踪目录切换。重新加载 profile 时，如果前面的步骤已替换该包装，则重置 zoxide 的初始化标志。现有包装仍生效时，初始化标志会保留它，包括由 overlay 安装的包装。[zoxide PowerShell 模板](https://github.com/ajeetdsouza/zoxide/blob/v0.10.0/templates/powershell.txt#L86-L98)
@@ -401,7 +401,7 @@ SSH 客户端的可选设置见 [Windows 上的 Git SSH](../05-windows-dev-setup
   安装版本、识别出的路径长度错误，以及 mise 数据和 uv 工具目录中的最长路径。
 - 第二个托管 apply job 在原生 ARM64 的 Windows 11 runner 上运行同一个 fixture。预配前，ARM64 runner 的 `PATH` 上无法找到 WinGet，也没有安装 ARM64 VC++ 运行库。预装的 Windows Terminal 没有为 runner 用户提供 `wt.exe` 别名。fixture 运行前，工作流的一个步骤通过 `Microsoft.WinGet.Client` 模块预配 WinGet，并通过 WinGet 预配该运行库。该步骤为 runner 用户重新注册 Terminal。smoke job 只在 x64 上运行。
 - 每个 Windows job 都像 README 一样用 WinGet 安装 chezmoi，并检查解析到的 chezmoi 与 runner 架构一致。
-- 阶段 5 的 smoke 测试覆盖发行方补全脚本、生成补全、两次 apply 之间的命令可用性变化和字体归属。托管 apply 作业运行真实的 hook 55，并在新 PowerShell 进程中测量补全加载耗时。runner 提供无重定向控制台时，profile 探测使用 `TabExpansion2` 验证 `chezmoi` 和 `uv` 的子命令补全。作业检查卸载是否移除受管资产并保留已安装的软件包和工具，然后恢复 runner 的字体文件、字体注册值、用户 Path 和配置文件。
+- 阶段 5 的 smoke 测试覆盖发行方补全脚本、生成补全、两次 apply 之间的命令可用性变化和字体归属。Windows CI 要求检查器至少成功探测一个命令的补全。托管 apply 作业运行真实的 hook 55，并在新 PowerShell 进程中测量补全加载耗时。runner 提供无重定向控制台时，交互式测试也要求至少一次补全探测成功。作业检查卸载是否移除受管资产并保留已安装的软件包和工具，然后恢复 runner 的字体文件、字体注册值、用户 Path 和配置文件。
 - 第 17 节记录托管作业的覆盖范围。托管作业没有验证干净客户端上的安装和 Oh My Posh 应用执行别名。第 17 节还记录了在所有计划阶段完成后进行的实机 apply。首次实机 apply 覆盖了应用执行别名，第三次是在全新客户端上的首次 apply。
 - 两个 Windows job 都在与 Unix job 相同的 `needs-checks` 条件下运行，并汇入现有的单一 required check。这样不需要第二个路径分类器，避免共享文件改动后 Windows CI 被跳过。
 - 在真实 Windows 机器上的实际安装，遵循与 Unix 平台相同的本地验证策略。

@@ -264,16 +264,27 @@ Describe 'Windows phase 4 helpers' -Skip:(-not $IsWindows) {
             [IO.Directory]::Exists($expectedGoBin) | Should -BeTrue
         }
 
-        It 'uses the first workspace reported by Go when GOBIN is empty' {
-            $first = Join-Path $TestDrive 'first workspace'
+        It 'uses the quoted first workspace reported by Go when GOBIN is empty' {
+            $first = Join-Path $TestDrive 'first; workspace'
             $second = Join-Path $TestDrive 'second workspace'
             Mock Invoke-NativeCommand { @{ Stdout = "`n" } } -ParameterFilter {
                 $Executable -ceq 'managed-go.exe' -and ($Arguments -join ' ') -ceq 'env GOBIN'
             }
-            Mock Invoke-NativeCommand { @{ Stdout = "$first;$second`n" } } -ParameterFilter {
+            Mock Invoke-NativeCommand { @{ Stdout = ('"{0}";{1}' -f $first, $second) + "`n" } } -ParameterFilter {
                 $Executable -ceq 'managed-go.exe' -and ($Arguments -join ' ') -ceq 'env GOPATH'
             }
             Get-GoToolBin -GoExecutable 'managed-go.exe' | Should -BeExactly (Join-Path $first 'bin')
+        }
+
+        It 'rejects an empty first Go workspace without selecting a later entry' {
+            $second = Join-Path $TestDrive 'second workspace'
+            Mock Invoke-NativeCommand { @{ Stdout = "`n" } } -ParameterFilter {
+                ($Arguments -join ' ') -ceq 'env GOBIN'
+            }
+            Mock Invoke-NativeCommand { @{ Stdout = ";$second`n" } } -ParameterFilter {
+                ($Arguments -join ' ') -ceq 'env GOPATH'
+            }
+            { Get-GoToolBin -GoExecutable 'managed-go.exe' } | Should -Throw '*did not report a valid workspace*'
         }
 
         It 'stops before installing when Go cannot report its install directory' {

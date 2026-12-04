@@ -65,13 +65,24 @@ add the Go binary directory to `PATH` there with `path_reorder_front`. Do the
 same for custom settings saved with `go env -w`. Use `GOBIN` when set, or the
 first `GOPATH` entry plus `/bin`.
 
-On Windows, the managed profile and the user `Path` writer use `GOBIN` from the environment,
-then the `bin` directory under the first semicolon-separated `GOPATH` entry,
-then `$HOME\go\bin` to construct their `Path` entries. If you save a custom
-`GOBIN` with `go env -w`, set the same `GOBIN` in `profile.local.ps1` or
-prepend its directory to `PATH` there. If you save only `GOPATH`, use the
-`bin` directory under its first entry. To make the custom directory available
-to other Windows applications, add it to the user `Path`.
+On Windows, the managed profile and the user `Path` writer derive their Go
+entry from the environment. They use `GOBIN` when set. Otherwise they use
+the `bin` directory under the first `GOPATH` entry, or `$HOME\go\bin` when
+`GOPATH` is unset.
+
+If you customize `GOBIN` or `GOPATH` with `go env -w`, prepend the Go binary
+directory to `PATH` in `profile.local.ps1` when it must take precedence.
+Use the saved `GOBIN` when set, or the first saved `GOPATH` entry plus
+`\bin`. Substitute your directory for the example below.
+
+```powershell
+$goBin = 'D:\dev\go-bin'
+$env:PATH = "$goBin;$env:PATH"
+```
+
+Open a new PowerShell session and run `(Get-Command gopls).Source` to
+confirm the resolved path for an installed `gopls`. To make the custom
+directory available to other Windows applications, add it to the user `Path`.
 
 To change the selection, run `chezmoi init --prompt` and answer again. You can
 also run `chezmoi edit-config` and change `go` under `[data.stacks]` in the TOML

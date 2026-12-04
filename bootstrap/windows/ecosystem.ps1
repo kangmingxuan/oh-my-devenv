@@ -25,8 +25,8 @@ function Get-GoToolBin {
     $directory = (Invoke-NativeCommand @options -Arguments @('env', 'GOBIN')).Stdout.TrimEnd("`r", "`n")
     if (-not $directory) {
         $goPath = (Invoke-NativeCommand @options -Arguments @('env', 'GOPATH')).Stdout.TrimEnd("`r", "`n")
-        $firstWorkspace = ($goPath -split ';', 2)[0]
-        if (-not [IO.Path]::IsPathFullyQualified($firstWorkspace) -or $goPath -match '[\r\n]') {
+        $firstWorkspace = Get-FirstGoWorkspace -PathList $goPath
+        if (-not $firstWorkspace -or -not [IO.Path]::IsPathFullyQualified($firstWorkspace) -or $goPath -match '[\r\n]') {
             throw "'$GoExecutable env GOPATH' did not report a valid workspace. Reported '$goPath'."
         }
         return Join-Path $firstWorkspace 'bin'

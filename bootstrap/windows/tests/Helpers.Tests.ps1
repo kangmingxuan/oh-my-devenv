@@ -14,21 +14,50 @@ BeforeAll {
 }
 
 Describe 'PowerShell version floor' {
-    It 'keeps executable checks and their messages aligned with the Windows banner' {
+    BeforeAll {
         $root = Join-Path $PSScriptRoot '../../..'
-        $banner = Join-Path $root '.chezmoiscripts/run_before_00-banner.ps1.tmpl'
+        $sites = @(
+            '.chezmoiscripts/run_before_00-banner.ps1.tmpl'
+            '.github/workflows/ci.yml'
+            'bootstrap/windows/check.ps1'
+            'bootstrap/windows/install-agent-clis.ps1'
+            'bootstrap/windows/install-shell-completions.ps1'
+            'bootstrap/windows/uninstall.ps1'
+        )
         $guard = '\$PSVersionTable\.PSVersion\s+-lt\s+\[version\]\s*[''"](?<floor>\d+(?:\.\d+)+)[''"]'
-        $message = '\bPowerShell (?<floor>\d+(?:\.\d+)+) or later\b'
-        $owner = [regex]::Match([IO.File]::ReadAllText($banner), $guard)
-        $owner.Success | Should -BeTrue
-        $directories = '.chezmoiscripts', '.github/workflows', 'bootstrap/windows', 'dot_config/oh-my-devenv/powershell'
-        $paths = $directories | ForEach-Object { Join-Path $root $_ }
-        foreach ($file in Get-ChildItem -LiteralPath $paths -Recurse -File -Include '*.ps1', '*.ps1.tmpl', '*.yml', '*.yaml') {
-            $content = [IO.File]::ReadAllText($file.FullName)
-            foreach ($copy in [regex]::Matches($content, "$guard|$message")) {
-                $copy.Groups['floor'].Value | Should -BeExactly $owner.Groups['floor'].Value -Because $file.FullName
+        $message = '\bPowerShell (?<floor>\d+(?:\.\d+)*) or later\b'
+        $owner = [regex]::Match([IO.File]::ReadAllText((Join-Path $root $sites[0])), $guard)
+        if (-not $owner.Success) { throw "Missing PowerShell version guard in '$($sites[0])'." }
+        $floor = $owner.Groups['floor'].Value
+
+        function Assert-FixturePowerShellFloor {
+            param([string]$Content, [string]$Site)
+
+            $guards = [regex]::Matches($Content, $guard)
+            $diagnostics = [regex]::Matches($Content, $message)
+            if ($guards.Count -ne 1 -or $diagnostics.Count -ne 1) {
+                throw "Expected one recognizable PowerShell guard and diagnostic in '$Site'."
+            }
+            if ($guards[0].Groups['floor'].Value -cne $floor) {
+                throw "The PowerShell guard in '$Site' must require $floor."
+            }
+            if ($diagnostics[0].Groups['floor'].Value -cne $floor) {
+                throw "The PowerShell diagnostic in '$Site' must name $floor."
             }
         }
+    }
+
+    It 'keeps executable checks and their messages aligned with the Windows banner' {
+        foreach ($site in $sites) {
+            Assert-FixturePowerShellFloor -Content ([IO.File]::ReadAllText((Join-Path $root $site))) -Site $site
+        }
+    }
+
+    It 'rejects a whole-number diagnostic that disagrees with an unchanged guard' {
+        $site = 'bootstrap/windows/check.ps1'
+        $content = [IO.File]::ReadAllText((Join-Path $root $site))
+        $mutant = [regex]::Replace($content, $message, 'PowerShell 8 or later')
+        { Assert-FixturePowerShellFloor -Content $mutant -Site $site } | Should -Throw '*PowerShell diagnostic*'
     }
 }
 
@@ -262,6 +291,17 @@ Describe 'Verified profile replacement' {
 }
 
 Describe 'Go binary directory' {
+    It 'parses the first Windows Go workspace in <PathList>' -ForEach @(
+        @{ PathList = '"C:\Go Work";D:\Other'; Expected = 'C:\Go Work' }
+        @{ PathList = '"C:\Go;Work";D:\Other'; Expected = 'C:\Go;Work' }
+        @{ PathList = 'C:\Go;D:\Other'; Expected = 'C:\Go' }
+        @{ PathList = 'C:\Go'; Expected = 'C:\Go' }
+        @{ PathList = ';D:\Other'; Expected = '' }
+        @{ PathList = '"";D:\Other'; Expected = '' }
+    ) {
+        Get-FirstGoWorkspace -PathList $PathList | Should -BeExactly $Expected
+    }
+
     It 'reads profile stack data and adds the Go path only when enabled' -ForEach @(
         @{ Text = "true`n"; Enabled = $true }
         @{ Text = "false`r`n"; Enabled = $false }
@@ -291,15 +331,17 @@ Describe 'Go binary directory' {
         }
     }
 
-    It 'uses the first Windows GOPATH entry when GOBIN is unset' {
-        $first = Join-Path $TestDrive 'first Go workspace'
+    It 'uses the quoted first Windows GOPATH entry and skips an empty first entry' {
+        $first = Join-Path $TestDrive 'first; Go workspace'
         $second = Join-Path $TestDrive 'second Go workspace'
         $originalGoPath = $env:GOPATH
         $originalGoBin = $env:GOBIN
         try {
-            $env:GOPATH = ($first, $second) -join ';'
+            $env:GOPATH = '"{0}";{1}' -f $first, $second
             $env:GOBIN = $null
             Get-DefaultGoBin | Should -BeExactly (Join-Path $first 'bin')
+            $env:GOPATH = ";$second"
+            Get-DefaultGoBin | Should -BeNullOrEmpty
         } finally {
             $env:GOPATH = $originalGoPath
             $env:GOBIN = $originalGoBin
@@ -844,6 +886,17 @@ Describe 'Shared local overlay manifest' {
         $overlays = @(Read-LocalOverlay -Manifest $manifest)
         Test-LocalOverlay -RelativePath '.config/fixture/profile.ps1' -Overlays $overlays | Should -BeFalse
         Test-LocalOverlay -RelativePath '.config/fixture/local.ps1.bak' -Overlays $overlays | Should -BeFalse
+    }
+
+    It 'protects the destination-relative path for <Location>' -ForEach @(
+        @{ Location = '$HOME/.fixture/profile.ps1'; RelativePath = '.fixture/profile.ps1' }
+        @{ Location = '$XDG_CONFIG_HOME/fixture/local.ps1'; RelativePath = '.config/fixture/local.ps1' }
+    ) {
+        $row = 'fixture', 'fixture.example', $Location, 'exact'
+        [IO.File]::WriteAllText($manifest, ($row -join [char]9))
+        $overlays = @(Read-LocalOverlay -Manifest $manifest)
+        Expand-LocalOverlayLocation -Location $overlays[0].Location | Should -BeExactly $RelativePath
+        Test-LocalOverlay -RelativePath $RelativePath -Overlays $overlays | Should -BeTrue
     }
 
     It 'rejects a missing manifest' {

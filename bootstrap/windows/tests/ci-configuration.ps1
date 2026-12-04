@@ -79,6 +79,40 @@ function Set-FixtureText {
     [IO.File]::WriteAllText($Path, $Content)
 }
 
+function Assert-FixtureGoEnvironment {
+    param([string]$GoExecutable, [string]$Directory)
+
+    $originalSettings = @{ GOENV = $env:GOENV; GOBIN = $env:GOBIN; GOPATH = $env:GOPATH }
+    try {
+        $env:GOENV = Join-Path $Directory 'go-fixture.env'
+        $env:GOBIN = $null
+        $env:GOPATH = $null
+        $savedGoBin = Join-Path $Directory 'saved Go bin'
+        $null = Invoke-NativeCommand -Executable $GoExecutable -Arguments @('env', '-w', "GOBIN=$savedGoBin") `
+            -WorkingDirectory $Directory -Environment @{ GOROOT = $null; GOTOOLCHAIN = 'local' }
+        $actual = Get-GoToolBin -GoExecutable $GoExecutable
+        if ((ConvertTo-PathKey $actual) -cne (ConvertTo-PathKey $savedGoBin)) {
+            throw "Go reported install directory '$actual'. Expected saved GOBIN '$savedGoBin'."
+        }
+
+        if ($IsWindows) {
+            $env:GOENV = 'off'
+            $workspace = Join-Path $Directory 'Go; workspace'
+            $env:GOPATH = '"{0}";{1}' -f $workspace, (Join-Path $Directory 'another workspace')
+            $expected = Join-Path $workspace 'bin'
+            $actual = Get-GoToolBin -GoExecutable $GoExecutable
+            if ((ConvertTo-PathKey $actual) -cne (ConvertTo-PathKey $expected) -or
+                (ConvertTo-PathKey (Get-DefaultGoBin)) -cne (ConvertTo-PathKey $expected)) {
+                throw "Expected the Go install and profile PATH directories to use the first quoted workspace '$expected'."
+            }
+        }
+    } finally {
+        foreach ($name in $originalSettings.Keys) {
+            [Environment]::SetEnvironmentVariable($name, $originalSettings[$name])
+        }
+    }
+}
+
 function Assert-UnsafeSshAcl {
     param([string]$Path)
 
@@ -784,8 +818,10 @@ try {
     if ($Mode -eq 'smoke') {
         $env:GIT_CONFIG_GLOBAL = $gitConfig
     }
+    $overlayManifest = Join-Path $source 'bootstrap/manifests/local-overlays.tsv'
+    $overlays = @(Read-LocalOverlay -Manifest $overlayManifest)
     $overlayPaths = @{}
-    foreach ($overlay in Read-LocalOverlay -Manifest (Join-Path $source 'bootstrap/manifests/local-overlays.tsv')) {
+    foreach ($overlay in $overlays) {
         $overlayPaths[$overlay.Id] = Join-Path $destination (Expand-LocalOverlayLocation -Location $overlay.Location)
     }
     $gitOverlay = $overlayPaths.gitconfig
@@ -803,7 +839,13 @@ try {
     $poshThemeName = Get-ManagedPoshThemeName
     $poshTheme = Join-Path (Split-Path -Parent $profileBody) $poshThemeName
     $sshConfig = Join-Path $destination '.ssh/config'
-    $sshOverlay = $overlayPaths.ssh_config.Replace('*', 'oh-my-devenv-fixture')
+    $sshOverlayRow = $overlays | Where-Object { $_.Id -ceq 'ssh_config' }
+    if (-not $sshOverlayRow) { throw "Missing ssh_config row in '$overlayManifest'. Update the CI SSH overlay fixture." }
+    $sshRelativePath = (Expand-LocalOverlayLocation -Location $sshOverlayRow.Location).Replace('*', 'oh-my-devenv-fixture')
+    if (-not (Test-LocalOverlay -RelativePath $sshRelativePath -Overlays @($sshOverlayRow))) {
+        throw "SSH fixture '$sshRelativePath' does not match row '$($sshOverlayRow.Id)' at '$($sshOverlayRow.Location)' in '$overlayManifest'. Update the CI SSH fixture name."
+    }
+    $sshOverlay = Join-Path $destination $sshRelativePath
     $terminalFragment = Join-Path $destination 'AppData/Local/Microsoft/Windows Terminal/Fragments/oh-my-devenv/desktop.json'
     $oldMise = "# pre-existing mise fixture`n"
     $oldProfile = "# pre-existing profile fixture`n"
@@ -1022,6 +1064,8 @@ function prompt {{ 'overlay prompt> ' }}
             throw "The persisted Go Path entry '$($managedPath[-1])' differs from Go's default workspace '$goWorkspace'."
         }
         Write-Host 'mise Go reported its default GOBIN and GOPATH.'
+        Assert-FixtureGoEnvironment -GoExecutable (Get-MiseToolExecutable -Name go) -Directory $fixture
+        Write-Host 'mise Go honored saved GOBIN and the first quoted GOPATH workspace.'
     } else {
         $fixtureGoBin = Get-GoToolBin -GoExecutable (Get-MiseToolExecutable -Name go)
         Update-HookPath -Managed -GoBin $fixtureGoBin

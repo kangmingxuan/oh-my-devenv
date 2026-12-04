@@ -43,12 +43,23 @@ versioning and release policy lives in
   from the source root. Then run `bash bootstrap/scripts/check.sh`.
 - Windows PowerShell and bootstrap stop setting `GOPATH` and `GOBIN`.
   The Go stack disables mise's `GOBIN` injection. `go install` uses Go's
-  defaults and honors `go env -w`. For a custom `GOBIN` saved with
-  `go env -w`, set the same `GOBIN` in `profile.local.ps1` or prepend the
-  directory to `PATH` there.
+  defaults and honors `go env -w`. Workspace lookup follows Go's Windows
+  quoting rules. For custom `GOBIN` or `GOPATH` settings saved
+  with `go env -w`, prepend the Go binary directory to `PATH` in
+  `profile.local.ps1` when it must take precedence. In a new PowerShell
+  session, verify the selected executable with `(Get-Command gopls).Source`
+  if `gopls` is installed.
 - A Windows shell started before the upgrade can still export the old Go
   defaults. Clear those inherited defaults in the shell that runs the upgrade
   to use your saved Go settings. Keep deliberately exported overrides.
+  If you already applied with the old defaults, clear only the obsolete
+  process overrides. From the source root, reinstall the Go tools into the
+  configured directory and reapply.
+
+  ```powershell
+  ./bootstrap/windows/install-go-tools.ps1 -ManifestPath (Resolve-Path ./bootstrap/manifests/ecosystem/go-tools.txt).Path
+  chezmoi apply
+  ```
 - On the next Windows apply, hooks 20, 30, 40, and 50 rerun once. Hook 20
   checks and installs missing WinGet system packages. Hook 30 checks mise
   and installs it when missing. Hook 40 runs `mise install --yes` for the
@@ -76,7 +87,9 @@ versioning and release policy lives in
 ### Fixed
 
 - The Windows checker probes completions only for selected commands with an
-  application on the fresh PowerShell profile's `PATH`.
+  application on the fresh PowerShell profile's `PATH`. The success detail
+  mentions generated completions only after a positive probe. The profile
+  check fails if the source has more than one managed Oh My Posh theme.
 - The stack inventory readers enforce the same ASCII format. The Bash reader
   applies case-sensitive matching even if the caller enables `nocasematch` or
   `nocaseglob`. Init rejects a stack prompt that duplicates the desktop prompt

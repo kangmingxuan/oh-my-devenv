@@ -350,9 +350,8 @@ if ($env:OH_MY_DEVENV_PROBE_PROMPT -ceq '1') {
         [IO.File]::WriteAllText($unowned, "$marker unexpected-suffix`nthrow 'Loaded a script whose marker has a suffix.'")
         [IO.File]::WriteAllText($stale, "$marker`n" + @'
 $env:OH_MY_DEVENV_COMPLETION_FIXTURE = 'loaded'
-function Get-FixtureCobraCompletion { 'apply' }
-Register-ArgumentCompleter -CommandName 'chezmoi' -ScriptBlock { Get-FixtureCobraCompletion }
-Register-ArgumentCompleter -Native -CommandName 'uv' -ScriptBlock { 'tool' }
+function Get-FixtureCompletion { 'tool' }
+Register-ArgumentCompleter -Native -CommandName 'uv' -ScriptBlock { Get-FixtureCompletion }
 '@)
         $pwsh = Join-Path $PSHOME $(if ($IsWindows) { 'pwsh.exe' } else { 'pwsh' })
         $applicationName = if ($IsWindows) { 'uv.exe' } else { 'uv' }
