@@ -166,6 +166,11 @@ hook 20 的设备策略规则停止 apply。
 
 ### hook 中的环境
 
+> 2026-12-04 决定。Windows 使用 Go 自己的默认值。Go 栈关闭 mise 的
+> `GOBIN` 注入。需要 Go 二进制目录的安装和检查步骤向 mise 选中的全局
+> Go 查询目录。PowerShell profile 和用户 `Path` 写入步骤根据环境推导条目。
+> 通过 `go env -w` 保存自定义目录时，也需要配置本地 `PATH`。下文保留原设计。
+
 在 chezmoi 进程中运行的每个 hook，都继承 chezmoi 启动时的 `PATH`。安装器修改持久化的用户或机器 `Path`，不会改变这个进程环境。因此，一个共享辅助函数在每个 hook 开始时构建 hook 环境：
 
 1. 读取当前的机器 `Path` 和用户 `Path`。

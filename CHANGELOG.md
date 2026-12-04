@@ -41,8 +41,23 @@ versioning and release policy lives in
   If you already upgraded with the old exports, clear them and run
   `bash bootstrap/scripts/install-go-tools.sh bootstrap/manifests/ecosystem/go-tools.txt`
   from the source root. Then run `bash bootstrap/scripts/check.sh`.
-- On the next Windows apply, hook 50 reruns once because its stack selection
-  helper changed. With the Go stack enabled, it installs every Go manifest entry.
+- Windows PowerShell and bootstrap stop setting `GOPATH` and `GOBIN`.
+  The Go stack disables mise's `GOBIN` injection. `go install` uses Go's
+  defaults and honors `go env -w`. For a custom `GOBIN` saved with
+  `go env -w`, set the same `GOBIN` in `profile.local.ps1` or prepend the
+  directory to `PATH` there.
+- A Windows shell started before the upgrade can still export the old Go
+  defaults. Clear those inherited defaults in the shell that runs the upgrade
+  to use your saved Go settings. Keep deliberately exported overrides.
+- On the next Windows apply, hooks 20, 30, 40, and 50 rerun once. Hook 20
+  checks and installs missing WinGet system packages. Hook 30 checks mise
+  and installs it when missing. Hook 40 runs `mise install --yes` for the
+  selected configuration. Hook 50 syncs uv tools and reinstalls every Go
+  manifest entry when the Go stack is enabled.
+- On the next Windows apply, hook 22 also reruns with the desktop baseline
+  enabled. It reconciles WinGet desktop packages and the managed font. Hook
+  51 reruns with the agents stack enabled and installs agents with missing
+  launchers. The shared mise template change leaves Unix hooks unchanged.
 - Use the `Install desktop baseline` key for `--promptBool` whenever unattended
   init asks the desktop question, including `chezmoi init --prompt`. Update
   commands that use one of these previous keys.
@@ -60,6 +75,8 @@ versioning and release policy lives in
 
 ### Fixed
 
+- The Windows checker probes completions only for selected commands with an
+  application on the fresh PowerShell profile's `PATH`.
 - The stack inventory readers enforce the same ASCII format. The Bash reader
   applies case-sensitive matching even if the caller enables `nocasematch` or
   `nocaseglob`. Init rejects a stack prompt that duplicates the desktop prompt

@@ -34,7 +34,6 @@ function Update-AgentPath {
         Justification = 'Changes the current hook process environment.')]
     param([switch]$Go, [string]$RegistryPath = $env:OH_MY_DEVENV_WINDOWS_PATH_REGISTRY)
 
-    if ($Go) { Initialize-ManagedGoEnvironment }
     $userPath = if ($RegistryPath) {
         $value = Read-UserPath -RegistryPath $RegistryPath
         if ($value.Kind -eq 'ExpandString') { [Environment]::ExpandEnvironmentVariables($value.Value) } else { $value.Value }

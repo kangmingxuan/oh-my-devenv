@@ -43,7 +43,6 @@ try {
     }
     Assert-EnabledStack -EnabledStacks $EnabledStacks
     $Go = 'go' -cin $EnabledStacks
-    if ($Go) { Update-HookPath -Managed -Go }
     $checkName = 'Environment'
     $git = Get-PathApplication -Name git
 
@@ -101,11 +100,14 @@ try {
     }
     $checkName = 'PowerShell completions'
     $completionLocalData = Get-CompletionLocalData -Destination $Destination
-    Invoke-PowerShellCompletion -Action check -ManifestPath (Join-Path $manifestRoot 'shell/completions.txt') `
+    $completionManifest = Join-Path $manifestRoot 'shell/completions.txt'
+    Invoke-PowerShellCompletion -Action check -ManifestPath $completionManifest `
         -LocalData $completionLocalData -EnabledStacks $EnabledStacks
+    $completionNames = @(Read-CompletionManifest -Path $completionManifest -EnabledStacks $EnabledStacks |
+        ForEach-Object { $_.Name })
     $checkName = 'PowerShell profile'
     Confirm-ManagedProfile -ProfilePath $ProfilePath -Destination $Destination -Commands $commands -FixtureBin $ProbeFixtureBin `
-        -CompletionLocalData $completionLocalData -Go:$Go
+        -CompletionLocalData $completionLocalData -CompletionNames $completionNames -Go:$Go
 
     $checkName = 'SSH config'
     $ssh = Get-PathApplication -Name ssh

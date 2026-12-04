@@ -110,6 +110,9 @@ The upgrade path for an existing machine is one command: `chezmoi update --init`
 
 > 2026-12-04 decision: Unix drops the environment defaults recorded in this table. Go-aware bootstrap steps query Go for its install directory, and shell startup derives a PATH entry from the inherited or overlay environment. The Go stack disables mise's `GOBIN` injection on Unix.
 
+> 2026-12-04 decision. Windows applies the same Go defaults. See the
+> [Windows environment design](02-native-windows.en.md#environment-in-hooks).
+
 > On 2026-12-04, Claude revised the shell PATH decision within the user's PR C
 > approval. Shell startup derives the Go PATH entry only from inherited values.
 > If you set `GOBIN` or `GOPATH` in `env.sh`, add the Go binary directory to PATH

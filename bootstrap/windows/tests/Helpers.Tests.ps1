@@ -13,6 +13,25 @@ BeforeAll {
     . (Join-Path $helpers 'local-overlays.ps1')
 }
 
+Describe 'PowerShell version floor' {
+    It 'keeps executable checks and their messages aligned with the Windows banner' {
+        $root = Join-Path $PSScriptRoot '../../..'
+        $banner = Join-Path $root '.chezmoiscripts/run_before_00-banner.ps1.tmpl'
+        $guard = '\$PSVersionTable\.PSVersion\s+-lt\s+\[version\]\s*[''"](?<floor>\d+(?:\.\d+)+)[''"]'
+        $message = '\bPowerShell (?<floor>\d+(?:\.\d+)+) or later\b'
+        $owner = [regex]::Match([IO.File]::ReadAllText($banner), $guard)
+        $owner.Success | Should -BeTrue
+        $directories = '.chezmoiscripts', '.github/workflows', 'bootstrap/windows', 'dot_config/oh-my-devenv/powershell'
+        $paths = $directories | ForEach-Object { Join-Path $root $_ }
+        foreach ($file in Get-ChildItem -LiteralPath $paths -Recurse -File -Include '*.ps1', '*.ps1.tmpl', '*.yml', '*.yaml') {
+            $content = [IO.File]::ReadAllText($file.FullName)
+            foreach ($copy in [regex]::Matches($content, "$guard|$message")) {
+                $copy.Groups['floor'].Value | Should -BeExactly $owner.Groups['floor'].Value -Because $file.FullName
+            }
+        }
+    }
+}
+
 Describe 'First-run backup' {
     It 'maps local paths with spaces, Unicode, and literal brackets on both drives' {
         $first = Get-BackupPath -Path 'C:/Users/é 中/[test]/.gitconfig' -RunDirectory $TestDrive
@@ -289,6 +308,32 @@ Describe 'Go binary directory' {
 }
 
 Describe 'Fresh profile probe' {
+    It 'reports generated completions only when the child ran a probe' {
+        $profilePath = Join-Path $TestDrive 'profile.ps1'
+        $directory = Join-Path $TestDrive '.config/oh-my-devenv/powershell'
+        [void][IO.Directory]::CreateDirectory($directory)
+        [IO.File]::WriteAllText((Join-Path $directory 'stack-go.txt'), 'false')
+        Mock Get-ProfileProbePath { '' }
+        Mock Write-LogOk {}
+        Mock Invoke-NativeCommand {
+            $marker = $Arguments[[array]::IndexOf($Arguments, '-SuccessMarker') + 1]
+            @{ Stdout = "$marker completions`n$marker`n" }
+        }
+        Confirm-ManagedProfile -ProfilePath $profilePath -Destination $TestDrive
+        Should -Invoke Write-LogOk -Times 1 -Exactly -ParameterFilter {
+            $Detail -ceq 'Loaded managed settings, PATH, Oh My Posh, and generated completions.'
+        }
+
+        Mock Invoke-NativeCommand {
+            $marker = $Arguments[[array]::IndexOf($Arguments, '-SuccessMarker') + 1]
+            @{ Stdout = "$marker`n" }
+        }
+        Confirm-ManagedProfile -ProfilePath $profilePath -Destination $TestDrive
+        Should -Invoke Write-LogOk -Times 1 -Exactly -ParameterFilter {
+            $Detail -ceq 'Loaded managed settings, PATH, and Oh My Posh.'
+        }
+    }
+
     It 'rejects <statement> before reaching the managed line' -ForEach @(
         @{ Statement = 'return'; Expected = '*did not run to completion*' }
         @{ Statement = '[Environment]::Exit(0)'; Expected = '*did not report the profile probe success marker*' }
@@ -350,7 +395,6 @@ function Get-ManagedProfilePathEntry {
     'fixture-local-bin'
     if ($Go) { 'fixture-go-bin' }
 }
-function Initialize-ManagedGoEnvironment { $env:GOBIN = 'fixture-go-bin' }
 function ConvertTo-PathKey { param([string]$Path) $Path.ToUpperInvariant() }
 function Get-PathApplication {
     param([string]$Name, [switch]$Optional)
@@ -365,10 +409,12 @@ $global:LASTEXITCODE = 0
         $runner = Join-Path $TestDrive 'run-profile.ps1'
         [IO.File]::WriteAllText($runner, @'
 . (Join-Path $PSScriptRoot 'profile.ps1')
+if ($env:GOBIN -or $env:GOPATH) { throw 'The managed profile exported Go defaults.' }
 [Console]::Write($env:PATH)
 '@)
         $pwsh = Join-Path $PSHOME $(if ($IsWindows) { 'pwsh.exe' } else { 'pwsh' })
-        $result = Invoke-NativeCommand -Executable $pwsh -Arguments @('-NoProfile', '-File', $runner)
+        $result = Invoke-NativeCommand -Executable $pwsh -Arguments @('-NoProfile', '-File', $runner) `
+            -Environment @{ GOBIN = $null; GOPATH = $null }
         $result.Stdout | Should -BeExactly $Expected
     }
 
@@ -786,7 +832,8 @@ Describe 'Shared local overlay manifest' {
         $overlays = @(Read-LocalOverlay -Manifest $canonical)
         $overlays.Count | Should -BeGreaterThan 0
         foreach ($overlay in $overlays) {
-            $fixturePath = ($overlay.Location -creplace '^\$HOME/', '' -creplace '^\$XDG_CONFIG_HOME/', '.config/').Replace('*', 'smoke')
+            $overlay.Id | Should -Not -BeNullOrEmpty
+            $fixturePath = (Expand-LocalOverlayLocation -Location $overlay.Location).Replace('*', 'smoke')
             Test-LocalOverlay -RelativePath $fixturePath -Overlays $overlays | Should -BeTrue
         }
     }

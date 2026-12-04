@@ -926,7 +926,7 @@ for mise_config in "$tmp_dir"/{mise-config,windows-mise-config}.{true,false}; do
   go_gobin_setting="$(chezmoi --source="$repo_root" execute-template --with-stdin \
     '{{ .chezmoi.stdin | fromToml | dig "settings" "go" "set_gobin" nil | toJson }}' <"$mise_config")"
   expected_go_gobin_setting=null
-  if [[ "$mise_config" == "$tmp_dir/mise-config.true" ]]; then
+  if [[ "$mise_config" == *.true ]]; then
     expected_go_gobin_setting=false
   fi
   [[ "$go_gobin_setting" == "$expected_go_gobin_setting" ]] \

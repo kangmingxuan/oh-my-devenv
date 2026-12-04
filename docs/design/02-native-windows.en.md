@@ -176,6 +176,13 @@ List returns owned scripts, including obsolete entries, for uninstall.
 
 ### Environment in hooks
 
+> 2026-12-04 decision. Go owns its defaults on Windows. The Go stack disables
+> mise's `GOBIN` injection. The installer and checks that need the Go binary
+> directory query the global Go executable selected by mise. The profile and
+> user `Path` writer derive their entries from the environment. A custom
+> directory saved with `go env -w` also needs a local `PATH` entry. The
+> original environment design follows.
+
 Every hook that runs in the chezmoi process inherits the `PATH` that chezmoi started with. An installer that changes the persistent user or machine `Path` does not change that process environment. A shared helper therefore builds the hook environment at the start of each hook:
 
 1. Read the current machine and user `Path` values.

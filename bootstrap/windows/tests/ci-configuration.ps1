@@ -14,6 +14,7 @@ $helpers = Split-Path -Parent $PSScriptRoot
 . (Join-Path $helpers 'common.ps1')
 . (Join-Path $helpers 'backup.ps1')
 . (Join-Path $helpers 'profile.ps1')
+. (Join-Path $helpers 'local-overlays.ps1')
 . (Join-Path $helpers 'system-packages.ps1')
 . (Join-Path $helpers 'desktop.ps1')
 . (Join-Path $helpers 'user-path.ps1')
@@ -59,6 +60,9 @@ function Invoke-FixtureApply {
     }
     if ($result.Stdout -notmatch 'All checks passed\.') {
         throw 'The Windows check did not run or did not pass.'
+    }
+    if (-not $result.Stdout.Contains('and generated completions.', [StringComparison]::Ordinal)) {
+        throw 'The Windows profile check did not probe any PowerShell completions.'
     }
     if (-not $result.Stdout.Contains("  $okLabel chezmoi ") -or
         -not $result.Stdout.Contains("  $nextLabel Open a new PowerShell session")) {
@@ -311,15 +315,15 @@ class Stub
     }
     # The fresh profile probe uses persistent PATH plus these fixture entries.
     $env:OH_MY_DEVENV_TEST_PHASE4 = $fixture
-    $env:GOBIN = Join-Path $fixture 'ecosystem-bin'
+    $env:OH_MY_DEVENV_TEST_GO_BIN = Join-Path $fixture 'ecosystem-bin'
     $env:UV_TOOL_BIN_DIR = Join-Path $fixture 'uv-bin'
     $fixtureConfig.scriptEnv.OH_MY_DEVENV_WINDOWS_PROBE_BIN =
-        "$shimDirectory;$($env:UV_TOOL_BIN_DIR);$($env:GOBIN);$([IO.Path]::GetDirectoryName($chezmoi.Source))"
+        "$shimDirectory;$($env:UV_TOOL_BIN_DIR);$($env:OH_MY_DEVENV_TEST_GO_BIN);$([IO.Path]::GetDirectoryName($chezmoi.Source))"
     $env:UV_TOOL_DIR = Join-Path $fixture 'uv-tools'
     $env:OH_MY_DEVENV_TEST_HOME = $destination
     $env:OH_MY_DEVENV_TEST_WINGET_LOG = Join-Path $fixture 'winget.log'
     $env:OH_MY_DEVENV_TEST_WINGET_MANIFEST = $packageManifestPath
-    $env:PATH = "$shimDirectory;$(Join-Path $fixture 'runtime-bin');$($env:UV_TOOL_BIN_DIR);$($env:GOBIN);$env:PATH"
+    $env:PATH = "$shimDirectory;$(Join-Path $fixture 'runtime-bin');$($env:UV_TOOL_BIN_DIR);$env:PATH"
 }
 
 function Assert-FixtureWinGet {
@@ -392,7 +396,7 @@ function Assert-FixtureCompletionUninstall {
 }
 
 function Test-FixtureCompletionStartup {
-    param([string]$Loader, [string]$LocalData, [string]$Executable, [string]$PromptBin)
+    param([string]$Loader, [string]$LocalData, [string]$Executable, [string]$PromptBin, [string[]]$CompletionNames)
 
     $probePath = Join-Path $fixture 'completion-startup.ps1'
     $resultPath = Join-Path $fixture 'interactive-completion.json'
@@ -402,7 +406,10 @@ $ErrorActionPreference = 'Stop'
 if ($InteractiveResult) {
     $redirected = [Console]::IsInputRedirected -or [Console]::IsOutputRedirected
     $loaded = $env:OH_MY_DEVENV_COMPLETION_FIXTURE -ceq 'loaded'
-    if (-not $redirected -and $loaded) { & $CompletionProbe }
+    if (-not $redirected -and $loaded) {
+        $names = ConvertFrom-Json -InputObject $env:OH_MY_DEVENV_PROBE_COMPLETIONS -NoEnumerate
+        if (-not @(& $CompletionProbe -Names $names).Count) { throw 'The interactive profile did not probe any completions.' }
+    }
     @{
         Redirected = $redirected
         Loaded = $loaded
@@ -438,9 +445,13 @@ if ($env:OH_MY_DEVENV_COMPLETION_FIXTURE -cne 'loaded') { throw 'The managed com
     $command = '& ''{0}'' -InteractiveResult ''{1}'' -CompletionProbe ''{2}''' -f $escapedProbe, $escapedResult, $completionProbe
     $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command))
     try {
+        $environment = @{
+            PATH = "$PromptBin;$env:PATH"
+            OH_MY_DEVENV_COMPLETION_FIXTURE = $null
+            OH_MY_DEVENV_PROBE_COMPLETIONS = ConvertTo-Json -InputObject $CompletionNames -Compress
+        }
         $process = Start-Process -FilePath $Executable -ArgumentList @('-NoLogo', '-EncodedCommand', $encoded) `
-            -Environment @{ PATH = "$PromptBin;$env:PATH"; OH_MY_DEVENV_COMPLETION_FIXTURE = $null } `
-            -WindowStyle Hidden -PassThru
+            -Environment $environment -WindowStyle Hidden -PassThru
     } catch {
         Write-Warning "Interactive profile completion probe could not create a hosted console. $_"
         return
@@ -460,7 +471,7 @@ if ($env:OH_MY_DEVENV_COMPLETION_FIXTURE -cne 'loaded') { throw 'The managed com
         } elseif (-not $result.Loaded) {
             throw 'The interactive profile did not load the managed completions.'
         } else {
-            Write-Host 'An unredirected PowerShell profile completed chezmoi and uv commands.'
+            Write-Host 'An unredirected PowerShell profile used the generated completions.'
         }
     } finally {
         $process.Dispose()
@@ -692,10 +703,12 @@ $pathTarget = $null
 $fixtureInstallLog = ''
 $miseVersions = @{}
 $originalToolEnvironment = @{}
-foreach ($name in @('GOPATH', 'GOBIN', 'UV_TOOL_BIN_DIR', 'UV_TOOL_DIR')) {
+foreach ($name in @('GOPATH', 'GOBIN', 'UV_TOOL_BIN_DIR', 'UV_TOOL_DIR', 'OH_MY_DEVENV_TEST_GO_BIN')) {
     $originalToolEnvironment[$name] = [Environment]::GetEnvironmentVariable($name)
 }
 try {
+    $env:GOPATH = $null
+    $env:GOBIN = $null
     Update-HookPath
     if ($Mode -eq 'smoke') {
         $destination = Join-Path $fixture "home with spaces [test] and 'quote’"
@@ -771,7 +784,11 @@ try {
     if ($Mode -eq 'smoke') {
         $env:GIT_CONFIG_GLOBAL = $gitConfig
     }
-    $gitOverlay = Join-Path $destination '.config/oh-my-devenv/git/config'
+    $overlayPaths = @{}
+    foreach ($overlay in Read-LocalOverlay -Manifest (Join-Path $source 'bootstrap/manifests/local-overlays.tsv')) {
+        $overlayPaths[$overlay.Id] = Join-Path $destination (Expand-LocalOverlayLocation -Location $overlay.Location)
+    }
+    $gitOverlay = $overlayPaths.gitconfig
     $miseConfig = Join-Path $destination '.config/mise/config.toml'
     $miseTools = '{{ (includeTemplate "dot_config/mise/config.toml.tmpl" . | fromToml).tools | toJson }}'
     $miseVersions = (Invoke-FixtureChezmoi -Arguments @(
@@ -782,13 +799,11 @@ try {
     }
     $profileBody = Join-Path $destination '.config/oh-my-devenv/powershell/profile.ps1'
     $profileCompletionLoader = Join-Path $destination '.config/oh-my-devenv/powershell/completions.ps1'
-    $profileOverlay = Join-Path $destination '.config/oh-my-devenv/powershell/profile.local.ps1'
-    $poshThemes = @(Get-ChildItem -LiteralPath (Join-Path $source 'dot_config/oh-my-devenv/powershell') -Filter '*.omp.json' -File)
-    if ($poshThemes.Count -ne 1) { throw 'Expected one managed Oh My Posh theme.' }
-    $poshThemeName = $poshThemes[0].Name
+    $profileOverlay = $overlayPaths.powershell_profile
+    $poshThemeName = Get-ManagedPoshThemeName
     $poshTheme = Join-Path (Split-Path -Parent $profileBody) $poshThemeName
     $sshConfig = Join-Path $destination '.ssh/config'
-    $sshOverlay = Join-Path $destination '.ssh/config.d/oh-my-devenv-fixture.conf'
+    $sshOverlay = $overlayPaths.ssh_config.Replace('*', 'oh-my-devenv-fixture')
     $terminalFragment = Join-Path $destination 'AppData/Local/Microsoft/Windows Terminal/Fragments/oh-my-devenv/desktop.json'
     $oldMise = "# pre-existing mise fixture`n"
     $oldProfile = "# pre-existing profile fixture`n"
@@ -839,8 +854,9 @@ function prompt {{ 'overlay prompt> ' }}
     Write-Host "Effective execution policy: $(Get-ExecutionPolicy)"
     Get-ExecutionPolicy -List | Format-Table
     Write-Host (Invoke-FixtureChezmoi -Arguments @('--version')).Stdout
-    $pathProbe = 'homeDir={{ .chezmoi.homeDir }}; destDir={{ .chezmoi.destDir }}; joined={{ joinPath .chezmoi.destDir ".config/oh-my-devenv/git/config" }}'
+    $pathProbe = 'homeDir={{ .chezmoi.homeDir }}; destDir={{ .chezmoi.destDir }}'
     Write-Host (Invoke-FixtureChezmoi -Arguments @('execute-template', $pathProbe)).Stdout
+    Write-Host "Git overlay: $gitOverlay"
     Write-Host "CurrentUserAllHosts profile: $profilePath"
 
     if ($Mode -eq 'smoke') {
@@ -987,6 +1003,29 @@ function prompt {{ 'overlay prompt> ' }}
         $agentProfiles = @(Get-FixtureAgentProfileState -ExpectedManagedText ($oldProfile + (Get-ManagedProfileLine -Destination $destination) + "`n"))
     }
     Invoke-FixtureApply
+    if ($Mode -eq 'apply') {
+        Update-HookPath -Managed
+        $miseExecutable = (Get-PathApplication -Name mise.exe).Source
+        $goDefaults = @{
+            Executable = $miseExecutable
+            Environment = @{
+                GOBIN = $null; GOPATH = $null; GOENV = 'off'; GOROOT = $null
+                GOTOOLCHAIN = 'local'; MISE_GO_SET_GOBIN = $null
+            }
+            WorkingDirectory = "$env:SystemDrive\"
+        }
+        $goBinSetting = (Invoke-NativeCommand @goDefaults -Arguments @('exec', '--', 'go', 'env', 'GOBIN')).Stdout.Trim()
+        if ($goBinSetting) { throw "mise injected GOBIN. Expected Go's empty default. Reported '$goBinSetting'." }
+        $goWorkspace = (Invoke-NativeCommand @goDefaults -Arguments @('exec', '--', 'go', 'env', 'GOPATH')).Stdout.Trim()
+        if (-not $goWorkspace -or
+            (ConvertTo-PathKey (Join-Path $goWorkspace 'bin')) -cne (ConvertTo-PathKey $managedPath[-1])) {
+            throw "The persisted Go Path entry '$($managedPath[-1])' differs from Go's default workspace '$goWorkspace'."
+        }
+        Write-Host 'mise Go reported its default GOBIN and GOPATH.'
+    } else {
+        $fixtureGoBin = Get-GoToolBin -GoExecutable (Get-MiseToolExecutable -Name go)
+        Update-HookPath -Managed -GoBin $fixtureGoBin
+    }
     $installedAgents = @()
     if ($fixtureConfig.data.stacks.agents) {
         Assert-FixtureAgentProfileState -State $agentProfiles
@@ -1220,7 +1259,7 @@ $env:OH_MY_DEVENV_PROFILE_LOADED = '1'
         }
         $coreCompletions = @($ownedCompletions | Where-Object { $_ -notin $goCompletions })
         $goBinaries = @(Read-GoToolManifest -Path (Join-Path $manifestDirectory 'go-tools.txt') |
-            ForEach-Object { Join-Path $env:GOBIN "$($_.Name).exe" })
+            ForEach-Object { Join-Path $fixtureGoBin "$($_.Name).exe" })
         $phase4Log = Join-Path $fixture 'phase4.log'
         foreach ($enabled in @($false, $false, $true, $false)) {
             $previous = $fixtureConfig.data.stacks.go
@@ -1332,7 +1371,11 @@ $env:OH_MY_DEVENV_PROFILE_LOADED = '1'
 # oh-my-devenv: generated by install-shell-completions.ps1
 $env:OH_MY_DEVENV_COMPLETION_FIXTURE = 'loaded'
 '@
-    Test-FixtureCompletionStartup -Loader $profileCompletionLoader -LocalData $completionLocalData -Executable $pwsh -PromptBin $poshBin
+    $completionStacks = @(Get-KnownStack | Where-Object { $fixtureConfig.data.stacks[$_] })
+    $completionNames = @(Read-CompletionManifest -Path $completionManifest -EnabledStacks $completionStacks |
+        ForEach-Object { $_.Name })
+    Test-FixtureCompletionStartup -Loader $profileCompletionLoader -LocalData $completionLocalData -Executable $pwsh `
+        -PromptBin $poshBin -CompletionNames $completionNames
     $baselineProfile = [IO.File]::ReadAllText($profilePath)
     $plainScript = Join-Path $fixture 'plain-profile-startup.ps1'
     Set-FixtureText -Path $plainScript -Content @'

@@ -20,8 +20,6 @@ $ohMyDevenvMiseActivation = & {
     $ErrorActionPreference = 'Stop'
 
     . (Join-Path $PSScriptRoot 'environment.ps1')
-    if ($ohMyDevenvGo) { Initialize-ManagedGoEnvironment }
-
     $managedPath = @(Get-ManagedProfilePathEntry -Go:$ohMyDevenvGo)
     $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     $env:PATH = ($managedPath + ($env:PATH -split ';') |

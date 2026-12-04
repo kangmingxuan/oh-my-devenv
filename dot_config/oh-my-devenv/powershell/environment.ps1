@@ -37,11 +37,6 @@ function Read-ManagedGoStack {
     throw "Go stack data '$Path' is missing or invalid. Run chezmoi apply."
 }
 
-function Initialize-ManagedGoEnvironment {
-    if (-not $env:GOPATH) { $env:GOPATH = Join-Path $HOME 'go' }
-    if (-not $env:GOBIN) { $env:GOBIN = Get-DefaultGoBin }
-}
-
 function Get-ManagedProfilePathEntry {
     param([switch]$Go)
 
