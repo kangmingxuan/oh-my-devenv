@@ -7,6 +7,8 @@ versioning and release policy lives in
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-05
+
 ### Changed
 
 - **Breaking change.** The `agents` stack replaces the legacy Herdr TUI
@@ -772,7 +774,8 @@ Before the next apply, migrate manually:
   again when the mise configuration changes, and the environment check reports
   stale uv tool environments.
 
-[Unreleased]: https://github.com/kangmingxuan/oh-my-devenv/compare/v0.10.0...HEAD
+[Unreleased]: https://github.com/kangmingxuan/oh-my-devenv/compare/v0.11.0...HEAD
+[0.11.0]: https://github.com/kangmingxuan/oh-my-devenv/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/kangmingxuan/oh-my-devenv/compare/v0.9.3...v0.10.0
 [0.9.3]: https://github.com/kangmingxuan/oh-my-devenv/compare/v0.9.2...v0.9.3
 [0.9.2]: https://github.com/kangmingxuan/oh-my-devenv/compare/v0.9.1...v0.9.2
