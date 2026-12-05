@@ -7,6 +7,15 @@ versioning and release policy lives in
 
 ## [Unreleased]
 
+### Fixed
+
+- In interactive PowerShell sessions on Windows, `[Environment]::CurrentDirectory`
+  now follows the current `FileSystem` location via `LocationChangedAction`. Tools
+  and APIs that read the Win32 process working directory directly (such as
+  `herdr-core`, .NET APIs with relative paths, and in-process launches that omit
+  an explicit working directory) now observe the active PowerShell directory
+  instead of the shell's startup directory.
+
 ## [0.11.0] - 2026-12-05
 
 ### Changed
