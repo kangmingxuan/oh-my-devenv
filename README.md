@@ -84,6 +84,9 @@ export PATH="$HOME/.local/bin:$PATH"
 command -v git curl chezmoi
 ```
 
+Requires Git 2.35 or newer for the managed `merge.conflictstyle = zdiff3`
+default (Ubuntu 24.04+ and Debian 12+ satisfy this).
+
 </details>
 
 <details>

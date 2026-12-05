@@ -960,6 +960,7 @@ hook_platforms=(
   "wsl|$wsl_chezmoi_data"
   "unsupported|$unsupported_chezmoi_data"
 )
+gitconfig_portable_reference=''
 for hook_platform in "${hook_platforms[@]}" "windows|$windows_chezmoi_data"; do
   hook_platform_name="${hook_platform%%|*}"
   platform_data="${hook_platform#*|}"
@@ -1071,7 +1072,24 @@ for hook_platform in "${hook_platforms[@]}" "windows|$windows_chezmoi_data"; do
       --override-data-file "$tmp_data_file" --override-data "$platform_override" \
       execute-template --file "$repo_root/$shared_template" >"$shared_render"
   done
-  assert_file_contains "$tmp_dir/$hook_platform_name-dot_gitconfig" "$gitconfig_include_literal"
+  gitconfig_render="$tmp_dir/$hook_platform_name-dot_gitconfig"
+  assert_file_contains "$gitconfig_render" "$gitconfig_include_literal"
+  gitconfig_keys="$(git config --no-includes --file "$gitconfig_render" --list | cut -d= -f1)"
+  [[ "$(tail -n 1 <<<"$gitconfig_keys")" == 'include.path' && "$(grep -Fxc 'include.path' <<<"$gitconfig_keys")" == 1 ]] \
+    || fail_test "$hook_platform_name gitconfig must define include.path once as its last key"
+  gitconfig_portable_defaults=''
+  for gitconfig_key in diff.algorithm fetch.prune merge.conflictstyle; do
+    gitconfig_value="$(git config --no-includes --file "$gitconfig_render" --get-all "$gitconfig_key")" \
+      || fail_test "$hook_platform_name gitconfig does not define $gitconfig_key"
+    [[ -n "$gitconfig_value" && "$gitconfig_value" != *$'\n'* ]] \
+      || fail_test "$hook_platform_name gitconfig must define one value for $gitconfig_key"
+    gitconfig_portable_defaults+="$gitconfig_key=$gitconfig_value"$'\n'
+  done
+  if [[ -z "$gitconfig_portable_reference" ]]; then
+    gitconfig_portable_reference="$gitconfig_portable_defaults"
+  fi
+  [[ "$gitconfig_portable_defaults" == "$gitconfig_portable_reference" ]] \
+    || fail_test "$hook_platform_name gitconfig differs from the shared Git defaults"
   gitconfig_custom_xdg_render="$tmp_dir/$hook_platform_name-dot_gitconfig-custom-xdg"
   XDG_CONFIG_HOME="$tmp_dir/custom-config" chezmoi --source="$repo_root" --destination="$HOME" \
     --override-data-file "$tmp_data_file" --override-data "$platform_override" \
@@ -1081,25 +1099,21 @@ for hook_platform in "${hook_platforms[@]}" "windows|$windows_chezmoi_data"; do
     || fail_test 'Git config rendered with a custom XDG root must define include.path'
   diff -u <(printf '%s\n' "$gitconfig_include_path") "$gitconfig_custom_xdg_paths" \
     || fail_test 'Git config rendered with a custom XDG root must define only the fixed include path'
-  assert_file_not_contains "$tmp_dir/$hook_platform_name-dot_gitconfig" 'insteadOf'
+  assert_file_not_contains "$gitconfig_render" 'insteadOf'
   grep -Fxq "$ssh_include_literal" "$tmp_dir/$hook_platform_name-private_config" \
     || fail_test "SSH config does not use the inventory include: $ssh_include_literal"
 
   managed_platform="$(chezmoi --source="$repo_root" --destination="$HOME" \
     --override-data-file "$tmp_data_file" --override-data "$platform_override" managed --format=)"
   if [[ "$hook_platform_name" == windows ]]; then
-    windows_git_keys="$(git -C "$tmp_dir" config --file "$tmp_dir/windows-dot_gitconfig" --list | cut -d= -f1)"
-    grep -Fxq 'core.autocrlf' <<<"$windows_git_keys" \
+    grep -Fxq 'core.autocrlf' <<<"$gitconfig_keys" \
       || fail_test 'Windows gitconfig does not define core.autocrlf'
-    grep -Fxq 'core.longpaths' <<<"$windows_git_keys" \
+    grep -Fxq 'core.longpaths' <<<"$gitconfig_keys" \
       || fail_test 'Windows gitconfig does not define core.longpaths'
-    windows_core_line="$(grep -n '^\[core\]$' "$tmp_dir/windows-dot_gitconfig" | head -n 1 | cut -d: -f1)"
-    windows_include_line="$(grep -n '^\[include\]$' "$tmp_dir/windows-dot_gitconfig" | head -n 1 | cut -d: -f1)"
+    windows_core_line="$(grep -n '^\[core\]$' "$gitconfig_render" | head -n 1 | cut -d: -f1)"
+    windows_include_line="$(grep -n '^\[include\]$' "$gitconfig_render" | head -n 1 | cut -d: -f1)"
     [[ -n "$windows_core_line" && -n "$windows_include_line" && "$windows_core_line" -lt "$windows_include_line" ]] \
       || fail_test 'Windows gitconfig must place [core] before [include]'
-    windows_last_git_key="$(tail -n 1 <<<"$windows_git_keys")"
-    [[ "$windows_last_git_key" == 'include.path' ]] \
-      || fail_test "Windows gitconfig must keep include.path last; got '$windows_last_git_key'"
     windows_dispatch="$(chezmoi --source="$repo_root" --override-data "$platform_override" \
       execute-template '{{ includeTemplate "system-package-manager" . }} {{ includeTemplate "desktop-platform-supported" . }}')"
     [[ "$windows_dispatch" == 'winget true' ]] || fail_test "unexpected Windows dispatch: $windows_dispatch"
@@ -1195,8 +1209,8 @@ for hook_platform in "${hook_platforms[@]}" "windows|$windows_chezmoi_data"; do
     done
     continue
   fi
-  assert_file_not_contains "$tmp_dir/$hook_platform_name-dot_gitconfig" '[core]'
-  if git -C "$tmp_dir" config --file "$tmp_dir/$hook_platform_name-dot_gitconfig" --get-regexp '^core\.' >/dev/null 2>&1; then
+  assert_file_not_contains "$gitconfig_render" '[core]'
+  if grep -Eq '^core\.' <<<"$gitconfig_keys"; then
     fail_test "Unix $hook_platform_name gitconfig unexpectedly defines core.* settings"
   fi
   if grep -Eq '^([.]chezmoiscripts/.*[.]ps1|[.]config/oh-my-devenv(/|$)|AppData(/|$))' <<<"$managed_platform"; then

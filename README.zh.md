@@ -84,6 +84,8 @@ export PATH="$HOME/.local/bin:$PATH"
 command -v git curl chezmoi
 ```
 
+受管的 `merge.conflictstyle = zdiff3` 默认值要求 Git 2.35 及以上（Ubuntu 24.04+ 与 Debian 12+ 均满足此要求）。
+
 </details>
 
 <details>

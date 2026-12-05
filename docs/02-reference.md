@@ -389,7 +389,7 @@ common slots:
 - `$XDG_CONFIG_HOME/oh-my-devenv/env.sh` — persistent non-secret exports and quiet shared initialization read by Bash and Zsh.
 - `$XDG_CONFIG_HOME/oh-my-devenv/bootstrap.env` — non-secret settings read only by bootstrap scripts.
 - `$XDG_CONFIG_HOME/oh-my-devenv/secrets.sh` — secrets read by interactive shells only.
-- `$XDG_CONFIG_HOME/oh-my-devenv/git/config` — user-owned Git preferences on top of the managed identity.
+- `$XDG_CONFIG_HOME/oh-my-devenv/git/config` — user-owned Git preferences and overrides for the managed identity and defaults. See [Git configuration and hooks](local-overlay-examples/README.md#git-configuration-and-hooks).
 - `$XDG_CONFIG_HOME/oh-my-devenv/git/hooks/*` — optional Git 2.54+ configured hooks that coexist with repository-local `.git/hooks/*`.
 - `~/.ssh/config.d/*.conf` — extra SSH hosts.
 - `$XDG_CONFIG_HOME/mise/config.local.toml` — machine-only mise tools and settings merged with the managed global baseline; overriding baseline keys requires mise 2026.8.5 or newer.

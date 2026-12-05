@@ -77,7 +77,7 @@ For cache settings, see [Dev Drive caches](../05-windows-dev-setup.md#dev-drive-
    - `$XDG_CONFIG_HOME/oh-my-devenv/bootstrap.env` is for non-secret settings consumed only by bootstrap tooling.
    - `$XDG_CONFIG_HOME/oh-my-devenv/secrets.sh` is for shell-compatible secrets that interactive Bash and Zsh read automatically; bootstrap and non-interactive shell commands never read it automatically.
    - `$XDG_CONFIG_HOME/oh-my-devenv/zshrc.zsh` and `$XDG_CONFIG_HOME/oh-my-devenv/bashrc.bash` are late interactive-only overlays for aliases, functions, and prompt tweaks.
-   - The managed `~/.gitconfig` keeps your default Git identity; `$XDG_CONFIG_HOME/oh-my-devenv/git/config` is for user-owned Git preferences and guardrail registration.
+   - `$XDG_CONFIG_HOME/oh-my-devenv/git/config` is for user-owned Git preferences and guardrail registration. It can override the managed `~/.gitconfig` values.
    - `$XDG_CONFIG_HOME/oh-my-devenv/git/hooks/*` contains user-owned Git 2.54+ configured hooks, not public baseline behavior.
    - `~/.npmrc` is the right home for scoped internal npm registry configuration.
    - `$XDG_CONFIG_HOME/mise/config.local.toml` is for machine-only global mise tools and settings merged with the managed baseline.
@@ -129,6 +129,12 @@ chezmoi-managed `config.toml`. `mise use --env local` is also a different scope:
 it writes a project-local `mise.local.toml` in the current directory.
 
 ## Git Configuration and Hooks
+
+The managed `~/.gitconfig` sets your default identity and the portable diff,
+fetch, and merge defaults in [`dot_gitconfig.tmpl`](../../dot_gitconfig.tmpl).
+Git 2.35 or newer is required for the `zdiff3` conflict style; on Git 2.35 or
+newer, the managed config loads the local Git include last so it can override
+all three defaults.
 
 On Windows, use the user-owned Git include to
 [select System32 OpenSSH](../05-windows-dev-setup.md#git-ssh-on-windows) if you want
@@ -267,6 +273,5 @@ a compatibility profile merely to accommodate alternatives.
 - The default machine-wide `[user]` block that the baseline already writes into
   `~/.gitconfig`. Keep that machine-wide fallback in the managed file; use the
   XDG Git overlay only for exceptions.
-- Any file that the baseline should be responsible for. If adding a new key
-  here would duplicate what `dot_gitconfig.tmpl` or `dot_zshrc.tmpl` already
-  declare, update the baseline instead.
+- Settings that should apply to every baseline installation. Define shared
+  defaults in the managed configuration and use overlays for local exceptions.
