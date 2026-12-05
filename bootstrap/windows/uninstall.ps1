@@ -40,6 +40,7 @@ if (-not $IsWindows) {
 . (Join-Path $PSScriptRoot 'user-path.ps1')
 . (Join-Path $PSScriptRoot 'desktop.ps1')
 . (Join-Path $PSScriptRoot 'completions.ps1')
+. (Join-Path $PSScriptRoot '../../dot_config/oh-my-devenv/powershell/init-cache.ps1')
 
 if ($PSVersionTable.PSVersion -lt [version]'7.6') {
     throw "PowerShell 7.6 or later is required. Running $($PSVersionTable.PSVersion)."
@@ -65,6 +66,8 @@ $root = [IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetFullPath($Destinat
 $localData = Get-CompletionLocalData -Destination $root
 $completionManifest = Join-Path $source 'bootstrap/manifests/shell/completions.txt'
 $completionFiles = @(Invoke-PowerShellCompletion -Action list -ManifestPath $completionManifest -LocalData $localData)
+$cacheLocalData = $env:OH_MY_DEVENV_PROBE_CACHE_LOCAL_DATA ?? $localData
+$cacheFiles = @(Get-OwnedInitCacheFile $cacheLocalData)
 if (-not $FontTarget -and (ConvertTo-PathKey $root) -ceq (ConvertTo-PathKey $HOME)) {
     $FontTarget = Get-DesktopFontTarget -LocalData $localData
 }
@@ -100,7 +103,7 @@ $stateBuckets = @('scriptState', 'entryState')
 if (-not $Apply) {
     Write-LogPhase -Message 'Uninstall preview'
     Write-LogWould -Action remove -Target "the managed line from '$ProfilePath' if present."
-    foreach ($path in @($candidates; $completionFiles)) {
+    foreach ($path in @($candidates; $completionFiles; $cacheFiles)) {
         Write-LogWould -Action remove -Target "'$path'."
     }
     foreach ($font in $fonts) {
@@ -126,7 +129,7 @@ if (-not $Apply) {
 $profileFile = Resolve-RegularFile -Path $ProfilePath
 $removeProfileLine = $null -ne $profileFile -and
     (Read-ProfileFile -Path $profileFile.FullName).Content -cmatch (Get-ManagedProfilePattern -Destination $root)
-$backupCandidates = @($candidates | Where-Object { $_ }) + $completionFiles +
+$backupCandidates = @($candidates | Where-Object { $_ }) + $completionFiles + $cacheFiles +
     @($fonts | Where-Object File | ForEach-Object Path)
 if ($removeProfileLine) {
     $backupCandidates += $ProfilePath
@@ -151,6 +154,13 @@ foreach ($path in $candidates) {
 }
 foreach ($path in $completionFiles) {
     if (Test-OwnedPowerShellCompletion -Path $path) {
+        [IO.File]::Delete($path)
+        Write-LogOk -Name removed -Detail "'$path'."
+    }
+}
+foreach ($path in $cacheFiles) {
+    $null = Get-InitCacheDirectory $cacheLocalData
+    if (Read-InitCacheEntry $path) {
         [IO.File]::Delete($path)
         Write-LogOk -Name removed -Detail "'$path'."
     }

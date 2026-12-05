@@ -357,6 +357,12 @@ and binds Tab to a completion menu, matching the Unix Oh My Zsh baseline. The lo
 PowerShell overlay runs after initialization and can override the prompt and
 these key settings.
 
+The profile caches initialization scripts for mise, Oh My Posh, and zoxide in
+`%LOCALAPPDATA%\oh-my-devenv\cache\powershell`. If an unowned file, a damaged
+entry, or a link blocks the cache, the profile warns and runs the installed
+tool. Move the file or directory named in the warning aside. The next eligible
+profile load rebuilds the cache entry.
+
 The system baseline also installs fzf and zoxide through WinGet. In a new
 interactive PowerShell terminal, press Ctrl+R to recall a command into the
 buffer, Ctrl+T to insert selected paths, or Alt+C to switch directories.
@@ -460,10 +466,12 @@ Uninstall backs up the files it will remove and the profile it will edit.
 Review the verified backup under `%LOCALAPPDATA%\oh-my-devenv\chezmoi-uninstall-backup`.
 If backup fails, uninstall stops before it changes the profile or removes
 files. The preview lists managed configuration, recorded user `Path` entries,
-owned completion scripts and fonts, and recorded font registrations that still
-point to those files. Uninstall removes those items and keeps the first-run
-backups, installed packages, mise, runtimes, Go tools, and uv tools. It also
-keeps unowned completion scripts and pre-existing matching fonts. Close applications
+owned initialization cache files, completion scripts and fonts, and recorded
+font registrations that still point to those fonts. With `-Apply`, uninstall
+backs up owned cache files and checks their ownership again before removal.
+Uninstall removes the listed items and keeps the first-run backups, installed
+packages, mise, runtimes, Go tools, and uv tools. It also keeps unowned cache
+files, unowned completion scripts, and pre-existing matching fonts. Close applications
 that are using a font if uninstall reports that it cannot delete the file.
 After removal, uninstall resets chezmoi's script and entry state so that the
 next `chezmoi apply` backs up any files that already exist at managed targets.

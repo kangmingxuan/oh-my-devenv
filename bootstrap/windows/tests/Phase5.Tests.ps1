@@ -10,6 +10,7 @@ BeforeAll {
     $profileSource = Join-Path $helpers '../../dot_config/oh-my-devenv/powershell'
     . (Join-Path $helpers 'common.ps1')
     . (Join-Path $helpers 'completions.ps1')
+    . (Join-Path $profileSource 'init-cache.ps1')
     . (Join-Path $PSScriptRoot 'fixtures/output-expected.ps1')
     $missingRow = Read-OutputGolden | Where-Object { $_.Mode -ceq 'plain' -and $_.Level -ceq 'missing' }
     $missingLabel = ($missingRow.Bytes.TrimStart() -split ' ')[0]
@@ -186,7 +187,7 @@ Describe 'PowerShell completion lifecycle' {
         { Invoke-PowerShellCompletion @options -Action check -EnabledStacks @() } | Should -Not -Throw
     }
 
-    It 'preserves a completion whose marker has a suffix during uninstall' -Skip:(-not $IsWindows) {
+    It 'previews and backs up owned cache files and preserves unowned cache files and completions' -Skip:(-not $IsWindows) {
         $destination = Join-Path $localData 'destination'
         $completionDirectory = Get-PowerShellCompletionDirectory -LocalData (Join-Path $destination 'AppData/Local')
         [void][IO.Directory]::CreateDirectory($completionDirectory)
@@ -195,6 +196,15 @@ Describe 'PowerShell completion lifecycle' {
         [IO.File]::WriteAllText($ownedPath, "$marker`n# owned")
         [IO.File]::WriteAllText($unownedPath, "$marker unexpected-suffix`r`n# local")
         $before = [IO.File]::ReadAllBytes($unownedPath)
+        $cacheRoot = Join-Path $destination 'AppData/Local'
+        $generator = Join-Path $localData 'zoxide.ps1'
+        [IO.File]::WriteAllText($generator, "`$global:LASTEXITCODE = 0`n'''fixture init'''`n")
+        $null = Get-ToolInitScript -Executable $generator -Arguments init,powershell -LocalData $cacheRoot
+        $cacheDirectory = Get-InitCacheDirectory $cacheRoot
+        $cachePath = Join-Path $cacheDirectory 'zoxide.ps1'
+        $userPath = Join-Path $cacheDirectory 'local.ps1'
+        [IO.File]::WriteAllText($userPath, '# local')
+        $cacheText = [IO.File]::ReadAllText($cachePath)
         $config = Join-Path $localData 'chezmoi.json'
         $stacks = @{}
         foreach ($stack in Get-KnownStack) { $stacks[$stack] = $false }
@@ -203,12 +213,22 @@ Describe 'PowerShell completion lifecycle' {
             data = @{ name = 'Fixture'; email = 'fixture@example.invalid'; desktopBaseline = $false; stacks = $stacks }
         } | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $config
 
-        $null = Invoke-NativeCommand -Executable (Join-Path $PSHOME 'pwsh.exe') -Arguments @(
-            '-NoProfile', '-File', (Join-Path $helpers 'uninstall.ps1'), '-Apply', '-Config', $config
+        $arguments = @(
+            '-NoProfile', '-File', (Join-Path $helpers 'uninstall.ps1'), '-Config', $config
             '-Destination', $destination, '-ProfilePath', (Join-Path $localData 'profile.ps1')
             '-BackupRoot', (Join-Path $localData 'backups'), '-RegistryPath', "Software\oh-my-devenv-tests\$([guid]::NewGuid())"
             '-StatePath', (Join-Path $localData 'user-path.json')
-        ) -TimeoutSeconds 30
+        )
+        $options = @{ Executable = Join-Path $PSHOME 'pwsh.exe'; TimeoutSeconds = 30
+            Environment = @{ OH_MY_DEVENV_PROBE_CACHE_LOCAL_DATA = $cacheRoot } }
+        (Invoke-NativeCommand @options -Arguments $arguments).Stdout | Should -Match ([regex]::Escape("remove '$cachePath'"))
+        [IO.File]::ReadAllText($cachePath) | Should -BeExactly $cacheText
+        $null = Invoke-NativeCommand @options -Arguments ($arguments + '-Apply')
+        $cachePath | Should -Not -Exist
+        $copy = @(Get-ChildItem -LiteralPath (Join-Path $localData 'backups') -Filter 'zoxide.ps1' -File -Recurse)
+        $copy.Count | Should -Be 1
+        [IO.File]::ReadAllText($copy[0].FullName) | Should -BeExactly $cacheText
+        [IO.File]::ReadAllText($userPath) | Should -BeExactly '# local'
 
         [IO.File]::Exists($ownedPath) | Should -BeFalse
         [Linq.Enumerable]::SequenceEqual[byte]([IO.File]::ReadAllBytes($unownedPath), $before) | Should -BeTrue
@@ -323,7 +343,8 @@ Describe 'PowerShell completion lifecycle' {
     }
 
     It 'keeps only owned completers usable after the redirected profile with the explicit probe' {
-        Copy-Item -LiteralPath (Join-Path $profileSource 'profile.ps1'), (Join-Path $profileSource 'completions.ps1') `
+        Copy-Item -LiteralPath (Join-Path $profileSource 'profile.ps1'), (Join-Path $profileSource 'completions.ps1'),
+            (Join-Path $profileSource 'init-cache.ps1') `
             -Destination $localData
         [IO.File]::WriteAllText((Join-Path $localData 'environment.ps1'), @'
 function Read-ManagedGoStack { param([string]$Path) $false }
@@ -371,5 +392,17 @@ Register-ArgumentCompleter -Native -CommandName 'uv' -ScriptBlock { Get-FixtureC
         (Invoke-NativeCommand @probe).Stdout.Trim() | Should -BeNullOrEmpty
         $environment.OH_MY_DEVENV_PROBE_PROMPT = '1'
         (Invoke-NativeCommand @probe).Stdout.Trim() | Should -BeExactly 'loaded'
+
+        $blocked = [IO.Directory]::CreateDirectory((Join-Path $localData 'blocked')).FullName
+        $userDirectory = [IO.Directory]::CreateDirectory((Join-Path $localData 'user-data')).FullName
+        $null = [IO.Directory]::CreateSymbolicLink((Join-Path $blocked 'oh-my-devenv'), $userDirectory)
+        $environment.OH_MY_DEVENV_PROBE_COMPLETION_LOCAL_DATA = $blocked
+        $environment.OH_MY_DEVENV_PROBE_CACHE_LOCAL_DATA = $blocked
+        [IO.File]::WriteAllText((Join-Path $localData 'probe.ps1'), @'
+$ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'profile.ps1')
+if ($env:OH_MY_DEVENV_PROFILE_LOADED -cne '1' -or $env:OH_MY_DEVENV_COMPLETIONS_LOADED) { throw 'Unsafe profile state.' }
+'@)
+        (Invoke-NativeCommand @probe).Stdout | Should -Match 'regular completion directory'
     }
 }

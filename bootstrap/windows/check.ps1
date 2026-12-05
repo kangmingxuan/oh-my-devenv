@@ -55,7 +55,8 @@ try {
 
     $checkName = 'Managed files'
     foreach ($relativePath in @('.gitconfig', '.config/mise/config.toml', '.config/oh-my-devenv/powershell/profile.ps1',
-        '.config/oh-my-devenv/powershell/environment.ps1', '.config/oh-my-devenv/powershell/completions.ps1')) {
+        '.config/oh-my-devenv/powershell/environment.ps1', '.config/oh-my-devenv/powershell/completions.ps1',
+        '.config/oh-my-devenv/powershell/init-cache.ps1')) {
         $target = Join-Path $Destination $relativePath
         if ($null -eq (Resolve-RegularFile -Path $target)) {
             throw "Missing managed file '$target'. Run chezmoi apply."

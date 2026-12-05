@@ -2,7 +2,7 @@ function Get-FixtureGoProfileState {
     param([string]$Source, [string]$Directory, [string]$GoPath, [string]$GoBin, [string]$Overlay = '')
 
     [void][IO.Directory]::CreateDirectory($Directory)
-    foreach ($file in 'profile.ps1', 'environment.ps1', 'completions.ps1') {
+    foreach ($file in 'profile.ps1', 'environment.ps1', 'completions.ps1', 'init-cache.ps1') {
         [IO.File]::Copy((Join-Path $Source $file), (Join-Path $Directory $file), $true)
     }
     [IO.File]::WriteAllText((Join-Path $Directory 'stack-go.txt'), 'true')
@@ -21,6 +21,7 @@ $warnings = @(. (Join-Path $PSScriptRoot 'profile.ps1') 3>&1 |
         GOPATH = $GoPath
         GOBIN = $GoBin
         OH_MY_DEVENV_PROBE_PROMPT = $null
+        OH_MY_DEVENV_PROBE_CACHE_LOCAL_DATA = $Directory
     }
     $result = Invoke-NativeCommand -Executable $pwsh -Arguments @('-NoProfile', '-NonInteractive', '-File', $runner) `
         -Environment $environment -WorkingDirectory $Directory -TimeoutSeconds 30

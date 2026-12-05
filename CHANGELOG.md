@@ -19,6 +19,10 @@ versioning and release policy lives in
   can override all three defaults.
 - Interactive PowerShell starts faster on Windows. It loads each managed
   command's completion script on the first Tab for that command.
+- PowerShell on Windows reuses generated mise, Oh My Posh, and zoxide init
+  scripts when their inputs match. Each shell still activates mise synchronously
+  and gets its own prompt session. Uninstall previews and backs up owned cache
+  files before removal. Move a conflicting cache file aside to resume caching.
 
 ### Fixed
 

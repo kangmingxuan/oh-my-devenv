@@ -26,14 +26,10 @@ $ohMyDevenvMiseActivation = & {
     $env:PATH = ($managedPath + ($env:PATH -split ';') |
         Where-Object { $_ -and $seen.Add($_) }) -join ';'
     $env:BAT_THEME = 'TwoDark'
-    $PSNativeCommandUseErrorActionPreference = $false
     $mise = Get-PathApplication -Name mise -Optional
     if ($mise) {
-        $activation = & $mise.Source activate pwsh
-        if ($LASTEXITCODE -ne 0) {
-            throw "mise activate pwsh exited with code $LASTEXITCODE."
-        }
-        $activation | Out-String
+        . (Join-Path $PSScriptRoot 'init-cache.ps1')
+        Get-ToolInitScript -Executable $mise.Source -Arguments @('activate', 'pwsh')
     }
 }
 if ($ohMyDevenvMiseActivation) {
@@ -59,12 +55,8 @@ $ohMyDevenvPoshActivation = & {
         if (-not (Test-Path -LiteralPath $theme -PathType Leaf)) {
             throw "Oh My Posh theme '$theme' is missing. Run chezmoi apply."
         }
-        $PSNativeCommandUseErrorActionPreference = $false
-        $activation = & $posh.Source init pwsh --config $theme
-        if ($LASTEXITCODE -ne 0) {
-            throw "Oh My Posh init pwsh exited with code $LASTEXITCODE."
-        }
-        $activation | Out-String
+        . (Join-Path $PSScriptRoot 'init-cache.ps1')
+        Get-ToolInitScript -Executable $posh.Source -Arguments @('init', 'pwsh', '--config', $theme) -Theme $theme
     }
 }
 if ($ohMyDevenvPoshActivation) {
@@ -195,7 +187,9 @@ if ($env:OH_MY_DEVENV_PROBE_PROMPT -ceq '1' -or
         } else {
             [Environment]::GetFolderPath('LocalApplicationData')
         }
-        Register-OwnedPowerShellCompletion -LocalData $localData
+        # The completion and init directories share a parent. An unsafe parent must not break login.
+        try { Register-OwnedPowerShellCompletion -LocalData $localData }
+        catch { Write-Warning $_.Exception.Message; return }
         $env:OH_MY_DEVENV_COMPLETIONS_LOADED = '1'
     }
 }
@@ -228,12 +222,8 @@ $ohMyDevenvZoxideActivation = & {
     . (Join-Path $PSScriptRoot 'environment.ps1')
     $zoxide = Get-PathApplication -Name zoxide -Optional
     if ($zoxide) {
-        $PSNativeCommandUseErrorActionPreference = $false
-        $activation = & $zoxide.Source init powershell
-        if ($LASTEXITCODE -ne 0) {
-            throw "zoxide init powershell exited with code $LASTEXITCODE."
-        }
-        $activation | Out-String
+        . (Join-Path $PSScriptRoot 'init-cache.ps1')
+        Get-ToolInitScript -Executable $zoxide.Source -Arguments @('init', 'powershell')
     }
 }
 if ($ohMyDevenvZoxideActivation) {
