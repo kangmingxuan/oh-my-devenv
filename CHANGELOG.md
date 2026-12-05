@@ -7,6 +7,12 @@ versioning and release policy lives in
 
 ## [Unreleased]
 
+### Fixed
+
+- In interactive PowerShell sessions on Windows, the process working directory now
+  follows the current FileSystem directory. Programs that inherit the process
+  working directory start in the directory selected in PowerShell.
+
 ## [0.11.0] - 2026-12-05
 
 ### Changed

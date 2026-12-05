@@ -164,6 +164,28 @@ if (Get-Module -Name PSReadLine) {
 $env:OH_MY_DEVENV_COMPLETIONS_LOADED = $null
 if ($env:OH_MY_DEVENV_PROBE_PROMPT -ceq '1' -or
     (-not [Console]::IsInputRedirected -and -not [Console]::IsOutputRedirected)) {
+    & {
+        Set-StrictMode -Version Latest
+        $syncDirectory = [EventHandler[Management.Automation.LocationChangedEventArgs]] {
+            $location = Get-Location
+            if ($location.Provider.Name -eq 'FileSystem' -and [IO.Directory]::Exists($location.ProviderPath)) {
+                try {
+                    [Environment]::CurrentDirectory = $location.ProviderPath
+                } catch [IO.DirectoryNotFoundException] {
+                    # The directory disappeared after the existence check.
+                    return
+                }
+            }
+        }
+        # Replace only our own delegate when the profile is reloaded.
+        $commands = $ExecutionContext.SessionState.InvokeCommand
+        $previous = Get-Variable -Name ohMyDevenvSyncDirectory -Scope Global -ValueOnly -ErrorAction Ignore
+        $others = [Delegate]::Remove($commands.LocationChangedAction, $previous)
+        $commands.LocationChangedAction = [Delegate]::Combine($others, $syncDirectory)
+        Set-Variable -Name ohMyDevenvSyncDirectory -Scope Global -Value $syncDirectory
+        $syncDirectory.Invoke($null, $null)
+    }
+
     $ohMyDevenvCompletionErrorAction = $ErrorActionPreference
     try {
         $ErrorActionPreference = 'Stop'
