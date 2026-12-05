@@ -7,6 +7,17 @@ versioning and release policy lives in
 
 ## [Unreleased]
 
+### Changed
+
+- Set `diff.algorithm = histogram`, `fetch.prune = true`, and
+  `merge.conflictstyle = zdiff3` in the managed `~/.gitconfig` on all platforms.
+  The `zdiff3` default requires Git 2.35 or newer (satisfied by Ubuntu 24.04+,
+  Debian 12+, Arch Linux, current macOS Homebrew, and Windows WinGet); older Git
+  releases are unsupported because commands such as `git checkout` can reject
+  `zdiff3` before reaching later includes. On Git 2.35 or newer, the
+  [local Git include](docs/local-overlay-examples/README.md#git-configuration-and-hooks)
+  can override all three defaults.
+
 ## [0.11.0] - 2026-12-05
 
 ### Changed
