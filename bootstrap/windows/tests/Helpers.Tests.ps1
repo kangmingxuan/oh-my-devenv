@@ -498,6 +498,66 @@ if ($env:GOBIN -or $env:GOPATH) { throw 'The managed profile exported Go default
         $result.Stdout | Should -BeExactly $Expected
     }
 
+    It 'syncs the process directory only for interactive profile loads (probe=<Probe>)' -ForEach @(
+        @{ Probe = '1' }
+        @{ Probe = $null }
+    ) {
+        $source = Join-Path $PSScriptRoot '../../../dot_config/oh-my-devenv/powershell'
+        foreach ($file in 'profile.ps1', 'completions.ps1') {
+            [IO.File]::Copy((Join-Path $source $file), (Join-Path $TestDrive $file), $true)
+        }
+        [IO.File]::WriteAllText((Join-Path $TestDrive 'environment.ps1'), @'
+function Read-ManagedGoStack { param([string]$Path) $false }
+function Get-ManagedProfilePathEntry { param([switch]$Go) }
+function ConvertTo-PathKey { param([string]$Path) $Path.ToUpperInvariant() }
+function Get-PathApplication { param([string]$Name, [switch]$Optional) }
+'@)
+        $runner = Join-Path $TestDrive 'run-directory-profile.ps1'
+        [IO.File]::WriteAllText($runner, @'
+$ErrorActionPreference = 'Stop'
+if (-not [Console]::IsOutputRedirected) { throw 'Expected redirected output.' }
+$initial = [IO.Directory]::CreateDirectory((Join-Path $PSScriptRoot 'initial')).FullName
+$next = [IO.Directory]::CreateDirectory((Join-Path $PSScriptRoot 'next [dir]')).FullName
+$null = New-PSDrive -Name Fixture -PSProvider FileSystem -Root $PSScriptRoot
+$commands = $ExecutionContext.SessionState.InvokeCommand
+$global:fixtureLocationChanges = 0
+$commands.LocationChangedAction = { $global:fixtureLocationChanges++ }
+$existing = $commands.LocationChangedAction
+$probeEnabled = $env:OH_MY_DEVENV_PROBE_PROMPT -ceq '1'
+foreach ($load in 1..3) {
+    Set-Location -LiteralPath $initial
+    [Environment]::CurrentDirectory = $PSScriptRoot
+    . (Join-Path $PSScriptRoot 'profile.ps1')
+    $null = @{}.MissingProperty # Fails if the profile enabled strict mode in this scope.
+    $handlers = $commands.LocationChangedAction.GetInvocationList()
+    if ($handlers.Count -ne (1 + [int]$probeEnabled) -or $existing -notin $handlers) {
+        throw "Unexpected location handlers after profile load $load."
+    }
+    $expected = if ($probeEnabled) { $initial } else { $PSScriptRoot }
+    if ([Environment]::CurrentDirectory -ne $expected) { throw 'Wrong initial process directory.' }
+    $before = $global:fixtureLocationChanges
+    Set-Location -LiteralPath Env:\
+    if ([Environment]::CurrentDirectory -ne $expected) { throw 'Env: changed the process directory.' }
+    Set-Location -LiteralPath 'Fixture:\next [dir]'
+    $expected = if ($probeEnabled) { $next } else { $PSScriptRoot }
+    if ([Environment]::CurrentDirectory -ne $expected) { throw 'Wrong process directory after Set-Location.' }
+    if ($global:fixtureLocationChanges -ne ($before + 2)) { throw 'Existing handler missed a location change.' }
+}
+$removed = [IO.Directory]::CreateDirectory((Join-Path $PSScriptRoot 'removed')).FullName
+Set-Location -LiteralPath $removed
+[Environment]::CurrentDirectory = $PSScriptRoot
+[IO.Directory]::Delete($removed)
+. (Join-Path $PSScriptRoot 'profile.ps1')
+if ([Environment]::CurrentDirectory -ne $PSScriptRoot) { throw 'Profile used a removed directory.' }
+'@)
+        $pwsh = Join-Path $PSHOME $(if ($IsWindows) { 'pwsh.exe' } else { 'pwsh' })
+        $result = Invoke-NativeCommand -Executable $pwsh -Arguments @('-NoProfile', '-File', $runner) -Environment @{
+            OH_MY_DEVENV_PROBE_PROMPT = $Probe
+            OH_MY_DEVENV_PROBE_COMPLETION_LOCAL_DATA = $TestDrive
+        }
+        $result.Stderr | Should -BeNullOrEmpty
+    }
+
     It 'applies the profile PSReadLine settings only when PSReadLine is loaded' -ForEach @(
         @{ Import = $true }
         @{ Import = $false }
