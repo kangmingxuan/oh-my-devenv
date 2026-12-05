@@ -21,8 +21,11 @@ versioning and release policy lives in
   command's completion script on the first Tab for that command.
 - PowerShell on Windows reuses generated mise, Oh My Posh, and zoxide init
   scripts when their inputs match. Each shell still activates mise synchronously
-  and gets its own prompt session. Uninstall previews and backs up owned cache
-  files before removal. Move a conflicting cache file aside to resume caching.
+  and gets its own prompt session. The profile calls native Oh My Posh init
+  when device upgrade or notice settings change. The first shell after 24 hours
+  also runs native init to prune expired prompt sessions. Uninstall previews
+  and backs up owned cache files before removal. Move a conflicting cache file
+  aside to resume caching.
 
 ### Fixed
 

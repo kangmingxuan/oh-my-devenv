@@ -263,9 +263,9 @@ chezmoi 的 `selected-manifest-rows` 模板 partial 会校验条目，供 hook 5
 
 ### PowerShell profile
 
-Profile 把生成的初始化脚本缓存在 `%LOCALAPPDATA%\oh-my-devenv\cache\powershell`。每个条目记录工具、参数、输入文件元数据和脚本校验和。WinGet 链接使用目标文件的标识。Oh My Posh 的 MSIX 别名还使用已注册软件包中的可执行文件。主题变更或工具自己的初始化脚本缺失时，profile 重新生成脚本。每个会话获得新的提示符会话 ID。每次加载时，zoxide 都会为最终的提示符注册目录跟踪。
+Profile 把生成的初始化脚本缓存在 `%LOCALAPPDATA%\oh-my-devenv\cache\powershell`。每个条目记录工具、参数、输入文件元数据和脚本校验和。WinGet 链接使用目标文件的标识。Oh My Posh 的 MSIX 别名还使用已注册软件包中的可执行文件。Oh My Posh 的初始化脚本缺失、主题变更，或设备的 `upgrade`、`notice` 设置变更时，profile 会调用原生初始化命令。无法安全读取这两项设置时，profile 也会调用该命令。缓存满 24 小时后，首个启动的 shell 会调用原生初始化命令，清理过期的提示符会话。每个会话获得新的提示符会话 ID。每次加载时，zoxide 都会为最终的提示符注册目录跟踪。
 
-mise 缓存还依赖启动时的 `PATH` 和配置。继承了 mise 会话状态或使用项目自定义设置时，profile 直接调用生成器。会话加密密钥只保留在内存中。两条路径都同步运行启动钩子。
+mise 缓存还依赖启动时的 `PATH` 和配置。继承了 mise 会话状态、使用项目自定义设置，或将 `XDG_CONFIG_HOME`、`MISE_CONFIG_DIR` 中的任一变量设为非空且非完全限定的路径时，profile 直接调用生成器。会话加密密钥只保留在内存中。两条路径都同步运行启动钩子。
 
 缓存文件无归属标记、已损坏或为链接时，profile 保留原文件并调用已安装的工具。移走冲突文件或目录即可恢复缓存。卸载预览列出自有缓存文件。使用 `-Apply` 时，卸载程序先备份这些文件，再次确认归属后才删除。卸载程序保留非自有文件。
 

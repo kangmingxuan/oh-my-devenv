@@ -95,8 +95,11 @@ function Get-MiseInitContext {
         if ($key -like '__MISE_*' -or ($key -like 'MISE_*' -and $key -notin @(
             'MISE_DATA_DIR', 'MISE_STATE_DIR', 'MISE_CACHE_DIR', 'MISE_CONFIG_DIR', 'MISE_OFFLINE'))) { return }
     }
-    $configHome = $env:XDG_CONFIG_HOME ?? [IO.Path]::Combine($HOME, '.config')
-    $globalConfig = $env:MISE_CONFIG_DIR ?? [IO.Path]::Combine($configHome, 'mise')
+    foreach ($path in $env:XDG_CONFIG_HOME, $env:MISE_CONFIG_DIR) {
+        if ($path -and -not [IO.Path]::IsPathFullyQualified($path)) { return }
+    }
+    $configHome = $env:XDG_CONFIG_HOME ? $env:XDG_CONFIG_HOME : [IO.Path]::Combine($HOME, '.config')
+    $globalConfig = $env:MISE_CONFIG_DIR ? $env:MISE_CONFIG_DIR : [IO.Path]::Combine($configHome, 'mise')
     $cwd = $ExecutionContext.SessionState.Path.CurrentFileSystemLocation.ProviderPath
     $root = [IO.Path]::GetPathRoot($cwd)
     if ([IO.Directory]::Exists([IO.Path]::Combine($root, 'etc', 'mise'))) { return }
@@ -128,14 +131,104 @@ function Get-MiseInitContext {
     $parts -join "`0"
 }
 
+function Get-PoshDeviceFeatureState {
+    param([IO.FileInfo]$Device)
+
+    # The Windows store prefixes its Go gob payload with a little-endian length.
+    $source = $Device.OpenRead()
+    try {
+        $reader = [IO.BinaryReader]::new($source)
+        $size = $reader.ReadUInt32()
+        if ($size -eq 0 -or $size -gt 10MB -or $size -gt $source.Length - 4) { return }
+        $payload = [IO.MemoryStream]::new($reader.ReadBytes($size), $false)
+    } finally { $source.Dispose() }
+
+    # Read only the top-level map and entry fields. Other interface values are length-delimited.
+    $reader = [IO.BinaryReader]::new($payload)
+    function Read-GobUnsigned {
+        $first = $reader.ReadByte()
+        if ($first -lt 128) { return [uint64]$first }
+        $count = 256 - $first
+        if ($count -gt 8) { throw 'Invalid Oh My Posh cache integer.' }
+        $value = [uint64]0
+        for ($i = 0; $i -lt $count; $i++) { $value = ($value -shl 8) -bor $reader.ReadByte() }
+        $value
+    }
+    function Read-GobType([ref]$FrameEnd) {
+        do {
+            if ($payload.Position -eq $FrameEnd.Value) {
+                $length = Read-GobUnsigned
+                if (!$length -or $length -gt $payload.Length - $payload.Position) { throw 'Invalid Oh My Posh cache frame.' }
+                $FrameEnd.Value = $payload.Position + $length
+            }
+            $id = Read-GobUnsigned
+            if ($payload.Position -gt $FrameEnd.Value) { throw 'Invalid Oh My Posh cache type.' }
+            if (($id -band 1) -eq 0) { return $id } # Positive type ID starts a value.
+            $payload.Position = $FrameEnd.Value     # Negative type ID declares a new type.
+        } while ($payload.Position -lt $payload.Length)
+        throw 'Missing Oh My Posh cache value.'
+    }
+    function Read-GobLength {
+        $length = Read-GobUnsigned
+        if ($length -gt $frameEnd - $payload.Position) { throw 'Invalid Oh My Posh cache field length.' }
+        [int]$length
+    }
+
+    try {
+        $length = Read-GobUnsigned
+        if ($length -gt $payload.Length - $payload.Position) { return }
+        $frameEnd = $payload.Position + $length
+        $declaration = Read-GobUnsigned
+        # Check the declared top-level map before interpreting any entries.
+        if (($declaration -band 1) -eq 0 -or $reader.ReadByte() -ne 4 -or
+            $reader.ReadByte() -ne 1 -or $reader.ReadByte() -ne 1) { return }
+        $name = [Text.Encoding]::UTF8.GetString($reader.ReadBytes((Read-GobLength)))
+        if ($name -cne 'Simple[*github.com/jandedobbeleer/oh-my-posh/src/cache.Entry[interface {}]]') { return }
+        $payload.Position = $frameEnd
+        if ((Read-GobType ([ref]$frameEnd)) -ne ($declaration + 1) -or (Read-GobUnsigned) -ne 0) { return }
+        $entries = Read-GobUnsigned
+        $features = @{}
+        for ($i = 0; $i -lt $entries; $i++) {
+            $key = [Text.Encoding]::UTF8.GetString($reader.ReadBytes((Read-GobLength)))
+            $feature = $key -cin 'upgrade', 'notice'
+            if ((Read-GobUnsigned) -ne 1) { return } # Entry.Value
+            $typeName = [Text.Encoding]::UTF8.GetString($reader.ReadBytes((Read-GobLength)))
+            if (!$typeName) { return }
+            $type = Read-GobType ([ref]$frameEnd)
+            $length = Read-GobLength
+            if ($feature) {
+                # The built-in bool has type ID 1 (wire ID 2) and a two-byte singleton value.
+                if ($typeName -cne 'bool' -or $type -ne 2 -or $length -ne 2 -or $reader.ReadByte() -ne 0) { return }
+                $value = $reader.ReadByte()
+                if ($value -gt 1 -or $features.ContainsKey($key)) { return }
+                $features[$key] = $value
+            } else { $payload.Position += $length }
+            if ((Read-GobUnsigned) -ne 1) { return } # Entry.Timestamp
+            $null = Read-GobUnsigned
+            if ((Read-GobUnsigned) -ne 1) { return } # Entry.TTL
+            $ttl = Read-GobUnsigned
+            if (($feature -and $ttl -ne 1) -or (Read-GobUnsigned) -ne 0) { return } # Feature TTL is -1.
+        }
+        if ($payload.Position -eq $payload.Length -and $frameEnd -eq $payload.Length) {
+            "$($features['upgrade'])/$($features['notice'])"
+        }
+    } finally { $reader.Dispose() }
+}
+
 function Get-PoshInitCacheKey {
     param([string]$Key, [string]$Body)
 
     # The synchronous wrapper invokes the vendor's literal script path as its last command.
     $link = [regex]::Match($Body, "(?:^|;)\s*&\s*'(?<path>(?:[^']|'')*[\\/]init\.[^'\\/]+\.ps1)'\s*;?\s*\z")
-    if ($link.Success) {
-        $file = [IO.FileInfo]::new($link.Groups['path'].Value.Replace("''", "'"))
-        if ($file.Exists) { Get-InitCacheHash ("$Key`0" + $file.FullName + "`0" + $file.Length + "`0" + $file.LastWriteTimeUtc.Ticks) }
+    if (-not $link.Success) { return }
+    $file = [IO.FileInfo]::new($link.Groups['path'].Value.Replace("''", "'"))
+    if (-not $file.Exists) { return }
+    # Device feature commands update this store without rewriting the adjacent init script.
+    $device = [IO.FileInfo]::new([IO.Path]::Combine($file.DirectoryName, 'omp.cache'))
+    if (-not $device.Exists -or ($device.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return }
+    $features = Get-PoshDeviceFeatureState $device
+    if ($features) {
+        Get-InitCacheHash (@($Key, $file.FullName, $file.Length, $file.LastWriteTimeUtc.Ticks, $features) -join "`0")
     }
 }
 
@@ -161,7 +254,13 @@ function Get-ToolInitScript {
             $key = Get-InitCacheHash ($parts -join "`0")
             $entry = Read-InitCacheEntry $target
             if ($entry) {
-                $expected = if ($Theme) { Get-PoshInitCacheKey $key $entry.Body } else { $key }
+                $expected = if ($Theme) {
+                    # Native init prunes expired Oh My Posh session files.
+                    $age = [datetime]::UtcNow - [IO.File]::GetLastWriteTimeUtc($target)
+                    if ($age -ge [timespan]::Zero -and $age -lt [timespan]::FromDays(1)) {
+                        Get-PoshInitCacheKey $key $entry.Body
+                    }
+                } else { $key }
                 if ($entry.Key -ceq $expected) {
                     # The original native generator completed successfully before its script ran.
                     $global:LASTEXITCODE = 0

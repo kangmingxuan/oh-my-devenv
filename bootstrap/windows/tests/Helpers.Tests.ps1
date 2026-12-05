@@ -893,33 +893,100 @@ Describe 'PowerShell init cache' -Skip:(-not $IsWindows) {
         [IO.File]::ReadAllLines((Join-Path $aliasDirectory 'calls')).Count | Should -Be 2
     }
 
-    It 'uses fresh prompt session IDs on hits and regenerates after theme changes or vendor init removal' {
-        $options.Executable = Join-Path $bin 'oh-my-posh.cmd'
-        $options.Theme = Join-Path $bin 'fixture.omp.json'
-        $options.Arguments = @('init', 'pwsh', '--config', $options.Theme)
-        $vendor = Join-Path $bin 'init.fixture.ps1'
-        [IO.File]::WriteAllText($options.Theme, '{}')
-        [IO.File]::Copy($generator, $options.Executable)
-        [IO.File]::AppendAllText($options.Executable, "echo # fixture>`"%~dp0init.fixture.ps1`"`r`n")
-        $literal = [Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($vendor)
-        [IO.File]::WriteAllText($output, "`$env:POSH_SESSION_ID = `"$([guid]::NewGuid())`"; & '$literal'")
-        $previous = $env:POSH_SESSION_ID
-        try {
-            $ids = foreach ($load in 1..3) {
-                & ([scriptblock]::Create((Get-ToolInitScript @options)))
-                [guid]::Parse($env:POSH_SESSION_ID)
+    Context 'Oh My Posh' {
+        BeforeEach {
+            $options.Executable = Join-Path $bin 'oh-my-posh.cmd'
+            $options.Theme = Join-Path $bin 'fixture.omp.json'
+            $options.Arguments = @('init', 'pwsh', '--config', $options.Theme)
+            $vendor = Join-Path $bin 'init.fixture.ps1'
+            $device = Join-Path $bin 'omp.cache'
+            $target = Join-Path $directory 'oh-my-posh.ps1'
+            # A disposable Windows device store after `cache ttl 7`, `disable upgrade`, and `disable notice`.
+            # Keep the length prefix and gob payload. The unused memory-mapped capacity is omitted.
+            $deviceBytes = [Convert]::FromBase64String(
+                '2QAAAFz/gQQBAUtTaW1wbGVbKmdpdGh1Yi5jb20vamFuZGVkb2JiZWxlZXIvb2gtbXktcG9zaC9zcmMvY2FjaGUu' +
+                'RW50cnlbaW50ZXJmYWNlIHt9XV0B/4IAAQwB/4AAACt/AwEC/4AAAQMBBVZhbHVlARAAAQlUaW1lc3RhbXABBAAB' +
+                'A1RUTAEEAAAAT/+CAAMDdHRsAQNpbnQEAgAOAfzWKDRmAQEAB3VwZ3JhZGUBBGJvb2wCAgAAAfzWKDRmAQEABm5v' +
+                'dGljZQEEYm9vbAICAAAB/NYoNGYBAQA=')
+            [IO.File]::WriteAllBytes($device, $deviceBytes)
+            [IO.File]::WriteAllText($options.Theme, '{}')
+            [IO.File]::Copy($generator, $options.Executable)
+            [IO.File]::AppendAllText($options.Executable, "if not exist `"%~dp0init.fixture.ps1`" echo # fixture>`"%~dp0init.fixture.ps1`"`r`n")
+            $literal = [Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($vendor)
+            [IO.File]::WriteAllText($output, "`$env:POSH_SESSION_ID = `"$([guid]::NewGuid())`"; & '$literal'")
+        }
+
+        It 'uses fresh prompt session IDs on hits and regenerates after theme changes or vendor init removal' {
+            $previous = $env:POSH_SESSION_ID
+            try {
+                $ids = foreach ($load in 1..3) {
+                    & ([scriptblock]::Create((Get-ToolInitScript @options)))
+                    [guid]::Parse($env:POSH_SESSION_ID)
+                }
+                @($ids | Sort-Object -Unique).Count | Should -Be 3
+            } finally { $env:POSH_SESSION_ID = $previous }
+            [IO.File]::ReadAllLines($calls).Count | Should -Be 1
+            [IO.File]::AppendAllText($options.Theme, "`n")
+            $null = Get-ToolInitScript @options
+            [IO.File]::AppendAllText($vendor, "`n# changed")
+            $null = Get-ToolInitScript @options
+            [IO.File]::Delete($vendor)
+            $null = Get-ToolInitScript @options
+            $vendor | Should -Exist
+            [IO.File]::ReadAllLines($calls).Count | Should -Be 4
+        }
+
+        It 'refreshes once when <Feature> changes and stays warm after unrelated store writes' -ForEach @(
+            @{ Feature = 'upgrade'; Offset = 185 }, @{ Feature = 'notice'; Offset = 211 }
+        ) {
+            $null = Get-ToolInitScript @options
+            $vendorTime = [IO.File]::GetLastWriteTimeUtc($vendor)
+            $deviceBytes[158] = 16 # Change the unrelated TTL setting from 7 to 8.
+            [IO.File]::WriteAllBytes($device, $deviceBytes)
+            $null = Get-ToolInitScript @options
+            [IO.File]::ReadAllLines($calls).Count | Should -Be 1
+            $deviceTime = [IO.File]::GetLastWriteTimeUtc($device)
+            $deviceBytes[$Offset] = 1 # Enable the selected feature without changing file metadata.
+            [IO.File]::WriteAllBytes($device, $deviceBytes)
+            [IO.File]::SetLastWriteTimeUtc($device, $deviceTime)
+            $null = Get-ToolInitScript @options
+            $null = Get-ToolInitScript @options
+            [IO.File]::ReadAllLines($calls).Count | Should -Be 2
+            [IO.File]::GetLastWriteTimeUtc($vendor) | Should -Be $vendorTime
+        }
+
+        It 'uses the generator while device state is <_>' -ForEach @('missing', 'locked', 'linked', 'truncated', 'unknown') {
+            $null = Get-ToolInitScript @options
+            $original = [IO.File]::ReadAllText($target)
+            $stream = $null
+            switch ($_) {
+                'missing' { [IO.File]::Delete($device) }
+                'locked' { $stream = [IO.File]::Open($device, 'Open', 'Read', 'None') }
+                'linked' {
+                    [IO.File]::Move($device, "$device.fixture")
+                    $null = [IO.File]::CreateSymbolicLink($device, "$device.fixture")
+                }
+                'truncated' { [IO.File]::WriteAllBytes($device, $deviceBytes[0..30]) }
+                'unknown' { [IO.File]::WriteAllBytes($device, [byte[]](4, 0, 0, 0, 3, 2, 0, 0)) }
             }
-            @($ids | Sort-Object -Unique).Count | Should -Be 3
-        } finally { $env:POSH_SESSION_ID = $previous }
-        [IO.File]::ReadAllLines($calls).Count | Should -Be 1
-        [IO.File]::AppendAllText($options.Theme, "`n")
-        $null = Get-ToolInitScript @options
-        [IO.File]::AppendAllText($vendor, "`n# changed")
-        $null = Get-ToolInitScript @options
-        [IO.File]::Delete($vendor)
-        $null = Get-ToolInitScript @options
-        $vendor | Should -Exist
-        [IO.File]::ReadAllLines($calls).Count | Should -Be 4
+            try {
+                foreach ($load in 1..2) {
+                    Get-ToolInitScript @options -WarningAction SilentlyContinue | Should -Match 'POSH_SESSION_ID'
+                }
+            } finally { if ($stream) { $stream.Dispose() } }
+            [IO.File]::ReadAllLines($calls).Count | Should -Be 3
+            [IO.File]::ReadAllText($target) | Should -BeExactly $original
+        }
+
+        It 'handles a cache entry dated <Hours> hours from now' -ForEach @(
+            @{ Hours = -23; ExpectedCalls = 1 }, @{ Hours = -24; ExpectedCalls = 2 }, @{ Hours = 1; ExpectedCalls = 2 }
+        ) {
+            $null = Get-ToolInitScript @options
+            [IO.File]::SetLastWriteTimeUtc($target, [datetime]::UtcNow.AddHours($Hours))
+            $null = Get-ToolInitScript @options
+            $null = Get-ToolInitScript @options
+            [IO.File]::ReadAllLines($calls).Count | Should -Be $ExpectedCalls
+        }
     }
 
     It 'preserves <Case> and runs only fresh output' -ForEach @(
@@ -1008,6 +1075,37 @@ $null = Get-ToolInitScript @options
         $null = Invoke-NativeCommand -Executable (Join-Path $PSHOME 'pwsh.exe') -Arguments @('-NoProfile', '-File', $runner, $helper) `
             -WorkingDirectory $caseRoot
         [IO.File]::ReadAllLines($calls).Count | Should -Be 4
+    }
+
+    It 'handles <Variable> set to "<Value>" outside the home directory' -ForEach @(
+        @{ Variable = 'XDG_CONFIG_HOME'; Value = ''; ExpectedCalls = 2 }
+        @{ Variable = 'MISE_CONFIG_DIR'; Value = ''; ExpectedCalls = 2 }
+        @{ Variable = 'XDG_CONFIG_HOME'; Value = '~/.config'; ExpectedCalls = 3 }
+        @{ Variable = 'MISE_CONFIG_DIR'; Value = 'relative'; ExpectedCalls = 3 }
+        @{ Variable = 'MISE_CONFIG_DIR'; Value = 'C:config'; ExpectedCalls = 3 }
+    ) {
+        $fixtureHome = Join-Path $caseRoot 'home'
+        $config = [IO.Directory]::CreateDirectory((Join-Path $fixtureHome '.config/mise'))
+        [IO.File]::WriteAllText((Join-Path $config 'config.toml'), '[settings]')
+        [IO.File]::Copy($generator, (Join-Path $bin 'mise.cmd'))
+        $runner = Join-Path $caseRoot 'mise-override.ps1'
+        [IO.File]::WriteAllText($runner, @'
+param($Helper, $Variable)
+$ErrorActionPreference = 'Stop'
+. $Helper
+Get-ChildItem Env: | Where-Object Name -Match '^(__)?MISE_|^XDG_CONFIG_HOME$' | Remove-Item
+[Environment]::SetEnvironmentVariable($Variable, $env:FIXTURE_OVERRIDE)
+$options = @{ Executable = Join-Path $PSScriptRoot 'bin/mise.cmd'; Arguments = 'activate', 'pwsh'; LocalData = Join-Path $PSScriptRoot 'local data' }
+$null = Get-ToolInitScript @options
+$null = Get-ToolInitScript @options
+[IO.File]::AppendAllText((Join-Path $HOME '.config/mise/config.toml'), "`n# changed")
+$null = Get-ToolInitScript @options
+'@)
+        $helper = Join-Path $PSScriptRoot '../../../dot_config/oh-my-devenv/powershell/init-cache.ps1'
+        $null = Invoke-NativeCommand -Executable (Join-Path $PSHOME 'pwsh.exe') -WorkingDirectory $caseRoot `
+            -Arguments @('-NoProfile', '-File', $runner, $helper, $Variable) -Environment @{ USERPROFILE = $fixtureHome; FIXTURE_OVERRIDE = $Value }
+        [IO.File]::ReadAllLines($calls).Count | Should -Be $ExpectedCalls
+        [IO.File]::Exists((Join-Path $directory 'mise.ps1')) | Should -Be ($Value -eq '')
     }
 
     It 'uses the generator when a cache reader cannot open the file' {

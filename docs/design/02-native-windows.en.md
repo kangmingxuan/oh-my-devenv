@@ -282,9 +282,9 @@ format changes, update every applicable reader and its tests in the same change.
 ### PowerShell profile
 
 The profile caches generated init scripts under `%LOCALAPPDATA%\oh-my-devenv\cache\powershell`.
-Each entry records the tool, arguments, input metadata, and a checksum of the script. A WinGet link uses its target's identity. The Oh My Posh MSIX alias also uses the registered package executable. A missing vendor init script or changed theme causes regeneration. Each shell gets a fresh prompt session ID. The zoxide script wraps the final prompt on each load.
+Each entry records the tool, arguments, input metadata, and a checksum of the script. A WinGet link uses its target's identity. The Oh My Posh MSIX alias also uses the registered package executable. The profile runs native Oh My Posh init if the vendor script is missing, the theme changes, or the device's `upgrade` or `notice` setting changes. It also runs native init when it cannot read those settings safely. The first shell after 24 hours runs native init to prune expired prompt sessions. Each shell gets a fresh prompt session ID. The zoxide script wraps the final prompt on each load.
 
-The mise entry depends on the incoming `PATH` and configuration. Shells with inherited mise state or custom project settings call the generator directly. Session encryption keys stay in memory. The startup hook runs synchronously on both paths.
+The mise entry depends on the incoming `PATH` and configuration. Shells with inherited mise state, custom project settings, or a nonempty `XDG_CONFIG_HOME` or `MISE_CONFIG_DIR` that is not fully qualified call the generator directly. Session encryption keys stay in memory. The startup hook runs synchronously on both paths.
 
 The profile preserves an unowned, damaged, or linked cache file and runs the installed tool. Move the conflicting file or directory aside to restore caching. Uninstall lists owned entries in preview. With `-Apply`, it backs them up, checks ownership again, and removes them. It preserves unowned files.
 
