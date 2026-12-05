@@ -308,6 +308,7 @@ font_template_source="$tmp_dir/font-template-source"
 mkdir -p "$font_template_source/.chezmoitemplates" "$font_template_source/bootstrap/manifests/desktop" \
   "$font_template_source/dot_config/ghostty" "$font_template_source/dot_config/fontconfig/conf.d"
 cp "$repo_root/.chezmoitemplates/desktop-font-family" \
+  "$repo_root/.chezmoitemplates/desktop-baseline" \
   "$repo_root/.chezmoitemplates/desktop-platform-supported" \
   "$repo_root/.chezmoitemplates/system-package-manager" "$font_template_source/.chezmoitemplates/"
 cp "$repo_root/dot_config/ghostty/config.ghostty.tmpl" "$font_template_source/dot_config/ghostty/"

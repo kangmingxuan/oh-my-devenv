@@ -58,14 +58,17 @@ printf '%s\n' 'example.invalid/fixture-go/cmd/fixture-first@v1.2.3' \
   'example.invalid/fixture-go/v2/cmd/fixture-second@v2.3.4' >"$check_go_manifest"
 printf '\n%s\n' 'fixture-unpinned' $'fixture-optional==1.2.3\tpython-tools' >>"$check_uv_manifest"
 check_agent_manifest="$check_root/bootstrap/manifests/ecosystem/agent-clis.txt"
-printf 'fixture-agent\thttps://installer.invalid/unix\thttps://installer.invalid/windows\n' >"$check_agent_manifest"
-cat >"$check_stub_bin/fixture-agent" <<'EOF'
+printf '%s\n' $'fixture-core\thttps://installer.invalid/unix\thttps://installer.invalid/windows\talways' \
+  $'fixture-ui\thttps://installer.invalid/unix\thttps://installer.invalid/windows\tdesktop' >"$check_agent_manifest"
+cat >"$check_stub_bin/fixture-core" <<'EOF'
 #!/bin/bash
 [[ "$#" == 1 && "$1" == --version ]] || exit 91
-[[ "${FAIL_CHECK:-}" != agent ]] || exit 29
+printf '%s --version\n' "${0##*/}" >>"$CHECK_ROOT/calls"
+[[ "${FAIL_CHECK:-}" != agent || "${0##*/}" != fixture-core ]] || exit 29
 printf 'fixture agent version\n'
 EOF
-chmod +x "$check_stub_bin/fixture-agent"
+chmod +x "$check_stub_bin/fixture-core"
+cp "$check_stub_bin/fixture-core" "$check_stub_bin/fixture-ui"
 map_smoke_brew_prefixes "$xdg_resolver" "$check_root" >"$check_root/dot_local/share/oh-my-devenv/xdg.sh"
 cp "$repo_root/.chezmoitemplates/system-package-manager" \
   "$repo_root/.chezmoitemplates/desktop-platform-supported" \
@@ -425,8 +428,14 @@ for check_platform in "${hook_platforms[@]}"; do
   esac
   assert_file_contains "$check_root/calls" "completions $completion_platform"
   case "$check_platform_name" in
-    macos | ubuntu | arch) assert_file_contains "$check_root/calls" 'ghostty +validate-config' ;;
-    *) assert_file_not_contains "$check_root/calls" 'ghostty +validate-config' ;;
+    macos | ubuntu | arch)
+      assert_file_contains "$check_root/calls" 'ghostty +validate-config'
+      assert_file_contains "$check_root/calls" 'fixture-ui --version'
+      ;;
+    *)
+      assert_file_not_contains "$check_root/calls" 'ghostty +validate-config'
+      assert_file_not_contains "$check_root/calls" 'fixture-ui --version'
+      ;;
   esac
 done
 # The constructed PATH must select installer-owned binaries. Symlinks to the
@@ -583,6 +592,8 @@ printf '[data]\n' >"$check_config"
 assert_direct_check_config_failure uninitialized ""
 sed '/^desktopBaseline =/d' "$check_config.saved" >"$check_config"
 assert_direct_check_config_failure missing-desktop desktopBaseline
+sed 's/^desktopBaseline = .*/desktopBaseline = "false"/' "$check_config.saved" >"$check_config"
+assert_direct_check_config_failure invalid-desktop 'boolean desktopBaseline'
 for stack_key in $full_stacks; do
   sed "/^$stack_key =/d" "$check_config.saved" >"$check_config"
   assert_direct_check_config_failure "missing-$stack_key" "stacks.$stack_key"
@@ -666,8 +677,10 @@ for saved_desktop in true false; do
   run_check_fixture "$darwin_chezmoi_data" bash "$check_root/hook.sh" >"$check_root/desktop-hook.log" 2>&1
   assert_file_contains "$check_root/desktop-hook.log" 'All checks passed.'
   if [[ "$effective_desktop" == true ]]; then
+    assert_file_contains "$check_root/calls" 'fixture-ui --version'
     assert_file_contains "$check_root/calls" 'ghostty +validate-config'
   else
+    assert_file_not_contains "$check_root/calls" 'fixture-ui --version'
     assert_file_not_contains "$check_root/calls" 'ghostty +validate-config'
   fi
   : >"$check_root/calls"
@@ -675,8 +688,10 @@ for saved_desktop in true false; do
     "$check_config" >"$check_root/desktop-standalone.log" 2>&1
   assert_file_contains "$check_root/desktop-standalone.log" 'All checks passed.'
   if [[ "$saved_desktop" == true ]]; then
+    assert_file_contains "$check_root/calls" 'fixture-ui --version'
     assert_file_contains "$check_root/calls" 'ghostty +validate-config'
   else
+    assert_file_not_contains "$check_root/calls" 'fixture-ui --version'
     assert_file_not_contains "$check_root/calls" 'ghostty +validate-config'
   fi
 done
@@ -688,13 +703,35 @@ assert_file_contains "$check_root/hook.log" 'All checks passed.'
 assert_file_contains "$check_root/hook.log" "$plain_next_label Reload your shell"
 
 assert_file_contains "$check_root/hook.log" 'fixture agent version'
-mv "$check_stub_bin/fixture-agent" "$check_root/fixture-agent"
-if run_check_fixture "$darwin_chezmoi_data" bash "$check_root/bootstrap/scripts/check.sh" "$check_config" \
-  >"$check_root/agent-missing.err" 2>&1; then
-  fail_test 'direct check accepted a missing agent'
-fi
-assert_file_contains "$check_root/agent-missing.err" "$check_root/bootstrap/scripts/install-agent-clis.sh $check_agent_manifest"
-mv "$check_root/fixture-agent" "$check_stub_bin/fixture-agent"
+# Use the vendor command in an adapter-specific fixture. Even an executable
+# GUI must not be probed on Intel; unrelated rows still reach --version.
+printf 'herdr-app\thttps://fixture.invalid/unix\thttps://fixture.invalid/windows\tdesktop\n' >>"$check_agent_manifest"
+cp "$check_stub_bin/fixture-core" "$check_stub_bin/herdr-app"
+cat >"$check_stub_bin/uname" <<'EOF'
+#!/bin/bash
+case "$1" in -s) echo Darwin ;; -m) echo x86_64 ;; *) /usr/bin/uname "$@" ;; esac
+EOF
+printf '#!/bin/sh\nexit 1\n' >"$check_stub_bin/sysctl"
+chmod +x "$check_stub_bin/"{uname,sysctl}
+: >"$check_root/calls"
+run_check_fixture "$darwin_chezmoi_data" bash "$check_root/hook.sh" >"$check_root/intel.log" 2>&1
+assert_file_contains "$check_root/intel.log" "$(output_label stdout skip) Agent CLI herdr-app: skipped (unsupported architecture: macOS Intel x86_64)."
+assert_file_contains "$check_root/calls" 'fixture-core --version'
+assert_file_not_contains "$check_root/calls" 'herdr-app --version'
+assert_file_not_contains "$check_root/intel.log" 'to install missing agent CLIs.'
+sed '$d' "$check_agent_manifest" >"$check_agent_manifest.tmp"
+mv "$check_agent_manifest.tmp" "$check_agent_manifest"
+rm "$check_stub_bin/"{uname,sysctl,herdr-app}
+mv "$check_stub_bin/fixture-core" "$check_root/fixture-core"
+for effective_desktop in true false; do
+  if run_check_fixture "$darwin_chezmoi_data" bash "$check_root/bootstrap/scripts/check.sh" "$check_config" "$full_stacks" "$effective_desktop" \
+    >"$check_root/agent-missing.err" 2>&1; then
+    fail_test 'direct check accepted a missing agent'
+  fi
+  printf -v repair 'bash %q %q %q' "$check_root/bootstrap/scripts/install-agent-clis.sh" "$check_agent_manifest" "$effective_desktop"
+  assert_file_contains "$check_root/agent-missing.err" "Run \`$repair\` to install missing agent CLIs."
+done
+mv "$check_root/fixture-core" "$check_stub_bin/fixture-core"
 mkdir -p "$check_root/.chezmoiscripts"
 cp "$check_root/hook.sh" "$check_root/.chezmoiscripts/run_after_check.sh"
 if FAIL_CHECK=agent run_check_fixture "$darwin_chezmoi_data" "$(command -v chezmoi)" \
@@ -703,7 +740,8 @@ if FAIL_CHECK=agent run_check_fixture "$darwin_chezmoi_data" "$(command -v chezm
   fail_test 'apply accepted an agent with a failing --version'
 fi
 rm "$check_root/.chezmoiscripts/run_after_check.sh"
-assert_file_contains "$check_root/agent-broken.log" "$check_stub_bin/fixture-agent --version' failed with exit 29"
+assert_file_contains "$check_root/agent-broken.log" "$check_stub_bin/fixture-core --version' failed with exit 29"
+assert_file_not_contains "$check_root/agent-broken.log" 'to install missing agent CLIs.'
 mv "$check_agent_manifest" "$check_agent_manifest.saved"
 
 # Leave the Go choice on in the saved config and remove its commands from PATH.

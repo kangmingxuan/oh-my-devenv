@@ -42,6 +42,13 @@ try {
         $EnabledStacks = @(Get-ConfiguredStack -Chezmoi $chezmoi.Source -Config $Config)
     }
     Assert-EnabledStack -EnabledStacks $EnabledStacks
+    $checkName = 'Desktop configuration'
+    if (-not $PSBoundParameters.ContainsKey('DesktopBaseline')) {
+        $data = Invoke-NativeCommand -Executable $chezmoi.Source -Arguments ($chezmoiArgs + @('data', '--format=json'))
+        $savedDesktop = (ConvertFrom-Json -InputObject $data.Stdout -AsHashtable)['desktopBaseline']
+        if ($savedDesktop -isnot [bool]) { throw "chezmoi configuration requires a boolean desktopBaseline. Run 'chezmoi init' first." }
+        $DesktopBaseline = $savedDesktop
+    }
     $Go = 'go' -cin $EnabledStacks
     $checkName = 'Environment'
     $git = Get-PathApplication -Name git
@@ -96,7 +103,7 @@ try {
         $checkName = 'Agent CLIs'
         . (Join-Path $PSScriptRoot 'install-agent-clis.ps1')
         Update-AgentPath -Go:$Go -RegistryPath $RegistryPath
-        Confirm-AgentCli -ManifestPath (Join-Path $manifestRoot 'ecosystem/agent-clis.txt')
+        Confirm-AgentCli -ManifestPath (Join-Path $manifestRoot 'ecosystem/agent-clis.txt') -IncludeDesktop:$DesktopBaseline
     }
     $checkName = 'PowerShell completions'
     $completionLocalData = Get-CompletionLocalData -Destination $Destination
@@ -125,10 +132,6 @@ try {
     }
     Write-LogOk -Name 'SSH config' -Detail "$sshConfig"
 
-    if (-not $PSBoundParameters.ContainsKey('DesktopBaseline')) {
-        $data = Invoke-NativeCommand -Executable $chezmoi.Source -Arguments ($chezmoiArgs + @('data', '--format=json'))
-        $DesktopBaseline = [bool](ConvertFrom-Json -InputObject $data.Stdout -AsHashtable)['desktopBaseline']
-    }
     $packageManifests = @(
         Join-Path $manifestRoot 'system/winget-packages.json'
         if ($DesktopBaseline) { Join-Path $manifestRoot 'desktop/winget-packages.json' }

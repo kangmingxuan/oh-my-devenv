@@ -51,9 +51,15 @@ assert_ci_needs_checks true ''
 for agent_ci_path in bootstrap/manifests/ecosystem/agent-clis.txt bootstrap/windows/install-agent-clis.ps1 \
   bootstrap/scripts/install-agent-clis.sh .chezmoiscripts/run_onchange_after_51-install-agent-clis.sh.tmpl \
   .chezmoiscripts/run_onchange_after_51-install-agent-clis.ps1.tmpl \
+  .chezmoiscripts/run_onchange_after_22-install-desktop-assets.sh.tmpl bootstrap/manifests/desktop/Brewfile \
+  .chezmoiscripts/run_onchange_after_22-install-desktop-assets.ps1.tmpl .chezmoitemplates/desktop-baseline \
+  bootstrap/scripts/go-tools.sh bootstrap/windows/desktop.ps1 bootstrap/windows/system-packages.ps1 \
+  bootstrap/scripts/install-maple-mono-font.sh bootstrap/scripts/desktop-font.sh \
+  bootstrap/scripts/local-overlays.sh bootstrap/manifests/local-overlays.tsv \
+  bootstrap/scripts/install-apt-packages.sh bootstrap/scripts/install-pacman-packages.sh bootstrap/scripts/install-brew-packages.sh \
   .chezmoiscripts/run_after_60-check.sh.tmpl bootstrap/scripts/check.sh \
   bootstrap/manifests/stacks.txt dot_bash/env.bash.tmpl bootstrap/windows/tests/ci-configuration.ps1 .github/workflows/ci.yml; do
-  [[ "$(printf '%s\n' README.md "$agent_ci_path" | bash "$script_dir/ci-needs-agents.sh")" == true ]] \
+  [[ "$(printf '%s\n' "$agent_ci_path" | bash "$script_dir/ci-needs-agents.sh")" == true ]] \
     || fail_test "Pull request path did not enable real agent installs: $agent_ci_path"
 done
 

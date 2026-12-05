@@ -107,14 +107,23 @@ cp "$repo_root/dot_config/mise/config.toml.tmpl" "$stack_source/dot_config/mise/
 map_smoke_brew_prefixes "$xdg_resolver" "$stack_source" >"$stack_source/dot_local/share/oh-my-devenv/xdg.sh"
 cp "$script_dir"/{common,local-overlays,go-tools,stack-selection,uv-tools,install-go-tools,install-shell-completions,install-agent-clis}.sh "$stack_source/bootstrap/scripts/"
 stack_agent_manifest="$stack_source/bootstrap/manifests/ecosystem/agent-clis.txt"
-printf 'agy\thttps://installer.invalid/unix\thttps://installer.invalid/windows\n' >"$stack_agent_manifest"
+printf '%s\n' $'agy\thttps://installer.invalid/unix\thttps://installer.invalid/windows\talways' \
+  $'fixture-ui\thttps://installer.invalid/ui\thttps://installer.invalid/windows\tdesktop' >"$stack_agent_manifest"
 mkdir -p "$stack_home/stubs"
 : >"$stack_calls"
 cat >"$stack_home/stubs/curl" <<'EOF'
 #!/bin/bash
 set -euo pipefail
-printf 'agent download\n' >>"$STACK_CALLS"
 while [[ "$1" != -o ]]; do shift; done
+if [[ "$3" == https://installer.invalid/ui ]]; then
+  printf 'desktop agent download\n' >>"$STACK_CALLS"
+  cat >"$2" <<'INSTALLER'
+printf '#!/bin/sh\nexit 0\n' >"$HOME/.local/bin/fixture-ui"
+chmod +x "$HOME/.local/bin/fixture-ui"
+INSTALLER
+  exit 0
+fi
+printf 'agent download\n' >>"$STACK_CALLS"
 [[ $# == 3 && "$3" == https://installer.invalid/unix ]] || exit 1
 cat >"$2" <<'INSTALLER'
 #!/bin/bash
@@ -180,8 +189,8 @@ EOF
 cat >"$stack_source/bootstrap/scripts/check.sh" <<'EOF'
 #!/bin/bash
 set -euo pipefail
-[[ $# == 3 && -f "$1" && "$3" == false ]]
-printf 'checker\ncheck stacks=<%s>\n' "$2" >>"$STACK_CALLS"
+[[ $# == 3 && -f "$1" && ( "$3" == false || "$3" == true ) ]]
+printf 'checker\ncheck stacks=<%s>\ncheck desktop=%s\n' "$2" "$3" >>"$STACK_CALLS"
 EOF
 while IFS= read -r stack_command; do
   ln -s "$completion_stub_bin/completion-generator" "$stack_home/.local/bin/$stack_command"
@@ -193,7 +202,7 @@ apply_stack_fixture() {
   local override_stacks="${4:-}" agents_enabled="${5:-false}"
   local downloads_before="" apply_status=0
   {
-    printf '[data]\ndesktopBaseline = false\n'
+    printf '[data]\ndesktopBaseline = %s\n' "${6:-false}"
     stack_fixture_data toml false "go=$go_enabled" "node=$node_enabled" \
       "python-tools=$python_tools_enabled" "agents=$agents_enabled"
   } >"$stack_config"
@@ -214,7 +223,7 @@ assert_unchanged_tool_calls() {
   local context="$1"
   local selection=""
   selection="$(sed -n 's/^check stacks=<\(.*\)>$/\1/p' "$stack_calls.before" | tail -n 1)"
-  printf 'checker\ncheck stacks=<%s>\n' "$selection" >>"$stack_calls.before"
+  printf 'checker\ncheck stacks=<%s>\ncheck desktop=%s\n' "$selection" "${2:-false}" >>"$stack_calls.before"
   cmp -s "$stack_calls.before" "$stack_calls" || fail_test "$context must run hook 60 without syncing tools"
 }
 
@@ -412,6 +421,19 @@ cp "$stack_calls" "$stack_calls.before"
 apply_stack_fixture true true true '' true >"$tmp_dir/agents-on-unchanged.log" 2>&1
 assert_unchanged_tool_calls 'Unchanged agent-on apply'
 assert_file_not_contains "$tmp_dir/agents-on-unchanged.log" 'Installing agent CLIs...'
+for selection in true true false; do
+  cp "$stack_calls" "$stack_calls.before"
+  apply_stack_fixture true true true '' true "$selection" >"$tmp_dir/agent-desktop.log" 2>&1
+  [[ "$(tail -n 1 "$stack_calls")" == "check desktop=$selection" && -x "$stack_home/.local/bin/fixture-ui" ]] \
+    || fail_test "Desktop transition to $selection lost the GUI or checker choice"
+  if [[ "$(tail -n 1 "$stack_calls.before")" == "check desktop=$selection" ]]; then
+    assert_unchanged_tool_calls 'Unchanged desktop choice' "$selection"
+    assert_file_not_contains "$tmp_dir/agent-desktop.log" 'Installing agent CLIs...'
+  else
+    assert_file_contains "$tmp_dir/agent-desktop.log" 'Installing agent CLIs...'
+  fi
+done
+[[ "$(grep -Fxc 'desktop agent download' "$stack_calls")" == 1 ]] || fail_test 'Expected one GUI download'
 for agent_input in "$stack_agent_manifest" "$stack_source/bootstrap/scripts/install-agent-clis.sh"; do
   printf '\n# Agent-only edit\n' >>"$agent_input"
   cp "$stack_calls" "$stack_calls.before"

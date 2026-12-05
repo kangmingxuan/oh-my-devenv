@@ -17,7 +17,7 @@ if ($PSVersionTable.PSVersion -lt [version]'7.6') {
 
 $architecture = [Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString().ToLowerInvariant()
 Write-StartupBanner -Platform "Windows, $architecture"
-{{ if (index . "desktopBaseline") -}}
+{{ if eq (includeTemplate "desktop-baseline" .) "true" -}}
 
 . {{ includeTemplate "powershell-literal" (joinPath .chezmoi.sourceDir "bootstrap/windows/desktop.ps1") }}
 

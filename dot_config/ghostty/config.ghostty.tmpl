@@ -1,4 +1,4 @@
-{{- if and .desktopBaseline (eq (includeTemplate "desktop-platform-supported" .) "true") -}}
+{{- if and (eq (includeTemplate "desktop-baseline" .) "true") (eq (includeTemplate "desktop-platform-supported" .) "true") -}}
 # Shared Ghostty desktop baseline. Machine-specific overrides belong in
 # config.local.ghostty, which is loaded last when present.
 

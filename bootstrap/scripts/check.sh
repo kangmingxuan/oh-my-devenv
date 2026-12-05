@@ -62,7 +62,7 @@ fi
 validate_enabled_stacks "$enabled_stacks"
 
 # Use the effective desktop choice from apply, or the saved choice for direct checks.
-desktop_probe='{{ if hasKey . "desktopBaseline" }}{{ .desktopBaseline }}{{ end }}'
+desktop_probe='{{ if kindIs "bool" (index . "desktopBaseline") }}{{ .desktopBaseline }}{{ end }}'
 if [[ $# -eq 3 ]]; then
   case "$3" in
     true | false) desktop_probe="$3" ;;
@@ -83,9 +83,11 @@ platform_facts="$(
 }
 IFS='|' read -r package_manager desktop_platform_supported desktop_baseline platform config_file <<<"$platform_facts"
 if [[ -z "$desktop_baseline" ]]; then
-  log_error "chezmoi configuration lacks desktopBaseline. Run 'chezmoi init' first."
+  log_error "chezmoi configuration requires a boolean desktopBaseline. Run 'chezmoi init' first."
   exit 1
 fi
+include_desktop=false
+if [[ "$desktop_baseline" == true && "$desktop_platform_supported" == true ]]; then include_desktop=true; fi
 go_executable=""
 go_bin_dir=""
 if [[ " $enabled_stacks " == *" go "* ]] &&
@@ -515,11 +517,12 @@ if [[ " $enabled_stacks " == *" agents "* ]]; then
   source "$scripts_dir/install-agent-clis.sh"
   agent_manifest="$manifests_dir/ecosystem/agent-clis.txt"
   if agent_rows="$(read_agent_manifest "$agent_manifest")"; then
-    while IFS=$'\t' read -r agent_name _; do
+    while IFS=$'\t' read -r agent_name _ _ agent_scope; do
       [[ -n "$agent_name" ]] || continue
+      agent_row_selected "$agent_name" "$agent_scope" "$include_desktop" || continue
       if ! agent_path="$(find_agent_cli "$agent_name")"; then
         log_missing "$agent_name"
-        printf -v agent_repair 'bash %q %q' "$scripts_dir/install-agent-clis.sh" "$agent_manifest"
+        printf -v agent_repair 'bash %q %q %q' "$scripts_dir/install-agent-clis.sh" "$agent_manifest" "$include_desktop"
         log_next "Run \`$agent_repair\` to install missing agent CLIs."
         errors=$((errors + 1))
       elif agent_version="$(capture_probe "$agent_path" --version </dev/null)"; then
@@ -543,7 +546,7 @@ if ! bash "$scripts_dir/install-shell-completions.sh" check "$platform" "$manife
   errors=$((errors + 1))
 fi
 
-if [[ "$desktop_baseline" == "true" && "$desktop_platform_supported" == "true" ]]; then
+if [[ "$include_desktop" == true ]]; then
   # Desktop baseline
   desktop_font_manifest_load "$manifests_dir/desktop/maple-mono-nf-cn.env"
   case "$package_manager" in
@@ -610,7 +613,7 @@ print_version_line chezmoi
 print_version_line git
 print_version_line mise
 print_mise_toolchain
-if [[ "$desktop_baseline" == "true" && "$desktop_platform_supported" == "true" ]]; then
+if [[ "$include_desktop" == true ]]; then
   print_version_line ghostty
 fi
 

@@ -146,19 +146,24 @@ includes Node.js when a local mise overlay selects it.
 ### AI agent CLI stack
 
 `Install AI agent CLI stack` defaults to yes on macOS, Linux, and native
-Windows. Apply installs missing Codex CLI (`codex`), Claude Code (`claude`),
-Google Antigravity CLI (`agy`), and Herdr TUI (`herdr`) from their official
-installers. See the
-[agent CLI manifest](../bootstrap/manifests/ecosystem/agent-clis.txt) for the
-current launchers. An eligible launcher already on PATH is kept with its existing
-update mechanism. The environment check runs each launcher's `--version`.
+Windows. Hook 51 uses official installers for missing Codex CLI (`codex`),
+Claude Code (`claude`), Antigravity CLI (`agy`), and `herdr-core`. With the
+desktop baseline also enabled on a supported platform, it installs `herdr-app`
+after the core. Windows ARM64 skips both Herdr tools. Intel Macs get the core
+and skip the GUI. Existing launchers on PATH keep their update mechanism. The
+environment check runs `--version` for each selected, supported launcher.
+See the [agent CLI manifest](../bootstrap/manifests/ecosystem/agent-clis.txt).
 
 When upgrading from v0.8.0 or earlier to v0.9.0 or later, run
 `chezmoi update --init` once to save the new choice. See the
 [upgrade steps](03-maintenance.md#release--rollout).
 
-In a new terminal, start each installed agent that requires sign-in.
-Follow its first-run prompts. Herdr needs no account.
+In a new terminal, start each installed coding agent and follow its sign-in
+prompts. If `herdr-core` is installed, run `herdr-core --skill` for the guide
+to starting and coordinating agents. If `herdr-app` is installed, open
+**Herdr** from your application launcher or the Windows Start menu. Herdr
+itself needs no account. On Linux, the GUI requires a desktop session and a
+working Vulkan driver.
 
 If `claude` does not resolve, the native installer may migrate older copies.
 The migration can remove the legacy local installation and matching profile
@@ -185,13 +190,23 @@ removing it. Use that package manager's uninstall command for a package-managed
 copy. For a direct install, remove only its identified launcher, installation
 files, and any vendor-specific PATH entry you no longer use. Keep account and
 configuration directories unless you also intend to erase their data.
+Before removing `herdr-core`, finish work in its terminals and quit the GUI.
+From a terminal outside Herdr, invoke the verified `herdr-core` launcher with
+the same user, `HC_SESSION`, and socket context (`HC_SOCKET` or configured
+socket) as the intended core. Run `herdr-core server status --json` and compare
+the reported core PID with the intended process before running
+`herdr-core server stop`, then run `herdr-core server status --json` again to
+confirm the same endpoint is down. On Windows, a running core holds
+`herdr-core.exe` open. For an older `herdr` TUI installation, follow the
+[manual cleanup steps](../CHANGELOG.md#manual-removal-of-the-legacy-herdr-tui).
 
 - [Codex installation methods](https://github.com/openai/codex#quickstart)
   and the [standalone removal discussion](https://github.com/openai/codex/discussions/34373).
 - [Claude Code uninstall instructions](https://code.claude.com/docs/en/setup#uninstall-claude-code).
 - [Antigravity CLI installation locations](https://antigravity.google/docs/cli-getting-started)
   and [PATH troubleshooting](https://antigravity.google/docs/cli/troubleshooting#configure-your-shell-path).
-- [Herdr installation methods and layout](https://herdr.dev/tui/docs/install/).
+- [Herdr Core](https://herdr.dev/core/) and its [upstream README](https://github.com/herdrdev/herdr-core).
+- [Herdr GUI downloads](https://herdr.dev/download/) and its [upstream README](https://github.com/herdrdev/herdr-app).
 
 ### Desktop assets
 
@@ -230,7 +245,7 @@ After a successful first `chezmoi apply`, you should have:
 - **Shells**: managed `zsh` and `bash`; `zsh` includes [oh-my-zsh](https://ohmyz.sh/) and the plugins listed in this repo’s manifest.
 - **Runtimes**: [mise](https://mise.jdx.dev/) manages core Python. The optional Go and Node.js toolchain stacks add their respective runtimes.
 - **Tooling** includes `git`, `curl`, `uv`, `shellcheck`, `shfmt`, and `pre-commit`. The default Python tools stack adds `ruff` and `basedpyright`. The default Go stack adds `golangci-lint` and the CLI tools in `bootstrap/manifests/ecosystem/go-tools.txt`.
-- **Agent CLIs**: the default agent stack adds Codex CLI, Claude Code, Antigravity CLI, and Herdr TUI.
+- **Agent CLIs** include Codex CLI, Claude Code, Antigravity CLI, and `herdr-core` with the default agent stack. Selecting a supported desktop also adds `herdr-app` on Linux and Apple Silicon Macs.
 - **Dotfiles**: managed copies of `~/.zshrc`, `~/.bashrc`, `~/.gitconfig`, mise config, and related files — one maintainer's deliberate, opinionated defaults.
 - **Optional desktop baseline**: an all-or-nothing platform bundle with Ghostty and Maple Mono NF CN on supported workstations, plus OrbStack on macOS.
 - **Python workflow**: `uv` as the only documented package / auth / publish path; no pip-era machine-global config in the baseline.
@@ -249,7 +264,7 @@ Bootstrap is split into ordered hooks under `.chezmoiscripts/`:
 5. **`run_onchange_after_30-*`** — install mise itself.
 6. **`run_onchange_after_40-*`** — install language runtimes via mise.
 7. **`run_onchange_after_50-*`** — sync Go and uv tools through `go install` and the global mise-selected `uv tool`.
-8. **`run_onchange_after_51-*`** — install missing agent CLIs when the agents stack is enabled.
+8. **`run_onchange_after_51-*`** — install missing agent launchers for the selected stack, desktop choice, and architecture.
 9. **`run_after_55-*`** — on every apply, regenerate completions where no native
    completion exists. macOS generates Zsh completions. Linux generates Bash
    and Zsh completions. Write missing or changed files.
@@ -365,9 +380,12 @@ The desktop option requires Windows Terminal on `PATH` and the default
 LocalAppData location under your home directory. It installs PowerToys and the
 Maple Mono NF CN faces for the current user. It also deploys a Windows Terminal
 fragment for the PowerShell profile. Sign out and back in if Windows Terminal cannot find the new
-font. To disable the desktop option, set `desktopBaseline = false` in your
-chezmoi configuration and apply again. This removes the project's Terminal
-fragment and keeps the installed packages and fonts.
+font. With `stacks.agents = true`, the desktop option also selects `herdr-app`
+on Windows x64. Hook 51 installs the core first. On Windows ARM64 it reports
+an architecture skip for each selected Herdr tool. To disable the desktop
+option, set `desktopBaseline = false` in your chezmoi configuration and apply
+again. This removes the project's Terminal fragment. It keeps installed
+packages, fonts, and Herdr copies, and stops installing or checking the GUI.
 
 ### Restricted network on Windows
 

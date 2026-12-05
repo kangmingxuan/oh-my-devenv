@@ -7,6 +7,87 @@ versioning and release policy lives in
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking change.** The `agents` stack replaces the legacy Herdr TUI
+  (`herdr`) with `herdr-core` (`always`) followed by `herdr-app` (`desktop`).
+  The GUI requires both `stacks.agents = true` and a supported desktop baseline.
+  Hook 51 and the checker report an architecture skip for each selected Herdr
+  tool on Windows ARM64 and for the GUI on Intel Macs. Intel Macs still get the
+  core. Apple Silicon supports the GUI, including under Rosetta.
+- `agent-clis.txt` now requires four tab-separated fields per row in this order:
+  command, Unix HTTPS installer URL, Windows HTTPS installer URL, and scope
+  (`always` or `desktop`). Update any direct repair calls. Pass `true` or
+  `false` after the manifest path to `install-agent-clis.sh`. In PowerShell,
+  pass `-ManifestPath '<manifest>'` and `-IncludeDesktop:$true` or
+  `-IncludeDesktop:$false` to `install-agent-clis.ps1`.
+- When reading saved choices, `check.sh` and `check.ps1` now reject a missing
+  or non-boolean `desktopBaseline`. `.chezmoiignore` and templates that read
+  `desktopBaseline` now use a shared `desktop-baseline` partial that rejects a
+  present non-boolean value before managed writes or hooks run, regardless of
+  `stacks.agents`. An omitted key renders desktop selection off so
+  `chezmoi managed` can still list targets. For an invalid config, run
+  `chezmoi init` and save a boolean choice.
+- **Upgrade from a configured v0.10.0 machine.** Run the usual `chezmoi update`.
+  The prompt keys stay the same, so this migration needs no `chezmoi init`.
+  With the same settings, Unix machines do not retrigger hooks 10–50; of the
+  change-triggered Unix hooks, this migration reruns only hook 51 when
+  `stacks.agents = true`. On Windows, updating `bootstrap/windows/common.ps1`
+  retriggers change-triggered hooks 20, 30, 40, and 50, plus hook 22 when
+  `desktopBaseline = true` and hook 51 when `stacks.agents = true`. After those
+  hooks succeed, later applies with identical inputs skip them. Every-apply
+  hooks keep their usual cadence. Existing TUI installations and worktrees stay
+  in place.
+
+#### Manual removal of the legacy Herdr TUI
+
+1. On Unix, run `type -a herdr`. On Windows, run
+   `Get-Command -All -CommandType Application herdr`. Identify which installer
+   owns each path. Before you remove a copy, identify the local TUI servers
+   started by that installation and finish work in those sessions. If multiple
+   copies share a TUI configuration, verify which executable started each
+   affected server. From a terminal outside the TUI, invoke the verified
+   `herdr` executable by its full path using the same user and TUI config
+   location as the server. Use `herdr session list` to identify standard
+   sessions. To stop the standard default session if it is running and
+   affected, run `herdr --session default server stop`. For an affected
+   standard named session, run `herdr session stop <name>`. Before and after
+   stopping a standard session, check `herdr --session <name> status server`
+   (with `default` for the standard default session) and read the reported
+   socket and server state. For a server started with a custom
+   `HERDR_SOCKET_PATH`, use the verified socket of that server. On Unix, if the
+   override is relative, run these commands from the directory in which the
+   server bound the socket or use the verified absolute path. With that
+   override set, run `herdr status server` and check the reported socket and
+   state before running `herdr server stop`. Use both commands without a
+   session selector. Recheck the same socket and state after stopping.
+   Continue after confirming every affected server has stopped; if you cannot
+   identify a server or verify its state, pause removal. For a package-managed
+   copy, use the owning package manager's uninstall command.
+2. For a direct Unix installation, remove only the verified `herdr` executable.
+   For example, run `rm -i -- "$HOME/.local/bin/herdr"` if the lookup confirmed
+   that default path. A custom installation can use `HERDR_INSTALL_DIR`.
+3. For a Windows standalone installation, identify the legacy `HERDR_HOME`
+   (default `%USERPROFILE%\.herdr`) and its `packages\standalone\releases`.
+   In **Environment Variables → User variables → Path**, remove only entries
+   you verified belong to this TUI, such as a versioned release directory or
+   an entry for its `current` or `bin` junction. Keep shared bin directories.
+4. Inspect the visible junction with
+   `Get-Item -Force -LiteralPath "$env:LOCALAPPDATA\Programs\Herdr\bin" | Select-Object FullName,LinkType,Target`.
+   Substitute the verified custom path if applicable. Confirm `LinkType` is
+   `Junction` and its target is a release in the identified standalone tree.
+   Call `[IO.Directory]::Delete('<verified junction path>')` on the junction
+   itself, without recursion. Inspect and detach `packages\standalone\current`
+   the same way. Stop if either link has an unexpected type or destination.
+5. After verifying the remaining contents, remove only `packages\standalone`
+   under that legacy `HERDR_HOME`. For a manually unpacked Windows archive,
+   remove only its verified dedicated folder, including its private ConPTY files.
+   Preserve the `.herdr` root, worktrees, configuration, other executables, and
+   both new installations. Their default directories are
+   `%LOCALAPPDATA%\Programs\herdr-core` and `%LOCALAPPDATA%\Programs\herdr-app`.
+   If `HC_INSTALL_DIR` overrides the core location, preserve that directory.
+   Open a new terminal and repeat the lookup to check which copies remain.
+
 ## [0.10.0] - 2026-12-04
 
 ### Changed

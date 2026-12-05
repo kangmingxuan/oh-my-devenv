@@ -343,12 +343,14 @@ function Invoke-NativeCommand {
         [hashtable]$Environment = @{},
         [string]$WorkingDirectory,
         [ValidateRange(0, 2147483)][int]$TimeoutSeconds = 0,
+        [switch]$CloseStandardInput,
         [switch]$AllowFailure,
         [switch]$Live
     )
 
     $start = [Diagnostics.ProcessStartInfo]::new($Executable)
     $start.UseShellExecute = $false
+    $start.RedirectStandardInput = $CloseStandardInput.IsPresent
     if (-not $Live) {
         $start.RedirectStandardOutput = $true
         $start.RedirectStandardError = $true
@@ -369,6 +371,7 @@ function Invoke-NativeCommand {
 
     $process = [Diagnostics.Process]::Start($start)
     try {
+        if ($CloseStandardInput) { $process.StandardInput.Close() }
         $exitTask = $process.WaitForExitAsync()
         $tasks = @($exitTask)
         if (-not $Live) {

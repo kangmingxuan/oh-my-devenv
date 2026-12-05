@@ -8,7 +8,7 @@ scripts_dir="$bootstrap_dir/scripts"
 source "$scripts_dir/common.sh"
 
 bash "$scripts_dir/check.sh" {{ includeTemplate "shell-literal" .chezmoi.configFile }} '{{ $enabled }}' \
-  '{{ if (index . "desktopBaseline") }}true{{ else }}false{{ end }}'
+  '{{ includeTemplate "desktop-baseline" . }}'
 
 # Welcome and next steps belong to the apply flow.
 detect_shell_rc_file() {

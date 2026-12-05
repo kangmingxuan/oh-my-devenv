@@ -1,6 +1,6 @@
 # Technical Design: Optional Toolchain Stacks
 
-Status: accepted. Phase 1 (the Go stack) shipped in v0.6.0. Phase 2 (section 10) shipped in v0.7.0. Phase 3 is deferred. See section 6. Phase 4 (section 11, the agents stack) shipped in v0.9.0.
+Status: accepted. Phase 1 (the Go stack) shipped in v0.6.0. Phase 2 (section 10) shipped in v0.7.0. Phase 3 is deferred. See section 6. The agents stack first shipped in v0.9.0. Section 11 records the 2026-12-05 core and GUI design.
 
 ## Decisions and Ownership
 
@@ -52,7 +52,7 @@ Planned stacks:
 | `go` | mise `go` and `golangci-lint`; `go-tools.txt` (`gopls`, `dlv`); completions for `golangci-lint` and `dlv`; `GOPATH`, `GOBIN`, the `GOBIN` directory, and the `GOBIN` `PATH` entry; their checks | 1 |
 | `node` | mise `node` | 2 |
 | `python-tools` | `ruff` and `basedpyright` from `uv-tools.txt`, and the `ruff` completion | 2 |
-| `agents` | Codex CLI, Claude Code, Antigravity CLI, and Herdr TUI from `agent-clis.txt` | 4 |
+| `agents` | Codex CLI, Claude Code, Antigravity CLI, and `herdr-core` where supported. `herdr-app` also requires the effective desktop selection. See the [ordered manifest](../../bootstrap/manifests/ecosystem/agent-clis.txt). | 4 |
 
 ## 4. Decisions
 
@@ -84,11 +84,11 @@ For an unattended first init, pass `--promptBool '<prompt text>=false'` together
 
 A configuration without `stacks.go` fails with a message that says to run `chezmoi init`. The repository rule against fallback loaders favors this. A runtime default would also let an existing machine apply without answering the new question until its configuration is next regenerated.
 
-The precedent is partial. `check.sh` already fails on a missing `desktopBaseline` with this message. The Windows branch of `.chezmoiignore`, Windows hooks 00 and 60, and `check.ps1` treat a missing `desktopBaseline` as `false`. This design does not change `desktopBaseline`.
+When reading saved configuration, `check.sh` and `check.ps1` both reject a missing or non-boolean `desktopBaseline` and direct the operator to `chezmoi init`. `.chezmoiignore` and templates that read `desktopBaseline` call the shared `desktop-baseline` partial, which rejects a present non-boolean value before managed writes or hooks run regardless of `stacks.agents`. An omitted desktop key renders `false` so `chezmoi managed` can list targets. An explicit desktop argument to the checker takes precedence over its saved value.
 
-Put the lookup in one shared partial under `.chezmoitemplates/`. The partial fails on a missing key and on a non-boolean value, and prints `true` or `false`. Callers compare its output with the literal `"true"`, because the string `"false"` is truthy in a template conditional.
+The shared `stack-enabled` partial validates the keys under `stacks`, while `desktop-baseline` validates `desktopBaseline`. Both print `true` or `false`. Template conditionals must compare the output explicitly with `"true"` or `"false"`, because the string `"false"` is truthy in a template conditional; argument and switch sites render the output text directly. `stack-enabled` fails on a missing key or non-boolean value; `desktop-baseline` fails on a present non-boolean value and leaves missing saved-choice rejection to the platform checkers.
 
-chezmoi applies entries one at a time and renders each entry when it applies it, so a failure in a later template can follow earlier writes and `run_before` hooks. To fail before repository `run_*` scripts and managed-target writes, `.chezmoiignore` calls the partial. chezmoi renders `.chezmoiignore` while it reads the source state. A test with chezmoi v2.73.2 confirmed that a `fail` there stops apply before a `run_before` script runs and before any managed file is written. The guarantee does not cover chezmoi's own command hooks or its persistent state.
+chezmoi applies entries one at a time and renders each entry when it applies it, so a failure in a later template can follow earlier writes and `run_before` hooks. To reject invalid stack choices before repository `run_*` scripts and managed-target writes, `.chezmoiignore` calls `enabled-stacks`, which calls `stack-enabled` for each inventory key. chezmoi renders `.chezmoiignore` while it reads the source state. A test with chezmoi v2.73.2 confirmed that a `fail` there stops apply before a `run_before` script runs and before any managed file is written. The guarantee does not cover chezmoi's own command hooks or its persistent state.
 
 Commands that evaluate `.chezmoiignore`, including `apply` and `managed`, run this guard. `chezmoi execute-template` skips `.chezmoiignore`; a probe reaches the check only when its template calls the partial. `uninstall.sh` and `uninstall.ps1` call `chezmoi managed`, so they also fail until the active configuration supplies a valid `stacks.go` boolean. `chezmoi init` is one way to restore it.
 
@@ -171,14 +171,14 @@ mise reads idiomatic version files only for tools listed in `idiomatic_version_f
 
 ### D9. Check reads the same flag as apply
 
-`check.sh` already reads `desktopBaseline` through one `chezmoi execute-template` probe. Extend that probe to read `stacks.go` through the D3 partial.
+`check.sh` reads saved stack choices through chezmoi. Its platform probe reads the saved desktop boolean unless the caller supplies the desktop argument.
 
 `check.ps1` has two entry points, and both must work:
 
 - Hook 60 passes the flag explicitly.
 - A direct run (documented in the onboarding doc) passes nothing. `check.ps1` then reads `stacks.go` through the D3 partial with `chezmoi execute-template`, like `check.sh`.
 
-`check.ps1` first sets up the core executable search path, so it can find `chezmoi`. It then resolves and validates the flag, before the Go environment setup and the profile, `Path`, ecosystem, and completion checks. An explicitly bound value wins over the stored one. The existing late `desktopBaseline` lookup and its silent `false` for a missing key are outside this change.
+`check.ps1` first sets up the core executable search path so it can find `chezmoi`. It resolves the stack and desktop selections before the profile, `Path`, ecosystem, and completion checks. An explicitly bound choice wins over its saved value. D3 defines the saved desktop validation.
 
 ### D10. Windows helpers take the flag as an explicit parameter
 
@@ -361,52 +361,48 @@ A `python-tools` toggle does not change the mise tool table. Hook 50 hashes only
 
 ## 11. Agents Stack Design
 
-Status: accepted on 2026-11-30. Shipped in v0.9.0. See B11 for hosted CI results.
-
-Phase 4 adds an `agents` stack for Herdr and the AI agent CLIs that the user uses most. The stack reuses the phase 1 and phase 2 selection mechanism. Its members are installed by the vendors' official installers, not by mise.
+The `agents` stack installs coding agents and the Herdr terminal runtime. On a supported desktop, selecting the desktop baseline as well adds the Herdr GUI. The existing stack prompt controls both server and workstation installations.
 
 ### Decisions and Ownership
 
-User decisions on 2026-11-30:
+| Owner on 2026-12-05 | Decision |
+| --- | --- |
+| User | Replace the Herdr TUI with `herdr-core` and `herdr-app` so colleagues can use multiple agents after setup. Gate the core on `agents` and the GUI on both `agents` and `desktopBaseline`. Keep Ghostty in the desktop baseline. Report explicit skips for both Herdr tools on Windows ARM64 and for the GUI on Intel Macs. |
+| Tech Lead (`agy · magpie/copilot/gemini-4-neon`), within the user's scope | Use an isolated worktree on `feat/migrate-herdr-gui`. Run the official `releases.herdr.dev` installers in hook 51. Leave TUI cleanup to the operator and document it in the changelog. Assign drafting and implementation to `codex · gpt-6.2-astra`, design and code review to `agy · gemini-4-carbon`, and the documentation fact-check to `codex · gpt-6.2-sol`. |
+
+#### Historical decisions for v0.9.0 (2026-11-30)
 
 | Decision | Note |
 | --- | --- |
 | Manage Herdr and the user's agent CLIs | The user proposed managing Herdr, which they use heavily. The user then asked whether to install their agent CLIs as well. Claude proposed one stack for both, and the user chose the members. |
-| Members | The user chose Herdr (TUI), Codex CLI (`codex`), Claude Code (`claude`), and Antigravity CLI (`agy`). Kimi Code and the Herdr GUI are not members. |
+| Members | The user chose Herdr (TUI), Codex CLI (`codex`), Claude Code (`claude`), and Antigravity CLI (`agy`). The v0.9.0 inventory excluded Kimi Code and the Herdr GUI. |
 | Default | The user chose the full set on by default, with no per-tool selection. |
 | Platforms | The user requires native Windows support. The user said they use Herdr on Windows and Linux machines as well as macOS. |
 | Install route | Claude first drafted a mise route with `latest` versions, and the user chose `latest` with upgrades on demand. The user then said they leaned toward the official installers. After the round 1 review (B13), Claude recommended the official installers for all four tools, and the user chose that route. The on-demand upgrade choice no longer applies; see B6. |
 
-Claude made all other decisions in this section within that scope, including the rejected routes in B13 and the test and documentation scope. Claude dispatched Codex `gpt-6.2-astra` as the reviewer of rounds 1 and 2, and agy Gemini 4 Neon as a shadow on the same brief. Codex `gpt-6.2-sol` fact-checked round 3, with Neon as a shadow. Claude adopted the round 2 findings except where an item says otherwise.
+Claude made the other v0.9.0 decisions within that scope, including the rejected routes in B13 and the test and documentation scope. Claude dispatched Codex `gpt-6.2-astra` as the reviewer of rounds 1 and 2, and agy Gemini 4 Neon as a shadow on the same brief. Codex `gpt-6.2-sol` fact-checked round 3, with Neon as a shadow. Claude adopted the Round 2 findings. For the v0.9.0 repair hint, Claude chose coverage through the general checker fixture and omitted the proposed separate saved-off, rendered-on case.
 
 ### B1. Stack and prompt
 
-- Add `agents` to `bootstrap/manifests/stacks.txt`. Add `stacks.agents` with `promptBoolOnce`, the prompt default `true`, and the stable prompt text `Install AI agent CLI stack`.
+- The [stack inventory](../../bootstrap/manifests/stacks.txt) owns the `Install AI agent CLI stack` prompt. Init saves the boolean as `stacks.agents` and defaults to `true`. Ghostty, fonts, and platform desktop packages stay with hook 22, independently of `agents`.
 - Section 3 includes toolchains and tool sets that a machine turns off as a unit.
 - The stack owns one manifest, one installer helper per platform, a dedicated hook 51, and one check. It owns no mise entries, uv tools, completions, environment variables, or `PATH` entries.
 
 ### B2. Manifest
 
-- Add `bootstrap/manifests/ecosystem/agent-clis.txt`. The whole file belongs to the `agents` stack, like `go-tools.txt`.
-- Each row has three TAB-separated columns: the command name, the official Unix installer URL, and the official Windows installer URL.
-- The URLs on 2026-11-30, from each vendor's README:
-
-  | Command | Unix | Windows |
-  | --- | --- | --- |
-  | `codex` | `https://chatgpt.com/codex/install.sh` | `https://chatgpt.com/codex/install.ps1` |
-  | `claude` | `https://claude.ai/install.sh` | `https://claude.ai/install.ps1` |
-  | `agy` | `https://antigravity.google/cli/install.sh` | `https://antigravity.google/cli/install.ps1` |
-  | `herdr` | `https://herdr.dev/install.sh` | `https://herdr.dev/install.ps1` |
-
-- The parser validates the whole file before any install: exactly three columns, `https://` URLs, and no duplicate commands. The command column uses the portable command-name grammar and the case-insensitive duplicate rule of `completions.txt` (`.chezmoitemplates/selected-manifest-rows`). Comments and blank lines follow the other manifests.
+- The [agent manifest](../../bootstrap/manifests/ecosystem/agent-clis.txt) owns membership, install order, both installer URLs, and scope. Each row has exactly four TAB-separated fields in order: portable command name, Unix HTTPS installer URL, Windows HTTPS installer URL, and `always` or `desktop`. Both readers validate all rows before lookup or installation, including inactive rows. They reject duplicate command names case-insensitively and ignore comments and blank lines.
+- With agents enabled, `always` selects a row on its supported architectures. `desktop` also requires `desktopBaseline` on Windows. On Unix it requires both `desktopBaseline` and the [desktop platform predicate](../../.chezmoitemplates/desktop-platform-supported). That predicate accepts macOS and, outside WSL, Arch-family systems using pacman and Ubuntu 26.04 or later. A graphical session affects the initial Linux prompt default. Subsequent applies use the saved choice.
+- The manifest puts `herdr-core` (`always`) before `herdr-app` (`desktop`). Both app installers can try to install a missing core. Hook 51 verifies the core launcher before continuing to the GUI row.
 - One reader per platform serves the installer, the direct check, and the hook check.
 - Tests use fixture manifests. They do not copy these rows (`AGENTS.md`, Design Principles).
 
 ### B3. Install: run the official installer only when the command is missing
 
-Unix and Windows hook 51 run the agent helper when the stack is on. The helper takes the manifest path only, like `install-go-tools.{sh,ps1}`, because the whole file belongs to the stack. For each row:
+With agents enabled, hook 51 passes the manifest and the effective desktop boolean to the platform helper. An inactive desktop row is silent. For a selected row, the helper checks architecture before launcher lookup. On native Windows ARM64 it skips both Herdr tools, including under an emulated shell. On Intel macOS it skips only `herdr-app`. An x86_64 process on Apple Silicon remains eligible when either `hw.optional.arm64` or `sysctl.proc_translated` reports `1`. Installation and checking each emit `Agent CLI <name>: skipped (unsupported architecture: <reason>).` The reasons are `Windows ARM64` and `macOS Intel x86_64`.
 
-1. Resolve the command with the shared lookup (B5). On Windows, first run the agent `Path` refresh (B12). It merges the process, machine, and user `Path`, with the managed entries for the effective Go flag. If an eligible launcher resolves, skip the row, whatever installed it.
+For each eligible row:
+
+1. Resolve the command with the shared lookup in B5. On Windows, refresh `Path` first. The refresh combines managed entries, the process and machine paths, and the persisted user path. It reads the redirected registry value in fixtures. Hook 51 seeds the managed entries for its effective Go choice. Skip the row if an eligible launcher resolves.
 2. Download the installer to a unique temporary file, with a `.ps1` extension on Windows. Do not pipe it into a shell. Remove the file on success and on failure.
 3. Run it non-interactively: `bash <file>` on Unix, and `pwsh -NoProfile -File <file>` on Windows. Redirect stdin and close it. The Windows runner needs its own process start, because `Invoke-NativeCommand` (`bootstrap/windows/common.ps1`) redirects only stdout and stderr. Set `CODEX_NON_INTERACTIVE=1` in the installer child only. The Codex installers then decline their prompts. On Windows, the Codex installer fails if it needs confirmation to replace an older standalone bin directory.
    Keep the effective execution policy. Under `AllSigned`, apply can fail before the helper starts, because the repository hooks are unsigned. If the helper starts and PowerShell refuses a vendor script, step 4 fails the hook. Only the captured Codex installer has a signature block. Under `RemoteSigned`, an Internet zone mark on the downloaded file can trigger the signature requirement. The onboarding guide already says to stop and contact the device administrator when policy blocks a hook or an installer.
@@ -422,17 +418,17 @@ Per-member exceptions in the helper, not in the manifest:
 Rationale:
 
 - Skipping a present command keeps the user's existing copies, from any installer, untouched.
-- Hook 30 already runs a remote installer (`curl -fsSL https://mise.run | sh`), so remote installers are not new to this repository. The vendor wrappers verify their downloads: `codex` and `herdr` with SHA-256, and `agy` with SHA-512. The `claude` wrappers verify the bootstrap executable with SHA-256, then run its native installer. The wrapper URLs can serve different script contents over time.
+- The captured Herdr installers verify downloaded archives against SHA-256 values in their release metadata. The Codex and Claude wrappers use SHA-256, and the Antigravity wrapper uses SHA-512. The wrapper URLs can serve different scripts over time.
 - The installers are unpinned. Each first install gets the vendor's selected release.
 
 ### B4. Hook triggers
 
 - Hook 51 hashes the agent manifest and platform helper when agents is on. The disabled stack renders an empty hook.
-- chezmoi runs a nonempty hook 51 when its render differs from the last successful render. It retries a failed render under the same condition. A disable followed by a re-enable with identical inputs can reuse the earlier successful state.
+- chezmoi runs a nonempty hook 51 when its render differs from the last successful render. If the script fails, the same rendered body remains due on the next apply. A disable followed by a re-enable with identical inputs can reuse the earlier successful state.
 - Hooks 40, 50, and 55 have no agents inputs in the current manifests. Hooks 50 and 55 use the selection derived in P3. Windows hook 55 still runs on every apply.
 - Hook 60 on both platforms receives the full effective stack selection and runs on every apply. When agents is on, it checks the agent manifest and prints the repair command for a missing launcher.
 - A vendor release leaves the rendered inputs unchanged.
-- On rollout from the previous hook layout, hook 50 reruns on Unix and Windows and rebuilds Go tools once when Go is on. Unix hook 55 reruns. Windows hook 55 refreshes completions when its fingerprint changes. The new hook 51 runs on agents-on machines and skips available launchers.
+- With agents on, toggling `desktopBaseline` changes the hook 51 render. On Unix the render records the requested choice even when the platform rule keeps the effective argument false. Windows renders the explicit switch value. See B10 for the migration rerun.
 
 ### B5. Lookup and check
 
@@ -440,19 +436,18 @@ Rationale:
   - Unix: resolve an executable file on the hook or checker `PATH`. Shell functions, aliases, and builtins do not qualify; `command -v` alone can return a function name.
   - Windows: `Get-Command -CommandType Application`, which includes `.exe` and `.cmd` launchers covered by `PATHEXT`. A PowerShell script shim does not qualify. The helper runs the vendor installer only if no eligible launcher resolves. This application-only lookup can differ from normal PowerShell command resolution, which the profile probe uses before it checks the type.
 - The lookup runs in the hook or checker environment. The Unix hook `PATH` puts `~/.local/bin` first. Managed Bash and Zsh put the mise shims first by default, and overlays can change the order. So an interactive shell can pick a different copy. B12 checks a fresh managed shell.
-- `check.sh` and `check.ps1` check each manifest command when the stack is on: the command resolves, and running the resolved launcher with the literal argument `--version` exits 0. They do not check versions or the install method.
-- A missing command fails the check. The hint prints the helper command with the source checkout and the manifest path. The checker uses the effective stack selection to decide whether to print the hint. The helper takes only the manifest path. Claude chose to cover the hint with the general check fixture and to omit the separate saved-off, rendered-on repair case proposed in round 2.
+- Both checkers use the same row selection as installation. Each eligible command must resolve by its manifest name and its resolved launcher must exit 0 with `--version`. Core lookup uses `herdr-core` even when another program owns the short name `hc`.
+- A missing launcher fails the check. The repair hint quotes both paths and carries the effective desktop selection. On Unix the signature is `bash <helper> <manifest> <true|false>`. On Windows use `& '<helper>' -ManifestPath '<manifest>' -IncludeDesktop:$true` or the same call with `-IncludeDesktop:$false`.
 - A present command whose `--version` fails also fails the check. The message shows the resolved path and the exit status. Rerunning the helper does not fix it, because the helper skips present commands. The user repairs that copy with its own installer.
-- Evidence: on macOS ARM64, Astra ran Codex 0.172.0, Claude Code 2.1.332, agy 1.5.20, and Herdr 0.9.5 by absolute path in empty homes, with stdin at EOF, no TTY, and network access denied. All four `--version` runs exited 0. Linux and Windows launches are acceptance items for B12. B11 adds the Windows checks.
 
 ### B6. Updates belong to the vendors
 
-- The repository never upgrades a member.
+- Hook 51 skips an eligible launcher already on PATH. The vendor or the package manager that owns the copy controls its updates.
 - Documented behavior on 2026-11-30, for the official installs:
   - `claude`: native installs update in the background unless disabled. The default channel (`autoUpdatesChannel`) is `latest`. The Windows installer passes an explicit channel, which can replace an existing user setting.
   - `agy`: updates in the background. `AGY_CLI_DISABLE_AUTO_UPDATE=true` turns this off.
   - `codex`: a standalone `latest` install writes `auto-update-version` under `packages/standalone` in the Codex home (default `~/.codex`). A specific-release install removes it.
-  - `herdr`: the TUI notifies, and `herdr update` follows the selected channel. The Unix wrapper reads the stable manifest. The Windows wrapper reads the stable or preview manifest that applies.
+- For an official standalone core install, `herdr-core update` updates the core. Released GUI builds check for updates in the background. The app can also offer to install or update a core it cannot use.
 - A copy from another installer, such as Homebrew or npm, keeps that installer's update behavior.
 - The repository sets no update policy. The vendor installers can write their own channel or marker state. Machines can run different versions.
 - The local AI tool maintenance workflow remains the place to inventory and verify versions.
@@ -461,11 +456,11 @@ Rationale:
 
 Unix:
 
-- All four installers use `~/.local/bin` by default, and the hook `PATH` contains it. Codex and Herdr accept install-directory overrides; B3 sets the `agy` destination explicitly.
+- The Unix hook `PATH` contains `~/.local/bin`. `HC_INSTALL_DIR` can override the core launcher directory. The GUI installer links `herdr-app` in `~/.local/bin` independently. B3 sets the `agy` destination explicitly.
 - `codex` keeps releases under the Codex home and, on macOS, links `codex-code-mode-host` when the release contains it. It edits a shell profile only when its install directory is not on `PATH` or it detects another package manager's copy. B3 runs it only after the lookup misses `codex`.
 - `claude` installs the binary under `~/.local/share/claude` and writes `~/.claude.json` and directories under `~/.claude`. In a clean disposable home it left all five shell profiles unchanged.
 - `claude install` also migrates a legacy installation. In Astra's macOS fixture, it removed the seeded `~/.claude/local`, removed matching absolute shell aliases, and called `npm uninstall -g @anthropic-ai/claude-code`. A literal-tilde alias survived. Static inspection of the Windows binary found npm and alias cleanup too. This can happen when such a copy exists but `claude` does not resolve. Claude chose to document this vendor migration in the onboarding guide and to leave detection out of the helper.
-- `herdr` installs one executable and prints guidance when its destination is not on `PATH`.
+- The core installer exposes `herdr-core` and creates the short `hc` link when available. Per-user macOS installs can use a signed core bundle. The GUI installer puts `Herdr.app` in `~/Applications` on macOS. On Linux it installs under `${XDG_DATA_HOME:-$HOME/.local/share}/herdr-app` and adds a desktop entry and icon. A missing PATH launcher can cause the vendor installer to replace an app already present at its destination.
 
 Windows:
 
@@ -473,56 +468,48 @@ Windows:
 | --- | --- | --- |
 | `codex` | Releases under `%USERPROFILE%\.codex\packages\standalone`; a junction at `%LOCALAPPDATA%\Programs\OpenAI\Codex\bin` | Prepends the junction directory when it is absent, or to put it ahead of a detected conflicting copy |
 | `claude` | `%USERPROFILE%\.local\bin\claude.exe` and a version store | No change; hook 15 already adds `%USERPROFILE%\.local\bin` |
-| `agy` | `%LOCALAPPDATA%\agy\bin\agy.exe` | `agy.exe install` tries to add the directory after a new copy; B11 verifies the entry |
-| `herdr` | Releases under `%USERPROFILE%\.herdr\packages\standalone`, with `current` and visible `bin` junctions; x64 build on both architectures | Prepends the versioned release directory, and removes older release paths and the junction paths |
+| `agy` | `%LOCALAPPDATA%\agy\bin\agy.exe` | After a new copy, `agy.exe install` tries to add the directory. B11 verifies launcher resolution in a fresh session. |
+| `herdr-core` | `%LOCALAPPDATA%\Programs\herdr-core`, overridable by `HC_INSTALL_DIR`. Includes the executable and ConPTY. | Adds the installation directory if needed. |
+| `herdr-app` | `%LOCALAPPDATA%\Programs\herdr-app` and a user Start menu shortcut. Reinstallation can replace the app directory. | Adds the application directory if needed. |
 
 - By default, `claude.ps1` passes `latest` to `claude install`. The native installer saves that channel, which can replace an existing user setting.
-- Hook 15 adds and records only the managed entries, `uninstall.ps1` removes only recorded entries, and the managed profile keeps inherited entries. The vendor-only directories of `codex`, `agy`, and `herdr` therefore survive apply and uninstall. `%USERPROFILE%\.local\bin` is a managed entry that `claude` also uses. When hook 15 recorded it, `uninstall.ps1` removes one exact occurrence. `claude.exe` stays on disk, and leaves the user `Path` unless another entry still exposes it. The uninstall docs state this.
+- Hook 15 records managed entries. `uninstall.ps1` removes only recorded entries, leaving vendor-only directories on the user `Path`. When hook 15 recorded `%USERPROFILE%\.local\bin`, uninstall removes one exact occurrence. A `claude.exe` there stays on disk and requires another entry to remain discoverable.
 
 ### B8. Turning the stack off
 
-As D6: the hook stops installing, and the check stops requiring the members. Installed copies stay. The onboarding guide shows how to list matching commands and their precedence (`type -a` or `Get-Command -All`). The user identifies the installation method of the selected copy before following that vendor's uninstall instructions. Account and configuration data stay by default.
+Turning off `agents` stops installation and checking for the entire manifest. With agents on, turning off `desktopBaseline` stops those operations for desktop rows only. Installed copies and their data stay. The [onboarding guide](../01-onboarding.md#ai-agent-cli-stack) explains how to identify a launcher's owner before manual removal.
 
 ### B9. Out of scope
 
 - Sign-in. The onboarding guide lists the first-run sign-in for `codex`, `claude`, and `agy`. Herdr needs no account.
-- Agent configuration files, such as `~/.codex/`, `~/.claude/`, and `~/.config/herdr/config.toml`.
+- Agent configuration files, Herdr settings, and user worktrees.
 - Uninstall of members by `uninstall.sh` or `uninstall.ps1`. The repository does not own the vendor installs.
 
 ### B10. Upgrade
 
-- When upgrading from v0.8.0 or earlier to v0.9.0 or later, run `chezmoi update --init` once. It keeps existing stack choices and asks the new prompt, which defaults to yes.
-- A plain `chezmoi update` pulls the source and then stops in `.chezmoiignore`. Until the configuration holds a valid `stacks.agents`, `chezmoi managed`, `uninstall.sh`, and `uninstall.ps1` also stop. Recover with `chezmoi init`, then `chezmoi apply`.
+The core and GUI migration keeps the public prompt keys. A machine with valid saved choices can run `chezmoi update` without reinitializing. With the same settings, Unix machines do not retrigger hooks 10–50; of the change-triggered Unix hooks, this migration reruns only hook 51 when `stacks.agents = true`. On Windows, updating `bootstrap/windows/common.ps1` retriggers change-triggered hooks 20, 30, 40, and 50, plus hook 22 when `desktopBaseline = true` and hook 51 when `stacks.agents = true`. After those hooks succeed, later applies with identical inputs skip them. Every-apply hooks retain their cadence. The [changelog](../../CHANGELOG.md#manual-removal-of-the-legacy-herdr-tui) gives the operator-run TUI cleanup steps.
 
 ### B11. Windows execution acceptance
 
-Both reviewers read the Windows scripts and repository code but did not run Windows installers. The Windows x64 and Windows ARM64 apply jobs must cover the following checks.
+Both Windows apply jobs select the desktop baseline. Agent-enabled runs require a successful hook 60 check and fresh-profile `--version` for every eligible row. The jobs check PowerShell profile bytes, log the persisted user `Path`, and verify unchanged reapply. They also verify that uninstall preserves the recorded launcher files and unowned Path entries. Windows x64 rejects all architecture skips. Windows ARM64 requires the exact `Windows ARM64` notice in both hook 51 and hook 60 for each architecture exclusion. Excluded rows receive no version probe or cold install.
 
-- Each vendor installer actually runs under `pwsh -NoProfile -File` with stdin closed, for every member on both architectures. When hook 51 skips a member because the runner already provides it, run that installer separately in a disposable user profile, verify that the target is cold there, and capture its execution.
-- The user `Path` readback after install, and the command in a fresh session that starts from the current machine and user `Path`, as the profile probe does.
-- Verify that `agy.exe install` with `--skip-aliases` preserves the current-user PowerShell profiles, including the managed `$PROFILE.CurrentUserAllHosts`. The vendor wrapper forwards the flag.
-- An unchanged reapply, and an uninstall that keeps vendor entries.
-- Herdr's x64 build under emulation on ARM64.
+When an eligible launcher is preinstalled, the fixture masks its machine `Path` entries and checks that the target is absent in a disposable account. It creates the Start menu `Programs` directory. Only a cold `herdr-app` with no visible core needs a prerequisite: install the eligible `herdr-core` row, refresh the masked `Path`, verify the core, then verify the app is absent. Install the target and refresh `Path` again. Other agent rows are independent.
 
-#### Hosted CI results for PR #105
+#### Historical hosted CI results for v0.9.0 (PR #105, TUI)
 
 - All six apply jobs passed in both runs. Hook 51 ran the four vendor installers after each launcher lookup missed on Ubuntu host, Ubuntu desktop, Arch, macOS, Windows x64, and Windows ARM64. [Run 46399223927 (`34372fa`)](https://github.com/kangmingxuan/oh-my-devenv/actions/runs/46399223927), [run 46402099820 (`f663d23`)](https://github.com/kangmingxuan/oh-my-devenv/actions/runs/46402099820).
 - Each runner reported Codex CLI 0.172.0, Claude Code 2.1.332, Antigravity CLI 1.5.20, and Herdr 0.9.5 in its fresh-shell `--version` probes.
 - Both Windows architectures recorded the user `Path` after installation and confirmed that PowerShell profile state was preserved. On Windows ARM64, the Herdr x64 binary reported its version under emulation. [Windows x64 job](https://github.com/kangmingxuan/oh-my-devenv/actions/runs/46402099820/job/141790970395), [Windows ARM64 job](https://github.com/kangmingxuan/oh-my-devenv/actions/runs/46402099820/job/141790970369).
+- In a separate macOS ARM64 fixture, Astra ran those four versions by absolute path in empty homes, with stdin at EOF, no TTY, and network access denied. All four version probes exited 0.
 
 ### B12. CI
 
-- Run the agent stub and render tests with the stack on and off. Agent smoke tests use stub downloaders and installers, so they never contact the agent vendors' installer URLs. Windows smoke already redirects user `Path` writes to a fixture registry. The agent `Path` refresh used in B3 reads the user `Path` from the fixture registry when `OH_MY_DEVENV_WINDOWS_PATH_REGISTRY` redirects it, and from the real user environment otherwise. `Update-HookPath` cannot serve as that refresh unchanged, because its `Get-HookPath` reads the real user environment. If the reader stays outside `common.ps1` (B4), call it through an agent-specific refresh.
-- The workflow passes a separate agents selection into `ci-apply.sh` and `ci-configuration.ps1`.
-- Real installs run in the full apply matrix (Ubuntu host, Ubuntu desktop, Arch, macOS, Windows x64, Windows ARM64):
-  - on the implementing pull request;
-  - on the weekly schedule and manual dispatch;
-  - on pull requests that change the agent manifest or helpers, hooks 50, 51, or 60, the checks, stack selection, the managed shell or profile `PATH`, or the CI fixtures.
-- Other pull requests and pushes to `main` set `agents = false`. Claude chose `false` for `main` pushes so their apply jobs do not depend on the vendor installers. The weekly run exercises vendor drift.
-- A real-install job records, for each member, whether the hook 51 lookup resolved it, whether the hook ran or skipped the installer, and the resolved path. A skip leaves the cold-install item open on that runner, and the report says so. Claude decided that only Windows skips get the B11 fallback run; a Unix skip stays recorded as open.
-- It runs `--version` in a fresh managed shell without credentials, and records the reported version, the runner architecture, and the binary architecture. Claude decided not to deny network access in CI for this step; the macOS offline evidence in B5 stands, and Linux and Windows offline launch stay unverified.
+- Smoke tests use stub installers and synthetic selection and architecture cases. Windows fixtures redirect user `Path` writes to their own registry key.
+- The [CI classifier](../../bootstrap/scripts/ci-needs-agents.sh) selects agent acceptance for PRs that touch its inputs, including hook 22, desktop manifests, and their Unix package installers. The weekly and manual full-apply runs enable agents. Other PRs and pushes to `main` disable agents during full apply.
+- Both harnesses read the manifest and check separate install and checker log phases. Desktop-enabled jobs reject a `desktop-off` decision. The Ubuntu host job has desktop off. Linux, native Apple Silicon, and Windows x64 runners reject any architecture skip. For an allowed exclusion, both hooks must log the skip, with no successful version probe for that row. B11 specifies Windows cold acceptance.
+- Eligible rows need install or already-present evidence, a successful checker result, and a fresh managed shell that records the version, resolved launcher path, runner architecture, and launcher type or architecture. Unix strips inherited managed paths, including `HC_INSTALL_DIR` and its aliases, for the fresh-shell probe. A preinstalled eligible Unix launcher leaves cold installation unverified on that runner.
 
-### B13. Rejected: mise with aqua backends
+### B13. Rejected v0.9.0 alternative: mise with aqua backends
 
 The round 1 draft installed the members as mise entries with `latest`. The reviewers found:
 
@@ -532,7 +519,7 @@ The round 1 draft installed the members as mise entries with `latest`. The revie
 
 Each issue has a workaround, but together they mean working against each vendor's design. Claude also rejected Homebrew, WinGet, and npm as common routes, because none covers all four tools on all three platform families. Anthropic's README marks installation via npm as deprecated.
 
-### Tests
+### Historical v0.9.0 test plan
 
 - Seed `stacks.agents` in every fixture that passes chezmoi data. Negative fixtures stay invalid in exactly one key. Known places:
   - `bootstrap/scripts/run-smoke-tests.sh`: ordinary selections, the explicit all-off overrides, the checker and repair data, and the desktop, backup, and uninstall configurations.
@@ -551,7 +538,7 @@ Each issue has a workaround, but together they mean working against each vendor'
 - Check: passes when every command resolves and its `--version` exits 0; a missing command fails with the repair hint; a broken copy fails with its path and exit status; a Windows `.cmd` launcher qualifies and a PowerShell script shim does not; off ignores the manifest.
 - Windows smoke: stub installers write to the redirected registry. Assert that an entry present only in the fixture registry becomes visible after the agent `Path` refresh, and that an unowned `Path` entry survives uninstall.
 
-### Docs to update
+### Historical v0.9.0 documentation plan
 
 - `docs/01-onboarding.md`: the prompt, sign-in for `codex`, `claude`, and `agy`, how to find the owner of a copy, vendor uninstall links, the Claude legacy migration, and cleanup after opt-out.
 - `docs/03-maintenance.md`: the upgrade step and recovery, the Windows uninstall effect on `%USERPROFILE%\.local\bin` (B7), and the dependency policy. State that the agent CLIs are unpinned and vendor-updated, and point the baseline refresh workflow at that rule.

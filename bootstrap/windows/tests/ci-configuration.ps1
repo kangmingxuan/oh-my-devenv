@@ -71,6 +71,16 @@ function Invoke-FixtureApply {
     }
 }
 
+function Get-FixtureApplyPhase {
+    param([string]$Log, [string]$Heading)
+
+    $boundary = '^==> (?:Installing agent CLIs|Installing shell completions|Running environment checks)\.\.\.\r?$'
+    $pattern = '(?ms)^==> ' + [regex]::Escape($Heading) + "\r?\n(?<body>.*?)(?=$boundary|\z)"
+    $match = [regex]::Match($Log, $pattern)
+    if (-not $match.Success) { throw "First apply omitted '$Heading'." }
+    $match.Groups['body'].Value
+}
+
 function Set-FixtureText {
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '',
         Justification = 'Internal fixture setup runs only on a disposable hosted runner.')]
@@ -303,14 +313,16 @@ function Assert-FixtureGitDefault {
 }
 
 function Assert-FixtureCheckFailure {
-    param([string]$Pattern)
+    param([string]$Pattern, [switch]$ReadSavedDesktop)
 
     $diagnostic = [IO.StringWriter]::new()
     $originalError = [Console]::Error
     try {
         [Console]::SetError($diagnostic)
+        $desktopArgument = @{}
+        if (-not $ReadSavedDesktop) { $desktopArgument.DesktopBaseline = $fixtureConfig.data.desktopBaseline }
         & (Join-Path $helpers 'check.ps1') -Destination $destination -ProfilePath $profilePath `
-            -Config $config -DesktopBaseline:$fixtureConfig.data.desktopBaseline -RegistryPath $pathTarget.RegistryPath `
+            -Config $config @desktopArgument -RegistryPath $pathTarget.RegistryPath `
             -ProbeFixtureBin $fixtureConfig.scriptEnv.OH_MY_DEVENV_WINDOWS_PROBE_BIN
         $exitCode = $LASTEXITCODE
         $output = $diagnostic.ToString()
@@ -334,6 +346,41 @@ function Initialize-FixtureMiseInventory {
     Set-FixtureText -Path (Join-Path $fixture 'mise-tools.txt') -Content ($Versions.Keys -join "`n")
     Set-FixtureText -Path (Join-Path $fixture 'mise-inventory.json') -Content ($inventory | ConvertTo-Json -Depth 5)
     Set-FixtureText -Path (Join-Path $fixture 'mise-python-version') -Content $Versions.python
+}
+
+function Assert-FixtureAgentDesktopChoice {
+    $probeSource = [IO.Directory]::CreateDirectory((Join-Path $fixture "agent checker's source")).FullName
+    foreach ($directory in 'bootstrap', '.chezmoitemplates', 'dot_config') {
+        Copy-Item -LiteralPath (Join-Path $source $directory) -Destination $probeSource -Recurse
+    }
+    $probeBin = Join-Path $probeSource 'bin'
+    Set-FixtureText -Path (Join-Path $probeBin 'fixture-core.cmd') -Content "@echo fixture core version`r`n@exit /b 0"
+    Set-FixtureText -Path (Join-Path $probeBin 'fixture-ui.cmd') -Content '@exit /b 29'
+    Set-FixtureText -Path (Join-Path $probeSource 'bootstrap/manifests/ecosystem/agent-clis.txt') -Content (@(
+        "fixture-core`thttps://fixture.invalid/sh`thttps://fixture.invalid/ps1`talways"
+        "fixture-ui`thttps://fixture.invalid/sh`thttps://fixture.invalid/ps1`tdesktop"
+    ) -join "`n")
+    $probeConfig = Join-Path $fixture 'agent-check.json'
+    $data = $fixtureConfig.data.Clone()
+    $data.stacks = $data.stacks.Clone()
+    $data.stacks.agents = $true
+    $arguments = @('-NoProfile', '-File', (Join-Path $probeSource 'bootstrap/windows/check.ps1'),
+        '-Config', $probeConfig, '-Destination', $destination, '-ProfilePath', $profilePath,
+        '-RegistryPath', $pathTarget.RegistryPath, '-ProbeFixtureBin', $fixtureConfig.scriptEnv.OH_MY_DEVENV_WINDOWS_PROBE_BIN)
+    foreach ($saved in $true, $false) {
+        $data.desktopBaseline = $saved
+        Set-FixtureText -Path $probeConfig -Content (@{ data = $data; sourceDir = $probeSource } | ConvertTo-Json -Depth 4)
+        foreach ($explicit in $false, $true) {
+            $effective = if ($explicit) { -not $saved } else { $saved }
+            $argsForCheck = $arguments + @(if ($explicit) { "-DesktopBaseline:`$$effective" })
+            $result = Invoke-NativeCommand -Executable $pwsh -Arguments $argsForCheck -AllowFailure -Environment @{ PATH = "$probeBin;$env:PATH" }
+            if (-not $result.Stdout.Contains("$okLabel fixture-core fixture core version") -or
+                ($effective -and ($result.ExitCode -ne 29 -or $result.Stderr -notmatch 'fixture-ui\.cmd --version.*exit 29')) -or
+                (-not $effective -and $result.ExitCode -ne 0)) {
+                throw "Unexpected agent check for saved desktop $saved, explicit override $explicit.`n$($result.Stdout)`n$($result.Stderr)"
+            }
+        }
+    }
 }
 
 function Initialize-FixtureStub {
@@ -1150,29 +1197,49 @@ function prompt {{ 'overlay prompt> ' }}
         $userPath = Read-UserPath -RegistryPath $pathTarget.RegistryPath
         Write-Host "Agent acceptance user Path after install: $($userPath.Value)"
         Update-AgentPath -Go
-        foreach ($agent in Read-AgentManifest -Path $agentManifest) {
-            $name = $agent.Name
-            $launcher = Find-AgentCli -Name $name
-            if (-not $launcher) { throw "Hook 51 did not leave an agent launcher for '$name'." }
-            $installedAgents += $launcher
-            if ($fixtureInstallLog.Contains("Agent CLI ${name}: skipped installer; launcher ")) {
-                Write-Host "Agent CLI ${name}: hook 51 skipped the installer. Run cold acceptance in a disposable user profile."
-                Invoke-FixtureAgentColdInstall -Name $name -Source $source -Pwsh $pwsh
-            } elseif (-not $fixtureInstallLog.Contains("Agent CLI ${name}: installed; launcher ")) {
-                throw "Hook 51 did not record an install or skip for '$name'."
-            } elseif ($name -ceq 'herdr' -and $env:RUNNER_ARCH -ceq 'ARM64' -and
-                (Get-FixtureAgentArchitecture -Path $launcher) -ne 'x64') {
-                throw "Expected the Herdr x64 release under emulation. Found '$launcher'."
-            }
-        }
+        $installPhase = Get-FixtureApplyPhase -Log $fixtureInstallLog -Heading 'Installing agent CLIs...'
+        $checkPhase = Get-FixtureApplyPhase -Log $fixtureInstallLog -Heading 'Running environment checks...'
+        $skipLabel = Get-FixtureOutputLabel -Level skip
+        $desktop = $fixtureConfig.data.desktopBaseline
+        $agentRows = @(Read-AgentManifest -Path $agentManifest)
         $probeEnvironment = @{ PATH = Get-ProfileProbePath -Go; OH_MY_DEVENV_PROFILE_LOADED = $null }
         foreach ($variable in Get-ChildItem Env: | Where-Object Name -Match 'TOKEN|API_KEY|CREDENTIAL|PASSWORD|^(CODEX_HOME|CLAUDE_CONFIG_DIR)$') {
             $probeEnvironment[$variable.Name] = $null
         }
         $probe = Invoke-NativeCommand -Executable $pwsh -Arguments @('-NoLogo', '-NonInteractive', '-File', $agentProbe,
-            '-ManifestPath', $agentManifest) -Environment $probeEnvironment -TimeoutSeconds 150
+            '-ManifestPath', $agentManifest, "-IncludeDesktop:`$$desktop") -Environment $probeEnvironment -TimeoutSeconds 150
         Write-Host $probe.Stdout
         Write-Host $probe.Stderr
+        foreach ($agent in $agentRows) {
+            $name = $agent.Name
+            $decision = Get-AgentRowDecision -Row $agent -IncludeDesktop:$desktop
+            $checked = $checkPhase -cmatch ('(?m)^  ' + [regex]::Escape("$okLabel $name") + '(?: |\r?$)')
+            $probed = $probe.Stdout -cmatch ('(?m)^' + [regex]::Escape("Agent CLI ${name}: ") + '\S')
+            if ($decision -cne 'eligible') {
+                $activity = $installPhase -csplit '\r?\n' | Where-Object { $_.Contains("Agent CLI ${name}:") }
+                if ($decision -ceq 'desktop-off') {
+                    if ($desktop -or $agent.Scope -cne 'desktop' -or $activity) { throw "Unexpected desktop exclusion or activity for '$name'." }
+                } else {
+                    $notice = "  $skipLabel Agent CLI ${name}: skipped (unsupported architecture: Windows ARM64)."
+                    if ($env:RUNNER_ARCH -cne 'ARM64' -or $decision -cne 'Windows ARM64' -or
+                        @($activity).Count -ne 1 -or $activity -cne $notice -or $notice -cnotin ($checkPhase -csplit '\r?\n')) {
+                        throw "Unexpected or unconfirmed architecture exclusion for '$name' on $env:RUNNER_ARCH."
+                    }
+                }
+                if ($checked -or $probed) { throw "An excluded '$name' passed a version probe." }
+                continue
+            }
+            if (-not $checked -or -not $probed) { throw "Missing checker or fresh-profile evidence for '$name'." }
+            $launcher = Find-AgentCli -Name $name
+            if (-not $launcher) { throw "Hook 51 did not leave an agent launcher for '$name'." }
+            $installedAgents += $launcher
+            if ($installPhase.Contains("Agent CLI ${name}: skipped installer; launcher ")) {
+                Write-Host "Agent CLI ${name}: hook 51 skipped the installer. Run cold acceptance in a disposable user profile."
+                Invoke-FixtureAgentColdInstall -Name $name -Source $source -Pwsh $pwsh -IncludeDesktop:$desktop
+            } elseif (-not $installPhase.Contains("Agent CLI ${name}: installed; launcher ")) {
+                throw "Hook 51 did not record an install or skip for '$name'."
+            }
+        }
     }
     $ownedCompletions = @(Invoke-PowerShellCompletion @completionOptions -Action list)
     if (-not $ownedCompletions.Count -or $fixtureInstallLog -notmatch 'Installed PowerShell completion:') {
@@ -1463,6 +1530,18 @@ $env:OH_MY_DEVENV_PROFILE_LOADED = '1'
             if ($LASTEXITCODE -ne 0) { throw "Direct check failed with Python tools set to $enabled." }
         }
         $effectiveStacks = @(Get-KnownStack | Where-Object { $fixtureConfig.data.stacks[$_] })
+        Assert-FixtureAgentDesktopChoice
+        $savedDesktop = $fixtureConfig.data.desktopBaseline
+        try {
+            foreach ($invalid in @($null, 'false')) {
+                if ($null -eq $invalid) { $fixtureConfig.data.Remove('desktopBaseline') } else { $fixtureConfig.data.desktopBaseline = $invalid }
+                Set-FixtureText -Path $config -Content ($fixtureConfig | ConvertTo-Json -Depth 4)
+                Assert-FixtureCheckFailure -ReadSavedDesktop -Pattern '(?s)Desktop configuration.*boolean desktopBaseline.*chezmoi init'
+            }
+        } finally {
+            $fixtureConfig.data.desktopBaseline = $savedDesktop
+            Set-FixtureText -Path $config -Content ($fixtureConfig | ConvertTo-Json -Depth 4)
+        }
         foreach ($stack in Get-KnownStack) {
             $saved = $fixtureConfig.data.stacks[$stack]
             $fixtureConfig.data.stacks.Remove($stack)

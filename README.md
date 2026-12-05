@@ -116,8 +116,10 @@ Use `git@github.com:kangmingxuan/oh-my-devenv.git` instead if you clone over SSH
 chezmoi asks for your Git name and email, then whether to install the desktop
 baseline and the Go, Node.js, Python tools, and AI agent CLI stacks. All four stacks default
 to yes. `Install AI agent CLI stack` adds Codex CLI, Claude Code, Antigravity
-CLI, and Herdr TUI. On Linux, the system package step asks
-for `sudo`.
+CLI, and `herdr-core`. Select the desktop baseline as well to get the Herdr GUI
+(`herdr-app`) on supported desktops. Windows ARM64 skips both Herdr tools, and
+Intel Macs skip the GUI. See the [agent manifest](bootstrap/manifests/ecosystem/agent-clis.txt).
+On Linux, the system package step asks for `sudo`.
 
 **3. Check the result.** Look for `All checks passed.` in the
 environment-check summary. Open a new terminal so that your shell picks up the new tools.

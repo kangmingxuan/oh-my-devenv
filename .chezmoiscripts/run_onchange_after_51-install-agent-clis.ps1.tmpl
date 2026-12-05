@@ -1,3 +1,4 @@
+{{- $desktop := includeTemplate "desktop-baseline" . -}}
 {{- if eq (includeTemplate "stack-enabled" (dict "data" . "name" "agents")) "true" -}}
 {{- $stackGo := includeTemplate "stack-enabled" (dict "data" . "name" "go") -}}
 # agent-clis.txt: {{ include "bootstrap/manifests/ecosystem/agent-clis.txt" | sha256sum }}
@@ -24,6 +25,6 @@ if (-not $IsWindows) { throw 'This hook requires native Windows.' }
 Write-LogPhase -Message 'Installing agent CLIs...'
 Update-HookPath -Managed -Go:${{ $stackGo }}
 Update-AgentPath -Go:${{ $stackGo }}
-Install-AgentCli -ManifestPath {{ includeTemplate "powershell-literal" (joinPath .chezmoi.sourceDir "bootstrap/manifests/ecosystem/agent-clis.txt") }}
+Install-AgentCli -ManifestPath {{ includeTemplate "powershell-literal" (joinPath .chezmoi.sourceDir "bootstrap/manifests/ecosystem/agent-clis.txt") }} -IncludeDesktop:${{ $desktop }}
 Write-LogPhaseDone
 {{ end -}}
