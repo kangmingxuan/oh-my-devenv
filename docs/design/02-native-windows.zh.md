@@ -248,7 +248,7 @@ hook 10 在文件内容上沿用 Unix 的约定：首次 apply 覆盖目标之�
 | `dot_config/mise/config.toml.tmpl` | 目标相同，版本相同。mise 在 Windows 上从 `%USERPROFILE%\.config\mise` 读取全局配置。某个工具在 Windows 上不可用时，在模板中用 `.chezmoi.os` 条件把它排除。 |
 | `ecosystem/go-tools.txt`、`ecosystem/uv-tools.txt` | Windows 安装器读取同一组文件，解析规则相同。 |
 | `shell/completions.txt` | hook 55 读取共享命令名。各平台自行解析对应的 shell 补全脚本和生成命令。 |
-| `dot_gitconfig.tmpl` | 同一个模板。出现具体需求时，在 Windows 分支中加入 Windows 专属设置。`check.ps1` 要求 Git 的全局配置路径包含受管的 `.gitconfig`。 |
+| `dot_gitconfig.tmpl` | 各平台共用 Git 身份和可移植的默认设置。`[core]` 段仅适用于 Windows。`check.ps1` 要求 Git 的全局配置路径包含受管的 `.gitconfig`。 |
 | `private_dot_ssh/private_config.tmpl` | 同一个模板。Windows 分支去掉 `ControlMaster`、`ControlPath` 和 `ControlPersist`。Windows OpenSSH 会解析它们，但它的连接复用函数是空实现，而且 Unix 的 `ControlPath` 含有 `:`，这在 Windows 文件名中无效。保留 `Include`、`IdentitiesOnly`、`TCPKeepAlive`、`ServerAliveInterval` 和 `SendEnv`。Windows OpenSSH 会检查配置文件的所有者和 ACL，不安全时失败。chezmoi 不会把 `private_` 转换成 Windows ACL。`check.ps1` 回读所用 `ssh` 可执行文件的路径和版本，并检查受管文件位于该可执行文件的默认用户配置路径。随后不带 `-F`、用一个测试主机名运行 `ssh -v -G`，检查退出码，并检查调试输出中有针对受管文件的 `Reading configuration data` 行。输出中的设置值不能证明其来源，因为默认值和其他配置文件也可能给出同样的值。macOS 上的 OpenSSH 10.5p1 会输出这一调试行；阶段 2 的原生 fixture 在 Windows 上确认这一点。检查过的源码中，用 `-F` 指定的顶层文件跳过所有者和 ACL 检查，默认配置文件缺失时也被忽略。本地 drop-in 是可选的；检查覆盖实际存在的 drop-in。不要自动改写 ACL。这些结论来自公开的 Win32-OpenSSH 9.5p1 和 10.4 源码。实际的 Windows `ssh` 可执行文件及其版本可能不同，例如来自 Git for Windows 的版本，所以阶段 2 在隔离的 home 中用原生 fixture 确认它们：不安全的顶层 ACL 和不安全的 drop-in ACL 都必须导致失败。 |
 | `desktop/maple-mono-nf-cn.env` | 相同的字体信息，包括发布基址、版本、归档名和 SHA-256 摘要。显式解析带引号的值。 |
 | 系统包 | 本质上按平台区分。Windows 有自己的 winget manifest。 |
@@ -317,7 +317,7 @@ hook 00 的 XDG 根目录检查仍只用于 Unix。Windows 不导出 `XDG_*` 变
 
 这个文件是必需的，不是可选项。Git for Windows 安装器默认在系统级 Git 配置中设置 `core.autocrlf=true`。没有仓库级 LF 规则时，实际生效的 `core.autocrlf=true` 可能以 CRLF 换行检出文本源文件。chezmoi 可能在受管输出中保留这些换行；模板也可能生成 LF 换行。
 
-仅在 Windows 上，`dot_gitconfig.tmpl` 还在本地 Git include 之前设置了 `core.autocrlf = input` 和 `core.longpaths = true`。启用 `core.autocrlf = input` 后，添加未设置覆盖属性的新文本文件时，Git 会将 CRLF 规范化为 LF，且检出时不会将 LF 转换为 CRLF；仓库中已按 CRLF 存储的文本文件检出时仍保持 CRLF。启用 `core.longpaths = true` 后，Git 内置命令支持超过 260 个字符的路径。两项设置均可在本地 Git include 中覆盖；由于源码仓库可能在受管 Git 配置部署前检出，`.gitattributes` 仍然是必需的。
+仅在 Windows 上，`dot_gitconfig.tmpl` 还在本地 Git include 之前设置了 `core.autocrlf = input` 和 `core.longpaths = true`。启用 `core.autocrlf = input` 后，添加未设置覆盖属性的新文本文件时，Git 会将 CRLF 规范化为 LF，且检出时不会将 LF 转换为 CRLF；仓库中已按 CRLF 存储的文本文件检出时仍保持 CRLF。启用 `core.longpaths = true` 后，Git 内置命令支持超过 260 个字符的路径。[本地 Git include](../local-overlay-examples/README.md#git-configuration-and-hooks) 可覆盖这两项 Windows 设置以及各平台共用的 diff、fetch 和 merge 默认设置。源码仓库可能在受管 Git 配置部署前检出，因此仍需 `.gitattributes`。
 
 ## 10. 系统包
 

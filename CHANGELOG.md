@@ -7,6 +7,14 @@ versioning and release policy lives in
 
 ## [Unreleased]
 
+### Changed
+
+- Set `diff.algorithm = histogram`, `fetch.prune = true`, and
+  `merge.conflictstyle = zdiff3` in the managed `~/.gitconfig` on all platforms.
+  Use Git 2.35 or newer for `zdiff3`. The
+  [local Git include](docs/local-overlay-examples/README.md#git-configuration-and-hooks)
+  can override all three defaults.
+
 ### Fixed
 
 - In interactive PowerShell sessions on Windows, `[Environment]::CurrentDirectory`

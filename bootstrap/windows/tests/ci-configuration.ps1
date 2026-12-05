@@ -206,6 +206,27 @@ function Assert-UnsafeSshAcl {
     }
 }
 
+function Assert-FixtureGitValue {
+    param([string]$Root, [hashtable]$Environment, [string]$ExpectedFile, [string[]]$Keys)
+
+    $expectedOrigin = 'file:' + $ExpectedFile.Replace('\', '/')
+    foreach ($key in $Keys) {
+        $expected = (Invoke-NativeCommand -Executable $git.Source -Arguments @(
+            'config', '--file', $ExpectedFile, '--no-includes', '--get', $key
+        ) -Environment $Environment).Stdout.TrimEnd()
+        $effective = (Invoke-NativeCommand -Executable $git.Source -Arguments @(
+            '-C', $Root, 'config', '--null', '--show-origin', '--show-scope', '--get', $key
+        ) -Environment $Environment).Stdout
+        $fields = $effective -split "`0"
+        $display = ($fields -join ' ').TrimEnd()
+        Write-Host "Effective ${key}: $display"
+        if ($fields.Count -ne 4 -or $fields[0] -cne 'global' -or
+            $fields[1].Replace('\', '/') -ine $expectedOrigin -or $fields[2] -cne $expected) {
+            throw "Expected global $key from '$ExpectedFile'. Got '$display'."
+        }
+    }
+}
+
 function Assert-FixtureGitDefault {
     $fsPolicy = Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem' `
         -Name 'LongPathsEnabled' -ErrorAction SilentlyContinue
@@ -224,8 +245,10 @@ function Assert-FixtureGitDefault {
         GIT_CONFIG_SYSTEM = $gitSystemConfig
         GIT_CONFIG_NOSYSTEM = $null
     }
+    $portableGitKeys = @('diff.algorithm', 'fetch.prune', 'merge.conflictstyle')
 
     try {
+        Assert-FixtureGitValue -Root $gitFixtureRoot -Environment $gitEnv -ExpectedFile $gitConfig -Keys $portableGitKeys
         $effectiveAutoCrlf = (Invoke-NativeCommand -Executable $git.Source -Arguments @(
             '-C', $gitFixtureRoot, 'config', '--show-origin', '--show-scope', '--get', 'core.autocrlf'
         ) -Environment $gitEnv).Stdout.Trim()
@@ -260,8 +283,20 @@ function Assert-FixtureGitDefault {
 
         $originalOverlayBytes = [IO.File]::ReadAllBytes($gitOverlay)
         try {
-            $overrideContent = [IO.File]::ReadAllText($gitOverlay) + "`n[core]`n    autocrlf = true`n"
+            $overrides = @'
+
+[core]
+    autocrlf = true
+[diff]
+    algorithm = patience
+[fetch]
+    prune = false
+[merge]
+    conflictstyle = diff3
+'@
+            $overrideContent = [IO.File]::ReadAllText($gitOverlay) + $overrides + "`n"
             Set-FixtureText -Path $gitOverlay -Content $overrideContent
+            Assert-FixtureGitValue -Root $gitFixtureRoot -Environment $gitEnv -ExpectedFile $gitOverlay -Keys $portableGitKeys
             $overriddenAutoCrlf = (Invoke-NativeCommand -Executable $git.Source -Arguments @(
                 '-C', $gitFixtureRoot, 'config', '--show-origin', '--show-scope', '--get', 'core.autocrlf'
             ) -Environment $gitEnv).Stdout.Trim()

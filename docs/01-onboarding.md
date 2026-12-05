@@ -43,7 +43,9 @@ chezmoi edit-config
 chezmoi apply
 ```
 
-The Git values become the default identity in the managed `~/.gitconfig`. If
+The Git values become the default identity in the managed `~/.gitconfig`.
+Use the [local Git include](local-overlay-examples/README.md#git-configuration-and-hooks)
+to override the managed diff, fetch, and merge defaults. If
 you later need a different identity for a specific repository, prefer repo-local
 `git config user.name ...` / `git config user.email ...` in that repository
 instead of duplicating the machine-wide default in a shared overlay.

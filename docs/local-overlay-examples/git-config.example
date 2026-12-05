@@ -3,7 +3,8 @@
 # Local Git overrides that are intentionally kept out of the shared baseline.
 # Copy this file to $XDG_CONFIG_HOME/oh-my-devenv/git/config.
 #
-# The managed ~/.gitconfig already provides your default Git identity.
+# The managed ~/.gitconfig sets your default identity and portable diff,
+# fetch, and merge defaults. The zdiff3 conflict style requires Git 2.35+.
 # Use this file for private per-machine preferences and optional guardrails.
 # Anything you set here wins over the baseline defaults because the managed
 # ~/.gitconfig includes this file last.
