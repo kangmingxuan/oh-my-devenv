@@ -184,8 +184,8 @@ categories:
   `MAPLE_MONO_VERSION`, and `MAPLE_MONO_ARCHIVE`. They verify the archive
   against the pinned SHA-256 digest. Use an HTTPS release base with a hostname
   and optional path. Omit the port and trailing slash. macOS installs
-  the font through the Brewfile cask. Other GUI apps and personal CLIs stay outside this
-  repository's bootstrap contract.
+  the font through the Brewfile cask. Other GUI apps outside hook 51 and
+  personal CLIs stay outside this repository's bootstrap contract.
 - **Shell assets** (oh-my-zsh and plugins): managed by explicit Git
   clone/update. The upstream repository is captured in
   `bootstrap/manifests/shell/oh-my-zsh-plugins.txt`. That manifest uses a strict
@@ -210,11 +210,16 @@ categories:
 - **Go tools** (`bootstrap/manifests/ecosystem/go-tools.txt`): every entry pins
   an exact `module@vX.Y.Z` version so clean installs and existing machines
   converge; the installer rejects anything else.
-- **Agent CLIs** (`bootstrap/manifests/ecosystem/agent-clis.txt`): unpinned.
-  Apply installs a missing launcher from its official installer. The vendor
-  or the package manager that owns an existing copy controls its updates.
-  The baseline refresh skips agent version bumps. Use the local AI tool
-  maintenance workflow to inventory installed versions.
+- **Agent CLIs and Herdr GUI** (`bootstrap/manifests/ecosystem/agent-clis.txt`):
+  unpinned. With the agents stack enabled, hook 51 installs a missing, eligible
+  launcher from its official installer, including the `herdr-app` desktop GUI.
+  Each manifest row declares `always` or `desktop`. Desktop rows also require
+  the platform's effective desktop selection. See the manifest for exact
+  membership and installer URLs. The installer and checker report architecture
+  exclusions for selected rows. The vendor or the package manager that owns an
+  existing copy controls its updates. The baseline refresh skips agent version
+  bumps. Use the local AI tool maintenance workflow to inventory installed
+  versions.
 
 ### uv tool requirements
 
@@ -465,7 +470,8 @@ the pull request cannot merge.
   prose paths. `secret-scan` still runs. Pushes to `main`, weekly runs, and manual
   runs never skip the smoke and apply jobs.
   `bootstrap/scripts/ci-needs-agents.sh` selects real agent installs for pull
-  requests touching the integration. Scheduled and manual runs enable agents.
+  requests touching the integration, including hook 22, desktop manifests,
+  and their apt, pacman, or Homebrew installers. Scheduled and manual runs enable agents.
   Other pull requests and pushes to `main` disable them for full apply.
   Smoke tests use fixture installers regardless of the event.
 - `secret-scan` runs `gitleaks` over the repository tree to catch committed
@@ -522,11 +528,23 @@ the pull request cannot merge.
 
 The script refuses to run unless `CI=true`, because it uninstalls from `$HOME`.
 
-Agent-enabled full apply jobs log each hook 51 install or skip, then capture
-the version, launcher, and architecture from a fresh managed shell. A
-preinstalled Unix launcher leaves that runner's cold install unverified.
-Windows retries preinstalled members in disposable user profiles and verifies
-the user Path and PowerShell profile bytes.
+Agent-enabled full apply jobs require hook 51 install or already-present
+evidence, a hook 60 check, and a fresh-shell `--version` for each eligible row.
+The fresh shell records the version, resolved launcher path, runner
+architecture, and launcher type or architecture. The Ubuntu
+host job excludes desktop rows. Desktop-enabled jobs reject a `desktop-off`
+decision. Linux, native Apple Silicon, and Windows x64 jobs reject any
+architecture skip. For an allowed skip, both hook 51 and hook 60 must report
+it. Intel Macs skip the GUI. Windows ARM64 skips both selected Herdr tools.
+An excluded row receives no version probe or cold install.
+
+A preinstalled eligible Unix launcher leaves cold installation unverified on
+that runner. Windows tests each such launcher in a disposable user profile
+with the target absent. For a cold `herdr-app`, the fixture first installs
+`herdr-core` only if missing and refreshes Path before installing the GUI.
+The fixture logs the persisted user Path, checks PowerShell profile bytes, and
+verifies that the resolved launcher is inside the disposable profile and passes
+`--version`.
 
 The smoke suite is scoped to source-level bootstrap behavior and safe fixture
 operations. The [validation policy](../CONTRIBUTING.md#local-validation)

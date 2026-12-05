@@ -1,6 +1,8 @@
+{{- $desktop := eq (includeTemplate "desktop-baseline" .) "true" -}}
 {{- if eq (includeTemplate "stack-enabled" (dict "data" . "name" "agents")) "true" -}}
 {{- $stackGo := eq (includeTemplate "stack-enabled" (dict "data" . "name" "go")) "true" -}}
 #!/bin/bash
+# Requested desktopBaseline={{ $desktop }}
 {{ includeTemplate "common-bootstrap-hashes" . -}}
 # agent-clis.txt hash: {{ include "bootstrap/manifests/ecosystem/agent-clis.txt" | sha256sum }}
 # Agent helper hash: {{ include "bootstrap/scripts/install-agent-clis.sh" | sha256sum }}
@@ -25,6 +27,6 @@ export_tool_path
 {{ end -}}
 
 log_phase "Installing agent CLIs..."
-bash "$scripts_dir/install-agent-clis.sh" "$manifests_dir/ecosystem/agent-clis.txt"
+bash "$scripts_dir/install-agent-clis.sh" "$manifests_dir/ecosystem/agent-clis.txt" '{{ and $desktop (eq (includeTemplate "desktop-platform-supported" .) "true") }}'
 log_phase_done
 {{ end -}}

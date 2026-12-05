@@ -59,6 +59,13 @@ assert_desktop_hook_ran() {
   fi
 }
 
+read_apply_phase() {
+  awk -v header="==> $2" '/^==> (Installing agent CLIs|Installing shell completions|Running environment checks)\.\.\.$/ {
+      active = ($0 == header); if (active) found = 1
+    }
+    active { print } END { exit !found }' "$1"
+}
+
 step "Seed pre-existing user files"
 mkdir -p "$HOME" "$default_config_root/mise"
 printf '%s\n' '# pre-existing zshrc' >"$HOME/.zshrc"
@@ -98,7 +105,7 @@ if [[ "$agents" == true ]]; then
     "$HOME/bin" "$HOME/.local/bin" "$(oh_my_devenv_go_path_entry)"
     "$(unset GOPATH GOBIN; oh_my_devenv_go_path_entry)"
     "$HOME/.local/share/mise/shims" "$(oh_my_devenv_mise_shims_dir)"
-    "${CODEX_INSTALL_DIR:-}" "${HERDR_INSTALL_DIR:-}"
+    "${CODEX_INSTALL_DIR:-}" "${HC_INSTALL_DIR:-}"
   )
   probe_path=""
   IFS=: read -r -a runner_paths <<<"$PATH"
@@ -113,12 +120,47 @@ if [[ "$agents" == true ]]; then
     probe_path="${probe_path:+$probe_path:}$directory"
   done
 
+  read_apply_phase "$work_dir/apply-first.log" 'Installing agent CLIs...' >"$work_dir/agent-install.log"
+  read_apply_phase "$work_dir/apply-first.log" 'Running environment checks...' >"$work_dir/agent-check.log"
+  runner_os="$(uname -s)"
+  runner_arch="$(uname -m)"
   rows="$(read_agent_manifest "$repo_root/bootstrap/manifests/ecosystem/agent-clis.txt")"
-  while IFS=$'\t' read -r name _; do
+  while IFS=$'\t' read -r name _ _ scope; do
     [[ -n "$name" ]] || continue
-    if grep -Fq "Agent CLI $name: skipped installer; launcher " "$work_dir/apply-first.log"; then
+    decision="$(agent_row_decision "$name" "$scope" "$desktop_baseline")"
+    check_label="$(log_ok "$name")"
+    checked=false
+    if awk -v label="$check_label" '$0 == label || index($0, label " ") == 1 { found = 1; exit } END { exit !found }' \
+      "$work_dir/agent-check.log"; then checked=true; fi
+    if [[ "$decision" != eligible ]]; then
+      if [[ "$decision" == desktop-off ]]; then
+        if [[ "$desktop_baseline" == true || "$scope" != desktop ]] ||
+          grep -Fq "Agent CLI $name:" "$work_dir/agent-install.log" "$work_dir/agent-check.log"; then
+          log_error "Unexpected desktop exclusion or activity for $name."
+          exit 1
+        fi
+      else
+        notice="$(log_skip "Agent CLI $name: skipped (unsupported architecture: $decision).")"
+        if [[ "$runner_os" == Linux || ( "$runner_os" == Darwin && "$runner_arch" == arm64 ) ]] ||
+          ! grep -Fxq "$notice" "$work_dir/agent-install.log" || ! grep -Fxq "$notice" "$work_dir/agent-check.log"; then
+          log_error "Unexpected or unconfirmed architecture exclusion for $name on $runner_os $runner_arch."
+          exit 1
+        fi
+      fi
+      if grep -F "Agent CLI $name:" "$work_dir/agent-install.log" | grep -Fv 'skipped (unsupported architecture:' >/dev/null ||
+        [[ "$checked" == true ]]; then
+        log_error "Hook 51 or 60 processed the excluded agent $name."
+        exit 1
+      fi
+      continue
+    fi
+    if [[ "$checked" == false ]]; then
+      log_error "Hook 60 did not confirm $name."
+      exit 1
+    fi
+    if grep -Fq "Agent CLI $name: skipped installer; launcher " "$work_dir/agent-install.log"; then
       log_info "Agent CLI $name: cold install remains open on this runner."
-    elif ! grep -Fq "Agent CLI $name: installed; launcher " "$work_dir/apply-first.log"; then
+    elif ! grep -Fq "Agent CLI $name: installed; launcher " "$work_dir/agent-install.log"; then
       log_error "Hook 51 did not record an install or skip for $name."
       exit 1
     fi
@@ -128,7 +170,11 @@ if [[ "$agents" == true ]]; then
       set -e
       [[ "$(type -t -- "$1")" == file ]]
       launcher="$(type -P -- "$1")"
-      version="$("$launcher" --version)"
+      version="$("$launcher" --version)" || {
+        status=$?
+        if [[ "$(uname -s)" == Linux ]]; then ldd "$launcher" >&2 || true; fi
+        exit "$status"
+      }
       runner="$(uname -m)"
       architecture="$(file -Lb -- "$launcher")"
       printf "Agent CLI %s: %s\nLauncher: %s\nRunner: %s\nBinary: %s\n" \

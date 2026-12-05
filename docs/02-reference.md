@@ -25,7 +25,7 @@ include hashes of the manifests, installers, and shared code each hook uses.
 | 30 | Install mise. | On change | On change |
 | 40 | Run `mise install` for the pinned runtimes. | On change | On change |
 | 50 | Sync Go tools when Go is enabled and use global mise-selected uv to sync core and selected uv tools. | On change | On change |
-| 51 | Use official vendor installers for missing agent CLIs when the agents stack is enabled. | On change | On change |
+| 51 | Install missing launchers in agent-manifest order when `stacks.agents` is enabled. Desktop rows also require the effective desktop selection. Report excluded architectures. | On change | On change |
 | 55 | Reconcile Bash and Zsh completions on Unix and PowerShell completions on Windows. Write missing or changed files. | Every apply | Every apply |
 | 60 | Run the environment check with the effective desktop and stack choices, then print next steps. | Every apply | Every apply |
 
@@ -71,7 +71,7 @@ is the source of truth for exact packages and pinned versions.
 | Go tools | `go install` | [`bootstrap/manifests/ecosystem/go-tools.txt`](../bootstrap/manifests/ecosystem/go-tools.txt) | gopls and dlv when the Go stack is enabled |
 | Python tools | `uv tool` | [`bootstrap/manifests/ecosystem/uv-tools.txt`](../bootstrap/manifests/ecosystem/uv-tools.txt) | pre-commit. The Python tools stack adds ruff and basedpyright. |
 | Shell assets | git clone | [`bootstrap/manifests/shell/oh-my-zsh-plugins.txt`](../bootstrap/manifests/shell/oh-my-zsh-plugins.txt) | oh-my-zsh + zsh-autosuggestions, zsh-completions, zsh-syntax-highlighting |
-| Agent CLIs | Official vendor installers | [`bootstrap/manifests/ecosystem/agent-clis.txt`](../bootstrap/manifests/ecosystem/agent-clis.txt) | Codex CLI, Claude Code, Antigravity CLI, and Herdr TUI when the agents stack is enabled. |
+| Agent CLIs and Herdr GUI | Hook 51, official vendor installers | [`bootstrap/manifests/ecosystem/agent-clis.txt`](../bootstrap/manifests/ecosystem/agent-clis.txt) | Codex CLI, Claude Code, Antigravity CLI, and `herdr-core` with agents enabled. The `herdr-app` row also requires a supported desktop selection. See the architecture exceptions below. |
 | Shell completions | native assets or CLI generators | [`bootstrap/manifests/shell/completions.txt`](../bootstrap/manifests/shell/completions.txt) | Bash and Zsh on Linux, Zsh on macOS, and PowerShell on Windows. An optional tab-separated stack column limits a row to that stack. |
 
 All stacks are enabled by default. See the onboarding guide for
@@ -88,7 +88,7 @@ consecutive spaces. Names and prompts must each be unique. The desktop prompt
 key is reserved.
 
 The `Install desktop baseline` prompt sets the saved `desktopBaseline` choice.
-It selects the full bundle for the platform. See the
+It selects the platform bundle installed by hook 22. See the
 [desktop manifests](../bootstrap/manifests/desktop/) for exact contents.
 
 - macOS includes Ghostty, Maple Mono NF CN, and OrbStack. Complete OrbStack's
@@ -99,6 +99,20 @@ It selects the full bundle for the platform. See the
 - Native Windows includes PowerToys, Maple Mono NF CN, and a managed Windows
   Terminal fragment. The bundle requires Windows Terminal on `PATH`. See the
   [Windows desktop design](design/02-native-windows.en.md#11-desktop-baseline).
+
+| `stacks.agents` | Effective desktop selection | Herdr tools installed and checked by hook 51 and hook 60 |
+| --- | --- | --- |
+| Off | Either | None |
+| On | Off | `herdr-core` |
+| On | On | `herdr-core`, then `herdr-app` |
+
+On Unix the desktop selection requires both `desktopBaseline = true` and a
+platform accepted by [the desktop rule](../.chezmoitemplates/desktop-platform-supported).
+On Windows it uses `desktopBaseline` directly. Windows ARM64 skips both
+Herdr tools when selected. Intel Macs skip only `herdr-app`. Apple Silicon
+running under Rosetta remains eligible. Turning either choice off preserves
+the installed copies. Hook 22 installs desktop packages and fonts independently
+of the agents choice.
 
 Ghostty selects the manifest font through its own `font-family` configuration.
 On supported Ubuntu 26.04+ desktops outside WSL only,
@@ -156,6 +170,23 @@ and `[data.stacks]` choices through chezmoi. Omit the config argument to use
 chezmoi's normal config selection. The script exits non-zero and prints
 diagnostic hints when a check fails. Hook 60 uses the same script with apply's effective choices.
 Only the hook prints the next-steps block.
+
+For a direct Unix check, use `bash bootstrap/scripts/check.sh [chezmoi-config-file] [enabled-stacks] [desktop-baseline]`.
+The stack argument is a quoted, space-separated list. The desktop argument is
+`true` or `false`. On Windows run `pwsh -NoProfile -File bootstrap/windows/check.ps1`
+from the source checkout. In PowerShell you can also invoke the script with
+`&` and pass `-Config`, `-EnabledStacks` (a string array), or
+`-DesktopBaseline:$true` / `-DesktopBaseline:$false`. Each explicit selection
+overrides its saved value. When reading the saved desktop choice, both checkers
+require a boolean.
+
+If an eligible launcher is missing, copy the repair command printed by the
+checker. It includes the manifest path and the effective desktop choice.
+The Unix signature is `bash bootstrap/scripts/install-agent-clis.sh <manifest> <true|false>`.
+The Windows signature is `& '<helper>' -ManifestPath '<manifest>' -IncludeDesktop:$true`
+or the same command with `-IncludeDesktop:$false`. Here `<helper>` is the
+source checkout's `bootstrap/windows/install-agent-clis.ps1`. For an existing
+launcher whose `--version` fails, repair the resolved copy with its own installer.
 
 Confirmed uninstall keeps the source checkout, local overlays, and
 `~/.oh-my-zsh`. See [disposable environment reset](03-maintenance.md#disposable-environment-reset)

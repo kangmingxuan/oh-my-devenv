@@ -1,0 +1,8 @@
+{{- if hasKey . "desktopBaseline" -}}
+{{-   if not (kindIs "bool" .desktopBaseline) -}}
+{{-     fail "chezmoi configuration requires a boolean desktopBaseline. Run 'chezmoi init' first." -}}
+{{-   end -}}
+{{-   .desktopBaseline -}}
+{{- else -}}
+false
+{{- end -}}

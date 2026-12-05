@@ -1,6 +1,6 @@
 # 技术设计：可选工具链栈
 
-状态：已接受。阶段 1（Go 栈）已在 v0.6.0 发布。阶段 2（第 10 节）已在 v0.7.0 发布。阶段 3 已推迟，见第 6 节。阶段 4（第 11 节，agents 栈）已在 v0.9.0 发布。
+状态：已接受。阶段 1（Go 栈）已在 v0.6.0 发布。阶段 2（第 10 节）已在 v0.7.0 发布。阶段 3 已推迟，见第 6 节。agents 栈首次发布于 v0.9.0。第 11 节记录 2026-12-05 的 Herdr 核心与图形界面设计。
 
 ## 决策与归属
 
@@ -52,7 +52,7 @@
 | `go` | mise 的 `go` 和 `golangci-lint`；`go-tools.txt`（`gopls`、`dlv`）；`golangci-lint` 和 `dlv` 的补全；`GOPATH`、`GOBIN`、`GOBIN` 目录和 `GOBIN` 的 `PATH` 条目；以及它们的检查 | 1 |
 | `node` | mise 的 `node` | 2 |
 | `python-tools` | `uv-tools.txt` 中的 `ruff` 和 `basedpyright`，以及 `ruff` 的补全 | 2 |
-| `agents` | `agent-clis.txt` 中的 Codex CLI、Claude Code、Antigravity CLI 和 Herdr TUI | 4 |
+| `agents` | 在受支持的架构上安装 Codex CLI、Claude Code、Antigravity CLI 和 `herdr-core`。`herdr-app` 还要求桌面基线生效。见[有序清单](../../bootstrap/manifests/ecosystem/agent-clis.txt)。 | 4 |
 
 ## 4. 决策
 
@@ -84,11 +84,11 @@ chezmoi 也有 `promptMultichoiceOnce`。阶段 1 只有一个栈，所以 yes/n
 
 没有 `stacks.go` 的配置会失败，并提示运行 `chezmoi init`。仓库不允许回退加载器的规则支持这样做。运行时默认值还会让已有机器在不回答新问题的情况下继续 apply，直到它的配置下次重新生成。
 
-先例只是部分成立。`check.sh` 已经在缺少 `desktopBaseline` 时以这条提示失败。`.chezmoiignore` 的 Windows 分支、Windows hook 00 和 60，以及 `check.ps1` 把缺少的 `desktopBaseline` 当作 `false`。本设计不改变 `desktopBaseline`。
+读取已保存的配置时，`check.sh` 和 `check.ps1` 都会拒绝缺失或非布尔值的 `desktopBaseline`，并提示运行 `chezmoi init`。`.chezmoiignore` 和读取 `desktopBaseline` 的模板统一调用共享的 `desktop-baseline` partial；无论 `stacks.agents` 是否开启，只要配置含有该键但值不是布尔值，就会在写入托管目标或运行 hook 之前报错。省略该键时输出 `false`，因此 `chezmoi managed` 仍能列出目标。调用检查器时显式传入的桌面选项优先于已保存的值。
 
-把查找逻辑放进 `.chezmoitemplates/` 下的一个共享 partial。缺少 key 或值不是布尔值时，partial 报错。值是布尔值时，partial 输出 `true` 或 `false`。调用方把它的输出与字面量 `"true"` 比较，因为字符串 `"false"` 在模板条件中为真。
+共享的 `stack-enabled` partial 校验 `stacks` 下的键，`desktop-baseline` 校验 `desktopBaseline`。两者都输出 `true` 或 `false`。在模板条件中使用时必须显式与 `"true"` 或 `"false"` 比较，因为字符串 `"false"` 在模板条件中为真；参数和开关位置则直接渲染该文本。`stack-enabled` 在缺少 key 或值不是布尔值时报错；`desktop-baseline` 在键存在但值不是布尔值时报错，并把缺失已保存选项的拒绝留给平台检查器。
 
-chezmoi 逐个 apply 条目，并在 apply 某个条目时才渲染它。所以后面某个模板的失败，可能发生在前面的写入和 `run_before` hook 之后。为了在仓库的 `run_*` 脚本和托管目标写入之前失败，由 `.chezmoiignore` 调用这个 partial。chezmoi 在读取源状态时渲染 `.chezmoiignore`。用 chezmoi v2.73.2 测试确认：那里的 `fail` 会让 apply 在 `run_before` 脚本运行之前、在任何托管文件写入之前停止。这个保证不覆盖 chezmoi 自己的命令 hook 和它的持久化状态。
+chezmoi 逐个 apply 条目，并在 apply 某个条目时才渲染它。所以后面某个模板的失败，可能发生在前面的写入和 `run_before` hook 之后。`.chezmoiignore` 调用 `enabled-stacks`。它对清单中的每个栈键调用 `stack-enabled`，在执行仓库的 `run_*` 脚本和写入托管目标前拒绝无效的栈选项。chezmoi 在读取源状态时渲染 `.chezmoiignore`。用 chezmoi v2.73.2 测试确认：那里的 `fail` 会让 apply 在 `run_before` 脚本运行之前、在任何托管文件写入之前停止。这个保证不覆盖 chezmoi 自己的命令 hook 和它的持久化状态。
 
 会求值 `.chezmoiignore` 的命令都会经过这道检查，包括 `apply` 和 `managed`。`chezmoi execute-template` 会跳过 `.chezmoiignore`；只有当探测模板调用了 partial 时，探测才会触发检查。`uninstall.sh` 和 `uninstall.ps1` 会调用 `chezmoi managed`，所以在当前配置提供合法的 `stacks.go` 布尔值之前，它们也会失败。运行 `chezmoi init` 是恢复这个值的一种方式。
 
@@ -168,14 +168,14 @@ mise 只为 `idiomatic_version_file_enable_tools` 中列出的工具读取原生
 
 ### D9. 检查读取与 apply 相同的开关
 
-`check.sh` 已经通过一次 `chezmoi execute-template` 探测读取 `desktopBaseline`。扩展这次探测，通过 D3 的 partial 读取 `stacks.go`。
+`check.sh` 通过 chezmoi 读取已保存的栈选项。如果调用方省略桌面参数，平台探测会读取已保存的桌面布尔值。
 
 `check.ps1` 有两个入口，两个都必须可用：
 
 - hook 60 显式传入开关。
 - 直接运行（onboarding 文档中有说明）不传任何参数。这时 `check.ps1` 像 `check.sh` 一样，通过 `chezmoi execute-template` 和 D3 的 partial 读取 `stacks.go`。
 
-`check.ps1` 先设置核心可执行文件搜索路径，以便找到 `chezmoi`。然后它解析并校验开关，再按需设置 Go 环境，并执行 profile、`Path`、生态工具和补全检查。显式绑定的值优先于已存的值。现有的较晚的 `desktopBaseline` 查找，以及它在缺少 key 时默默取 `false` 的行为，不在本次改动范围内。
+`check.ps1` 先设置核心可执行文件搜索路径，以便找到 `chezmoi`。它先解析栈和桌面选项，再检查 profile、`Path`、生态工具和补全。显式绑定的选项优先于已存的值。已保存的桌面选项按 D3 校验。
 
 ### D10. Windows 辅助函数以显式参数接收开关
 
@@ -358,52 +358,48 @@ hash 变化只会让 hook 被调度，hook 运行的命令仍然需要拿到选�
 
 ## 11. agents 栈设计
 
-状态：2026-11-30 已接受。已在 v0.9.0 发布。托管 CI 结果见 B11。
-
-阶段 4 新增一个 `agents` 栈，用于 Herdr 和用户最常用的 AI agent CLI。这个栈复用阶段 1 和阶段 2 的选择机制。成员由各厂商的官方安装器安装，不经过 mise。
+`agents` 栈安装编码 agent 和 Herdr 终端运行时。在受支持的桌面上，同时开启桌面基线即可安装 Herdr 图形界面。服务器和工作站使用同一个栈提示。
 
 ### 决策与归属
 
-用户于 2026-11-30 做出的决策：
+| 2026-12-05 的决策者 | 决策 |
+| --- | --- |
+| 用户 | 用 `herdr-core` 和 `herdr-app` 替换 Herdr TUI，使同事完成安装后即可使用多个 agent。核心要求开启 `agents`，图形界面要求同时开启 `agents` 和 `desktopBaseline`。Ghostty 继续归桌面基线管理。Windows ARM64 跳过两项 Herdr 工具，Intel Mac 仅跳过图形界面。两种架构都要说明跳过原因。 |
+| Tech Lead（`agy · magpie/copilot/gemini-4-neon`），在用户批准的范围内 | 在 `feat/migrate-herdr-gui` 分支的独立工作树中实施。由 hook 51 调用 `releases.herdr.dev` 的官方安装器。由操作员手动清理 TUI，在 CHANGELOG 中记录步骤。指定 `codex · gpt-6.2-astra` 起草文档并实施，`agy · gemini-4-carbon` 评审设计与代码，`codex · gpt-6.2-sol` 核查文档事实。 |
+
+#### v0.9.0 历史决策（2026-11-30）
 
 | 决策 | 说明 |
 | --- | --- |
 | 纳管 Herdr 和用户的 agent CLI | 用户提议纳管 Herdr，用户大量使用它。随后用户问是否也安装自己的 agent CLI。Claude 提议把两者放进一个栈，用户选定了成员。 |
-| 成员 | 用户选定 Herdr（TUI）、Codex CLI（`codex`）、Claude Code（`claude`）和 Antigravity CLI（`agy`）。Kimi Code 和 Herdr GUI 不是成员。 |
+| 成员 | 用户选定 Herdr（TUI）、Codex CLI（`codex`）、Claude Code（`claude`）和 Antigravity CLI（`agy`）。v0.9.0 的清单排除了 Kimi Code 和 Herdr GUI。 |
 | 默认值 | 用户选择默认安装全套，不做按工具的选择。 |
 | 平台 | 用户要求支持原生 Windows。用户说除了 macOS，他们也在 Windows 和 Linux 机器上使用 Herdr。 |
 | 安装路线 | Claude 最初起草了用 mise 安装 `latest` 版本的路线，用户选择了 `latest` 加按需升级。随后用户说更倾向官方安装器。第 1 轮评审之后（见 B13），Claude 建议四个工具都用官方安装器，用户选择了这条路线。按需升级的选择不再适用，见 B6。 |
 
-本节其余决策都由 Claude 在上述范围内做出，包括 B13 中被否决的路线，以及测试和文档的范围。Claude 派 Codex `gpt-6.2-astra` 做第 1、2 轮评审，并让 agy Gemini 4 Neon 用同一份 brief 跟跑对照。Codex `gpt-6.2-sol` 对第 3 轮的稿件做了事实核查，Neon 跟跑对照。Claude 采纳了第 2 轮的发现，条目中另有说明的除外。
+Claude 在上述范围内做出了 v0.9.0 的其余决策，包括 B13 中被否决的路线，以及测试和文档的范围。Claude 派 Codex `gpt-6.2-astra` 做第 1、2 轮评审，并让 agy Gemini 4 Neon 用同一份 brief 跟跑对照。Codex `gpt-6.2-sol` 对第 3 轮的稿件做了事实核查，Neon 跟跑对照。Claude 采纳了第 2 轮的发现。对于 v0.9.0 的修复提示，Claude 选择用通用检查 fixture 覆盖，并省略了提议的单独用例。该用例的保存选项为关，渲染选项为开。
 
 ### B1. 栈与提示
 
-- 在 `bootstrap/manifests/stacks.txt` 中加入 `agents`。新增 `stacks.agents`，使用 `promptBoolOnce`，提示默认值为 `true`，稳定的提示文字为 `Install AI agent CLI stack`。
+- [栈清单](../../bootstrap/manifests/stacks.txt) 定义 `Install AI agent CLI stack` 提示。init 把布尔值保存为 `stacks.agents`，默认值为 `true`。Ghostty、字体和各平台桌面软件包由 hook 22 安装，独立于 `agents` 选项。
 - 第 3 节包含可以在单台机器上整体关闭的工具链和工具集。
 - 这个栈拥有一份清单、每个平台一个安装 helper、独立的 hook 51，以及一项检查。它不拥有 mise 条目、uv 工具、补全、环境变量或 `PATH` 条目。
 
 ### B2. 清单
 
-- 新增 `bootstrap/manifests/ecosystem/agent-clis.txt`。整个文件属于 `agents` 栈，与 `go-tools.txt` 相同。
-- 每行三列，用 TAB 分隔：命令名、官方 Unix 安装器 URL、官方 Windows 安装器 URL。
-- 2026-11-30 取自各厂商 README 的 URL：
-
-  | 命令 | Unix | Windows |
-  | --- | --- | --- |
-  | `codex` | `https://chatgpt.com/codex/install.sh` | `https://chatgpt.com/codex/install.ps1` |
-  | `claude` | `https://claude.ai/install.sh` | `https://claude.ai/install.ps1` |
-  | `agy` | `https://antigravity.google/cli/install.sh` | `https://antigravity.google/cli/install.ps1` |
-  | `herdr` | `https://herdr.dev/install.sh` | `https://herdr.dev/install.ps1` |
-
-- 解析器在任何安装之前校验整个文件：恰好三列、URL 为 `https://`、命令不重复。命令列沿用 `completions.txt` 的可移植命令名语法和不区分大小写的重复规则（`.chezmoitemplates/selected-manifest-rows`）。注释和空行的规则与其他清单相同。
+- [agent 清单](../../bootstrap/manifests/ecosystem/agent-clis.txt) 定义成员、安装顺序、两个安装器 URL 和适用范围。每行恰好四列，用 TAB 分隔。依次填写可移植命令名、Unix HTTPS 安装器 URL、Windows HTTPS 安装器 URL，以及 `always` 或 `desktop`。两种平台的读取器都在查找或安装前校验全部行，包括未选中的行。读取器拒绝重复的命令名，比较时忽略大小写。读取器忽略空行和注释。
+- 开启 agents 后，`always` 行适用于受支持的架构。Windows 的 `desktop` 行还要求开启 `desktopBaseline`。Unix 的 `desktop` 行要求同时开启 `desktopBaseline` 且通过[桌面平台判定](../../.chezmoitemplates/desktop-platform-supported)。该判定支持 macOS。在 WSL 之外，它也支持由平台规则选用 pacman 的 Arch 系发行版，以及 Ubuntu 26.04 及以上版本。图形会话影响 Linux 首次提示的默认值，后续 apply 使用已保存的选项。
+- 清单中 `herdr-core`（`always`）排在 `herdr-app`（`desktop`）之前。两种平台的 GUI 安装器都可能尝试安装缺失的核心。Hook 51 确认核心启动器可用后才处理 GUI 行。
 - 每个平台一个读取器，同时服务安装器、直接检查和 hook 检查。
 - 测试使用 fixture 清单，不复制这些行（`AGENTS.md`，设计原则）。
 
 ### B3. 安装：只在命令缺失时运行官方安装器
 
-栈开启时，Unix 和 Windows 的 hook 51 运行 agent helper。helper 只接收清单路径，与 `install-go-tools.{sh,ps1}` 相同，因为整个文件属于这个栈。对每一行：
+开启 agents 后，hook 51 向平台 helper 传入清单路径和实际生效的桌面布尔值。未选中的桌面行不输出信息。对于已选中的行，helper 先判断架构，再查找启动器。原生 Windows ARM64 跳过两项 Herdr 工具，即使 shell 在模拟模式下运行。Intel Mac 只跳过 `herdr-app`。Apple Silicon 上的 x86_64 进程只要 `hw.optional.arm64` 或 `sysctl.proc_translated` 返回 `1`，仍可安装 GUI。安装和检查分别输出 `Agent CLI <name>: skipped (unsupported architecture: <reason>).`。原因取值为 `Windows ARM64` 或 `macOS Intel x86_64`。
 
-1. 用共享查找（B5）解析命令。在 Windows 上，先运行 agent `Path` 刷新（B12）。它合并进程、机器和用户的 `Path`，并按有效的 Go 标志加上受管条目。如果解析到符合条件的启动器，就跳过这一行，不管它是由什么安装的。
+对每个符合条件的行执行以下步骤。
+
+1. 按 B5 的共享查找规则解析命令。Windows 先刷新 `Path`。刷新合并受管条目、进程和机器路径，以及持久化的用户路径。fixture 从重定向的注册表项读取用户路径。Hook 51 按生效的 Go 选项预置受管条目。找到符合条件的启动器后，跳过该行。
 2. 把安装器下载到一个唯一的临时文件，Windows 上使用 `.ps1` 扩展名。不要通过管道交给 shell。成功和失败时都删除这个文件。
 3. 以非交互方式运行：Unix 上用 `bash <file>`，Windows 上用 `pwsh -NoProfile -File <file>`。重定向 stdin 并关闭它。Windows 的运行器需要自己启动进程，因为 `Invoke-NativeCommand`（`bootstrap/windows/common.ps1`）只重定向 stdout 和 stderr。只在安装器子进程中设置 `CODEX_NON_INTERACTIVE=1`，Codex 安装器会因此拒绝它们的提示。在 Windows 上，如果 Codex 安装器需要确认才能替换旧的 standalone bin 目录，它会失败。
    保留有效的执行策略。在 `AllSigned` 下，apply 可能在 helper 启动之前就失败，因为仓库的 hook 没有签名。如果 helper 已经启动而 PowerShell 拒绝了某个厂商脚本，第 4 步会让 hook 失败。在设计期间采集到的安装脚本中，只有 Codex 安装器带签名块。在 `RemoteSigned` 下，下载文件上的 Internet 区域标记可能触发签名要求。入门指南已经写明：策略拦截 hook 或安装器时，停下并联系设备管理员。
@@ -419,17 +415,17 @@ hash 变化只会让 hook 被调度，hook 运行的命令仍然需要拿到选�
 理由：
 
 - 跳过已有命令，能让用户现有的副本（不论由哪个安装器安装）保持不变。
-- hook 30 已经运行一个远程安装器（`curl -fsSL https://mise.run | sh`），所以远程安装器对这个仓库并不新鲜。厂商的包装脚本会校验下载的内容：`codex` 和 `herdr` 用 SHA-256，`agy` 用 SHA-512。`claude` 的包装脚本用 SHA-256 校验引导可执行文件，然后运行它的原生安装器。包装脚本的 URL 随时间可能提供不同的脚本内容。
+- 已采集的 Herdr 安装器使用发布元数据中的 SHA-256 校验下载的归档文件。Codex 和 Claude 包装脚本使用 SHA-256，Antigravity 包装脚本使用 SHA-512。相同 URL 上的安装脚本可能随时间更新。
 - 安装器不锁版本。每次首次安装都拿到厂商选定的版本。
 
 ### B4. hook 触发
 
 - agents 开启时，hook 51 对 agent 清单和对应平台的 helper 计算 hash。栈关闭时，hook 渲染为空。
-- 非空的 hook 51 渲染与上次成功的结果不同时，chezmoi 会运行它。失败后也按相同条件重试。关闭再开启时，如果输入相同，可以复用之前的成功状态。
+- 非空的 hook 51 渲染与上次成功的结果不同时，chezmoi 会运行它。如果脚本运行失败，下次 apply 仍会尝试执行同一个渲染结果。关闭再开启时，如果输入相同，可以复用之前的成功状态。
 - 当前清单中，hook 40、50、55 都没有 agents 输入。Hook 50 和 55 使用按 P3 生成的选择。Windows hook 55 仍在每次 apply 时运行。
 - 两种平台的 hook 60 每次 apply 都运行，并接收完整的生效栈选择。agents 开启时，检查器读取 agent 清单，并为缺失的启动器给出修复命令。
 - 厂商发布新版本时，渲染输入保持不变。
-- 从之前的 hook 布局升级时，Unix 和 Windows 的 hook 50 各重跑一次。Go 开启时会重建 Go 工具。Unix hook 55 重跑一次，Windows hook 55 在指纹变化后刷新补全。agents 开启的机器运行新 hook 51，跳过已有的启动器。
+- 开启 agents 后，切换 `desktopBaseline` 会改变 hook 51 的渲染结果。在 Unix 上，即使平台判定让实际参数保持 false，渲染结果仍记录用户请求的选项。Windows 在调用中显式传入开关值。迁移引起的重跑见 B10。
 
 ### B5. 查找与检查
 
@@ -437,19 +433,18 @@ hash 变化只会让 hook 被调度，hook 运行的命令仍然需要拿到选�
   - Unix：在 hook 或检查器的 `PATH` 上解析一个可执行文件。shell 函数、alias 和内建命令不算；单独用 `command -v` 可能返回函数名。
   - Windows：`Get-Command -CommandType Application`，它包括 `PATHEXT` 覆盖的 `.exe` 和 `.cmd` 启动器。PowerShell 脚本 shim 不算。只有在解析不到符合条件的启动器时，helper 才运行厂商安装器。这种只查应用程序的查找，可能与普通的 PowerShell 命令解析不同；profile 探测先用普通解析，再检查类型。
 - 查找在 hook 或检查器的环境中运行。Unix hook 的 `PATH` 把 `~/.local/bin` 放在最前。受管的 Bash 和 Zsh 默认把 mise shims 放在最前，overlay 可以改变顺序。所以交互式 shell 可能选到另一个副本。B12 检查一个新开的受管 shell。
-- 栈开启时，`check.sh` 和 `check.ps1` 检查清单中的每个命令：命令能解析，并且用字面参数 `--version` 运行解析到的启动器时退出码为 0。它们不检查版本，也不检查安装方式。
-- 命令缺失会让检查失败。提示会打印 helper 命令，带上源码 checkout 和清单路径。检查器根据有效的栈选择决定是否打印提示。helper 只接收清单路径。Claude 选择用通用的检查 fixture 覆盖这个提示，并省略第 2 轮提议的"已保存为关、渲染为开"的单独修复用例。
+- 两个检查器使用与安装相同的选行规则。每个符合条件的命令必须能按清单中的名称解析，且解析到的启动器运行 `--version` 后必须以 0 退出。即使其他程序占用了短名称 `hc`，检查器也使用 `herdr-core` 查找核心。
+- 启动器缺失时，检查失败。修复提示对两个路径做 shell 转义，并带上实际生效的桌面选项。Unix 调用形式为 `bash <helper> <manifest> <true|false>`。Windows 使用 `& '<helper>' -ManifestPath '<manifest>' -IncludeDesktop:$true`，关闭桌面选项时使用 `-IncludeDesktop:$false`。
 - 命令存在但 `--version` 失败，同样让检查失败。信息中显示解析到的路径和退出码。重跑 helper 修不好它，因为 helper 会跳过已存在的命令。用户用该副本自己的安装器修复它。
-- 证据：在 macOS ARM64 上，Astra 在空的 home 中按绝对路径运行了 Codex 0.172.0、Claude Code 2.1.332、agy 1.5.20 和 Herdr 0.9.5，stdin 为 EOF、没有 TTY、禁止网络访问。四个 `--version` 都以 0 退出。Linux 和 Windows 上的启动是 B12 的验收项。B11 增加了 Windows 的检查。
 
 ### B6. 更新归厂商负责
 
-- 仓库从不升级任何成员。
+- 对于符合条件且已在 PATH 中的启动器，hook 51 跳过安装。更新由厂商或管理该副本的包管理器负责。
 - 2026-11-30 有文档记载的官方安装行为：
   - `claude`：原生安装默认在后台更新，除非关闭。默认频道（`autoUpdatesChannel`）是 `latest`。Windows 安装器会显式传入一个频道，可能覆盖用户已有的设置。
   - `agy`：在后台更新。`AGY_CLI_DISABLE_AUTO_UPDATE=true` 可以关闭。
   - `codex`：standalone 的 `latest` 安装会在 Codex home（默认 `~/.codex`）下的 `packages/standalone` 中写入 `auto-update-version`。指定版本的安装会删除它。
-  - `herdr`：TUI 会提示，`herdr update` 跟随选定的频道。Unix 包装脚本读取 stable 清单。Windows 包装脚本读取适用的 stable 或 preview 清单。
+- 通过官方安装器独立安装核心后，可用 `herdr-core update` 更新。GUI 发布版在后台检查更新。GUI 也可以提示用户安装或更新其所需的核心。
 - 来自其他安装器（例如 Homebrew 或 npm）的副本，保持那个安装器的更新行为。
 - 仓库不设更新策略。厂商安装器可能写入自己的频道或标记状态。各台机器可以运行不同的版本。
 - 盘点和核实版本，仍然交给本地 AI 工具维护流程。
@@ -458,11 +453,11 @@ hash 变化只会让 hook 被调度，hook 运行的命令仍然需要拿到选�
 
 Unix：
 
-- 四个安装器默认都使用 `~/.local/bin`，hook 的 `PATH` 包含它。Codex 和 Herdr 支持覆盖安装目录；B3 为 `agy` 显式设置目标目录。
+- Unix hook 的 `PATH` 包含 `~/.local/bin`。`HC_INSTALL_DIR` 可以覆盖核心启动器目录。GUI 安装器单独在 `~/.local/bin` 创建 `herdr-app` 链接。B3 为 `agy` 显式设置目标目录。
 - `codex` 把各版本保存在 Codex home 下；在 macOS 上，如果版本中包含 `codex-code-mode-host`，还会链接它。只有在它的安装目录不在 `PATH` 上，或检测到其他包管理器的副本时，它才会编辑 shell 配置文件。B3 只在查找不到 `codex` 时运行它。
 - `claude` 把二进制装在 `~/.local/share/claude` 下，并写入 `~/.claude.json` 和 `~/.claude` 下的目录。在一个干净的一次性 home 中，它没有改动五个 shell 配置文件。
 - `claude install` 还会迁移旧版安装。在 Astra 的 macOS fixture 中，它删除了预置的 `~/.claude/local`，删除了匹配的绝对路径 shell alias，并调用了 `npm uninstall -g @anthropic-ai/claude-code`。含字面 `~` 的 alias 保留了下来。对 Windows 二进制的静态检查也发现了 npm 和 alias 清理。当这样的副本存在、但 `claude` 解析不到时，就可能发生这种迁移。Claude 选择在入门指南中说明这个厂商迁移，不在 helper 中检测。
-- `herdr` 只安装一个可执行文件；目标目录不在 `PATH` 上时，打印提示。
+- 核心安装器提供 `herdr-core`，并在短名称可用时创建 `hc` 链接。macOS 的用户级安装可以使用已签名的核心应用包。GUI 安装器在 macOS 上将 `Herdr.app` 安装到 `~/Applications`。在 Linux 上，它安装到 `${XDG_DATA_HOME:-$HOME/.local/share}/herdr-app` 并添加桌面启动项和图标。如果 PATH 中缺少启动器，厂商安装器可能替换目标位置已有的 GUI。
 
 Windows：
 
@@ -470,56 +465,48 @@ Windows：
 | --- | --- | --- |
 | `codex` | 各版本位于 `%USERPROFILE%\.codex\packages\standalone`；junction 位于 `%LOCALAPPDATA%\Programs\OpenAI\Codex\bin` | junction 目录缺失时，或需要把它排在检测到的冲突副本之前时，将其加到最前 |
 | `claude` | `%USERPROFILE%\.local\bin\claude.exe` 和一个版本仓库 | 不变；hook 15 已经加入 `%USERPROFILE%\.local\bin` |
-| `agy` | `%LOCALAPPDATA%\agy\bin\agy.exe` | 复制新文件后，`agy.exe install` 尝试加入该目录；B11 核实这个条目 |
-| `herdr` | 各版本位于 `%USERPROFILE%\.herdr\packages\standalone`，带 `current` 和可见的 `bin` junction；两种架构都用 x64 版本 | 把带版本号的 release 目录加到最前，并删除旧的 release 路径和 junction 路径 |
+| `agy` | `%LOCALAPPDATA%\agy\bin\agy.exe` | 复制新文件后，`agy.exe install` 尝试加入该目录。B11 验证新会话能找到启动器。 |
+| `herdr-core` | `%LOCALAPPDATA%\Programs\herdr-core`，可用 `HC_INSTALL_DIR` 覆盖。包括可执行文件和 ConPTY。 | 按需加入安装目录。 |
+| `herdr-app` | `%LOCALAPPDATA%\Programs\herdr-app`，并创建用户开始菜单快捷方式。重新安装时可能替换应用目录。 | 按需加入应用目录。 |
 
 - 默认情况下，`claude.ps1` 把 `latest` 传给 `claude install`。原生安装器会保存这个频道，可能覆盖用户已有的设置。
-- hook 15 只添加并记录受管条目，`uninstall.ps1` 只删除记录过的条目，受管 profile 保留继承来的条目。因此 `codex`、`agy` 和 `herdr` 仅归厂商所有的目录，在 apply 和卸载之后都会保留。`%USERPROFILE%\.local\bin` 是一个受管条目，`claude` 也使用它。如果 hook 15 记录了它，`uninstall.ps1` 会删除其中一个完全匹配的条目。`claude.exe` 仍留在磁盘上，但会离开用户 `Path`，除非另有条目仍然指向它。卸载文档会说明这一点。
+- Hook 15 记录受管条目。`uninstall.ps1` 只删除记录过的条目，厂商专用目录继续保留在用户 `Path` 中。如果 hook 15 记录了 `%USERPROFILE%\.local\bin`，卸载时会删除一个完全匹配的条目。该目录下的 `claude.exe` 保留在磁盘上，仍需有其他条目才能被找到。
 
 ### B8. 关闭这个栈
 
-与 D6 相同：hook 停止安装，检查不再要求这些成员。已装的副本保留。入门指南说明如何列出匹配的命令及其优先顺序（`type -a` 或 `Get-Command -All`）。用户先确认所选副本的安装方式，再按对应厂商的卸载说明操作。账号和配置数据默认保留。
+关闭 `agents` 会停止安装和检查整个清单。保持 agents 开启并关闭 `desktopBaseline` 只会停止安装和检查桌面行。已装的副本和数据保留。[入门指南](../01-onboarding.md#ai-agent-cli-stack) 说明手动卸载前如何确认启动器归哪个安装器管理。
 
 ### B9. 范围之外
 
 - 登录。入门指南列出 `codex`、`claude` 和 `agy` 首次运行时的登录方式。Herdr 不需要账号。
-- agent 的配置文件，例如 `~/.codex/`、`~/.claude/` 和 `~/.config/herdr/config.toml`。
+- agent 配置、Herdr 设置和用户工作树。
 - 由 `uninstall.sh` 或 `uninstall.ps1` 卸载成员。仓库不拥有厂商的安装。
 
 ### B10. 升级
 
-- 从 v0.8.0 或更早版本升级到 v0.9.0 或更高版本时，运行一次 `chezmoi update --init`。它保留已保存的工具栈选项，并询问新选项，默认回答为是。
-- 普通的 `chezmoi update` 会拉取源码，然后在 `.chezmoiignore` 中停止。在配置包含有效的 `stacks.agents` 之前，`chezmoi managed`、`uninstall.sh` 和 `uninstall.ps1` 也会停止。先运行 `chezmoi init`，再运行 `chezmoi apply` 即可恢复。
+迁移到核心和 GUI 沿用已有的提示键。已保存有效选项的机器可直接运行 `chezmoi update`，无需重新初始化。配置不变时，Unix 机器不会重跑 hook 10–50；在由变更触发的 Unix hook 中，此次迁移只会在 `stacks.agents = true` 时重新运行 hook 51。在 Windows 上，更新 `bootstrap/windows/common.ps1` 会重跑由变更触发的 hook 20、30、40 和 50；开启 `desktopBaseline = true` 时还会重跑 hook 22，开启 `stacks.agents = true` 时还会重跑 hook 51。这些 hook 成功后，输入相同的后续 apply 会跳过它们。每次 apply 都执行的 hook 仍按原有频率运行。[CHANGELOG](../../CHANGELOG.md#manual-removal-of-the-legacy-herdr-tui) 列出了由操作员执行的 TUI 清理步骤。
 
 ### B11. Windows 执行验收
 
-两位评审读了 Windows 脚本和仓库代码，但没有运行 Windows 安装器。Windows x64 和 Windows ARM64 的 apply job 必须覆盖以下检查。
+两个 Windows apply job 都开启桌面基线。开启 agents 时，每个符合条件的行都必须通过 hook 60 检查和新 profile 中的 `--version` 探测。任务校验 PowerShell profile 的字节，记录持久化的用户 `Path`，并验证无改动时的重新 apply。任务还验证卸载后记录的启动器文件和非受管 Path 条目仍然保留。Windows x64 不允许跳过任何架构。Windows ARM64 要求 hook 51 和 hook 60 对每个因架构跳过的行都给出确切的 `Windows ARM64` 提示。排除的行不参与版本探测或冷安装。
 
-- 每个厂商安装器都在 `pwsh -NoProfile -File` 下、关闭 stdin 的情况下实际运行过，覆盖两种架构上的每个成员。如果 runner 已经提供某个成员、hook 51 跳过了它，就在一个一次性用户 profile 中单独运行那个安装器，确认那里的目标是冷的，并记录它的执行过程。
-- 安装后回读用户 `Path`；在一个从当前机器和用户 `Path` 起步的新会话中解析命令，做法与 profile 探测相同。
-- 验证传入 `--skip-aliases` 后，`agy.exe install` 会保留当前用户的 PowerShell 配置文件，包括受管的 `$PROFILE.CurrentUserAllHosts`。厂商包装脚本会转发这个选项。
-- 一次无改动的重新 apply，以及一次保留厂商条目的卸载。
-- Herdr 的 x64 版本在 ARM64 上通过模拟运行。
+对于已经预装且符合条件的启动器，fixture 在一次性账号中屏蔽目标在机器 `Path` 上的目录，并确认目标不存在。fixture 创建开始菜单的 `Programs` 目录。只有冷安装 `herdr-app` 且无法找到核心时，才需要预装依赖。先安装符合条件的 `herdr-core` 行，刷新屏蔽后的 `Path`，确认能找到核心，再确认 GUI 仍然缺失。安装目标后再次刷新 `Path`。其他 agent 行各自独立。
 
-#### PR #105 的托管 CI 结果
+#### v0.9.0 历史托管 CI 结果（PR #105，TUI）
 
 - 两次运行的六个 apply job 均通过。在 Ubuntu host、Ubuntu desktop、Arch、macOS、Windows x64 和 Windows ARM64 上，hook 51 均未找到四个启动器，并运行了对应的厂商安装器。[运行 46399223927（`34372fa`）](https://github.com/kangmingxuan/oh-my-devenv/actions/runs/46399223927)、[运行 46402099820（`f663d23`）](https://github.com/kangmingxuan/oh-my-devenv/actions/runs/46402099820)。
 - 每个 runner 都在新开的 shell 中运行 `--version`，报告了 Codex CLI 0.172.0、Claude Code 2.1.332、Antigravity CLI 1.5.20 和 Herdr 0.9.5。
 - 两种 Windows 架构均记录了安装后的用户 `Path`，并确认 PowerShell profile 状态得到保留。Herdr 的 x64 二进制文件通过模拟在 Windows ARM64 上报告了版本。[Windows x64 job](https://github.com/kangmingxuan/oh-my-devenv/actions/runs/46402099820/job/141790970395)、[Windows ARM64 job](https://github.com/kangmingxuan/oh-my-devenv/actions/runs/46402099820/job/141790970369)。
+- Astra 另在 macOS ARM64 fixture 的空 home 下，按绝对路径运行了上述四个版本。stdin 为 EOF，未分配 TTY，网络访问被禁用。四项版本探测均以 0 退出。
 
 ### B12. CI
 
-- 在栈开启和关闭时运行 agent 的 stub 测试和渲染测试。agent smoke 测试使用 stub 下载器和安装器，因此从不访问 agent 厂商的安装器 URL。Windows smoke 已经把用户 `Path` 的写入重定向到 fixture 注册表。B3 使用的 agent `Path` 刷新在 `OH_MY_DEVENV_WINDOWS_PATH_REGISTRY` 设置了重定向时从 fixture 注册表读取用户 `Path`，否则从真实用户环境读取。`Update-HookPath` 不能原样充当这个刷新，因为它调用的 `Get-HookPath` 读取真实用户环境。如果读取器放在 `common.ps1` 之外（B4），就通过 agent 专用的刷新调用它。
-- workflow 向 `ci-apply.sh` 和 `ci-configuration.ps1` 传入单独的 agents 选择。
-- 真实安装在完整的 apply 矩阵中运行（Ubuntu host、Ubuntu desktop、Arch、macOS、Windows x64、Windows ARM64）：
-  - 在实现 PR 上；
-  - 在每周定时任务和手动触发时；
-  - 在改动 agent 清单或 helper、hook 50、51 或 60、检查、栈选择、受管 shell 或 profile 的 `PATH`，或 CI fixture 的 PR 上。
-- 其他 PR 和推送到 `main` 时设置 `agents = false`。Claude 为 `main` 推送选择 `false`，让这些 apply job 不依赖厂商安装器。每周运行负责覆盖厂商侧的变化。
-- 真实安装 job 为每个成员记录：hook 51 的查找是否解析到它、hook 运行还是跳过了安装器，以及解析到的路径。跳过意味着该 runner 上的冷安装项仍未验证，报告会写明。Claude 决定只有 Windows 上的跳过会补跑 B11 的单独安装；Unix 上的跳过只记录为未验证。
-- 它在一个新开的受管 shell 中、不带凭据运行 `--version`，并记录报告的版本、runner 架构和二进制架构。Claude 决定 CI 在这一步不禁止网络访问；B5 中 macOS 的离线证据仍然成立，Linux 和 Windows 的离线启动保持未验证。
+- smoke 测试使用 stub 安装器和模拟的选项、架构组合。Windows fixture 将用户 `Path` 写入重定向到专用注册表项。
+- [CI 分类脚本](../../bootstrap/scripts/ci-needs-agents.sh) 为改动相关输入的 PR 启用 agent 验收，包括 hook 22、桌面清单及其 Unix 软件包安装器。每周和手动触发的完整 apply 都开启 agents。其他 PR 和向 `main` 的推送在完整 apply 时关闭 agents。
+- 两个平台的验收脚本均从清单读取行，分别核对安装和检查阶段的日志。开启桌面的 job 拒绝 `desktop-off` 结果。Ubuntu 主机 job 关闭桌面。Linux、原生 Apple Silicon 和 Windows x64 runner 拒绝任何架构跳过。对允许跳过的行，两项 hook 都必须记录提示，且该行不能有成功的版本探测。Windows 冷安装要求见 B11。
+- 符合条件的行必须有安装成功或启动器已存在的证据，且须通过检查器。新开的受管 shell 记录版本、解析到的启动器路径、runner 架构，以及启动器的文件类型或架构。Unix 在探测前移除继承的受管路径，包括 `HC_INSTALL_DIR` 和指向同一目录的其他路径。对于预装且符合条件的 Unix 启动器，该 runner 上的冷安装仍待验证。
 
-### B13. 被否决：用 aqua 后端的 mise
+### B13. v0.9.0 历史上被否决的方案：用 aqua 后端的 mise
 
 第 1 轮草稿把成员作为 mise 条目、版本写 `latest`。评审发现：
 
@@ -529,7 +516,7 @@ Windows：
 
 每个问题都有绕过办法，但合起来等于和每个厂商的设计对着干。Claude 还否决了 Homebrew、WinGet 和 npm 作为统一路线，因为它们都无法在三类平台上覆盖全部四个工具。Anthropic 的 README 把通过 npm 安装标为已废弃。
 
-### 测试
+### v0.9.0 历史测试计划
 
 - 在每个传入 chezmoi 数据的 fixture 中预置 `stacks.agents`。反例 fixture 仍然只在一个键上无效。已知位置：
   - `bootstrap/scripts/run-smoke-tests.sh`：普通选择、显式的全关覆盖、检查器和修复数据，以及桌面、备份和卸载配置。
@@ -548,7 +535,7 @@ Windows：
 - 检查：每个命令都能解析且 `--version` 退出码为 0 时通过；命令缺失时失败并给出修复提示；副本损坏时失败并显示其路径和退出码；Windows 的 `.cmd` 启动器算数，PowerShell 脚本 shim 不算；栈关闭时忽略清单。
 - Windows smoke：stub 安装器写入重定向的注册表。断言只存在于 fixture 注册表中的条目在 agent `Path` 刷新之后可见，并且一个不属于仓库的 `Path` 条目在卸载后保留。
 
-### 需要更新的文档
+### v0.9.0 历史文档计划
 
 - `docs/01-onboarding.md`：提示；`codex`、`claude` 和 `agy` 的登录；如何找到某个副本的归属；厂商卸载链接；Claude 的旧版迁移；关闭后的清理。
 - `docs/03-maintenance.md`：升级步骤与恢复；Windows 卸载对 `%USERPROFILE%\.local\bin` 的影响（B7）；依赖策略。写明 agent CLI 不锁版本、由厂商更新，并让基线刷新流程指向这条规则。

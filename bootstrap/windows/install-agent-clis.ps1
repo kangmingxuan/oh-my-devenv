@@ -1,4 +1,5 @@
-param([string]$ManifestPath)
+[CmdletBinding(PositionalBinding = $false)]
+param([string]$ManifestPath, [switch]$IncludeDesktop)
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -8,19 +9,45 @@ function Read-AgentManifest {
 
     $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     $lineNumber = 0
-    foreach ($line in [IO.File]::ReadAllLines($Path)) {
+    $rows = foreach ($line in [IO.File]::ReadAllLines([IO.Path]::GetFullPath($Path, $PWD.ProviderPath))) {
         $lineNumber++
         if ($line -match '^\s*#|^\s*$') { continue }
         $columns = @(($line -replace '#.*$' -split "`t") | ForEach-Object { $_.Trim(' ', "`r") })
-        if ($columns.Count -ne 3 -or $columns[0] -cnotmatch '^[A-Za-z0-9][A-Za-z0-9_.+-]*$' -or
-            $columns[1] -cnotmatch '^https://[^\s\x00-\x1f\x7f]+$' -or $columns[2] -cnotmatch '^https://[^\s\x00-\x1f\x7f]+$') {
-            throw "Invalid agent manifest '$Path' at line ${lineNumber}. Expected a command and two TAB-separated HTTPS URLs."
+        if ($columns.Count -ne 4 -or $columns[0] -cnotmatch '^[A-Za-z0-9][A-Za-z0-9_.+-]*$' -or
+            $columns[1] -cnotmatch '^https://[^\s\p{Cc}]+$' -or $columns[2] -cnotmatch '^https://[^\s\p{Cc}]+$' -or
+            $columns[3] -cnotin 'always', 'desktop') {
+            throw "Invalid agent manifest '$Path' at line ${lineNumber}. Expected four TAB-separated fields: command, two HTTPS URLs, and always or desktop."
         }
         if (-not $seen.Add($columns[0])) {
             throw "Invalid agent manifest '$Path' at line ${lineNumber}. Duplicate command '$($columns[0])'."
         }
-        @{ Name = $columns[0]; WindowsUrl = $columns[2] }
+        @{ Name = $columns[0]; WindowsUrl = $columns[2]; Scope = $columns[3] }
     }
+    if ($rows) { $rows }
+}
+
+function Get-AgentHostArchitecture {
+    [Runtime.InteropServices.RuntimeInformation]::OSArchitecture
+}
+
+function Get-AgentRowDecision {
+    param([hashtable]$Row, [switch]$IncludeDesktop)
+
+    if ($Row.Scope -ceq 'desktop' -and -not $IncludeDesktop) { return 'desktop-off' }
+    if ($Row.Name -cin 'herdr-core', 'herdr-app' -and
+        (Get-AgentHostArchitecture) -eq [Runtime.InteropServices.Architecture]::Arm64) { return 'Windows ARM64' }
+    'eligible'
+}
+
+function Test-AgentRowSelected {
+    param([hashtable]$Row, [switch]$IncludeDesktop)
+
+    $decision = Get-AgentRowDecision -Row $Row -IncludeDesktop:$IncludeDesktop
+    if ($decision -ceq 'eligible') { return $true }
+    if ($decision -cne 'desktop-off') {
+        Write-LogSkip -Message "Agent CLI $($Row.Name): skipped (unsupported architecture: $decision)."
+    }
+    $false
 }
 
 function Find-AgentCli {
@@ -92,13 +119,16 @@ function Invoke-AgentDownload {
 }
 
 function Install-AgentCli {
+    [CmdletBinding(PositionalBinding = $false)]
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '',
         Justification = 'Called from an explicit bootstrap apply or repair.')]
-    param([Parameter(Mandatory)][string]$ManifestPath)
+    param([Parameter(Mandatory)][string]$ManifestPath, [switch]$IncludeDesktop)
 
+    if (-not $PSBoundParameters.ContainsKey('IncludeDesktop')) { throw 'Specify -IncludeDesktop:$true or -IncludeDesktop:$false.' }
     $rows = @(Read-AgentManifest -Path $ManifestPath)
     # Callers with a selected Go stack seed its managed entries before this refresh.
     foreach ($row in $rows) {
+        if (-not (Test-AgentRowSelected -Row $row -IncludeDesktop:$IncludeDesktop)) { continue }
         Update-AgentPath
         $name = $row.Name
         $launcher = Find-AgentCli -Name $name
@@ -121,26 +151,34 @@ function Install-AgentCli {
     }
 }
 
-function Confirm-AgentCli {
-    param([string]$ManifestPath)
+function Get-AgentCliVersion {
+    param([Parameter(Mandatory)][string]$Launcher)
 
+    $result = Invoke-NativeCommand -Executable $Launcher -Arguments '--version' -CloseStandardInput -AllowFailure
+    if ($result.ExitCode -ne 0) {
+        throw (ConvertTo-NativeCommandException -Message "'$Launcher --version' failed with exit $($result.ExitCode). Repair that copy with its installer." -Result $result)
+    }
+    if ($result.Stderr) { Write-LogStderr -Message $result.Stderr.TrimEnd("`r`n") }
+    $result.Stdout.TrimEnd("`r`n")
+}
+
+function Confirm-AgentCli {
+    [CmdletBinding(PositionalBinding = $false)]
+    param([Parameter(Mandatory)][string]$ManifestPath, [switch]$IncludeDesktop)
+
+    if (-not $PSBoundParameters.ContainsKey('IncludeDesktop')) { throw 'Specify -IncludeDesktop:$true or -IncludeDesktop:$false.' }
     $rows = @(Read-AgentManifest -Path $ManifestPath)
     foreach ($row in $rows) {
+        if (-not (Test-AgentRowSelected -Row $row -IncludeDesktop:$IncludeDesktop)) { continue }
         $launcher = Find-AgentCli -Name $row.Name
         if (-not $launcher) {
-            $helper = $PSCommandPath.Replace("'", "''")
-            $manifestArgument = $ManifestPath.Replace("'", "''")
-            Write-LogNext -Message "Run & '$helper' '$manifestArgument' to install missing agent CLIs."
+            $helper = [Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent([IO.Path]::GetFullPath($PSCommandPath))
+            $manifestArgument = [Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent([IO.Path]::GetFullPath($ManifestPath, $PWD.ProviderPath))
+            $flag = $IncludeDesktop.IsPresent.ToString().ToLowerInvariant()
+            Write-LogNext -Message "Run & '$helper' -ManifestPath '$manifestArgument' -IncludeDesktop:`$$flag to install missing agent CLIs."
             throw "Agent CLI '$($row.Name)' was not found on Path."
         }
-        # Calling the resolved path supports both native applications and .cmd launchers.
-        $PSNativeCommandUseErrorActionPreference = $false
-        $version = & $launcher '--version'
-        if ($LASTEXITCODE -ne 0) {
-            throw (ConvertTo-NativeCommandException -Message "'$launcher --version' failed with exit $LASTEXITCODE. Repair that copy with its installer." `
-                -Result @{ ExitCode = $LASTEXITCODE; Stdout = $version -join "`n" })
-        }
-        Write-LogOk -Name $row.Name -Detail ($version -join "`n")
+        Write-LogOk -Name $row.Name -Detail (Get-AgentCliVersion -Launcher $launcher)
     }
 }
 
@@ -153,7 +191,8 @@ if ($MyInvocation.InvocationName -ne '.') {
     }
     if ($PSVersionTable.PSVersion -lt [version]'7.6') { throw 'PowerShell 7.6 or later is required.' }
     if (-not $ManifestPath) { throw 'Specify the agent-clis.txt manifest path.' }
+    if (-not $PSBoundParameters.ContainsKey('IncludeDesktop')) { throw 'Specify -IncludeDesktop:$true or -IncludeDesktop:$false.' }
     $goStackPath = Join-Path $HOME '.config/oh-my-devenv/powershell/stack-go.txt'
     Update-AgentPath -Go:(Read-ManagedGoStack -Path $goStackPath)
-    Install-AgentCli -ManifestPath $ManifestPath
+    Install-AgentCli -ManifestPath $ManifestPath -IncludeDesktop:$IncludeDesktop
 }

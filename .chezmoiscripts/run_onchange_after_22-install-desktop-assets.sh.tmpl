@@ -1,5 +1,5 @@
 {{- $packageManager := includeTemplate "system-package-manager" . -}}
-{{- if .desktopBaseline -}}
+{{- if eq (includeTemplate "desktop-baseline" .) "true" -}}
 {{- $isSupportedDesktop := eq (includeTemplate "desktop-platform-supported" .) "true" -}}
 #!/bin/bash
 {{ includeTemplate "common-bootstrap-hashes" . }}

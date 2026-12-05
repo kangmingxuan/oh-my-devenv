@@ -1,5 +1,6 @@
-# Command	Unix installer	Windows installer
-codex	https://chatgpt.com/codex/install.sh	https://chatgpt.com/codex/install.ps1
-claude	https://claude.ai/install.sh	https://claude.ai/install.ps1
-agy	https://antigravity.google/cli/install.sh	https://antigravity.google/cli/install.ps1
-herdr	https://herdr.dev/install.sh	https://herdr.dev/install.ps1
+# Command	Unix installer	Windows installer	Scope
+codex	https://chatgpt.com/codex/install.sh	https://chatgpt.com/codex/install.ps1	always
+claude	https://claude.ai/install.sh	https://claude.ai/install.ps1	always
+agy	https://antigravity.google/cli/install.sh	https://antigravity.google/cli/install.ps1	always
+herdr-core	https://releases.herdr.dev/core/install.sh	https://releases.herdr.dev/core/install.ps1	always
+herdr-app	https://releases.herdr.dev/app/install.sh	https://releases.herdr.dev/app/install.ps1	desktop

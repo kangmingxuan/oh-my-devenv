@@ -34,6 +34,18 @@ for guard_key in $full_stacks; do
   done
 done
 
+for guard_agents in true false; do
+  {
+    printf '[data]\ndesktopBaseline = "false"\n'
+    stack_fixture_data toml false "agents=$guard_agents"
+  } >"$guard_config"
+  expect_failure "$tmp_dir/desktop-guard.err" chezmoi --config="$guard_config" --source="$guard_source" \
+    --destination="$guard_home" --persistent-state="$tmp_dir/stack-guard.boltdb" apply
+  assert_file_contains "$tmp_dir/desktop-guard.err" "requires a boolean desktopBaseline. Run 'chezmoi init' first."
+  [[ ! -e "$guard_home/.stack-guard" && ! -e "$guard_home/.hook-ran" ]] \
+    || fail_test "invalid desktopBaseline reached managed writes or a before hook with agents=$guard_agents"
+done
+
 # Synthetic chezmoi platform data for boundary renders. --override-data merges
 # into the host data, so every osRelease field the templates read is explicit.
 darwin_chezmoi_data='{"os":"darwin","osRelease":null,"kernel":null}'
@@ -953,6 +965,33 @@ for hook_platform in "${hook_platforms[@]}" "windows|$windows_chezmoi_data"; do
   platform_data="${hook_platform#*|}"
   platform_override="$(desktop_override_data "$platform_data")"
 
+  agent_extension='sh'
+  if [[ "$hook_platform_name" == windows ]]; then agent_extension=ps1; fi
+  for agent_enabled in true false; do
+    agent_stacks="$(stack_fixture_data json true "agents=$agent_enabled")"
+    for desktop_requested in true false; do
+      agent_render="$tmp_dir/agent-$hook_platform_name-$agent_enabled-$desktop_requested"
+      chezmoi --source="$repo_root" --override-data "{\"stacks\":$agent_stacks,\"desktopBaseline\":$desktop_requested,\"chezmoi\":$platform_data}" \
+        execute-template --file "$repo_root/.chezmoiscripts/run_onchange_after_51-install-agent-clis.$agent_extension.tmpl" >"$agent_render"
+      if [[ "$agent_enabled" == false ]]; then
+        [[ ! -s "$agent_render" ]] || fail_test "Hook 51 rendered for agents-off $hook_platform_name"
+      elif [[ "$hook_platform_name" == windows ]]; then
+        assert_file_contains "$agent_render" "-IncludeDesktop:\$$desktop_requested"
+      else
+        effective=false
+        case "$hook_platform_name" in ubuntu|arch|macos) effective="$desktop_requested" ;; esac
+        assert_file_contains "$agent_render" "# Requested desktopBaseline=$desktop_requested"
+        assert_file_contains "$agent_render" "agent-clis.txt\" '$effective'"
+      fi
+    done
+  done
+  if [[ "$hook_platform_name" == ubuntu || "$hook_platform_name" == windows ]]; then
+    expect_failure "$tmp_dir/invalid-agent-desktop.err" chezmoi --source="$repo_root" \
+      --override-data "{\"stacks\":$full_stacks_json,\"desktopBaseline\":\"false\",\"chezmoi\":$platform_data}" \
+      execute-template --file "$repo_root/.chezmoiscripts/run_onchange_after_51-install-agent-clis.$agent_extension.tmpl"
+    assert_file_contains "$tmp_dir/invalid-agent-desktop.err" 'boolean desktopBaseline'
+  fi
+
   if [[ "$hook_platform_name" == windows ]]; then
     mise_hash_label='mise config'
     stack_templates=(
@@ -1328,7 +1367,7 @@ check_quoted_hook() {
       record_quoted_invocation "$quoted_bin/mise" which go
       record_quoted_invocation "$quoted_bin/go" env GOBIN
       phase_message='Installing agent CLIs...'
-      record_quoted_invocation "$quoted_scripts/install-agent-clis.sh" "$quoted_manifests/ecosystem/agent-clis.txt"
+      record_quoted_invocation "$quoted_scripts/install-agent-clis.sh" "$quoted_manifests/ecosystem/agent-clis.txt" true
       ;;
     55-*)
       record_quoted_invocation "$quoted_bin/mise" which go
@@ -1500,10 +1539,12 @@ cp "$script_dir"/{ci-apply,common,go-path,install-agent-clis,local-overlays,stac
 cp -R "$repo_root/bootstrap/manifests" "$ci_probe/bootstrap/"
 mkdir -p "$ci_probe/dot_local/share/oh-my-devenv"
 map_smoke_brew_prefixes "$xdg_resolver" "$ci_probe" >"$ci_probe/dot_local/share/oh-my-devenv/xdg.sh"
-printf 'fixture-cli\thttps://example.com/install.sh\thttps://example.com/install.ps1\n' \
+printf '%s\n' $'fixture-core\thttps://installer.invalid/sh\thttps://installer.invalid/ps1\talways' \
+  $'fixture-ui\thttps://installer.invalid/sh\thttps://installer.invalid/ps1\tdesktop' \
   >"$ci_probe/bootstrap/manifests/ecosystem/agent-clis.txt"
 cat >"$ci_probe_scripts/check.sh" <<'EOF'
 #!/bin/bash
+echo '==> Running environment checks...'
 [[ ! -f "$HOME/uninstalled" ]]
 EOF
 cat >"$ci_probe_scripts/uninstall.sh" <<'EOF'
@@ -1516,22 +1557,18 @@ set -euo pipefail
 case "$1" in
   execute-template) exit 0 ;;
   apply)
-    if [[ -n "${CI_PROBE_DESKTOP_LOG:-}" ]]; then
-      backup="$HOME/.local/state/chezmoi-first-run-backup/fixture$HOME"
-      if [[ -f "$HOME/uninstalled" ]]; then
-        rm "$HOME/uninstalled"
-        if [[ "${CI_PROBE_SKIP_RESTORE:-}" != true ]]; then
-          cat "$CI_PROBE_DESKTOP_LOG"
-        fi
-      elif [[ ! -d "$backup" ]]; then
-        mkdir -p "$backup/.config/mise"
-        cp "$HOME/.zshrc" "$backup/"
-        cp "$HOME/.config/mise/config.toml" "$backup/.config/mise/"
-        cat "$CI_PROBE_DESKTOP_LOG"
+    backup="$HOME/.local/state/chezmoi-first-run-backup/fixture$HOME"
+    if [[ -f "$HOME/uninstalled" || ! -d "$backup" ]]; then
+      if [[ ! -f "$HOME/uninstalled" || "${CI_PROBE_SKIP_RESTORE:-}" != true ]]; then
+        cat "${CI_PROBE_DESKTOP_LOG:-/dev/null}"
       fi
+      rm -f "$HOME/uninstalled"
+      mkdir -p "$backup/.config/mise"
+      cp "$HOME/.zshrc" "$backup/"
+      cp "$HOME/.config/mise/config.toml" "$backup/.config/mise/"
+      cat "${CI_PROBE_AGENT_LOG:-/dev/null}"
     fi
-    printf '%s\n' 'Installing shell completions...' 'All checks passed.' \
-      'Agent CLI fixture-cli: installed; launcher fixture-cli'
+    printf '%s\n' 'Installing shell completions...' 'All checks passed.'
     ;;
   --source=*)
     [[ "$2 $3" == 'state get-bucket' && -f "$HOME/uninstalled" ]]
@@ -1544,7 +1581,7 @@ cat >"$ci_probe_bin/env" <<'EOF'
 #!/bin/bash
 [[ "$1" == -i && "$2" == HOME=* && "$3" == PATH=* ]] || exit 1
 printf '%s\n' "${3#PATH=}" >"$HOME/probe-path"
-exit 7
+printf '%s\n' "${!#}" >>"$HOME/probe-names"
 EOF
 chmod +x "$ci_probe_bin"/{chezmoi,env}
 run_ci_desktop_probe() {
@@ -1568,11 +1605,62 @@ expect_failure "$ci_probe/desktop-restore.err" run_ci_desktop_probe restore-skip
   "$tmp_dir/quoted-ubuntu-$desktop_hook_template.out" true
 assert_file_contains "$ci_probe/desktop-restore.err" 'apply-restore.log.'
 assert_file_contains "$ci_probe/desktop-restore.err" 'the desktop installation branch did not run'
-expect_failure "$ci_probe/ci.err" env -i CI=true HOME="$ci_probe_home" TMPDIR="$ci_probe" \
-  GOPATH="$ci_probe_home/custom-go" PATH="$ci_probe_home/go/bin:$ci_probe_home/custom-go/bin:$ci_probe_bin:/usr/bin:/bin" \
-  bash "$ci_probe_scripts/ci-apply.sh" false true
-[[ -f "$ci_probe_home/probe-path" && "$(<"$ci_probe_home/probe-path")" == "$ci_probe_bin:/usr/bin:/bin" ]] \
-  || fail_test 'CI fresh shell PATH must omit both the inherited Go bin and the clean-shell Go bin'
+run_ci_agent_probe() {
+  local fixture_home="$ci_probe/$1" desktop="$2" log="$3"
+  mkdir -p "$fixture_home/core" "$fixture_home/go/bin" "$fixture_home/custom-go/bin"
+  ln -s "$fixture_home/core" "$fixture_home/core-alias"
+  env -i CI=true HOME="$fixture_home" TMPDIR="$ci_probe" HC_INSTALL_DIR="$fixture_home/core" GOPATH="$fixture_home/custom-go" \
+    PATH="$fixture_home/go/bin:$fixture_home/custom-go/bin:$fixture_home/core:$fixture_home/core-alias:$ci_probe_bin:/usr/bin:/bin" \
+    CI_PROBE_DESKTOP_LOG="$tmp_dir/quoted-ubuntu-$desktop_hook_template.out" CI_PROBE_AGENT_LOG="$log" \
+    bash "$ci_probe_scripts/ci-apply.sh" "$desktop" true
+}
+for selection in false true; do
+  agent_log="$ci_probe/agents-$selection.log"
+  {
+    echo '==> Installing agent CLIs...'
+    echo '==> Vendor setup...'
+    echo '  [ok] Agent CLI fixture-core: installed; launcher fixture-core'
+    if [[ "$selection" == true ]]; then echo '  [info] Agent CLI fixture-ui: skipped installer; launcher fixture-ui'; fi
+    echo '==> Installing shell completions...'
+    echo '==> Running environment checks...'
+    echo '  [ok] fixture-core version'
+    if [[ "$selection" == true ]]; then echo '  [ok] fixture-ui version'; fi
+  } >"$agent_log"
+  run_ci_agent_probe "agents-$selection" "$selection" "$agent_log" >"$ci_probe/round-trip-$selection.log" 2>&1
+  expected_names='fixture-core'
+  if [[ "$selection" == true ]]; then expected_names+=$'\nfixture-ui'; fi
+  [[ "$(<"$ci_probe/agents-$selection/probe-path")" == "$ci_probe_bin:/usr/bin:/bin" &&
+     "$(<"$ci_probe/agents-$selection/probe-names")" == "$expected_names" ]] || fail_test 'Wrong fresh-shell PATH or probe list'
+done
+expect_failure "$ci_probe/missing-install.err" run_ci_agent_probe missing-install true "$ci_probe/agents-false.log"
+assert_file_contains "$ci_probe/missing-install.err" 'Hook 60 did not confirm fixture-ui.'
+expect_failure "$ci_probe/unexpected-agent.err" run_ci_agent_probe unexpected-agent false "$ci_probe/agents-true.log"
+assert_file_contains "$ci_probe/unexpected-agent.err" 'Unexpected desktop exclusion or activity for fixture-ui.'
+sed '/fixture-ui: skipped installer/d' "$ci_probe/agents-true.log" >"$ci_probe/no-install.log"
+expect_failure "$ci_probe/no-install.err" run_ci_agent_probe no-install true "$ci_probe/no-install.log"
+assert_file_contains "$ci_probe/no-install.err" 'Hook 51 did not record an install or skip for fixture-ui.'
+
+# Use the adapter's public command only in a synthetic inventory. Keep the runner's
+# desktop branch selected and vary native architecture independently of Hook 22.
+printf '%s\n' $'herdr-app\thttps://fixture.invalid/sh\thttps://fixture.invalid/ps1\tdesktop' \
+  >>"$ci_probe/bootstrap/manifests/ecosystem/agent-clis.txt"
+cat >"$ci_probe_bin/uname" <<'EOF'
+#!/bin/bash
+case "$1" in -s) echo Darwin ;; -m) echo x86_64 ;; esac
+EOF
+printf '#!/bin/sh\nexit 1\n' >"$ci_probe_bin/sysctl"
+chmod +x "$ci_probe_bin/"{uname,sysctl}
+skip_notice='  [skip] Agent CLI herdr-app: skipped (unsupported architecture: macOS Intel x86_64).'
+awk -v notice="$skip_notice" '/^==> (Installing agent CLIs|Running environment checks)/ { print; print notice; next } { print }' \
+  "$ci_probe/agents-true.log" >"$ci_probe/intel.log"
+run_ci_agent_probe intel true "$ci_probe/intel.log" >"$ci_probe/intel-round-trip.log" 2>&1
+[[ "$(<"$ci_probe/intel/probe-names")" == $'fixture-core\nfixture-ui' ]] || fail_test 'Fresh shell probed the excluded Intel GUI'
+for missing_phase in 'Installing agent CLIs' 'Running environment checks'; do
+  awk -v phase="$missing_phase" '/^==> / { ignore = index($0, phase) } !(ignore && /unsupported architecture/)' \
+    "$ci_probe/intel.log" >"$ci_probe/one-skip.log"
+  expect_failure "$ci_probe/missing-skip.err" run_ci_agent_probe "missing-$missing_phase" true "$ci_probe/one-skip.log"
+  assert_file_contains "$ci_probe/missing-skip.err" 'Unexpected or unconfirmed architecture exclusion for herdr-app'
+done
 
 # The runtime hook finds mise through the resolved shim directory before any
 # runtime exists and without GOBIN.

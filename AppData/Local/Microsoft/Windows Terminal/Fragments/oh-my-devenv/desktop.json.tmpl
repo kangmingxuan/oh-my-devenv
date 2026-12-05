@@ -1,4 +1,4 @@
-{{- if (index . "desktopBaseline") -}}
+{{- if eq (includeTemplate "desktop-baseline" .) "true" -}}
 {
   "profiles": [
     {

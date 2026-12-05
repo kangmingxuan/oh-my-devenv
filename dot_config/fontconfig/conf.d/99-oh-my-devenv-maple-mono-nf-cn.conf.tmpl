@@ -1,4 +1,4 @@
-{{- if and .desktopBaseline (eq (includeTemplate "desktop-platform-supported" .) "true") (eq .chezmoi.os "linux") (eq (get .chezmoi.osRelease "id") "ubuntu") -}}
+{{- if and (eq (includeTemplate "desktop-baseline" .) "true") (eq (includeTemplate "desktop-platform-supported" .) "true") (eq .chezmoi.os "linux") (eq (get .chezmoi.osRelease "id") "ubuntu") -}}
 <?xml version="1.0"?>
 <!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">
 <fontconfig>
