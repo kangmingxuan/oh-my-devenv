@@ -877,6 +877,150 @@ Describe 'Managed file listing' {
     }
 }
 
+Describe 'Lazy native completions' {
+    BeforeEach {
+        $source = Join-Path $PSScriptRoot '../../../dot_config/oh-my-devenv/powershell'
+        foreach ($file in 'profile.ps1', 'completions.ps1') {
+            [IO.File]::Copy((Join-Path $source $file), (Join-Path $TestDrive $file), $true)
+        }
+        [IO.File]::WriteAllText((Join-Path $TestDrive 'environment.ps1'), @'
+function Read-ManagedGoStack { param([string]$Path) $false }
+function Get-ManagedProfilePathEntry { param([switch]$Go) }
+function ConvertTo-PathKey { param([string]$Path) $Path }
+function Get-PathApplication { param([string]$Name, [switch]$Optional) }
+'@)
+        . (Join-Path $source 'completions.ps1')
+        $directory = [IO.Directory]::CreateDirectory((Get-PowerShellCompletionDirectory $TestDrive)).FullName
+        $header = (Get-PowerShellCompletionMarker) + "`n"
+        $runner = Join-Path $TestDrive 'run.ps1'
+        $child = @{
+            Executable = (Get-Process -Id $PID).Path
+            Arguments = @('-NoProfile', '-File', $runner)
+            Environment = @{
+                OH_MY_DEVENV_PROBE_PROMPT = '1'
+                OH_MY_DEVENV_PROBE_COMPLETION_LOCAL_DATA = $TestDrive
+            }
+            TimeoutSeconds = 30
+        }
+    }
+
+    It 'loads once on the first Tab, retains helpers, and reads the updated script on profile reload' {
+        $completion = Join-Path $directory 'fixturecmd.ps1'
+        [IO.File]::WriteAllText($completion, $header + @'
+$null = @{}.MissingProperty # Upstream scripts can depend on the default strict mode.
+$global:fixtureLoads++
+$fixtureSubcommand = 'original'
+function Get-FixtureSubcommand { $fixtureSubcommand }
+Register-ArgumentCompleter -Native -CommandName fixturecmd -ScriptBlock {
+    param($word, $ast, $cursor)
+    $tip = "$word|$($ast.Extent.StartScriptPosition.GetFullScript())|$cursor"
+    [Management.Automation.CompletionResult]::new((Get-FixtureSubcommand), 'fixture', 'ParameterValue', $tip)
+}
+'@)
+        [IO.File]::WriteAllText($runner, @'
+param($Completion)
+$ErrorActionPreference = 'Stop'
+$global:fixtureLoads = 0
+$cases = @(
+    @{ Line = 'fixturecmd '; Word = ''; Cursor = 11 }
+    @{ Line = '  echo hi; fixturecmd ''two words'' sub tail'; Word = 'sub'; Cursor = 37 }
+    @{ Line = 'fixturecmd.exe sub'; Word = 'sub'; Cursor = 18 }
+)
+foreach ($case in $cases) {
+    $before = $global:fixtureLoads
+    . (Join-Path $PSScriptRoot 'profile.ps1')
+    if ($env:OH_MY_DEVENV_COMPLETIONS_LOADED -cne '1' -or $global:fixtureLoads -ne $before) { throw 'Expected lazy registration.' }
+    $expected = if ($before -eq 0) { 'original' } else { 'updated' }
+    foreach ($press in 1..2) {
+        $result = (TabExpansion2 $case.Line $case.Cursor).CompletionMatches
+        $tip = "$($case.Word)|$($case.Line)|$($case.Cursor)"
+        if ($result.Count -ne 1 -or $result[0].CompletionText -cne $expected -or $result[0].ResultType -ne 'ParameterValue' -or
+            $result[0].ToolTip -cne $tip -or $global:fixtureLoads -ne ($before + 1)) { throw "Incorrect Tab $press for '$tip'." }
+    }
+    $null = @{}.MissingProperty # The profile and the first Tab must preserve the caller's strict mode.
+    [IO.File]::WriteAllText($Completion, [IO.File]::ReadAllText($Completion).Replace("'original'", "'updated'"))
+}
+'@)
+        $child.Arguments += $completion
+        (Invoke-NativeCommand @child).Stderr | Should -BeNullOrEmpty
+    }
+
+    It 'preserves both suppressed and ordinary filename completion on the first and second Tab' {
+        [IO.File]::WriteAllText((Join-Path $directory 'fixturecmd.ps1'), $header + @'
+Register-ArgumentCompleter -CommandName fixturecmd -ScriptBlock {
+    param($word)
+    $global:fixtureCalls++
+    if (-not $word) { '' } # Cobra emits an empty string to suppress filename completion.
+}
+'@)
+        $working = [IO.Directory]::CreateDirectory((Join-Path $TestDrive 'files')).FullName
+        [IO.File]::WriteAllText((Join-Path $working 'alpha.txt'), '')
+        $child.WorkingDirectory = $working
+        [IO.File]::WriteAllText($runner, @'
+$ErrorActionPreference = 'Stop'
+foreach ($word in '', 'alpha') {
+    . (Join-Path $PSScriptRoot 'profile.ps1')
+    $global:fixtureCalls = 0
+    $line = "fixturecmd $word"
+    foreach ($press in 1..2) {
+        $result = TabExpansion2 $line $line.Length -ErrorAction SilentlyContinue
+        $items = @(if ($result) { $result.CompletionMatches })
+        if ($global:fixtureCalls -ne $press) { throw "Fixture completer missed Tab $press." }
+        if ($word) {
+            if ($items.Count -ne 1 -or $items[0].ResultType -ne 'ProviderItem' -or $items[0].ListItemText -cne 'alpha.txt') {
+                throw "Expected alpha.txt on Tab $press."
+            }
+        } elseif ($items.Count) { throw "Suppressed Tab $press returned '$($items.CompletionText)'." }
+    }
+}
+'@)
+        (Invoke-NativeCommand @child).Stderr | Should -BeNullOrEmpty
+    }
+
+    It 'disarms a loader before a script requests nested completion without registering a replacement' {
+        [IO.File]::WriteAllText((Join-Path $directory 'fixturecmd.ps1'), $header + @'
+$global:fixtureLoads++
+if ($global:fixtureLoads -gt 1) { throw 'Re-entered the same completion script.' }
+$null = TabExpansion2 'fixturecmd ' 11
+'@)
+        [IO.File]::WriteAllText($runner, @'
+$global:fixtureLoads = 0
+. (Join-Path $PSScriptRoot 'profile.ps1')
+foreach ($press in 1..2) {
+    $null = TabExpansion2 'fixturecmd ' 11
+    if ($global:fixtureLoads -ne 1) { throw "Unexpected load count after Tab $press." }
+}
+'@)
+        (Invoke-NativeCommand @child).Stderr | Should -BeNullOrEmpty
+    }
+
+    It 'skips a file that loses its ownership marker before first Tab' {
+        $completion = Join-Path $directory 'fixturecmd.ps1'
+        [IO.File]::WriteAllText($completion, $header + '# owned')
+        [IO.File]::WriteAllText($runner, @'
+param($Completion)
+. (Join-Path $PSScriptRoot 'profile.ps1')
+[IO.File]::WriteAllText($Completion, '$global:fixtureLoaded = $true')
+$null = TabExpansion2 'fixturecmd ' 11
+if ($global:fixtureLoaded) { throw 'Loaded an unowned script.' }
+'@)
+        $child.Arguments += $completion
+        (Invoke-NativeCommand @child).Stderr | Should -BeNullOrEmpty
+    }
+
+    It 'skips completion registration in a redirected script host' {
+        $child.Environment.OH_MY_DEVENV_PROBE_PROMPT = $null
+        [IO.File]::AppendAllText((Join-Path $TestDrive 'completions.ps1'), "`nthrow 'Redirected profile invoked the loader.'")
+        [IO.File]::WriteAllText($runner, @'
+$ErrorActionPreference = 'Stop'
+if (-not [Console]::IsOutputRedirected) { throw 'Expected redirected output.' }
+. (Join-Path $PSScriptRoot 'profile.ps1')
+if ($env:OH_MY_DEVENV_COMPLETIONS_LOADED) { throw 'Redirected profile registered completions.' }
+'@)
+        (Invoke-NativeCommand @child).Stderr | Should -BeNullOrEmpty
+    }
+}
+
 Describe 'Profile line' {
     BeforeEach {
         $profileFile = Join-Path $TestDrive 'redirected Documents/profile.ps1'

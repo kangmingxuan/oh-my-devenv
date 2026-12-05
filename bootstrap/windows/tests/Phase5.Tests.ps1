@@ -336,7 +336,9 @@ param([string]$CompletionProbe)
 $ErrorActionPreference = 'Stop'
 if (-not [Console]::IsOutputRedirected) { throw 'Expected redirected output.' }
 . (Join-Path $PSScriptRoot 'profile.ps1')
-[Console]::WriteLine($env:OH_MY_DEVENV_COMPLETION_FIXTURE)
+if ($env:OH_MY_DEVENV_COMPLETION_FIXTURE) { throw 'The profile sourced a completion during startup.' }
+$null = TabExpansion2 'fixture-user ' 13
+if ($env:OH_MY_DEVENV_COMPLETION_FIXTURE) { throw 'Tab sourced an unowned completion.' }
 if ($env:OH_MY_DEVENV_PROBE_PROMPT -ceq '1') {
     $probed = @(& $CompletionProbe -Names @('uv'))
     if ($probed.Count -ne 1 -or $probed[0] -cne 'uv') { throw 'Expected one probe of uv.' }
@@ -346,9 +348,10 @@ if ($env:OH_MY_DEVENV_PROBE_PROMPT -ceq '1') {
         throw 'The profile left completion loader variables in scope.'
     }
 }
+[Console]::WriteLine($env:OH_MY_DEVENV_COMPLETION_FIXTURE)
 '@)
-        [IO.File]::WriteAllText($unowned, "$marker unexpected-suffix`nthrow 'Loaded a script whose marker has a suffix.'")
-        [IO.File]::WriteAllText($stale, "$marker`n" + @'
+        [IO.File]::WriteAllText($unowned, "$marker unexpected-suffix`n" + '$env:OH_MY_DEVENV_COMPLETION_FIXTURE = ''unowned''')
+        [IO.File]::WriteAllText((Join-Path $directory 'uv.ps1'), "$marker`n" + @'
 $env:OH_MY_DEVENV_COMPLETION_FIXTURE = 'loaded'
 function Get-FixtureCompletion { 'tool' }
 Register-ArgumentCompleter -Native -CommandName 'uv' -ScriptBlock { Get-FixtureCompletion }

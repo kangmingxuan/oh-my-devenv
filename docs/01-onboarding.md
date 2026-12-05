@@ -375,9 +375,9 @@ when its application is absent from `PATH`. Each inventory command must have a P
 adapter. If no shipped script exists, apply runs the generator and fails if it
 fails or returns empty or invalid PowerShell. Hook 55 reads the shipped script
 or runs the generator on every apply. It writes missing or changed files.
-Open a new interactive PowerShell
-7.6 or later (`pwsh`) terminal with profile loading enabled to load the scripts
-in `%LOCALAPPDATA%\oh-my-devenv\completions\powershell`.
+Open a new interactive PowerShell 7.6 or later (`pwsh`) terminal with profile
+loading enabled. The first Tab for each managed command loads its script from
+`%LOCALAPPDATA%\oh-my-devenv\completions\powershell`.
 
 ### Desktop option
 

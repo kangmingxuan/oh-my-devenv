@@ -186,26 +186,17 @@ if ($env:OH_MY_DEVENV_PROBE_PROMPT -ceq '1' -or
         $syncDirectory.Invoke($null, $null)
     }
 
-    $ohMyDevenvCompletionErrorAction = $ErrorActionPreference
-    try {
+    & {
+        Set-StrictMode -Version Latest
         $ErrorActionPreference = 'Stop'
-        $ohMyDevenvCompletionFiles = @(& {
-            . (Join-Path $PSScriptRoot 'completions.ps1')
-            $localData = if ($env:OH_MY_DEVENV_PROBE_PROMPT -ceq '1' -and $env:OH_MY_DEVENV_PROBE_COMPLETION_LOCAL_DATA) {
-                $env:OH_MY_DEVENV_PROBE_COMPLETION_LOCAL_DATA
-            } else {
-                [Environment]::GetFolderPath('LocalApplicationData')
-            }
-            Get-OwnedPowerShellCompletion -Directory (Get-PowerShellCompletionDirectory -LocalData $localData)
-        })
-        # Completers can call functions defined by their scripts after startup.
-        foreach ($ohMyDevenvCompletionFile in $ohMyDevenvCompletionFiles) {
-            . $ohMyDevenvCompletionFile.FullName
+        . (Join-Path $PSScriptRoot 'completions.ps1')
+        $localData = if ($env:OH_MY_DEVENV_PROBE_PROMPT -ceq '1' -and $env:OH_MY_DEVENV_PROBE_COMPLETION_LOCAL_DATA) {
+            $env:OH_MY_DEVENV_PROBE_COMPLETION_LOCAL_DATA
+        } else {
+            [Environment]::GetFolderPath('LocalApplicationData')
         }
+        Register-OwnedPowerShellCompletion -LocalData $localData
         $env:OH_MY_DEVENV_COMPLETIONS_LOADED = '1'
-    } finally {
-        $ErrorActionPreference = $ohMyDevenvCompletionErrorAction
-        Remove-Variable -Name ohMyDevenvCompletionErrorAction, ohMyDevenvCompletionFiles, ohMyDevenvCompletionFile -ErrorAction SilentlyContinue
     }
 }
 
