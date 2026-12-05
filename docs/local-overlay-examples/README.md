@@ -132,8 +132,9 @@ it writes a project-local `mise.local.toml` in the current directory.
 
 The managed `~/.gitconfig` sets your default identity and the portable diff,
 fetch, and merge defaults in [`dot_gitconfig.tmpl`](../../dot_gitconfig.tmpl).
-Git 2.35 or newer supports the `zdiff3` conflict style. The managed config
-loads the local Git include last, so it can override all three defaults.
+Git 2.35 or newer is required for the `zdiff3` conflict style; on Git 2.35 or
+newer, the managed config loads the local Git include last so it can override
+all three defaults.
 
 On Windows, use the user-owned Git include to
 [select System32 OpenSSH](../05-windows-dev-setup.md#git-ssh-on-windows) if you want
