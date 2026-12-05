@@ -37,3 +37,40 @@ function Get-OwnedPowerShellCompletion {
                 (Test-OwnedPowerShellCompletion -Path $_.FullName) }
     }
 }
+
+function Register-OwnedPowerShellCompletion {
+    param([Parameter(Mandatory)][string]$LocalData)
+
+    $directory = Get-PowerShellCompletionDirectory -LocalData $LocalData
+    foreach ($file in Get-OwnedPowerShellCompletion -Directory $directory) {
+        Register-ArgumentCompleter -Native -CommandName $file.BaseName -ScriptBlock {
+            # Native completers receive the partial word, command AST, and absolute cursor offset.
+            $null, $commandAst, $cursorPosition = $args
+            # Disarm before loading. A missing or broken registration cannot re-enter this loader.
+            Register-ArgumentCompleter -Native -CommandName $file.BaseName -ScriptBlock {}
+            . (Join-Path $PSScriptRoot 'completions.ps1')
+            $null = Get-PowerShellCompletionDirectory -LocalData $LocalData
+            if (-not (Test-OwnedPowerShellCompletion -Path $file.FullName)) { return }
+
+            # The registered block retains this module's session scope, including its helpers.
+            $null = New-Module -ArgumentList $file.FullName -ScriptBlock {
+                param($path)
+                Set-StrictMode -Off
+                . $path
+            }
+            $line = $commandAst.Extent.StartScriptPosition.GetFullScript()
+            try {
+                $result = TabExpansion2 -inputScript $line -cursorColumn $cursorPosition
+            } catch [Management.Automation.MethodInvocationException] {
+                # Cobra returns '' to suppress filenames. PowerShell rejects it as completion text.
+                $cause = $_.Exception.InnerException
+                if ($cause -is [Management.Automation.PSArgumentNullException] -and $cause.ParamName -ceq 'completionText') {
+                    return ''
+                }
+                throw
+            }
+            if ($null -eq $result) { return '' }
+            $result.CompletionMatches
+        }.GetNewClosure()
+    }
+}

@@ -17,6 +17,8 @@ versioning and release policy lives in
   `zdiff3` before reaching later includes. On Git 2.35 or newer, the
   [local Git include](docs/local-overlay-examples/README.md#git-configuration-and-hooks)
   can override all three defaults.
+- Interactive PowerShell starts faster on Windows. It loads each managed
+  command's completion script on the first Tab for that command.
 
 ### Fixed
 
