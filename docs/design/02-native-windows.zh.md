@@ -265,7 +265,9 @@ chezmoi 的 `selected-manifest-rows` 模板 partial 会校验条目，供 hook 5
 
 交互式会话和提示符探针将 mise 和 zoxide 生成的初始化脚本缓存在 `%LOCALAPPDATA%\oh-my-devenv\cache\powershell`。每个条目记录生成器、参数和输入的指纹，以及脚本的校验和。WinGet 链接使用解析后的目标文件标识。每次交互式加载或运行提示符探针时，profile 都在本地 overlay 之前同步调用 Oh My Posh。zoxide 为最终的提示符注册目录跟踪。未启用提示符探针时，重定向的脚本宿主直接运行 mise 和 zoxide，并跳过 Oh My Posh。
 
-mise 缓存依赖启动时的 `PATH` 和全局 TOML 配置文件的内容。继承了 mise 会话状态、使用项目自定义设置，或将 `XDG_CONFIG_HOME`、`MISE_CONFIG_DIR` 中的任一变量设为非空且非完全限定的路径时，profile 直接调用生成器。会话加密密钥只保留在内存中。两条路径都同步运行启动钩子。
+mise 缓存依赖启动时的 `PATH`、全局 TOML 配置文件的内容，以及 `init-cache.ps1` 中 `Get-MiseInitContext` 允许的每个 `MISE_*` 变量的状态。例如，设置自定义 `MISE_INSTALLS_DIR` 并将 `MISE_BASH_PATH` 设为 `bash.exe` 后，profile 仍可复用缓存。修改允许的变量、将其设为空字符串或移除该变量，都会刷新缓存。
+
+继承了 `__MISE_*` 会话状态、设置了名单外的 `MISE_*` 变量（如 `MISE_SHIMS_DIR`），或使用项目自定义设置时，profile 直接调用生成器。`XDG_CONFIG_HOME` 或 `MISE_CONFIG_DIR` 非空且不是完全限定路径时，profile 也直接调用生成器。会话加密密钥只保留在内存中。两条路径都同步运行启动钩子。
 
 如果目录不安全或条目无效，profile 会在访问该缓存时发出警告，保留原有内容，并调用已安装的工具。检查器、卸载预览和卸载执行均允许缓存目录缺失。如果缓存目录不安全，或任一 `*.ps1` 条目无归属标记、已损坏或不是普通文件，三者都会停止。请移走报告所指的文件或目录后重试。卸载预览列出自有条目。使用 `-Apply` 时，卸载程序先备份这些条目，再次确认归属后才删除。
 
