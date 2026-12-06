@@ -44,18 +44,6 @@ function Read-InitCacheEntry {
     @{ Key = $Matches[1]; Body = $body }
 }
 
-function Get-OwnedInitCacheFile {
-    param([string]$LocalData)
-
-    $directory = Get-InitCacheDirectory $LocalData
-    if ([IO.Directory]::Exists($directory)) {
-        foreach ($path in [IO.Directory]::EnumerateFiles($directory, '*.ps1')) {
-            try { if (Read-InitCacheEntry $path) { $path } }
-            catch { Write-Warning $_.Exception.Message }
-        }
-    }
-}
-
 function Get-InitFileIdentity {
     param([IO.FileInfo]$File, [switch]$ExecutableAlias)
 

@@ -469,10 +469,12 @@ files. The preview lists managed configuration, recorded user `Path` entries,
 owned initialization cache files, completion scripts and fonts, and recorded
 font registrations that still point to those fonts. With `-Apply`, uninstall
 backs up owned cache files and checks their ownership again before removal.
-Uninstall removes the listed items and keeps the first-run backups, installed
-packages, mise, runtimes, Go tools, and uv tools. It also keeps unowned cache
-files, unowned completion scripts, and pre-existing matching fonts. Close applications
-that are using a font if uninstall reports that it cannot delete the file.
+If a cache directory is unsafe or a cache file fails the ownership check,
+uninstall warns, skips that path, and continues.
+Uninstall keeps the first-run backups, installed packages, mise, runtimes, Go
+tools, uv tools, unowned completion scripts, and pre-existing matching fonts.
+Close applications that are using a font if uninstall reports that it cannot
+delete the file.
 After removal, uninstall resets chezmoi's script and entry state so that the
 next `chezmoi apply` backs up any files that already exist at managed targets.
 If apply used a custom configuration file, pass the same file to uninstall with

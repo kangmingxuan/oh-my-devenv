@@ -24,8 +24,9 @@ versioning and release policy lives in
   and gets its own prompt session. The profile calls native Oh My Posh init
   when device upgrade or notice settings change. The first shell after 24 hours
   also runs native init to prune expired prompt sessions. Uninstall previews
-  and backs up owned cache files before removal. Move a conflicting cache file
-  aside to resume caching.
+  and backs up owned cache files before removal. It warns and skips unsafe
+  cache directories and unowned or damaged cache files. Move the conflicting
+  file or directory aside to resume caching.
 
 ### Fixed
 

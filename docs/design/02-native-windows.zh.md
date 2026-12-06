@@ -267,7 +267,7 @@ Profile 把生成的初始化脚本缓存在 `%LOCALAPPDATA%\oh-my-devenv\cache\
 
 mise 缓存还依赖启动时的 `PATH` 和配置。继承了 mise 会话状态、使用项目自定义设置，或将 `XDG_CONFIG_HOME`、`MISE_CONFIG_DIR` 中的任一变量设为非空且非完全限定的路径时，profile 直接调用生成器。会话加密密钥只保留在内存中。两条路径都同步运行启动钩子。
 
-缓存文件无归属标记、已损坏或为链接时，profile 保留原文件并调用已安装的工具。移走冲突文件或目录即可恢复缓存。卸载预览列出自有缓存文件。使用 `-Apply` 时，卸载程序先备份这些文件，再次确认归属后才删除。卸载程序保留非自有文件。
+缓存文件无归属标记、已损坏或为链接时，profile 保留原文件并调用已安装的工具。移走冲突文件或目录即可恢复缓存。卸载预览列出自有缓存文件。使用 `-Apply` 时，卸载程序先备份这些文件，再次确认归属后才删除。如果缓存目录不安全，或缓存文件未通过检查，卸载程序会发出警告，跳过该路径并继续。
 
 使用当前用户、所有宿主的 profile，即 `$PROFILE.CurrentUserAllHosts`。没有重定向时，它的路径是用户 home 目录下的 `Documents\PowerShell\profile.ps1`。加载标准 profile 的 PowerShell 7 宿主会读取此文件。VS Code PowerShell 扩展的 `powershell.enableProfileLoading` 设置开启时（默认开启）也包括在内。profile 加载可以被关闭（例如 `pwsh -NoProfile`），也可能被执行策略阻止。写入这个当前用户文件通常不需要提权。`$PROFILE` 本身的值是当前用户、当前宿主的 profile：它取决于由哪个宿主解析，其他宿主不会加载它。
 
