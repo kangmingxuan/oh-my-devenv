@@ -187,11 +187,8 @@ Describe 'PowerShell completion lifecycle' {
         { Invoke-PowerShellCompletion @options -Action check -EnabledStacks @() } | Should -Not -Throw
     }
 
-    Context 'Windows init cache uninstall' -Skip:(-not $IsWindows) {
+    Context 'Windows init cache checks and uninstall' -Skip:(-not $IsWindows) {
         BeforeAll {
-            $warningRow = Read-OutputGolden | Where-Object { $_.Mode -ceq 'plain' -and $_.Level -ceq 'warn' }
-            $warningPrefix = '(?m)^\s*' + [regex]::Escape(($warningRow.Bytes.TrimStart() -split ' ')[0]) + ' .*'
-
             function Invoke-FixtureToolInit {
                 $generator = Join-Path $localData 'zoxide.ps1'
                 [IO.File]::WriteAllText($generator, "`$global:LASTEXITCODE = 0`n'''fixture init'''`n")
@@ -209,7 +206,7 @@ Describe 'PowerShell completion lifecycle' {
 
         BeforeEach {
             $destination = Join-Path $localData 'destination'
-            $cacheRoot = Join-Path $destination 'AppData/Local'
+            $cacheRoot = Get-CompletionLocalData -Destination $destination
             $completionDirectory = Get-PowerShellCompletionDirectory -LocalData $cacheRoot
             [void][IO.Directory]::CreateDirectory($completionDirectory)
             $ownedPath = Join-Path $completionDirectory 'owned.ps1'
@@ -236,18 +233,18 @@ Describe 'PowerShell completion lifecycle' {
                 '-BackupRoot', (Join-Path $localData 'backups'), '-RegistryPath', "Software\oh-my-devenv-tests\$([guid]::NewGuid())"
                 '-StatePath', (Join-Path $localData 'user-path.json')
             )
-            $options = @{ Executable = Join-Path $PSHOME 'pwsh.exe'; TimeoutSeconds = 30
-                Environment = @{ OH_MY_DEVENV_PROBE_CACHE_LOCAL_DATA = $cacheRoot } }
+            $options = @{ Executable = Join-Path $PSHOME 'pwsh.exe'; TimeoutSeconds = 30 }
         }
 
         It 'previews and backs up owned cache files and preserves unowned files' {
             $cachePath = Invoke-FixtureToolInit
-            $userPath = Join-Path (Get-InitCacheDirectory $cacheRoot) 'local.ps1'
+            $userPath = Join-Path (Get-InitCacheDirectory $cacheRoot) 'local.txt'
             [IO.File]::WriteAllText($userPath, '# local')
             $cacheText = [IO.File]::ReadAllText($cachePath)
             $preview = Invoke-NativeCommand @options -Arguments ($command + $arguments)
             $preview.Stdout | Should -Match ([regex]::Escape("remove '$cachePath'"))
-            $preview.Stderr | Should -Match ($warningPrefix + [regex]::Escape($userPath))
+            @(Get-OwnedInitCacheFile -LocalData $cacheRoot) | Should -Be @($cachePath)
+            $preview.Stdout | Should -Not -Match ([regex]::Escape($userPath))
             [IO.File]::ReadAllText($cachePath) | Should -BeExactly $cacheText
             $null = Invoke-NativeCommand @options -Arguments ($command + $arguments + '-Apply')
             $cachePath | Should -Not -Exist
@@ -258,48 +255,66 @@ Describe 'PowerShell completion lifecycle' {
             Assert-FixtureUninstallFinished
         }
 
-        It 'warns about an unsafe cache parent in preview and apply and completes uninstall' {
-            $parent = Split-Path -Parent (Get-InitCacheDirectory $cacheRoot)
-            $bytes = [byte[]](0xff, 0, 1)
-            [IO.File]::WriteAllBytes($parent, $bytes)
-            $warning = $warningPrefix + 'regular cache directory.*' + [regex]::Escape($parent)
-            $preview = Invoke-NativeCommand @options -Arguments ($command + $arguments)
-            $preview.Stderr | Should -Match $warning
-            $preview.Stdout | Should -Match ([regex]::Escape("remove '$ownedPath'"))
-            $ownedPath | Should -Exist
-            $state = (Invoke-NativeCommand -Executable $chezmoi -Arguments ($stateArgs + 'data')).Stdout | ConvertFrom-Json -AsHashtable
-            foreach ($bucket in 'scriptState', 'entryState') { $state[$bucket].Contains('fixture') | Should -BeTrue }
-            $apply = Invoke-NativeCommand @options -Arguments ($command + $arguments + '-Apply')
-            $apply.Stderr | Should -Match $warning
-            [Linq.Enumerable]::SequenceEqual[byte]([IO.File]::ReadAllBytes($parent), $bytes) | Should -BeTrue
+        It 'accepts an absent cache in discovery, preview and apply' {
+            @(Get-OwnedInitCacheFile -LocalData $cacheRoot).Count | Should -Be 0
+            $null = Invoke-NativeCommand @options -Arguments ($command + $arguments)
+            $null = Invoke-NativeCommand @options -Arguments ($command + $arguments + '-Apply')
+            (Get-InitCacheDirectory -LocalData $cacheRoot) | Should -Not -Exist
             Assert-FixtureUninstallFinished
         }
 
-        It 'preserves an entry that loses ownership after backup and removes the other owned entry' {
-            $cachePath = Invoke-FixtureToolInit
-            $otherPath = Join-Path (Get-InitCacheDirectory $cacheRoot) 'other.ps1'
-            [IO.File]::Copy($cachePath, $otherPath)
-            $cacheText = [IO.File]::ReadAllText($cachePath)
-            $wrapper = Join-Path $localData 'change-after-backup.ps1'
-            # Change the first planned entry after backup so another owned entry always follows it.
-            [IO.File]::WriteAllText($wrapper, @'
-param([string]$Uninstall)
-$null = Set-PSBreakpoint -Script $Uninstall -Command Test-OwnedPowerShellCompletion -Action {
-    [IO.File]::WriteAllText($cacheFiles[0], '# local edit')
-}
-& $Uninstall @args
-exit $LASTEXITCODE
-'@)
-            $apply = Invoke-NativeCommand @options -Arguments (@('-NoProfile', '-File', $wrapper, $uninstall) + $arguments + '-Apply')
-            $kept = @($cachePath, $otherPath | Where-Object { [IO.File]::Exists($_) })
-            $kept.Count | Should -Be 1
-            $apply.Stderr | Should -Match ($warningPrefix + [regex]::Escape($kept[0]))
-            $apply.Stderr | Should -Match 'Unowned or damaged cache file'
-            $expected = [Text.Encoding]::UTF8.GetBytes('# local edit')
-            [Linq.Enumerable]::SequenceEqual[byte]([IO.File]::ReadAllBytes($kept[0]), $expected) | Should -BeTrue
-            $copy = Get-ChildItem -LiteralPath (Join-Path $localData 'backups') -Filter ([IO.Path]::GetFileName($kept[0])) -File -Recurse
-            [IO.File]::ReadAllText($copy.FullName) | Should -BeExactly $cacheText
-            Assert-FixtureUninstallFinished
+        It 'stops the checker and both uninstall modes on <_> before changing files or state' -ForEach @(
+            'file parent', 'linked parent', 'unowned script', 'damaged script', 'invalid UTF-8', 'script directory'
+        ) {
+            . (Join-Path $helpers 'profile.ps1')
+            $profilePath = Join-Path $localData 'profile.ps1'
+            $profileText = Get-ManagedProfileLine -Destination $destination
+            [IO.File]::WriteAllText($profilePath, $profileText)
+            $gitConfig = Join-Path $destination '.gitconfig'
+            [IO.File]::WriteAllText($gitConfig, '# managed')
+            $stateBefore = (Invoke-NativeCommand -Executable $chezmoi -Arguments ($stateArgs + 'data')).Stdout
+            $cache = Get-InitCacheDirectory -LocalData $cacheRoot
+            $parent = Split-Path -Parent $cache
+            $conflict = $parent
+            $content = [byte[]](0xff, 0, 1)
+            if ($_ -eq 'file parent') { [IO.File]::WriteAllBytes($parent, $content) }
+            elseif ($_ -eq 'linked parent') {
+                $outside = [IO.Directory]::CreateDirectory((Join-Path $localData 'outside')).FullName
+                $null = [IO.Directory]::CreateSymbolicLink($parent, $outside)
+                [IO.File]::WriteAllBytes((Join-Path $outside 'local'), $content)
+            } else {
+                $ownedCache = Invoke-FixtureToolInit
+                $ownedBytes = [IO.File]::ReadAllBytes($ownedCache)
+                $conflict = Join-Path $cache 'mise.ps1'
+                switch ($_) {
+                    'unowned script' { [IO.File]::WriteAllText($conflict, '# local') }
+                    'damaged script' { [IO.File]::Copy($ownedCache, $conflict); [IO.File]::AppendAllText($conflict, '# changed') }
+                    'invalid UTF-8' { [IO.File]::WriteAllBytes($conflict, $content) }
+                    'script directory' { [void][IO.Directory]::CreateDirectory($conflict) }
+                }
+            }
+            $isFile = [IO.File]::Exists($conflict)
+            if ($isFile) { $original = [IO.File]::ReadAllBytes($conflict) }
+            $check = @('-NoProfile', '-File', (Join-Path $helpers 'check.ps1'), '-Destination', $destination, '-Config', $config)
+            foreach ($invocation in $check, ($command + $arguments), ($command + $arguments + '-Apply')) {
+                $result = Invoke-NativeCommand @options -Arguments $invocation -AllowFailure
+                $result.ExitCode | Should -Not -Be 0
+                $result.Stderr | Should -Match ([regex]::Escape($conflict) + '.*Move it aside')
+                (Join-Path $localData 'backups') | Should -Not -Exist
+                [IO.File]::ReadAllText($profilePath) | Should -BeExactly $profileText
+                [IO.File]::ReadAllText($gitConfig) | Should -BeExactly '# managed'
+                [IO.File]::ReadAllText($ownedPath) | Should -BeExactly "$marker`n# owned"
+                [Linq.Enumerable]::SequenceEqual[byte]([IO.File]::ReadAllBytes($unownedPath), $before) | Should -BeTrue
+                (Invoke-NativeCommand -Executable $chezmoi -Arguments ($stateArgs + 'data')).Stdout | Should -BeExactly $stateBefore
+                if ($isFile) { [Linq.Enumerable]::SequenceEqual[byte]($original, [IO.File]::ReadAllBytes($conflict)) | Should -BeTrue }
+                else { [IO.Directory]::Exists($conflict) | Should -BeTrue }
+                if ($_ -eq 'linked parent') {
+                    [IO.DirectoryInfo]::new($parent).LinkTarget | Should -BeExactly $outside
+                    [Linq.Enumerable]::SequenceEqual[byte]($content, [IO.File]::ReadAllBytes((Join-Path $outside 'local'))) | Should -BeTrue
+                } elseif ($conflict -ne $parent) {
+                    [Linq.Enumerable]::SequenceEqual[byte]($ownedBytes, [IO.File]::ReadAllBytes($ownedCache)) | Should -BeTrue
+                }
+            }
         }
     }
 
@@ -466,7 +481,6 @@ Register-ArgumentCompleter -Native -CommandName 'uv' -ScriptBlock { Get-FixtureC
         $userDirectory = [IO.Directory]::CreateDirectory((Join-Path $localData 'user-data')).FullName
         $null = [IO.Directory]::CreateSymbolicLink((Join-Path $blocked 'oh-my-devenv'), $userDirectory)
         $environment.OH_MY_DEVENV_PROBE_COMPLETION_LOCAL_DATA = $blocked
-        $environment.OH_MY_DEVENV_PROBE_CACHE_LOCAL_DATA = $blocked
         [IO.File]::WriteAllText((Join-Path $localData 'probe.ps1'), @'
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'profile.ps1')

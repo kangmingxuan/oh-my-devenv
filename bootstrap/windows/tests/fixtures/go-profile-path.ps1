@@ -21,7 +21,6 @@ $warnings = @(. (Join-Path $PSScriptRoot 'profile.ps1') 3>&1 |
         GOPATH = $GoPath
         GOBIN = $GoBin
         OH_MY_DEVENV_PROBE_PROMPT = $null
-        OH_MY_DEVENV_PROBE_CACHE_LOCAL_DATA = $Directory
     }
     $result = Invoke-NativeCommand -Executable $pwsh -Arguments @('-NoProfile', '-NonInteractive', '-File', $runner) `
         -Environment $environment -WorkingDirectory $Directory -TimeoutSeconds 30

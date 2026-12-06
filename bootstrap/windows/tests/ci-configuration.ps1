@@ -888,11 +888,10 @@ $pathTarget = $null
 $fixtureInstallLog = ''
 $miseVersions = @{}
 $originalToolEnvironment = @{}
-foreach ($name in @('GOPATH', 'GOBIN', 'UV_TOOL_BIN_DIR', 'UV_TOOL_DIR', 'OH_MY_DEVENV_TEST_GO_BIN', 'OH_MY_DEVENV_PROBE_CACHE_LOCAL_DATA')) {
+foreach ($name in @('GOPATH', 'GOBIN', 'UV_TOOL_BIN_DIR', 'UV_TOOL_DIR', 'OH_MY_DEVENV_TEST_GO_BIN')) {
     $originalToolEnvironment[$name] = [Environment]::GetEnvironmentVariable($name)
 }
 try {
-    $env:OH_MY_DEVENV_PROBE_CACHE_LOCAL_DATA = Join-Path $fixture 'init-local-data'
     $env:GOPATH = $null
     $env:GOBIN = $null
     Update-HookPath

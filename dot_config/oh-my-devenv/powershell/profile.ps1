@@ -16,6 +16,14 @@ if (Get-Module -Name PSReadLine) {
     Set-PSReadLineKeyHandler -Chord Tab -Function MenuComplete
 }
 
+$ohMyDevenvInteractive = $env:OH_MY_DEVENV_PROBE_PROMPT -ceq '1' -or
+    (-not [Console]::IsInputRedirected -and -not [Console]::IsOutputRedirected)
+$ohMyDevenvLocalData = if ($env:OH_MY_DEVENV_PROBE_PROMPT -ceq '1' -and $env:OH_MY_DEVENV_PROBE_COMPLETION_LOCAL_DATA) {
+    $env:OH_MY_DEVENV_PROBE_COMPLETION_LOCAL_DATA
+} else {
+    [Environment]::GetFolderPath('LocalApplicationData')
+}
+
 $ohMyDevenvMiseActivation = & {
     Set-StrictMode -Version Latest
     $ErrorActionPreference = 'Stop'
@@ -29,7 +37,9 @@ $ohMyDevenvMiseActivation = & {
     $mise = Get-PathApplication -Name mise -Optional
     if ($mise) {
         . (Join-Path $PSScriptRoot 'init-cache.ps1')
-        Get-ToolInitScript -Executable $mise.Source -Arguments @('activate', 'pwsh')
+        $init = @{ Executable = $mise.Source; Arguments = @('activate', 'pwsh') }
+        if ($ohMyDevenvInteractive) { Get-ToolInitScript @init -LocalData $ohMyDevenvLocalData }
+        else { Get-NativeToolInitScript @init }
     }
 }
 if ($ohMyDevenvMiseActivation) {
@@ -43,10 +53,7 @@ $ohMyDevenvPoshActivation = & {
     $ErrorActionPreference = 'Stop'
 
     # Script hosts with redirected streams do not need a prompt.
-    if ($env:OH_MY_DEVENV_PROBE_PROMPT -cne '1' -and
-        ([Console]::IsInputRedirected -or [Console]::IsOutputRedirected)) {
-        return
-    }
+    if (-not $ohMyDevenvInteractive) { return }
 
     . (Join-Path $PSScriptRoot 'environment.ps1')
     $posh = Get-PathApplication -Name oh-my-posh -Optional
@@ -55,8 +62,10 @@ $ohMyDevenvPoshActivation = & {
         if (-not (Test-Path -LiteralPath $theme -PathType Leaf)) {
             throw "Oh My Posh theme '$theme' is missing. Run chezmoi apply."
         }
-        . (Join-Path $PSScriptRoot 'init-cache.ps1')
-        Get-ToolInitScript -Executable $posh.Source -Arguments @('init', 'pwsh', '--config', $theme) -Theme $theme
+        $PSNativeCommandUseErrorActionPreference = $false
+        $activation = & $posh.Source init pwsh --config $theme
+        if ($LASTEXITCODE -ne 0) { throw "Oh My Posh init pwsh exited with code $LASTEXITCODE." }
+        $activation -join "`n"
     }
 }
 if ($ohMyDevenvPoshActivation) {
@@ -154,8 +163,7 @@ if (Get-Module -Name PSReadLine) {
 }
 
 $env:OH_MY_DEVENV_COMPLETIONS_LOADED = $null
-if ($env:OH_MY_DEVENV_PROBE_PROMPT -ceq '1' -or
-    (-not [Console]::IsInputRedirected -and -not [Console]::IsOutputRedirected)) {
+if ($ohMyDevenvInteractive) {
     & {
         Set-StrictMode -Version Latest
         $syncDirectory = [EventHandler[Management.Automation.LocationChangedEventArgs]] {
@@ -182,13 +190,8 @@ if ($env:OH_MY_DEVENV_PROBE_PROMPT -ceq '1' -or
         Set-StrictMode -Version Latest
         $ErrorActionPreference = 'Stop'
         . (Join-Path $PSScriptRoot 'completions.ps1')
-        $localData = if ($env:OH_MY_DEVENV_PROBE_PROMPT -ceq '1' -and $env:OH_MY_DEVENV_PROBE_COMPLETION_LOCAL_DATA) {
-            $env:OH_MY_DEVENV_PROBE_COMPLETION_LOCAL_DATA
-        } else {
-            [Environment]::GetFolderPath('LocalApplicationData')
-        }
         # The completion and init directories share a parent. An unsafe parent must not break login.
-        try { Register-OwnedPowerShellCompletion -LocalData $localData }
+        try { Register-OwnedPowerShellCompletion -LocalData $ohMyDevenvLocalData }
         catch { Write-Warning $_.Exception.Message; return }
         $env:OH_MY_DEVENV_COMPLETIONS_LOADED = '1'
     }
@@ -223,7 +226,9 @@ $ohMyDevenvZoxideActivation = & {
     $zoxide = Get-PathApplication -Name zoxide -Optional
     if ($zoxide) {
         . (Join-Path $PSScriptRoot 'init-cache.ps1')
-        Get-ToolInitScript -Executable $zoxide.Source -Arguments @('init', 'powershell')
+        $init = @{ Executable = $zoxide.Source; Arguments = @('init', 'powershell') }
+        if ($ohMyDevenvInteractive) { Get-ToolInitScript @init -LocalData $ohMyDevenvLocalData }
+        else { Get-NativeToolInitScript @init }
     }
 }
 if ($ohMyDevenvZoxideActivation) {
@@ -242,5 +247,5 @@ if ($ohMyDevenvZoxideActivation) {
         ) -join ' '
     }
 }
-Remove-Variable -Name ohMyDevenvZoxideActivation
+Remove-Variable -Name ohMyDevenvZoxideActivation, ohMyDevenvLocalData, ohMyDevenvInteractive
 $env:OH_MY_DEVENV_PROFILE_LOADED = '1'

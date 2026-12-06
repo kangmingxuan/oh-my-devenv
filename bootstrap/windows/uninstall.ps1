@@ -42,18 +42,6 @@ if (-not $IsWindows) {
 . (Join-Path $PSScriptRoot 'completions.ps1')
 . (Join-Path $PSScriptRoot '../../dot_config/oh-my-devenv/powershell/init-cache.ps1')
 
-function Get-OwnedInitCacheFile {
-    param([string]$LocalData)
-
-    $directory = Get-InitCacheDirectory $LocalData
-    if ([IO.Directory]::Exists($directory)) {
-        foreach ($path in [IO.Directory]::EnumerateFiles($directory, '*.ps1')) {
-            try { if (Read-InitCacheEntry $path) { $path } }
-            catch { Write-LogWarn -Message "Skipping init cache file '$path'. $($_.Exception.Message)" }
-        }
-    }
-}
-
 if ($PSVersionTable.PSVersion -lt [version]'7.6') {
     throw "PowerShell 7.6 or later is required. Running $($PSVersionTable.PSVersion)."
 }
@@ -76,15 +64,9 @@ $manifest = Join-Path $source 'bootstrap/manifests/local-overlays.tsv'
 $overlays = @(Read-LocalOverlay -Manifest $manifest)
 $root = [IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetFullPath($Destination))
 $localData = Get-CompletionLocalData -Destination $root
+$cacheFiles = @(Get-OwnedInitCacheFile -LocalData $localData)
 $completionManifest = Join-Path $source 'bootstrap/manifests/shell/completions.txt'
 $completionFiles = @(Invoke-PowerShellCompletion -Action list -ManifestPath $completionManifest -LocalData $localData)
-$cacheLocalData = $env:OH_MY_DEVENV_PROBE_CACHE_LOCAL_DATA ?? $localData
-try {
-    $cacheFiles = @(Get-OwnedInitCacheFile $cacheLocalData)
-} catch {
-    Write-LogWarn -Message "Skipping init cache under '$cacheLocalData'. $($_.Exception.Message)"
-    $cacheFiles = @()
-}
 if (-not $FontTarget -and (ConvertTo-PathKey $root) -ceq (ConvertTo-PathKey $HOME)) {
     $FontTarget = Get-DesktopFontTarget -LocalData $localData
 }
@@ -176,15 +158,11 @@ foreach ($path in $completionFiles) {
     }
 }
 foreach ($path in $cacheFiles) {
-    try {
-        $null = Get-InitCacheDirectory $cacheLocalData
-        if (-not (Read-InitCacheEntry $path)) { continue }
+    $null = Get-InitCacheDirectory -LocalData $localData
+    if (Read-InitCacheEntry -Path $path) {
         [IO.File]::Delete($path)
-    } catch {
-        Write-LogWarn -Message "Skipping init cache file '$path'. $($_.Exception.Message)"
-        continue
+        Write-LogOk -Name removed -Detail "'$path'."
     }
-    Write-LogOk -Name removed -Detail "'$path'."
 }
 if ($FontTarget) { Remove-OwnedDesktopFont @FontTarget }
 if ($pathTarget.RegistryPath -ne 'Environment') {

@@ -479,9 +479,11 @@ function Get-ManagedProfilePathEntry {
 function ConvertTo-PathKey { param([string]$Path) $Path.ToUpperInvariant() }
 function Get-PathApplication {
     param([string]$Name, [switch]$Optional)
-    if ($Name -eq 'mise') { @{ Source = Join-Path $PSScriptRoot 'mise.ps1' } }
+    if ($Name -in 'mise', 'zoxide') { @{ Source = Join-Path $PSScriptRoot "$Name.ps1" } }
 }
 '@)
+        [IO.File]::AppendAllText((Join-Path $TestDrive 'init-cache.ps1'), "`nfunction Get-ToolInitScript { throw 'Redirected host accessed the cache.' }")
+        [IO.File]::WriteAllText((Join-Path $TestDrive 'zoxide.ps1'), "`$global:LASTEXITCODE = 0`n'# fixture'")
         [IO.File]::WriteAllText((Join-Path $TestDrive 'stack-go.txt'), $Enabled.ToString())
         [IO.File]::WriteAllText((Join-Path $TestDrive 'mise.ps1'), @'
 $global:LASTEXITCODE = 0
@@ -495,7 +497,7 @@ if ($env:GOBIN -or $env:GOPATH) { throw 'The managed profile exported Go default
 '@)
         $pwsh = Join-Path $PSHOME $(if ($IsWindows) { 'pwsh.exe' } else { 'pwsh' })
         $result = Invoke-NativeCommand -Executable $pwsh -Arguments @('-NoProfile', '-File', $runner) `
-            -Environment @{ GOBIN = $null; GOPATH = $null; OH_MY_DEVENV_PROBE_CACHE_LOCAL_DATA = $TestDrive }
+            -Environment @{ GOBIN = $null; GOPATH = $null; OH_MY_DEVENV_PROBE_PROMPT = $null }
         $result.Stdout | Should -BeExactly $Expected
     }
 
@@ -554,7 +556,6 @@ if ([Environment]::CurrentDirectory -ne $PSScriptRoot) { throw 'Profile used a r
         $pwsh = Join-Path $PSHOME $(if ($IsWindows) { 'pwsh.exe' } else { 'pwsh' })
         $result = Invoke-NativeCommand -Executable $pwsh -Arguments @('-NoProfile', '-File', $runner) -Environment @{
             OH_MY_DEVENV_PROBE_PROMPT = $Probe
-            OH_MY_DEVENV_PROBE_CACHE_LOCAL_DATA = $TestDrive
             OH_MY_DEVENV_PROBE_COMPLETION_LOCAL_DATA = $TestDrive
         }
         $result.Stderr | Should -BeNullOrEmpty
@@ -656,12 +657,14 @@ function Get-PathApplication {
 '@)
         [IO.File]::WriteAllText((Join-Path $TestDrive 'oh-my-posh.ps1'), @'
 param($Init, $Shell, $ConfigFlag, $Theme)
+$global:fixturePoshCalls++
 $global:LASTEXITCODE = 0
 "`$env:POSH_CONFIG = '$Theme'"
 '$env:POSH_SESSION_ID = "fixture"'
 'function prompt { "posh> " }'
 '@)
         [IO.File]::WriteAllText((Join-Path $TestDrive 'zoxide.ps1'), @'
+$global:fixtureZoxideCalls++
 if (($args -join ' ') -cne 'init powershell') { throw 'Unexpected zoxide arguments.' }
 if ($env:PATH -ceq 'fixture-overlay-bin') { throw 'zoxide resolved before managed PATH restoration.' }
 $global:LASTEXITCODE = 0
@@ -705,6 +708,8 @@ if ($env:PROFILE_FIXTURE_READLINE -eq 'True') {
     Import-Module PSReadLine
     Set-PSReadLineOption -EditMode Windows
 }
+$global:fixturePoshCalls = 0
+$global:fixtureZoxideCalls = 0
 $global:fixtureZoxideInitCount = 0
 $global:fixtureTrackedDirectory = $null
 $global:fixtureTrackCount = 0
@@ -733,10 +738,13 @@ $readLineLoaded = [bool](Get-Module -Name PSReadLine)
     PromptBeforeOverlay = $fixturePromptBeforeOverlay
     ConfigBeforeOverlay = $fixtureConfigBeforeOverlay
     Prompts = $prompts
+    PoshCalls = $global:fixturePoshCalls
+    ZoxideCalls = $global:fixtureZoxideCalls
     InitCount = $global:fixtureZoxideInitCount
     Loaded = $env:OH_MY_DEVENV_PROFILE_LOADED
 } | ConvertTo-Json -Depth 3 -Compress
 '@)
+        $localData = Join-Path $TestDrive ([guid]::NewGuid())
         $targets = @(
             foreach ($load in 1..$Loads) {
                 [IO.Directory]::CreateDirectory((Join-Path $TestDrive "tracking-target-$load")).FullName
@@ -751,8 +759,7 @@ $readLineLoaded = [bool](Get-Module -Name PSReadLine)
             PROFILE_FIXTURE_OVERLAY_INIT = $OverlayInit.ToString()
             _ZO_FZF_OPTS = $ZoxideOptions
             OH_MY_DEVENV_PROBE_PROMPT = '1'
-            OH_MY_DEVENV_PROBE_CACHE_LOCAL_DATA = $TestDrive
-            OH_MY_DEVENV_PROBE_COMPLETION_LOCAL_DATA = $TestDrive
+            OH_MY_DEVENV_PROBE_COMPLETION_LOCAL_DATA = $localData
             OH_MY_DEVENV_PROFILE_LOADED = $null
         }
         $result.Stderr | Should -BeNullOrEmpty
@@ -770,6 +777,12 @@ $readLineLoaded = [bool](Get-Module -Name PSReadLine)
         }
         $state.PromptBeforeOverlay | Should -BeExactly 'posh> '
         $state.ConfigBeforeOverlay | Should -BeExactly (Join-Path $TestDrive $theme)
+        $state.PoshCalls | Should -Be $Loads
+        $state.ZoxideCalls | Should -Be ([int]$Zoxide + $Loads * [int]$OverlayInit)
+        . (Join-Path $source 'init-cache.ps1')
+        $cache = Get-InitCacheDirectory -LocalData $localData
+        (Join-Path $cache 'oh-my-posh.ps1') | Should -Not -Exist
+        [IO.File]::Exists((Join-Path $cache 'zoxide.ps1')) | Should -Be $Zoxide
         $state.InitCount | Should -Be ($Loads * ([int]$Zoxide + [int]$OverlayInit))
         $state.Prompts.Count | Should -Be $Loads
         for ($i = 0; $i -lt $Loads; $i++) {
@@ -863,130 +876,57 @@ Describe 'PowerShell init cache' -Skip:(-not $IsWindows) {
         [IO.File]::ReadAllLines($calls).Count | Should -Be 4
     }
 
-    It 'uses file metadata for a non-link reparse point (<Name>, <Length> bytes)' -ForEach @(
-        @{ Name = 'config.toml'; Length = 0; Executable = $false }
-        @{ Name = 'theme.omp.json'; Length = 2; Executable = $false }
-        @{ Name = 'tool.exe'; Length = 8; Executable = $true }
-    ) {
-        $file = [IO.FileInfo]::new((Join-Path $bin $Name))
-        [IO.File]::WriteAllBytes($file.FullName, [byte[]]::new($Length))
-        # Model a cloud or deduplicated file without requiring a storage provider in CI.
+    It 'requires an identifiable target for an opaque zero-byte reparse point' {
+        $file = [IO.FileInfo]::new((Join-Path $bin 'tool.exe'))
+        [IO.File]::WriteAllBytes($file.FullName, [byte[]]::new(0))
         $file | Add-Member -NotePropertyName Attributes -NotePropertyValue ($file.Attributes -bor [IO.FileAttributes]::ReparsePoint) -Force
+        { Get-InitFileIdentity $file } | Should -Throw '*Cannot identify the target*'
+        [IO.File]::WriteAllBytes($file.FullName, [byte[]]::new(8))
+        $file.Refresh()
         $ticks = $file.LastWriteTimeUtc.Ticks
-        @(Get-InitFileIdentity $file -ExecutableAlias:$Executable) | Should -Be @($file.FullName, $ticks, $file.FullName, $ticks, $Length)
+        @(Get-InitFileIdentity $file) | Should -Be @($file.FullName, $ticks, $file.FullName, $ticks, 8)
     }
 
-    It 'regenerates after a WinGet-style link changes to an identically sized and dated target' {
+    It 'regenerates once after the WinGet link target <Change>' -ForEach @(
+        @{ Change = 'changes in place' }, @{ Change = 'moves to an identically sized and dated file' }
+    ) {
         $aliasDirectory = [IO.Directory]::CreateDirectory((Join-Path $caseRoot 'links')).FullName
         $link = Join-Path $aliasDirectory 'zoxide.cmd'
-        $other = Join-Path $bin 'replacement.cmd'
-        [IO.File]::Copy($generator, $other)
         [IO.File]::Copy($output, (Join-Path $aliasDirectory 'body.txt'))
         $null = [IO.File]::CreateSymbolicLink($link, $generator)
+        $linkTicks = [IO.FileInfo]::new($link).LastWriteTimeUtc.Ticks
         $options.Executable = $link
         $null = Get-ToolInitScript @options
         $first = (Read-InitCacheEntry $target).Key
-        [IO.File]::Delete($link)
-        $null = [IO.File]::CreateSymbolicLink($link, $other)
+        if ($Change -eq 'changes in place') {
+            [IO.File]::AppendAllText($generator, "rem updated`r`n")
+            [IO.File]::SetLastWriteTimeUtc($generator, [datetime]'2020-01-02Z')
+        } else {
+            $other = Join-Path $bin 'replacement.cmd'
+            [IO.File]::Copy($generator, $other)
+            [IO.File]::SetLastWriteTimeUtc($other, [IO.File]::GetLastWriteTimeUtc($generator))
+            [IO.File]::Delete($link)
+            $null = [IO.File]::CreateSymbolicLink($link, $other)
+            [IO.File]::SetLastWriteTimeUtc($link, [datetime]::new($linkTicks, [DateTimeKind]::Utc))
+        }
+        [IO.FileInfo]::new($link).LastWriteTimeUtc.Ticks | Should -Be $linkTicks
         $null = Get-ToolInitScript @options
         (Read-InitCacheEntry $target).Key | Should -Not -Be $first
+        $null = Get-ToolInitScript @options
         [IO.File]::ReadAllLines((Join-Path $aliasDirectory 'calls')).Count | Should -Be 2
     }
 
-    Context 'Oh My Posh' {
-        BeforeEach {
-            $options.Executable = Join-Path $bin 'oh-my-posh.cmd'
-            $options.Theme = Join-Path $bin 'fixture.omp.json'
-            $options.Arguments = @('init', 'pwsh', '--config', $options.Theme)
-            $vendor = Join-Path $bin 'init.fixture.ps1'
-            $device = Join-Path $bin 'omp.cache'
-            $target = Join-Path $directory 'oh-my-posh.ps1'
-            # A disposable Windows device store after `cache ttl 7`, `disable upgrade`, and `disable notice`.
-            # Keep the length prefix and gob payload. The unused memory-mapped capacity is omitted.
-            $deviceBytes = [Convert]::FromBase64String(
-                '2QAAAFz/gQQBAUtTaW1wbGVbKmdpdGh1Yi5jb20vamFuZGVkb2JiZWxlZXIvb2gtbXktcG9zaC9zcmMvY2FjaGUu' +
-                'RW50cnlbaW50ZXJmYWNlIHt9XV0B/4IAAQwB/4AAACt/AwEC/4AAAQMBBVZhbHVlARAAAQlUaW1lc3RhbXABBAAB' +
-                'A1RUTAEEAAAAT/+CAAMDdHRsAQNpbnQEAgAOAfzWKDRmAQEAB3VwZ3JhZGUBBGJvb2wCAgAAAfzWKDRmAQEABm5v' +
-                'dGljZQEEYm9vbAICAAAB/NYoNGYBAQA=')
-            [IO.File]::WriteAllBytes($device, $deviceBytes)
-            [IO.File]::WriteAllText($options.Theme, '{}')
-            [IO.File]::Copy($generator, $options.Executable)
-            [IO.File]::AppendAllText($options.Executable, "if not exist `"%~dp0init.fixture.ps1`" echo # fixture>`"%~dp0init.fixture.ps1`"`r`n")
-            $literal = [Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($vendor)
-            [IO.File]::WriteAllText($output, "`$env:POSH_SESSION_ID = `"$([guid]::NewGuid())`"; & '$literal'")
-        }
-
-        It 'uses fresh prompt session IDs on hits and regenerates after theme changes or vendor init removal' {
-            $previous = $env:POSH_SESSION_ID
-            try {
-                $ids = foreach ($load in 1..3) {
-                    & ([scriptblock]::Create((Get-ToolInitScript @options)))
-                    [guid]::Parse($env:POSH_SESSION_ID)
-                }
-                @($ids | Sort-Object -Unique).Count | Should -Be 3
-            } finally { $env:POSH_SESSION_ID = $previous }
-            [IO.File]::ReadAllLines($calls).Count | Should -Be 1
-            [IO.File]::AppendAllText($options.Theme, "`n")
-            $null = Get-ToolInitScript @options
-            [IO.File]::AppendAllText($vendor, "`n# changed")
-            $null = Get-ToolInitScript @options
-            [IO.File]::Delete($vendor)
-            $null = Get-ToolInitScript @options
-            $vendor | Should -Exist
-            [IO.File]::ReadAllLines($calls).Count | Should -Be 4
-        }
-
-        It 'refreshes once when <Feature> changes and stays warm after unrelated store writes' -ForEach @(
-            @{ Feature = 'upgrade'; Offset = 185 }, @{ Feature = 'notice'; Offset = 211 }
-        ) {
-            $null = Get-ToolInitScript @options
-            $vendorTime = [IO.File]::GetLastWriteTimeUtc($vendor)
-            $deviceBytes[158] = 16 # Change the unrelated TTL setting from 7 to 8.
-            [IO.File]::WriteAllBytes($device, $deviceBytes)
-            $null = Get-ToolInitScript @options
-            [IO.File]::ReadAllLines($calls).Count | Should -Be 1
-            $deviceTime = [IO.File]::GetLastWriteTimeUtc($device)
-            $deviceBytes[$Offset] = 1 # Enable the selected feature without changing file metadata.
-            [IO.File]::WriteAllBytes($device, $deviceBytes)
-            [IO.File]::SetLastWriteTimeUtc($device, $deviceTime)
-            $null = Get-ToolInitScript @options
-            $null = Get-ToolInitScript @options
-            [IO.File]::ReadAllLines($calls).Count | Should -Be 2
-            [IO.File]::GetLastWriteTimeUtc($vendor) | Should -Be $vendorTime
-        }
-
-        It 'uses the generator while device state is <_>' -ForEach @('missing', 'locked', 'linked', 'truncated', 'unknown') {
-            $null = Get-ToolInitScript @options
-            $original = [IO.File]::ReadAllText($target)
-            $stream = $null
-            switch ($_) {
-                'missing' { [IO.File]::Delete($device) }
-                'locked' { $stream = [IO.File]::Open($device, 'Open', 'Read', 'None') }
-                'linked' {
-                    [IO.File]::Move($device, "$device.fixture")
-                    $null = [IO.File]::CreateSymbolicLink($device, "$device.fixture")
-                }
-                'truncated' { [IO.File]::WriteAllBytes($device, $deviceBytes[0..30]) }
-                'unknown' { [IO.File]::WriteAllBytes($device, [byte[]](4, 0, 0, 0, 3, 2, 0, 0)) }
-            }
-            try {
-                foreach ($load in 1..2) {
-                    Get-ToolInitScript @options -WarningAction SilentlyContinue | Should -Match 'POSH_SESSION_ID'
-                }
-            } finally { if ($stream) { $stream.Dispose() } }
-            [IO.File]::ReadAllLines($calls).Count | Should -Be 3
-            [IO.File]::ReadAllText($target) | Should -BeExactly $original
-        }
-
-        It 'handles a cache entry dated <Hours> hours from now' -ForEach @(
-            @{ Hours = -23; ExpectedCalls = 1 }, @{ Hours = -24; ExpectedCalls = 2 }, @{ Hours = 1; ExpectedCalls = 2 }
-        ) {
-            $null = Get-ToolInitScript @options
-            [IO.File]::SetLastWriteTimeUtc($target, [datetime]::UtcNow.AddHours($Hours))
-            $null = Get-ToolInitScript @options
-            $null = Get-ToolInitScript @options
-            [IO.File]::ReadAllLines($calls).Count | Should -Be $ExpectedCalls
-        }
+    It 'decodes native UTF-8 output and restores the host encoding after success or failure' {
+        $encoding = [Console]::OutputEncoding
+        try {
+            [Console]::OutputEncoding = [Text.Encoding]::ASCII
+            [IO.File]::WriteAllText($output, "'café'")
+            Get-ToolInitScript @options | Should -BeExactly "'café'"
+            [Console]::OutputEncoding.CodePage | Should -Be ([Text.Encoding]::ASCII.CodePage)
+            [IO.File]::AppendAllText($generator, "exit /b 7`r`n")
+            { Get-ToolInitScript @options } | Should -Throw '*code 7*'
+            [Console]::OutputEncoding.CodePage | Should -Be ([Text.Encoding]::ASCII.CodePage)
+        } finally { [Console]::OutputEncoding = $encoding }
     }
 
     It 'preserves <Case> and runs only fresh output' -ForEach @(
@@ -1051,38 +991,77 @@ Describe 'PowerShell init cache' -Skip:(-not $IsWindows) {
         (Join-Path $directory 'mise.ps1') | Should -Not -Exist
     }
 
-    It 'regenerates mise for a different PATH and bypasses caching for inherited sessions and project configuration' {
-        [IO.File]::Copy($generator, (Join-Path $bin 'mise.cmd'))
-        $runner = Join-Path $caseRoot 'check-mise.ps1'
-        [IO.File]::WriteAllText($runner, @'
-param($Helper)
-$ErrorActionPreference = 'Stop'
-. $Helper
-Get-ChildItem Env: | Where-Object Name -Match '^(__)?MISE_' | Remove-Item
-$env:MISE_CONFIG_DIR = Join-Path $PSScriptRoot 'config'
-$options = @{ Executable = Join-Path $PSScriptRoot 'bin/mise.cmd'; Arguments = 'activate', 'pwsh'; LocalData = $PSScriptRoot }
-$null = Get-ToolInitScript @options
-$null = Get-ToolInitScript @options
-$env:PATH += ';different'
-$null = Get-ToolInitScript @options
-$env:__MISE_SESSION = 'inherited'
-$null = Get-ToolInitScript @options
-$env:__MISE_SESSION = $null
-[IO.File]::WriteAllText((Join-Path $PSScriptRoot 'mise.toml'), '[settings]')
-$null = Get-ToolInitScript @options
-'@)
-        $helper = Join-Path $PSScriptRoot '../../../dot_config/oh-my-devenv/powershell/init-cache.ps1'
-        $null = Invoke-NativeCommand -Executable (Join-Path $PSHOME 'pwsh.exe') -Arguments @('-NoProfile', '-File', $runner, $helper) `
-            -WorkingDirectory $caseRoot
-        [IO.File]::ReadAllLines($calls).Count | Should -Be 4
+    Context 'mise configuration' {
+        BeforeEach {
+            $savedEnvironment = @{}
+            foreach ($entry in Get-ChildItem Env: | Where-Object Name -Match '^(__)?MISE_|^XDG_CONFIG_HOME$|^PATH$') {
+                $savedEnvironment[$entry.Name] = $entry.Value
+                if ($entry.Name -ine 'PATH') { Remove-Item -LiteralPath "Env:$($entry.Name)" }
+            }
+            $env:XDG_CONFIG_HOME = Join-Path $caseRoot 'config'
+            $env:MISE_CONFIG_DIR = Join-Path $env:XDG_CONFIG_HOME 'mise'
+            $options.Executable = Join-Path $bin 'mise.cmd'
+            $options.Arguments = 'activate', 'pwsh'
+            [IO.File]::Copy($generator, $options.Executable)
+            $target = Join-Path $directory 'mise.ps1'
+            Push-Location -LiteralPath $caseRoot
+        }
+        AfterEach {
+            Pop-Location
+            foreach ($name in 'MISE_CONFIG_DIR', 'XDG_CONFIG_HOME', '__MISE_SESSION') {
+                Remove-Item -LiteralPath "Env:$name" -ErrorAction Ignore
+            }
+            foreach ($name in $savedEnvironment.Keys) { [Environment]::SetEnvironmentVariable($name, $savedEnvironment[$name]) }
+        }
+
+        It 'invalidates an eligible entry after a PATH change or an equal-size global TOML edit with unchanged mtime' {
+            [void][IO.Directory]::CreateDirectory($env:MISE_CONFIG_DIR)
+            $config = Join-Path $env:MISE_CONFIG_DIR 'config.toml'
+            [IO.File]::WriteAllText($config, '# alpha')
+            $original = Get-Item -LiteralPath $config
+            $null = Get-ToolInitScript @options
+            $null = Get-ToolInitScript @options
+            [IO.File]::ReadAllLines($calls).Count | Should -Be 1
+            $env:PATH += ';fixture'
+            $null = Get-ToolInitScript @options
+            [IO.File]::ReadAllLines($calls).Count | Should -Be 2
+            [IO.File]::WriteAllText($config, '# bravo')
+            [IO.File]::SetLastWriteTimeUtc($config, $original.LastWriteTimeUtc)
+            $changed = Get-Item -LiteralPath $config
+            $changed.Length | Should -Be $original.Length
+            $changed.LastWriteTimeUtc.Ticks | Should -Be $original.LastWriteTimeUtc.Ticks
+            $null = Get-ToolInitScript @options
+            $null = Get-ToolInitScript @options
+            [IO.File]::ReadAllLines($calls).Count | Should -Be 3
+        }
+
+        It 'bypasses an absent and a valid mise entry for <Case>' -ForEach @(
+            @{ Case = 'inherited session'; Variable = '__MISE_SESSION'; Value = 'inherited' }
+            @{ Case = 'project mise.toml'; Variable = $null; Value = '[settings]' }
+            @{ Case = 'relative XDG_CONFIG_HOME'; Variable = 'XDG_CONFIG_HOME'; Value = '~/.config' }
+            @{ Case = 'relative MISE_CONFIG_DIR'; Variable = 'MISE_CONFIG_DIR'; Value = 'relative' }
+            @{ Case = 'drive-relative MISE_CONFIG_DIR'; Variable = 'MISE_CONFIG_DIR'; Value = 'C:config' }
+        ) {
+            $null = Get-ToolInitScript @options
+            $seed = [IO.File]::ReadAllBytes($target)
+            [IO.File]::Delete($target)
+            if ($Variable) { [Environment]::SetEnvironmentVariable($Variable, $Value) }
+            else { [IO.File]::WriteAllText((Join-Path $caseRoot 'mise.toml'), $Value) }
+            [IO.File]::WriteAllText($output, "'fresh'")
+            foreach ($seeded in $false, $true) {
+                if ($seeded) { [IO.File]::WriteAllBytes($target, $seed) }
+                $before = [IO.File]::ReadAllLines($calls).Count
+                foreach ($load in 1..2) { Get-ToolInitScript @options | Should -BeExactly "'fresh'" }
+                [IO.File]::ReadAllLines($calls).Count | Should -Be ($before + 2)
+                [IO.File]::Exists($target) | Should -Be $seeded
+                if ($seeded) { [Linq.Enumerable]::SequenceEqual[byte]($seed, [IO.File]::ReadAllBytes($target)) | Should -BeTrue }
+            }
+        }
     }
 
-    It 'handles <Variable> set to "<Value>" outside the home directory' -ForEach @(
-        @{ Variable = 'XDG_CONFIG_HOME'; Value = ''; ExpectedCalls = 2 }
-        @{ Variable = 'MISE_CONFIG_DIR'; Value = ''; ExpectedCalls = 2 }
-        @{ Variable = 'XDG_CONFIG_HOME'; Value = '~/.config'; ExpectedCalls = 3 }
-        @{ Variable = 'MISE_CONFIG_DIR'; Value = 'relative'; ExpectedCalls = 3 }
-        @{ Variable = 'MISE_CONFIG_DIR'; Value = 'C:config'; ExpectedCalls = 3 }
+    It 'uses the default global config for empty <Variable> outside the home directory' -ForEach @(
+        @{ Variable = 'XDG_CONFIG_HOME' }
+        @{ Variable = 'MISE_CONFIG_DIR' }
     ) {
         $fixtureHome = Join-Path $caseRoot 'home'
         $config = [IO.Directory]::CreateDirectory((Join-Path $fixtureHome '.config/mise'))
@@ -1094,7 +1073,7 @@ param($Helper, $Variable)
 $ErrorActionPreference = 'Stop'
 . $Helper
 Get-ChildItem Env: | Where-Object Name -Match '^(__)?MISE_|^XDG_CONFIG_HOME$' | Remove-Item
-[Environment]::SetEnvironmentVariable($Variable, $env:FIXTURE_OVERRIDE)
+[Environment]::SetEnvironmentVariable($Variable, '')
 $options = @{ Executable = Join-Path $PSScriptRoot 'bin/mise.cmd'; Arguments = 'activate', 'pwsh'; LocalData = Join-Path $PSScriptRoot 'local data' }
 $null = Get-ToolInitScript @options
 $null = Get-ToolInitScript @options
@@ -1103,9 +1082,9 @@ $null = Get-ToolInitScript @options
 '@)
         $helper = Join-Path $PSScriptRoot '../../../dot_config/oh-my-devenv/powershell/init-cache.ps1'
         $null = Invoke-NativeCommand -Executable (Join-Path $PSHOME 'pwsh.exe') -WorkingDirectory $caseRoot `
-            -Arguments @('-NoProfile', '-File', $runner, $helper, $Variable) -Environment @{ USERPROFILE = $fixtureHome; FIXTURE_OVERRIDE = $Value }
-        [IO.File]::ReadAllLines($calls).Count | Should -Be $ExpectedCalls
-        [IO.File]::Exists((Join-Path $directory 'mise.ps1')) | Should -Be ($Value -eq '')
+            -Arguments @('-NoProfile', '-File', $runner, $helper, $Variable) -Environment @{ USERPROFILE = $fixtureHome }
+        [IO.File]::ReadAllLines($calls).Count | Should -Be 2
+        [IO.File]::Exists((Join-Path $directory 'mise.ps1')) | Should -BeTrue
     }
 
     It 'uses the generator when a cache reader cannot open the file' {
@@ -1198,7 +1177,6 @@ function Get-PathApplication { param([string]$Name, [switch]$Optional) }
             Arguments = @('-NoProfile', '-File', $runner)
             Environment = @{
                 OH_MY_DEVENV_PROBE_PROMPT = '1'
-                OH_MY_DEVENV_PROBE_CACHE_LOCAL_DATA = $TestDrive
                 OH_MY_DEVENV_PROBE_COMPLETION_LOCAL_DATA = $TestDrive
             }
             TimeoutSeconds = 30

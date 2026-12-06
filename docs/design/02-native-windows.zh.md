@@ -263,11 +263,11 @@ chezmoi 的 `selected-manifest-rows` 模板 partial 会校验条目，供 hook 5
 
 ### PowerShell profile
 
-Profile 把生成的初始化脚本缓存在 `%LOCALAPPDATA%\oh-my-devenv\cache\powershell`。每个条目记录工具、参数、输入文件元数据和脚本校验和。WinGet 链接使用目标文件的标识。Oh My Posh 的 MSIX 别名还使用已注册软件包中的可执行文件。Oh My Posh 的初始化脚本缺失、主题变更，或设备的 `upgrade`、`notice` 设置变更时，profile 会调用原生初始化命令。无法安全读取这两项设置时，profile 也会调用该命令。缓存满 24 小时后，首个启动的 shell 会调用原生初始化命令，清理过期的提示符会话。每个会话获得新的提示符会话 ID。每次加载时，zoxide 都会为最终的提示符注册目录跟踪。
+交互式会话和提示符探针将 mise 和 zoxide 生成的初始化脚本缓存在 `%LOCALAPPDATA%\oh-my-devenv\cache\powershell`。每个条目记录生成器、参数和输入的指纹，以及脚本的校验和。WinGet 链接使用解析后的目标文件标识。每次交互式加载或运行提示符探针时，profile 都在本地 overlay 之前同步调用 Oh My Posh。zoxide 为最终的提示符注册目录跟踪。未启用提示符探针时，重定向的脚本宿主直接运行 mise 和 zoxide，并跳过 Oh My Posh。
 
-mise 缓存还依赖启动时的 `PATH` 和配置。继承了 mise 会话状态、使用项目自定义设置，或将 `XDG_CONFIG_HOME`、`MISE_CONFIG_DIR` 中的任一变量设为非空且非完全限定的路径时，profile 直接调用生成器。会话加密密钥只保留在内存中。两条路径都同步运行启动钩子。
+mise 缓存依赖启动时的 `PATH` 和全局 TOML 配置文件的内容。继承了 mise 会话状态、使用项目自定义设置，或将 `XDG_CONFIG_HOME`、`MISE_CONFIG_DIR` 中的任一变量设为非空且非完全限定的路径时，profile 直接调用生成器。会话加密密钥只保留在内存中。两条路径都同步运行启动钩子。
 
-缓存文件无归属标记、已损坏或为链接时，profile 保留原文件并调用已安装的工具。移走冲突文件或目录即可恢复缓存。卸载预览列出自有缓存文件。使用 `-Apply` 时，卸载程序先备份这些文件，再次确认归属后才删除。如果缓存目录不安全，或缓存文件未通过检查，卸载程序会发出警告，跳过该路径并继续。
+如果目录不安全或条目无效，profile 会在访问该缓存时发出警告，保留原有内容，并调用已安装的工具。检查器、卸载预览和卸载执行均允许缓存目录缺失。如果缓存目录不安全，或任一 `*.ps1` 条目无归属标记、已损坏或不是普通文件，三者都会停止。请移走报告所指的文件或目录后重试。卸载预览列出自有条目。使用 `-Apply` 时，卸载程序先备份这些条目，再次确认归属后才删除。
 
 使用当前用户、所有宿主的 profile，即 `$PROFILE.CurrentUserAllHosts`。没有重定向时，它的路径是用户 home 目录下的 `Documents\PowerShell\profile.ps1`。加载标准 profile 的 PowerShell 7 宿主会读取此文件。VS Code PowerShell 扩展的 `powershell.enableProfileLoading` 设置开启时（默认开启）也包括在内。profile 加载可以被关闭（例如 `pwsh -NoProfile`），也可能被执行策略阻止。写入这个当前用户文件通常不需要提权。`$PROFILE` 本身的值是当前用户、当前宿主的 profile：它取决于由哪个宿主解析，其他宿主不会加载它。
 
@@ -288,7 +288,7 @@ chezmoi 可以通过 `.chezmoiexternal` 用配置数据计算目标路径。Clau
 - 把 mise shims 目录和 `~/.local/bin` 放到 `PATH` 最前面。启用 Go 栈时，也加入根据继承的 `GOBIN`、第一个 `GOPATH` 条目或主目录下的 Go 默认工作区推导出的 Go 目录。
 - 把 `BAT_THEME` 设为与 Unix env 模板相同的值。
 - 在交互式会话和提示符探测中，profile 将 `[Environment]::CurrentDirectory` 设为当前 FileSystem 目录。profile 注册 `LocationChangedAction` 处理程序，在 `Set-Location` 切换目录时同步进程工作目录。切换到 `Env:` 等其他提供程序时，进程保留原工作目录。重新加载 profile 时，只替换它自己的处理程序。
-- `mise` 位于 `PATH` 上时，`init-cache.ps1` 返回缓存的激活脚本，或调用 `mise activate pwsh` 生成脚本。profile 执行激活脚本，其中的 `_mise_hook` 同步运行。
+- `mise` 位于 `PATH` 上时，profile 复用符合条件的激活脚本缓存，或调用 `mise activate pwsh` 生成脚本。profile 执行激活脚本，其中的 `_mise_hook` 同步运行。
 - 激活 mise 后，查找 `PATH` 上第一个 `oh-my-posh` 应用程序。找到时，使用受管文件 `~/.config/oh-my-devenv/powershell/robbyrussell.omp.json` 初始化。这个本地主题沿用 Unix 的 `robbyrussell` 提示符。主题和 MIT 许可证声明来自 [Oh My Posh v33.0.0](https://github.com/JanDeDobbeleer/oh-my-posh/tree/v33.0.0)。
 - 主题关闭自动升级和升级通知。在设备上运行 `oh-my-posh enable upgrade` 或 `oh-my-posh enable notice` 会覆盖主题中的这两项设置。主题不启用 `async`。在 async 模式下，Oh My Posh 在首次显示提示符时才加载模块，且这一次不返回提示符文本，因此 PowerShell 会先显示一次默认提示符。profile 使用 `init pwsh`。Oh My Posh 在 profile 启动期间加载渲染模块并注册提示符函数，因此第一个提示符就使用主题。主题从磁盘加载，路径和 Git 段读取本地状态。首次实机 apply 显示了默认的第一个提示符，用户于 2026-11-23 选择同步加载。[功能选择](https://github.com/JanDeDobbeleer/oh-my-posh/blob/v33.0.0/src/config/config.go#L144-L191)、[升级设置](https://github.com/JanDeDobbeleer/oh-my-posh/blob/v33.0.0/src/config/config.go#L246-L272)、[enable 命令](https://github.com/JanDeDobbeleer/oh-my-posh/blob/v33.0.0/src/cli/enable.go#L17-L54)、[PowerShell 初始化脚本生成器](https://github.com/JanDeDobbeleer/oh-my-posh/blob/v33.0.0/src/shell/init.go#L46-L63)、[加载命令](https://github.com/JanDeDobbeleer/oh-my-posh/blob/v33.0.0/src/shell/init.go#L229-L291)。
 - 控制台输入或输出被重定向时，脚本宿主跳过 Oh My Posh 初始化，仍加载 profile 的其他部分和本地 overlay。检查器在新 PowerShell 进程中显式启用 Oh My Posh 初始化，以验证同一条初始化路径。
@@ -298,7 +298,7 @@ chezmoi 可以通过 `.chezmoiexternal` 用配置数据计算目标路径。Clau
 - 当控制台输入和输出均未重定向，或 `OH_MY_DEVENV_PROBE_PROMPT=1` 时，profile 在加载本地 overlay 之前为每个受管补全文件注册原生命令参数补全器。首次为某个命令按 Tab 时，补全器重新检查文件归属，在模块会话作用域中点入该脚本，再用原始输入和光标位置请求补全。后续补全仍可调用脚本定义的辅助函数。重新加载 profile 会重新注册。检查器在新的重定向进程中设置探测标志，并用 `TabExpansion2` 验证已选中且在 `PATH` 上可用的受支持命令（`chezmoi` 和 `uv`）的子命令补全。
 - 本地 overlay `~/.config/oh-my-devenv/powershell/profile.local.ps1` 存在时加载它。overlay 可以重绑键位，也可以指定会话显示的提示符。最后的 zoxide 步骤负责目录跟踪的包装，并在 overlay 之后定义默认的 `z` 和 `zi` 别名。
 - 每次加载 profile 时，在可选的 overlay 步骤后，把缺失的受管目录放到 `PATH` 最前面，包括启用 Go 栈时实际生效的 `GOBIN`。保留已有的 `PATH` 条目及其顺序。
-- 恢复 `PATH` 后，如果能找到 `zoxide`，`init-cache.ps1` 返回缓存的脚本，或调用 `zoxide init powershell` 生成脚本。profile 在提示符初始化的最后一步执行该脚本，包装最终的提示符以跟踪目录切换。重新加载 profile 时，如果前面的步骤已替换该包装，则重置 zoxide 的初始化标志。现有包装仍生效时，初始化标志会保留它，包括由 overlay 安装的包装。[zoxide PowerShell 模板](https://github.com/ajeetdsouza/zoxide/blob/v0.10.0/templates/powershell.txt#L86-L98)
+- 恢复 `PATH` 后，如果能找到 `zoxide`，profile 复用符合条件的脚本缓存，或调用 `zoxide init powershell` 生成脚本。profile 在提示符初始化的最后一步执行该脚本，包装最终的提示符以跟踪目录切换。重新加载 profile 时，如果前面的步骤已替换该包装，则重置 zoxide 的初始化标志。现有包装仍生效时，初始化标志会保留它，包括由 overlay 安装的包装。[zoxide PowerShell 模板](https://github.com/ajeetdsouza/zoxide/blob/v0.10.0/templates/powershell.txt#L86-L98)
 - `zoxide` 位于 `PATH` 上且 `_ZO_FZF_OPTS` 未设置或为空时，在当前会话中为 `zi` 使用 zoxide 0.10.0 的默认选项，并启用全屏以支持非 ASCII 输入。保留现有的非空 `_ZO_FZF_OPTS` 值。zoxide 把 `_ZO_FZF_OPTS` 作为 `FZF_DEFAULT_OPTS` 传给 fzf，因此 `zi` 不读取用户的 `FZF_DEFAULT_OPTS`。zoxide 在 Windows 上不添加预览。[zoxide 选择器默认选项](https://github.com/ajeetdsouza/zoxide/blob/v0.10.0/src/cmd/query.rs#L93-L119)、[预览](https://github.com/ajeetdsouza/zoxide/blob/v0.10.0/src/util.rs#L54-L58)
 
 profile 只影响 PowerShell 会话。从 Windows shell 启动的应用（例如从开始菜单启动的 IDE）不会加载它。持久化的用户 `Path` 条目覆盖这些应用（第 7 节）。

@@ -357,11 +357,11 @@ and binds Tab to a completion menu, matching the Unix Oh My Zsh baseline. The lo
 PowerShell overlay runs after initialization and can override the prompt and
 these key settings.
 
-The profile caches initialization scripts for mise, Oh My Posh, and zoxide in
-`%LOCALAPPDATA%\oh-my-devenv\cache\powershell`. If an unowned file, a damaged
-entry, or a link blocks the cache, the profile warns and runs the installed
-tool. Move the file or directory named in the warning aside. The next eligible
-profile load rebuilds the cache entry.
+Interactive sessions and prompt probes cache mise and zoxide initialization scripts in
+`%LOCALAPPDATA%\oh-my-devenv\cache\powershell`. They run Oh My Posh initialization
+on every load. Redirected script hosts run mise and zoxide directly and skip the prompt.
+If an unsafe path or a damaged entry blocks a cache lookup, the profile warns and
+runs the installed tool. Move the reported file or directory aside to restore caching.
 
 The system baseline also installs fzf and zoxide through WinGet. In a new
 interactive PowerShell terminal, press Ctrl+R to recall a command into the
@@ -469,8 +469,9 @@ files. The preview lists managed configuration, recorded user `Path` entries,
 owned initialization cache files, completion scripts and fonts, and recorded
 font registrations that still point to those fonts. With `-Apply`, uninstall
 backs up owned cache files and checks their ownership again before removal.
-If a cache directory is unsafe or a cache file fails the ownership check,
-uninstall warns, skips that path, and continues.
+The environment check and both uninstall modes accept an absent cache. They stop
+if a cache directory is unsafe or any `*.ps1` entry is unowned, damaged, or a
+directory. Move the reported item aside and retry.
 Uninstall keeps the first-run backups, installed packages, mise, runtimes, Go
 tools, uv tools, unowned completion scripts, and pre-existing matching fonts.
 Close applications that are using a font if uninstall reports that it cannot

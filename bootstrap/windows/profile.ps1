@@ -212,7 +212,6 @@ function Confirm-ManagedProfile {
         OH_MY_DEVENV_PROFILE_LOADED = $null
         OH_MY_DEVENV_PROBE_PROMPT = '1'
         OH_MY_DEVENV_PROBE_COMPLETION_LOCAL_DATA = $CompletionLocalData
-        OH_MY_DEVENV_PROBE_CACHE_LOCAL_DATA = $env:OH_MY_DEVENV_PROBE_CACHE_LOCAL_DATA ?? $CompletionLocalData
         OH_MY_DEVENV_COMPLETIONS_LOADED = $null
         OH_MY_DEVENV_POSH_CONFIG = $null
         POSH_CONFIG = $null
