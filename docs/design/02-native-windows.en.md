@@ -283,7 +283,9 @@ format changes, update every applicable reader and its tests in the same change.
 
 Interactive sessions and prompt probes cache generated mise and zoxide scripts under `%LOCALAPPDATA%\oh-my-devenv\cache\powershell`. Each entry records a fingerprint of the generator, arguments, and inputs, plus a checksum of the script. A WinGet link uses the resolved target's identity. Each interactive session or prompt probe runs native Oh My Posh init synchronously before the local overlay. The zoxide script wraps the final prompt. Redirected script hosts without a prompt probe run mise and zoxide directly and skip Oh My Posh.
 
-The mise entry depends on the incoming `PATH` and the contents of global TOML configuration files. Shells with inherited mise state, custom project settings, or a nonempty `XDG_CONFIG_HOME` or `MISE_CONFIG_DIR` that is not fully qualified call the generator directly. Session encryption keys stay in memory. The startup hook runs synchronously on both paths.
+The mise entry depends on the incoming `PATH`, the contents of global TOML files, and the state of each `MISE_*` variable allowed by `Get-MiseInitContext` in `init-cache.ps1`. For example, the profile can reuse the entry with a custom `MISE_INSTALLS_DIR` and a `MISE_BASH_PATH` such as `bash.exe`. Changing, emptying, or unsetting an allowed variable refreshes the entry.
+
+The profile calls the generator directly for inherited `__MISE_*` state, any other `MISE_*` variable (including `MISE_SHIMS_DIR`), or custom project settings. It also calls the generator directly if a nonempty `XDG_CONFIG_HOME` or `MISE_CONFIG_DIR` is not fully qualified. Session encryption keys stay in memory. The startup hook runs synchronously on both paths.
 
 If an unsafe directory or invalid entry blocks a cache lookup, the profile warns, preserves the item, and runs the installed tool. The environment check and both uninstall modes accept an absent cache. They stop on an unsafe directory or any unowned, damaged, or non-file `*.ps1` entry. Move the reported item aside and retry. Uninstall lists owned entries in preview. With `-Apply`, it backs them up and rechecks ownership before removal.
 

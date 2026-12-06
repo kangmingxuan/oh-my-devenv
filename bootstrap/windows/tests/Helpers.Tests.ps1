@@ -1008,10 +1008,43 @@ Describe 'PowerShell init cache' -Skip:(-not $IsWindows) {
         }
         AfterEach {
             Pop-Location
-            foreach ($name in 'MISE_CONFIG_DIR', 'XDG_CONFIG_HOME', '__MISE_SESSION') {
-                Remove-Item -LiteralPath "Env:$name" -ErrorAction Ignore
-            }
+            Get-ChildItem Env: | Where-Object Name -Match '^(__)?MISE_|^XDG_CONFIG_HOME$' | Remove-Item
             foreach ($name in $savedEnvironment.Keys) { [Environment]::SetEnvironmentVariable($name, $savedEnvironment[$name]) }
+        }
+
+        It 'reuses mise with a custom installs directory and Bash executable <BashPath>' -ForEach @(
+            @{ BashPath = 'C:/Program Files/Git/bin/bash.exe' }, @{ BashPath = 'bash.exe' }
+        ) {
+            $env:MISE_INSTALLS_DIR = 'C:\.mise-installs'
+            $env:MISE_BASH_PATH = $BashPath
+            foreach ($load in 1..2) { Get-ToolInitScript @options | Should -Match 'generated' }
+            $target | Should -Exist
+            [IO.File]::ReadAllLines($calls).Count | Should -Be 1
+        }
+
+        It 'regenerates once for each distinct state of <Variable>' -ForEach @(
+            @{ Variable = 'MISE_INSTALLS_DIR'; First = 'relative-installs'; Second = 'other-installs' }
+            @{ Variable = 'mise_bash_path'; First = 'bash.exe'; Second = 'C:/Program Files/Git/bin/bash.exe' }
+            @{ Variable = 'MISE_DATA_DIR'; First = 'data'; Second = 'other-data' }
+            @{ Variable = 'MISE_STATE_DIR'; First = 'state'; Second = 'other-state' }
+            @{ Variable = 'MISE_CACHE_DIR'; First = 'cache'; Second = 'other-cache' }
+            @{ Variable = 'MISE_CONFIG_DIR'; First = 'config-a'; Second = 'config-b' }
+            @{ Variable = 'MISE_OFFLINE'; First = 'true'; Second = 'false' }
+            @{ Variable = 'MISE_GITHUB_ATTESTATIONS'; First = 'true'; Second = 'false' }
+            @{ Variable = 'MISE_AQUA_GITHUB_ATTESTATIONS'; First = 'true'; Second = 'false' }
+        ) {
+            if ($Variable -eq 'MISE_CONFIG_DIR') {
+                $First = Join-Path $caseRoot $First
+                $Second = Join-Path $caseRoot $Second
+            }
+            $keys = foreach ($value in $First, $Second, '', $null) {
+                if ($null -eq $value) { Remove-Item -LiteralPath "Env:$Variable" }
+                else { [Environment]::SetEnvironmentVariable($Variable, $value) }
+                foreach ($load in 1..2) { $null = Get-ToolInitScript @options }
+                (Read-InitCacheEntry $target).Key
+            }
+            @($keys | Sort-Object -Unique).Count | Should -Be 4
+            [IO.File]::ReadAllLines($calls).Count | Should -Be 4
         }
 
         It 'invalidates an eligible entry after a PATH change or an equal-size global TOML edit with unchanged mtime' {
@@ -1037,6 +1070,12 @@ Describe 'PowerShell init cache' -Skip:(-not $IsWindows) {
 
         It 'bypasses an absent and a valid mise entry for <Case>' -ForEach @(
             @{ Case = 'inherited session'; Variable = '__MISE_SESSION'; Value = 'inherited' }
+            @{ Case = 'environment selection'; Variable = 'MISE_ENV'; Value = 'fixture' }
+            @{ Case = 'shell selection'; Variable = 'MISE_SHELL'; Value = 'pwsh' }
+            @{ Case = 'command-not-found setting'; Variable = 'MISE_NOT_FOUND_AUTO_INSTALL'; Value = 'false' }
+            @{ Case = 'session encryption'; Variable = 'MISE_ENV_CACHE'; Value = 'true' }
+            @{ Case = 'custom shims'; Variable = 'MISE_SHIMS_DIR'; Value = 'custom-shims' }
+            @{ Case = 'unknown mise setting'; Variable = 'MISE_FIXTURE_UNKNOWN'; Value = '' }
             @{ Case = 'project mise.toml'; Variable = $null; Value = '[settings]' }
             @{ Case = 'relative XDG_CONFIG_HOME'; Variable = 'XDG_CONFIG_HOME'; Value = '~/.config' }
             @{ Case = 'relative MISE_CONFIG_DIR'; Variable = 'MISE_CONFIG_DIR'; Value = 'relative' }

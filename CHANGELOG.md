@@ -7,6 +7,12 @@ versioning and release policy lives in
 
 ## [Unreleased]
 
+### Fixed
+
+- Windows PowerShell can reuse the mise activation script when `MISE_INSTALLS_DIR`,
+  `MISE_BASH_PATH`, or the GitHub attestation settings are set. Changing or
+  clearing a supported `MISE_*` variable refreshes the cached script.
+
 ## [0.12.0] - 2026-12-06
 
 ### Changed
