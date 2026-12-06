@@ -10,6 +10,7 @@ BeforeAll {
     $profileSource = Join-Path $helpers '../../dot_config/oh-my-devenv/powershell'
     . (Join-Path $helpers 'common.ps1')
     . (Join-Path $helpers 'completions.ps1')
+    . (Join-Path $profileSource 'init-cache.ps1')
     . (Join-Path $PSScriptRoot 'fixtures/output-expected.ps1')
     $missingRow = Read-OutputGolden | Where-Object { $_.Mode -ceq 'plain' -and $_.Level -ceq 'missing' }
     $missingLabel = ($missingRow.Bytes.TrimStart() -split ' ')[0]
@@ -186,32 +187,135 @@ Describe 'PowerShell completion lifecycle' {
         { Invoke-PowerShellCompletion @options -Action check -EnabledStacks @() } | Should -Not -Throw
     }
 
-    It 'preserves a completion whose marker has a suffix during uninstall' -Skip:(-not $IsWindows) {
-        $destination = Join-Path $localData 'destination'
-        $completionDirectory = Get-PowerShellCompletionDirectory -LocalData (Join-Path $destination 'AppData/Local')
-        [void][IO.Directory]::CreateDirectory($completionDirectory)
-        $ownedPath = Join-Path $completionDirectory 'owned.ps1'
-        $unownedPath = Join-Path $completionDirectory 'local.ps1'
-        [IO.File]::WriteAllText($ownedPath, "$marker`n# owned")
-        [IO.File]::WriteAllText($unownedPath, "$marker unexpected-suffix`r`n# local")
-        $before = [IO.File]::ReadAllBytes($unownedPath)
-        $config = Join-Path $localData 'chezmoi.json'
-        $stacks = @{}
-        foreach ($stack in Get-KnownStack) { $stacks[$stack] = $false }
-        @{
-            persistentState = Join-Path $localData 'chezmoi.boltdb'
-            data = @{ name = 'Fixture'; email = 'fixture@example.invalid'; desktopBaseline = $false; stacks = $stacks }
-        } | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $config
+    Context 'Windows init cache checks and uninstall' -Skip:(-not $IsWindows) {
+        BeforeAll {
+            function Invoke-FixtureToolInit {
+                $generator = Join-Path $localData 'zoxide.ps1'
+                [IO.File]::WriteAllText($generator, "`$global:LASTEXITCODE = 0`n'''fixture init'''`n")
+                $null = Get-ToolInitScript -Executable $generator -Arguments init,powershell -LocalData $cacheRoot
+                Join-Path (Get-InitCacheDirectory $cacheRoot) 'zoxide.ps1'
+            }
 
-        $null = Invoke-NativeCommand -Executable (Join-Path $PSHOME 'pwsh.exe') -Arguments @(
-            '-NoProfile', '-File', (Join-Path $helpers 'uninstall.ps1'), '-Apply', '-Config', $config
-            '-Destination', $destination, '-ProfilePath', (Join-Path $localData 'profile.ps1')
-            '-BackupRoot', (Join-Path $localData 'backups'), '-RegistryPath', "Software\oh-my-devenv-tests\$([guid]::NewGuid())"
-            '-StatePath', (Join-Path $localData 'user-path.json')
-        ) -TimeoutSeconds 30
+            function Assert-FixtureUninstallFinished {
+                $ownedPath | Should -Not -Exist
+                [Linq.Enumerable]::SequenceEqual[byte]([IO.File]::ReadAllBytes($unownedPath), $before) | Should -BeTrue
+                $state = (Invoke-NativeCommand -Executable $chezmoi -Arguments ($stateArgs + 'data')).Stdout | ConvertFrom-Json -AsHashtable
+                foreach ($bucket in 'scriptState', 'entryState') { $state.Contains($bucket) | Should -BeFalse }
+            }
+        }
 
-        [IO.File]::Exists($ownedPath) | Should -BeFalse
-        [Linq.Enumerable]::SequenceEqual[byte]([IO.File]::ReadAllBytes($unownedPath), $before) | Should -BeTrue
+        BeforeEach {
+            $destination = Join-Path $localData 'destination'
+            $cacheRoot = Get-CompletionLocalData -Destination $destination
+            $completionDirectory = Get-PowerShellCompletionDirectory -LocalData $cacheRoot
+            [void][IO.Directory]::CreateDirectory($completionDirectory)
+            $ownedPath = Join-Path $completionDirectory 'owned.ps1'
+            $unownedPath = Join-Path $completionDirectory 'local.ps1'
+            [IO.File]::WriteAllText($ownedPath, "$marker`n# owned")
+            [IO.File]::WriteAllText($unownedPath, "$marker unexpected-suffix`r`n# local")
+            $before = [IO.File]::ReadAllBytes($unownedPath)
+            $config = Join-Path $localData 'chezmoi.json'
+            $stacks = @{}
+            foreach ($stack in Get-KnownStack) { $stacks[$stack] = $false }
+            @{
+                persistentState = Join-Path $localData 'chezmoi.boltdb'
+                data = @{ name = 'Fixture'; email = 'fixture@example.invalid'; desktopBaseline = $false; stacks = $stacks }
+            } | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $config
+            $chezmoi = (Get-Command chezmoi -CommandType Application | Select-Object -First 1).Source
+            $stateArgs = @("--config=$config", "--destination=$destination", 'state')
+            foreach ($bucket in 'scriptState', 'entryState') {
+                $null = Invoke-NativeCommand -Executable $chezmoi -Arguments ($stateArgs + @('set', "--bucket=$bucket", '--key=fixture', '--value={}'))
+            }
+            $uninstall = Join-Path $helpers 'uninstall.ps1'
+            $command = @('-NoProfile', '-File', $uninstall)
+            $arguments = @(
+                '-Config', $config, '-Destination', $destination, '-ProfilePath', (Join-Path $localData 'profile.ps1')
+                '-BackupRoot', (Join-Path $localData 'backups'), '-RegistryPath', "Software\oh-my-devenv-tests\$([guid]::NewGuid())"
+                '-StatePath', (Join-Path $localData 'user-path.json')
+            )
+            $options = @{ Executable = Join-Path $PSHOME 'pwsh.exe'; TimeoutSeconds = 30 }
+        }
+
+        It 'previews and backs up owned cache files and preserves unowned files' {
+            $cachePath = Invoke-FixtureToolInit
+            $userPath = Join-Path (Get-InitCacheDirectory $cacheRoot) 'local.txt'
+            [IO.File]::WriteAllText($userPath, '# local')
+            $cacheText = [IO.File]::ReadAllText($cachePath)
+            $preview = Invoke-NativeCommand @options -Arguments ($command + $arguments)
+            $preview.Stdout | Should -Match ([regex]::Escape("remove '$cachePath'"))
+            @(Get-OwnedInitCacheFile -LocalData $cacheRoot) | Should -Be @($cachePath)
+            $preview.Stdout | Should -Not -Match ([regex]::Escape($userPath))
+            [IO.File]::ReadAllText($cachePath) | Should -BeExactly $cacheText
+            $null = Invoke-NativeCommand @options -Arguments ($command + $arguments + '-Apply')
+            $cachePath | Should -Not -Exist
+            $copy = @(Get-ChildItem -LiteralPath (Join-Path $localData 'backups') -Filter 'zoxide.ps1' -File -Recurse)
+            $copy.Count | Should -Be 1
+            [IO.File]::ReadAllText($copy[0].FullName) | Should -BeExactly $cacheText
+            [IO.File]::ReadAllText($userPath) | Should -BeExactly '# local'
+            Assert-FixtureUninstallFinished
+        }
+
+        It 'accepts an absent cache in discovery, preview and apply' {
+            @(Get-OwnedInitCacheFile -LocalData $cacheRoot).Count | Should -Be 0
+            $null = Invoke-NativeCommand @options -Arguments ($command + $arguments)
+            $null = Invoke-NativeCommand @options -Arguments ($command + $arguments + '-Apply')
+            (Get-InitCacheDirectory -LocalData $cacheRoot) | Should -Not -Exist
+            Assert-FixtureUninstallFinished
+        }
+
+        It 'stops the checker and both uninstall modes on <_> before changing files or state' -ForEach @(
+            'file parent', 'linked parent', 'unowned script', 'damaged script', 'invalid UTF-8', 'script directory'
+        ) {
+            . (Join-Path $helpers 'profile.ps1')
+            $profilePath = Join-Path $localData 'profile.ps1'
+            $profileText = Get-ManagedProfileLine -Destination $destination
+            [IO.File]::WriteAllText($profilePath, $profileText)
+            $gitConfig = Join-Path $destination '.gitconfig'
+            [IO.File]::WriteAllText($gitConfig, '# managed')
+            $stateBefore = (Invoke-NativeCommand -Executable $chezmoi -Arguments ($stateArgs + 'data')).Stdout
+            $cache = Get-InitCacheDirectory -LocalData $cacheRoot
+            $parent = Split-Path -Parent $cache
+            $conflict = $parent
+            $content = [byte[]](0xff, 0, 1)
+            if ($_ -eq 'file parent') { [IO.File]::WriteAllBytes($parent, $content) }
+            elseif ($_ -eq 'linked parent') {
+                $outside = [IO.Directory]::CreateDirectory((Join-Path $localData 'outside')).FullName
+                $null = [IO.Directory]::CreateSymbolicLink($parent, $outside)
+                [IO.File]::WriteAllBytes((Join-Path $outside 'local'), $content)
+            } else {
+                $ownedCache = Invoke-FixtureToolInit
+                $ownedBytes = [IO.File]::ReadAllBytes($ownedCache)
+                $conflict = Join-Path $cache 'mise.ps1'
+                switch ($_) {
+                    'unowned script' { [IO.File]::WriteAllText($conflict, '# local') }
+                    'damaged script' { [IO.File]::Copy($ownedCache, $conflict); [IO.File]::AppendAllText($conflict, '# changed') }
+                    'invalid UTF-8' { [IO.File]::WriteAllBytes($conflict, $content) }
+                    'script directory' { [void][IO.Directory]::CreateDirectory($conflict) }
+                }
+            }
+            $isFile = [IO.File]::Exists($conflict)
+            if ($isFile) { $original = [IO.File]::ReadAllBytes($conflict) }
+            $check = @('-NoProfile', '-File', (Join-Path $helpers 'check.ps1'), '-Destination', $destination, '-Config', $config)
+            foreach ($invocation in $check, ($command + $arguments), ($command + $arguments + '-Apply')) {
+                $result = Invoke-NativeCommand @options -Arguments $invocation -AllowFailure
+                $result.ExitCode | Should -Not -Be 0
+                $result.Stderr | Should -Match ([regex]::Escape($conflict) + '.*Move it aside')
+                (Join-Path $localData 'backups') | Should -Not -Exist
+                [IO.File]::ReadAllText($profilePath) | Should -BeExactly $profileText
+                [IO.File]::ReadAllText($gitConfig) | Should -BeExactly '# managed'
+                [IO.File]::ReadAllText($ownedPath) | Should -BeExactly "$marker`n# owned"
+                [Linq.Enumerable]::SequenceEqual[byte]([IO.File]::ReadAllBytes($unownedPath), $before) | Should -BeTrue
+                (Invoke-NativeCommand -Executable $chezmoi -Arguments ($stateArgs + 'data')).Stdout | Should -BeExactly $stateBefore
+                if ($isFile) { [Linq.Enumerable]::SequenceEqual[byte]($original, [IO.File]::ReadAllBytes($conflict)) | Should -BeTrue }
+                else { [IO.Directory]::Exists($conflict) | Should -BeTrue }
+                if ($_ -eq 'linked parent') {
+                    [IO.DirectoryInfo]::new($parent).LinkTarget | Should -BeExactly $outside
+                    [Linq.Enumerable]::SequenceEqual[byte]($content, [IO.File]::ReadAllBytes((Join-Path $outside 'local'))) | Should -BeTrue
+                } elseif ($conflict -ne $parent) {
+                    [Linq.Enumerable]::SequenceEqual[byte]($ownedBytes, [IO.File]::ReadAllBytes($ownedCache)) | Should -BeTrue
+                }
+            }
+        }
     }
 
     It 'reconciles missing, present, and absent commands between applies' {
@@ -323,7 +427,8 @@ Describe 'PowerShell completion lifecycle' {
     }
 
     It 'keeps only owned completers usable after the redirected profile with the explicit probe' {
-        Copy-Item -LiteralPath (Join-Path $profileSource 'profile.ps1'), (Join-Path $profileSource 'completions.ps1') `
+        Copy-Item -LiteralPath (Join-Path $profileSource 'profile.ps1'), (Join-Path $profileSource 'completions.ps1'),
+            (Join-Path $profileSource 'init-cache.ps1') `
             -Destination $localData
         [IO.File]::WriteAllText((Join-Path $localData 'environment.ps1'), @'
 function Read-ManagedGoStack { param([string]$Path) $false }
@@ -371,5 +476,16 @@ Register-ArgumentCompleter -Native -CommandName 'uv' -ScriptBlock { Get-FixtureC
         (Invoke-NativeCommand @probe).Stdout.Trim() | Should -BeNullOrEmpty
         $environment.OH_MY_DEVENV_PROBE_PROMPT = '1'
         (Invoke-NativeCommand @probe).Stdout.Trim() | Should -BeExactly 'loaded'
+
+        $blocked = [IO.Directory]::CreateDirectory((Join-Path $localData 'blocked')).FullName
+        $userDirectory = [IO.Directory]::CreateDirectory((Join-Path $localData 'user-data')).FullName
+        $null = [IO.Directory]::CreateSymbolicLink((Join-Path $blocked 'oh-my-devenv'), $userDirectory)
+        $environment.OH_MY_DEVENV_PROBE_COMPLETION_LOCAL_DATA = $blocked
+        [IO.File]::WriteAllText((Join-Path $localData 'probe.ps1'), @'
+$ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'profile.ps1')
+if ($env:OH_MY_DEVENV_PROFILE_LOADED -cne '1' -or $env:OH_MY_DEVENV_COMPLETIONS_LOADED) { throw 'Unsafe profile state.' }
+'@)
+        (Invoke-NativeCommand @probe).Stdout | Should -Match 'regular completion directory'
     }
 }

@@ -2,7 +2,7 @@ function Get-FixtureGoProfileState {
     param([string]$Source, [string]$Directory, [string]$GoPath, [string]$GoBin, [string]$Overlay = '')
 
     [void][IO.Directory]::CreateDirectory($Directory)
-    foreach ($file in 'profile.ps1', 'environment.ps1', 'completions.ps1') {
+    foreach ($file in 'profile.ps1', 'environment.ps1', 'completions.ps1', 'init-cache.ps1') {
         [IO.File]::Copy((Join-Path $Source $file), (Join-Path $Directory $file), $true)
     }
     [IO.File]::WriteAllText((Join-Path $Directory 'stack-go.txt'), 'true')

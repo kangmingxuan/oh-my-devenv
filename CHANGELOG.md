@@ -19,6 +19,13 @@ versioning and release policy lives in
   can override all three defaults.
 - Interactive PowerShell starts faster on Windows. It loads each managed
   command's completion script on the first Tab for that command.
+- Interactive Windows PowerShell sessions and prompt probes reuse mise and zoxide
+  init scripts when their inputs match. Each load runs Oh My Posh init synchronously.
+  Redirected script hosts run mise and zoxide directly and skip Oh My Posh.
+  The environment check and uninstall accept an absent cache. They stop on unsafe
+  cache directories and unowned, damaged, or non-file `*.ps1` entries. Move the
+  reported item aside and retry. During startup, the profile warns and uses the
+  native generator for the affected tool. Uninstall backs up owned entries before removal.
 
 ### Fixed
 

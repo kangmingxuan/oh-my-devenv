@@ -1198,6 +1198,8 @@ for hook_platform in "${hook_platforms[@]}" "windows|$windows_chezmoi_data"; do
       || fail_test 'The Windows completion hook must run on every apply'
     grep -Fxq '.config/oh-my-devenv/powershell/completions.ps1' <<<"$managed_platform" \
       || fail_test 'Windows does not manage the PowerShell completion loader'
+    grep -Fxq '.config/oh-my-devenv/powershell/init-cache.ps1' <<<"$managed_platform" \
+      || fail_test 'Windows does not manage the PowerShell init cache helper'
     for hook_template in "$repo_root"/.chezmoiscripts/*.ps1.tmpl; do
       rendered_hook="$tmp_dir/hook-windows-$(basename "$hook_template" .tmpl)"
       chezmoi --source="$repo_root" --destination="$HOME" --override-data "$platform_override" \

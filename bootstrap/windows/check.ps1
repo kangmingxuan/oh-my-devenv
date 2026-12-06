@@ -30,10 +30,15 @@ if ($PSVersionTable.PSVersion -lt [version]'7.6') {
 . (Join-Path $PSScriptRoot 'check-user-path.ps1')
 . (Join-Path $PSScriptRoot 'ecosystem.ps1')
 . (Join-Path $PSScriptRoot 'completions.ps1')
+. (Join-Path $PSScriptRoot '../../dot_config/oh-my-devenv/powershell/init-cache.ps1')
 
 Write-LogPhase -Message 'Running environment checks...'
-$checkName = 'Environment'
+$checkName = 'PowerShell init cache'
 try {
+    $completionLocalData = Get-CompletionLocalData -Destination $Destination
+    $null = @(Get-OwnedInitCacheFile -LocalData $completionLocalData)
+
+    $checkName = 'Environment'
     Update-HookPath -Managed
     $chezmoi = Get-PathApplication -Name chezmoi
     $chezmoiArgs = @(if ($Config) { "--config=$Config" })
@@ -55,7 +60,8 @@ try {
 
     $checkName = 'Managed files'
     foreach ($relativePath in @('.gitconfig', '.config/mise/config.toml', '.config/oh-my-devenv/powershell/profile.ps1',
-        '.config/oh-my-devenv/powershell/environment.ps1', '.config/oh-my-devenv/powershell/completions.ps1')) {
+        '.config/oh-my-devenv/powershell/environment.ps1', '.config/oh-my-devenv/powershell/completions.ps1',
+        '.config/oh-my-devenv/powershell/init-cache.ps1')) {
         $target = Join-Path $Destination $relativePath
         if ($null -eq (Resolve-RegularFile -Path $target)) {
             throw "Missing managed file '$target'. Run chezmoi apply."
@@ -106,7 +112,6 @@ try {
         Confirm-AgentCli -ManifestPath (Join-Path $manifestRoot 'ecosystem/agent-clis.txt') -IncludeDesktop:$DesktopBaseline
     }
     $checkName = 'PowerShell completions'
-    $completionLocalData = Get-CompletionLocalData -Destination $Destination
     $completionManifest = Join-Path $manifestRoot 'shell/completions.txt'
     Invoke-PowerShellCompletion -Action check -ManifestPath $completionManifest `
         -LocalData $completionLocalData -EnabledStacks $EnabledStacks
