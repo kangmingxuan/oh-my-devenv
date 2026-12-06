@@ -82,6 +82,9 @@ function Get-InitFileIdentity {
 function Get-MiseInitContext {
     # An inherited mise session can emit a deactivation script containing the parent's environment.
     # Use the generator for custom discovery or project settings. Leave their resolution to mise.
+    # Admit a variable only when its value alone determines its effect on the activation script;
+    # every admitted value is part of the key. Variables that select config files (other than
+    # MISE_CONFIG_DIR, whose TOML files are hashed below), shim directories, or session state stay out.
     $allowedVariables = @(
         'MISE_DATA_DIR', 'MISE_STATE_DIR', 'MISE_CACHE_DIR', 'MISE_CONFIG_DIR', 'MISE_INSTALLS_DIR',
         'MISE_BASH_PATH', 'MISE_OFFLINE', 'MISE_GITHUB_ATTESTATIONS', 'MISE_AQUA_GITHUB_ATTESTATIONS'
