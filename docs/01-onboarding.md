@@ -305,6 +305,12 @@ If a check fails, the script exits with a nonzero status and prints diagnostics.
 
 - Put persistent Go settings in `$XDG_CONFIG_HOME/oh-my-devenv/env.sh`
 - Put bootstrap endpoint overrides such as `GOPROXY`, `UV_INDEX_URL`, or the Homebrew domains in `$XDG_CONFIG_HOME/oh-my-devenv/bootstrap.env`. Unix hooks and scripts that source `bootstrap/scripts/common.sh` read it when they source that file. It does not affect the initial `chezmoi init` clone.
+- If the public Python package hosts are blocked, point uv at your organization's package index in `$XDG_CONFIG_HOME/uv/uv.toml`. Use the same `[[index]]` block as the [Windows example](#restricted-network-on-windows).
+  - uv discovers this user-level configuration by default, including when the apply hooks install uv tools.
+  - Make sure the index serves package files at reachable URLs, not just package listings.
+  - Normal shell startup does not read `bootstrap.env`. An exported `UV_INDEX_URL` in that file affects only the hooks and scripts that source it, and their child processes.
+  - Use one default index setting. If you use `uv.toml`, remove a conflicting `UV_INDEX_URL` from `bootstrap.env`.
+  - uv does not read `pip.conf` or `PIP_INDEX_URL`.
 - On Ubuntu, the pinned Maple Mono archive uses a resumable download and SHA-256 verification. If GitHub Releases is unavailable, set **`DOTFILES_MAPLE_MONO_URL`** to an alternate URL serving the exact same archive.
 
 ### Reload your shell
