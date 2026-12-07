@@ -1,6 +1,6 @@
 # Demo environment for docs/assets/demo.gif. record.sh builds it from a copy of
-# the tracked source, pre-warms dependencies, resets managed files, and lets
-# demo.tape record a real interactive `chezmoi init --apply`.
+# the tracked source, pre-warms dependencies, resets managed files, renders
+# /demo.tape from demo.tape.tmpl, and records an interactive `chezmoi init --apply`.
 FROM ghcr.io/charmbracelet/vhs:v0.12.1
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update \
@@ -44,5 +44,8 @@ RUN mkdir -p /root/.config/chezmoi \
  && bash /opt/oh-my-devenv.git/bootstrap/scripts/uninstall.sh --confirm --no-backup \
  && rm -rf /root/.config/chezmoi /root/.local/share/chezmoi /tmp/data.toml \
  && printf '%s\n' '# Existing shell configuration' >/root/.zshrc
+
+RUN chezmoi --source=/opt/oh-my-devenv.git execute-template \
+      --file /opt/oh-my-devenv.git/docs/assets/demo/demo.tape.tmpl >/demo.tape
 
 WORKDIR /root

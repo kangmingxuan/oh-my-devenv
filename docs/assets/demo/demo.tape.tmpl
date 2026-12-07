@@ -1,3 +1,15 @@
+{{- $stacks := includeTemplate "stack-inventory" . | mustFromJson -}}
+{{- $stackNames := dict -}}
+{{- range $stacks -}}
+{{-   $_ := set $stackNames (index . 0) true -}}
+{{- end -}}
+{{- $versionProbes := list "python --version" -}}
+{{- if hasKey $stackNames "node" -}}
+{{-   $versionProbes = append $versionProbes "node --version" -}}
+{{- end -}}
+{{- if hasKey $stackNames "go" -}}
+{{-   $versionProbes = append $versionProbes "go version" -}}
+{{- end -}}
 # Records the README demo inside the demo container.
 Output "/out/demo.gif"
 
@@ -35,22 +47,19 @@ Type "demo@example.com" Enter
 Wait+Screen /Install desktop baseline/
 Sleep 350ms
 Enter
+{{- range $stacks }}
+{{-   $name := index . 0 }}
+{{-   $prompt := regexQuoteMeta (index . 1) | replace "/" "\\/" }}
 
-Wait+Screen /Install Go toolchain stack/
-Sleep 300ms
-Enter
-
-Wait+Screen /Install Node\.js toolchain stack/
-Sleep 300ms
-Enter
-
-Wait+Screen /Install Python tools stack/
-Sleep 300ms
-Enter
-
-Wait+Screen /Install AI agent CLI stack/
+Wait+Screen /{{ $prompt }}/
+{{-   if eq $name "agents" }}
 Sleep 350ms
 Type "n" Enter
+{{-   else }}
+Sleep 300ms
+Enter
+{{-   end }}
+{{- end }}
 
 # Pause briefly on the startup banner before skipping middle hook logs.
 Wait+Screen@30s /bootstrap your dev env at lightning speed/
@@ -70,7 +79,7 @@ Sleep 500ms
 Wait+Line@15s /➜/
 Sleep 700ms
 
-Type "python --version && node --version && go version"
+Type {{ join " && " $versionProbes | quote }}
 Sleep 400ms
 Enter
 Sleep 500ms

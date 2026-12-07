@@ -135,9 +135,10 @@ bash docs/assets/demo/record.sh
   stage intended deletions before you record. Untracked files are left out.
 - The container pre-warms the non-desktop baseline (without the `agents` stack),
   resets managed files with `uninstall.sh --confirm --no-backup`, maps the
-  README HTTPS URL to the local snapshot via `/etc/gitconfig`, and runs
-  `docs/assets/demo/demo.tape` with VHS to record an interactive
-  `chezmoi init --apply` followed by a fresh Zsh session. The baseline is
+  README HTTPS URL to the local snapshot via `/etc/gitconfig`, renders
+  `docs/assets/demo/demo.tape.tmpl` from `bootstrap/manifests/stacks.txt`, and
+  runs it with VHS to record an interactive `chezmoi init --apply` followed by
+  a fresh Zsh session. The baseline is
   applied only inside the container. On the host, the script prepares the build
   context in a temporary directory that it removes on exit, and writes
   `docs/assets/demo.gif` in the checkout.
@@ -155,8 +156,8 @@ bash docs/assets/demo/record.sh
 
 Re-record the demo in the same change when one of these changes:
 
-- `demo.tape`, the demo `Dockerfile`, or another recording input that changes
-  what the GIF shows, such as the Maple Mono font manifest.
+- `demo.tape.tmpl`, the demo `Dockerfile`, or another recording input that
+  changes what the GIF shows, such as the Maple Mono font manifest.
 - Interactive prompts in `.chezmoi.toml.tmpl` or `bootstrap/manifests/stacks.txt`.
 - The startup banner, the first-run backup notice, or the Zsh prompt, theme, or
   plugins.
