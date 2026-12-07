@@ -25,7 +25,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/assets/demo.gif" alt="A terminal session after apply: pinned runtimes, the environment check, Zsh autosuggestions, ripgrep, and bat" width="820">
+  <img src="docs/assets/demo.gif" alt="Applying oh-my-devenv with one command: interactive prompts, the environment check passing, and a fresh Zsh shell with pinned runtimes ready" width="820">
 </p>
 
 ## What you get

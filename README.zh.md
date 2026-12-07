@@ -25,7 +25,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/assets/demo.gif" alt="apply 之后的终端会话：锁定版本的运行时、环境检查、Zsh 自动建议、ripgrep 和 bat" width="820">
+  <img src="docs/assets/demo.gif" alt="一条命令应用 oh-my-devenv：交互式选择工具栈、环境检查通过，以及开箱即用的 Zsh 与锁定版本运行时" width="820">
 </p>
 
 ## 你会得到什么

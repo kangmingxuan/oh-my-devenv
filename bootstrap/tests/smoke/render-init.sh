@@ -162,3 +162,51 @@ while IFS=$'\t' read -r fixture expected; do
     [[ "$actual" == "$expected" ]] || fail_test "Bash $fixture: expected $expected, got $actual"
   fi
 done <"$stack_fixtures/cases.tsv"
+
+# Verify the README demo tape template derives its prompt sequence from stacks.txt.
+demo_tape_template="$repo_root/docs/assets/demo/demo.tape.tmpl"
+rendered_demo_tape="$tmp_dir/demo-real.tape"
+chezmoi --source="$repo_root" execute-template --file "$demo_tape_template" >"$rendered_demo_tape"
+expected_demo_prompts=""
+while IFS=$'\t' read -r stack_name stack_prompt; do
+  [[ -n "$stack_name" ]] || continue
+  escaped_prompt="$(awk 'BEGIN { s = ARGV[1]; gsub("[][^$.*+?(){}|\\\\/]", "\\\\&", s); print s }' "$stack_prompt")"
+  if [[ -n "$expected_demo_prompts" ]]; then
+    expected_demo_prompts="$expected_demo_prompts"$'\n'"Wait+Screen /$escaped_prompt/"
+  else
+    expected_demo_prompts="Wait+Screen /$escaped_prompt/"
+  fi
+done <<<"$stack_inventory"
+actual_demo_prompts="$(awk '
+  /^Wait\+Screen \/Install desktop baseline\// { after_desktop = 1; next }
+  after_desktop && /^# Pause briefly/ { exit }
+  after_desktop && /^Wait\+Screen \// { print }
+' "$rendered_demo_tape")"
+[[ "$actual_demo_prompts" == "$expected_demo_prompts" ]] ||
+  fail_test "demo.tape.tmpl stack prompt sequence did not match bootstrap/manifests/stacks.txt"
+
+printf 'alpha\tInstall Alpha.js + C++ (v1/v2) stack\nagents\tInstall AI agent CLI stack\nbeta\tInstall Beta stack\n' >"$fixture_inventory"
+rendered_synthetic_tape="$tmp_dir/demo-synthetic.tape"
+partial_chezmoi "$partial_config" execute-template --file "$demo_tape_template" >"$rendered_synthetic_tape"
+expected_synthetic_prompts=$'Wait+Screen /Install Alpha\\.js \\+ C\\+\\+ \\(v1\\/v2\\) stack/\nSleep 300ms\nEnter\n\nWait+Screen /Install AI agent CLI stack/\nSleep 350ms\nType "n" Enter\n\nWait+Screen /Install Beta stack/\nSleep 300ms\nEnter'
+actual_synthetic_prompts="$(awk '
+  /^Wait\+Screen \/Install desktop baseline\// { after_desktop = 1; skip = 2; next }
+  after_desktop && skip > 0 { skip--; next }
+  after_desktop && /^# Pause briefly/ { exit }
+  after_desktop { lines[++n] = $0 }
+  END {
+    while (n > 0 && lines[n] == "") n--
+    i = 1
+    while (i <= n && lines[i] == "") i++
+    for (; i <= n; i++) print lines[i]
+  }
+' "$rendered_synthetic_tape")"
+[[ "$actual_synthetic_prompts" == "$expected_synthetic_prompts" ]] ||
+  fail_test "demo.tape.tmpl synthetic stack sequence mismatch:\n$actual_synthetic_prompts"
+assert_file_contains "$rendered_synthetic_tape" 'Type "python --version"'
+assert_file_not_contains "$rendered_synthetic_tape" 'node --version'
+assert_file_not_contains "$rendered_synthetic_tape" 'go version'
+
+printf 'go\tInstall Go stack\nnode\tInstall Node.js stack\n' >"$fixture_inventory"
+partial_chezmoi "$partial_config" execute-template --file "$demo_tape_template" >"$rendered_synthetic_tape"
+assert_file_contains "$rendered_synthetic_tape" 'Type "python --version && node --version && go version"'
