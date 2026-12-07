@@ -133,11 +133,14 @@ bash docs/assets/demo/record.sh
 - The script copies the files that Git tracks, with their working-tree
   contents, into a disposable container. Run `git add` on new input files and
   stage intended deletions before you record. Untracked files are left out.
-- The container applies the baseline without the desktop baseline and runs
-  `docs/assets/demo/demo.tape` with VHS. The baseline is applied only inside the
-  container. On the host, the script prepares the build context in a temporary
-  directory that it removes on exit, and writes `docs/assets/demo.gif` in the
-  checkout.
+- The container pre-warms the non-desktop baseline (without the `agents` stack),
+  resets managed files with `uninstall.sh --confirm --no-backup`, maps the
+  README HTTPS URL to the local snapshot via `/etc/gitconfig`, and runs
+  `docs/assets/demo/demo.tape` with VHS to record an interactive
+  `chezmoi init --apply` followed by a fresh Zsh session. The baseline is
+  applied only inside the container. On the host, the script prepares the build
+  context in a temporary directory that it removes on exit, and writes
+  `docs/assets/demo.gif` in the checkout.
 - Leave free disk space for the demo image, the VHS base image, and the build
   cache. When you are done, run this command from the checkout root to remove
   the images.
@@ -154,14 +157,13 @@ Re-record the demo in the same change when one of these changes:
 
 - `demo.tape`, the demo `Dockerfile`, or another recording input that changes
   what the GIF shows, such as the Maple Mono font manifest.
-- The Zsh prompt, theme, or plugins.
-- The environment check output, in format or in the results that the GIF
-  shows.
-- A file that `demo.tape` reads: `dot_zshrc.tmpl` (the `ZSH_THEME` line) and
-  lines 1–8 of `bootstrap/manifests/shell/oh-my-zsh-plugins.txt`.
+- Interactive prompts in `.chezmoi.toml.tmpl` or `bootstrap/manifests/stacks.txt`.
+- The startup banner, the first-run backup notice, or the Zsh prompt, theme, or
+  plugins.
+- The environment check output or Hook 60 summary that the GIF shows.
 
 Re-record when a runtime major version moves. The GIF shows the versions that
-`mise current` printed at recording time.
+Hook 60 and the fresh Zsh runtime checks printed at recording time.
 
 ## Dependencies
 
