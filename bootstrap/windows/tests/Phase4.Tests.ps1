@@ -533,6 +533,8 @@ Describe 'Windows phase 4 helpers' -Skip:(-not $IsWindows) {
 
             # The .NET registry API rejects a subkey segment longer than 255 characters.
             $blockedRegistry = "$registry\$([string]::new('x', 256))"
+            # Pester 6 does not fall through unmatched ParameterFilter mocks to the real command.
+            Mock Read-UserPath { Read-UserPath @PesterBoundParameters }
             Mock Read-UserPath { @{ Kind = 'String'; Value = $original } } -ParameterFilter {
                 $RegistryPath -ceq $blockedRegistry
             }
