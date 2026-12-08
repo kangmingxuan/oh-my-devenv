@@ -33,9 +33,19 @@ versioning and release policy lives in
   Python is preferred on Windows ARM64 (0.13.0), and cache entry formats
   changed so `uv` may re-download or rebuild cached dependencies after the
   upgrade (0.13.0). The baseline's `install-uv-tools` hooks still pass
-  `--python` with the global mise-selected Python. `ruff` 0.17 remains
-  deferred to a separate validated update, and the Node.js update awaits the
-  security release planned for December 9, 2026 or shortly after.
+  `--python` with the global mise-selected Python. The Node.js update awaits
+  the security release planned for December 9, 2026 or shortly after.
+- Update `ruff` (in the `python-tools` stack) from `0.15.22` to `0.17.6` across
+  the 0.16 and 0.17 release lines. Breaking upstream changes include: default
+  enabled lint rules expanded from 59 to 413 while removing 18 opinionated `E`
+  and `F` rules from the default set (0.16.0), Python code block formatting in
+  Markdown files enabled by default (0.16.0), default `target-version` changed
+  from Python 3.10 to 3.11 and unconfigured syntax-check default moved from 3.14
+  to 3.15 (0.17.0), `ruff-lsp` support removed (0.17.0), and default rule
+  updates plus trailing pragma comment line-length handling changes (0.17.0).
+  The macOS and Windows release executables are code-signed (0.17.0). On the
+  next successful `chezmoi apply` with the `python-tools` stack enabled, hook
+  50 reruns on Unix and Windows to update `ruff` to `0.17.6`.
 - Update `usage` from `6.12.0` to `7.5.0`, picking up the v7.4.1 PowerShell
   subcommand completion fix
   ([jdx/usage#1672](https://github.com/jdx/usage/pull/1672)) and v7.5.0

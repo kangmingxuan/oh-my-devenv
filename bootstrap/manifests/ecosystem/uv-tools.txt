@@ -4,6 +4,6 @@
 # See docs/03-maintenance.md for the name and version grammar.
 # Prefer pinned versions for fast-moving Python CLI tools so diagnostics and
 # local automation stay stable across machines.
-ruff==0.15.22	python-tools
+ruff==0.17.6	python-tools
 basedpyright==1.40.2	python-tools
 pre-commit==4.7.0
