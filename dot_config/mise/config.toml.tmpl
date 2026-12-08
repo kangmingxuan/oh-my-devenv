@@ -19,12 +19,12 @@ set_gobin = false
 {{ end -}}
 [tools]
 {{- if $stackGo }}
-go = "1.27.1"
-golangci-lint = "v2.14.0"
+go = "1.27.4"
+golangci-lint = "v2.15.0"
 {{- end }}
 {{- if eq (includeTemplate "stack-enabled" (dict "data" . "name" "node")) "true" }}
 node = "24.21.0"
 {{- end }}
-python = "3.13.16"
+python = "3.13.18"
 uv = "0.11.33"
-usage = "6.12.0"
+usage = "7.5.0"

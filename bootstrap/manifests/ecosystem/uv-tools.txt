@@ -6,4 +6,4 @@
 # local automation stay stable across machines.
 ruff==0.15.22	python-tools
 basedpyright==1.40.2	python-tools
-pre-commit==4.6.2
+pre-commit==4.7.0
