@@ -28,6 +28,8 @@ Describe 'PowerShell completion lifecycle' {
         Set-Content -LiteralPath $manifest -Value @('# shared inventory shape', 'fixture-generated # inline', 'fixture-shipped', 'fixture-absent')
         Mock Get-PathApplication { @{ Source = $Name } }
         Mock Get-PathApplication { $null } -ParameterFilter { $Name -in 'fixture-absent', 'fixture-unsupported-absent' }
+        # Pester 6 does not fall through unmatched ParameterFilter mocks to the real command.
+        Mock Get-PowerShellCompletionArgument { Get-PowerShellCompletionArgument @PesterBoundParameters }
         Mock Get-PowerShellCompletionArgument { 'fixture-completion'; 'powershell' } -ParameterFilter {
             $Name -in 'fixture-generated', 'fixture-shipped', 'fixture-absent', 'fixture-python'
         }

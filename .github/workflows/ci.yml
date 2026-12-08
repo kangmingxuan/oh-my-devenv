@@ -280,7 +280,7 @@ jobs:
       - name: Validate the Windows configuration
         run: |
           if ('${{ matrix.mode }}' -eq 'smoke') {
-            $modules = @{ PSScriptAnalyzer = '1.25.0'; Pester = '5.7.1' }
+            $modules = @{ PSScriptAnalyzer = '1.25.0'; Pester = '6.3.0' }
             foreach ($name in $modules.Keys) {
               Install-Module -Name $name -RequiredVersion $modules[$name] -Scope CurrentUser -Force
               Import-Module -Name $name -RequiredVersion $modules[$name]
