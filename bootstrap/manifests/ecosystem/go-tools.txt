@@ -1,4 +1,4 @@
 # Go tools accept module@version syntax. Pin exact versions so installs are
 # reproducible and version bumps trigger the run_onchange hook.
-golang.org/x/tools/gopls@v0.23.0
+golang.org/x/tools/gopls@v0.24.0
 github.com/go-delve/delve/cmd/dlv@v1.27.2

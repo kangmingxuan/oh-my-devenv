@@ -7,6 +7,34 @@ versioning and release policy lives in
 
 ## [Unreleased]
 
+### Changed
+
+- Update the Go toolchain and tools within the 1.27 line: Go to `1.27.4`
+  (including the 1.27.2–1.27.4 security fixes), `golangci-lint` to `v2.15.0`,
+  and `gopls` to `v0.24.0` (LSP 3.18, Go assembly hover and navigation, and the
+  experimental `memoryLimit` setting). `gopls` now limits semantic tokens to the
+  types and modifiers advertised by the client. Delve remains on `v1.27.2`.
+- Update Python within the 3.13 branch to `3.13.18` (including the October 2026
+  security updates) and `pre-commit` to `4.7.0` (fixes a `language: node` hook
+  regression introduced in 4.6.1; requires Python 3.11 or later). Python 3.13 is
+  in security-only support; Python 3.14, `uv` 0.13, and `ruff` 0.17 migrations
+  are deferred to separate validated updates. The Node.js update awaits the
+  security release planned for December 9, 2026 or shortly after.
+- Update `usage` from `6.12.0` to `7.5.0`, picking up the v7.4.1 PowerShell
+  subcommand completion fix
+  ([jdx/usage#1672](https://github.com/jdx/usage/pull/1672)) and v7.5.0
+  completion performance improvements. `usage` 7.0.0 removed `usage generate
+  fig` and stopped reading `Cargo.toml` in Rust derive macros. The PowerShell
+  fix is in generated completion scripts: regenerate scripts previously produced
+  by an affected `usage` generator. The standalone `usage` upgrade does not
+  itself update `mise`'s embedded generator.
+- On the next successful `chezmoi apply`, hooks 40 and 50 rerun on Unix and
+  Windows. Hook 40 syncs the selected mise tools. Hook 50 installs or updates
+  selected uv tools, including `pre-commit` 4.7.0, and rebuilds environments
+  that do not match the global mise-selected Python (3.13.18 by default). With
+  the Go stack enabled, hook 50 reinstalls the Go tools using the global
+  mise-selected Go (1.27.4 by default).
+
 ## [0.12.1] - 2026-12-06
 
 ### Fixed
