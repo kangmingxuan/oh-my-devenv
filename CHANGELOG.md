@@ -14,11 +14,27 @@ versioning and release policy lives in
   and `gopls` to `v0.24.0` (LSP 3.18, Go assembly hover and navigation, and the
   experimental `memoryLimit` setting). `gopls` now limits semantic tokens to the
   types and modifiers advertised by the client. Delve remains on `v1.27.2`.
-- Update Python within the 3.13 branch to `3.13.18` (including the October 2026
-  security updates) and `pre-commit` to `4.7.0` (fixes a `language: node` hook
-  regression introduced in 4.6.1; requires Python 3.11 or later). Python 3.13 is
-  in security-only support; Python 3.14, `uv` 0.13, and `ruff` 0.17 migrations
-  are deferred to separate validated updates. The Node.js update awaits the
+- Move Python from the security-only 3.13 branch to bugfix-supported `3.14.10`
+  (including the October 2026 security updates) and update `pre-commit` to
+  `4.7.0` (fixes a `language: node` hook regression introduced in 4.6.1;
+  requires Python 3.11 or later). NumPy, SciPy, pandas, and PyYAML `6.0.4` ship
+  regular `cp314` wheels across all baseline targets. TensorFlow `2.22.0` and
+  PyTorch `2.15.0` publish regular `cp314` wheels for macOS ARM64, Linux
+  x64/ARM64, and Windows x64, but not for macOS x64 or Windows ARM64.
+  TensorFlow's `h5py` dependency still lacks a matching `cp314` wheel within its
+  declared range (`>=3.11.0,<3.15.0`), so verify scientific project dependencies
+  separately before upgrading those projects.
+- Update `uv` from `0.11.33` to `0.13.13` across the 0.12 and 0.13 release
+  lines. Upstream changes include: `uv init` defines a build system by default
+  (0.12.0), `uv run` discovers projects relative to the script path (0.12.0),
+  dependency resolution now permits pre-releases when no compatible stable
+  candidate exists (0.12.0), unpinned Python downloads default to Python 3.15
+  while `uv` still uses compatible installed interpreters (0.13.0), native
+  Python is preferred on Windows ARM64 (0.13.0), and cache entry formats
+  changed so `uv` may re-download or rebuild cached dependencies after the
+  upgrade (0.13.0). The baseline's `install-uv-tools` hooks still pass
+  `--python` with the global mise-selected Python. `ruff` 0.17 remains
+  deferred to a separate validated update, and the Node.js update awaits the
   security release planned for December 9, 2026 or shortly after.
 - Update `usage` from `6.12.0` to `7.5.0`, picking up the v7.4.1 PowerShell
   subcommand completion fix
@@ -31,9 +47,10 @@ versioning and release policy lives in
 - On the next successful `chezmoi apply`, hooks 40 and 50 rerun on Unix and
   Windows. Hook 40 syncs the selected mise tools. Hook 50 installs or updates
   selected uv tools, including `pre-commit` 4.7.0, and rebuilds environments
-  that do not match the global mise-selected Python (3.13.18 by default). With
+  that do not match the global mise-selected Python (3.14.10 by default). With
   the Go stack enabled, hook 50 reinstalls the Go tools using the global
-  mise-selected Go (1.27.4 by default).
+  mise-selected Go (1.27.4 by default). Hook 55 continues to run on every apply
+  and updates managed completions when a generator's output changes.
 
 ## [0.12.1] - 2026-12-06
 
