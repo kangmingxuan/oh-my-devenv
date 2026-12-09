@@ -33,8 +33,26 @@ versioning and release policy lives in
   Python is preferred on Windows ARM64 (0.13.0), and cache entry formats
   changed so `uv` may re-download or rebuild cached dependencies after the
   upgrade (0.13.0). The baseline's `install-uv-tools` hooks still pass
-  `--python` with the global mise-selected Python. The Node.js update awaits
-  the security release planned for December 9, 2026 or shortly after.
+  `--python` with the global mise-selected Python.
+- Move Node.js (in the `node` stack) from Maintenance LTS `24.21.0` to Active
+  LTS `26.15.0` (`Lithium`), including the December 9, 2026 security fixes
+  (`CVE-2026-143941`, `CVE-2026-143942`, `CVE-2026-143943`, `CVE-2026-143948`,
+  twelve Medium-severity fixes, one Low-severity fix, and updated OpenSSL 3.5.10,
+  `llhttp` 9.5.0, `undici` 8.14.1, and `zstd` 1.6.0). Major upstream changes
+  across Node.js 25 and 26 include: Corepack is no longer distributed with
+  Node.js (25.0.0), `SlowBuffer`, `fs.F_OK`/`R_OK`/`W_OK`/`X_OK`, and
+  `fs.rmdir` `recursive` are removed (25.0.0), official Linux binaries require
+  the `libatomic` runtime (25.0.0; normally supplied by the baseline's existing
+  system packages), the `Temporal` API is enabled by default (26.0.0),
+  `--experimental-transform-types`, legacy `_stream_*` modules, and
+  `writeHeader()` are removed (26.0.0), and native addons tied to the Node.js
+  module ABI (137 -> 147) need a compatible binary or a rebuild while Node-API
+  addons can remain ABI-compatible across major versions. On the next
+  successful `chezmoi apply` with the `node` stack enabled, hook 40 reruns on
+  Unix and Windows to sync Node.js `26.15.0` (hook 50's ecosystem hash excludes
+  `node`, so a Node-only change does not trigger hook 50).
+- Refresh the README demo (`docs/assets/demo.gif`) to show the updated runtime
+  versions.
 - Update `ruff` (in the `python-tools` stack) from `0.15.22` to `0.17.6` across
   the 0.16 and 0.17 release lines. Breaking upstream changes include: default
   enabled lint rules expanded from 59 to 413 while removing 18 opinionated `E`
