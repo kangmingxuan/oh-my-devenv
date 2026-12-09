@@ -23,7 +23,7 @@ go = "1.27.4"
 golangci-lint = "v2.15.0"
 {{- end }}
 {{- if eq (includeTemplate "stack-enabled" (dict "data" . "name" "node")) "true" }}
-node = "24.21.0"
+node = "26.15.0"
 {{- end }}
 python = "3.14.10"
 uv = "0.13.13"
