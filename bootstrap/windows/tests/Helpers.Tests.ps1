@@ -14,6 +14,78 @@ BeforeAll {
     . (Join-Path $PSScriptRoot 'fixtures/go-profile-path.ps1')
 }
 
+Describe 'Banner version' {
+    It 'resolves tag, ahead dirty state, shallow sha, and skips non-git roots' {
+        $git = (Get-PathApplication -Name git).Source
+        $repo = Join-Path $TestDrive 'repo'
+        $shallow = Join-Path $TestDrive 'shallow'
+        $gitKeys = @(
+            'GIT_CONFIG', 'GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_COMMON_DIR',
+            'GIT_OBJECT_DIRECTORY', 'GIT_ALTERNATE_OBJECT_DIRECTORIES',
+            'GIT_CONFIG_NOSYSTEM', 'GIT_CONFIG_GLOBAL'
+        )
+        $savedEnv = @{}
+        foreach ($key in $gitKeys) {
+            $item = Get-Item -LiteralPath "Env:$key" -ErrorAction SilentlyContinue
+            $savedEnv[$key] = if ($item) { $item.Value } else { $null }
+            Remove-Item -LiteralPath "Env:$key" -ErrorAction SilentlyContinue
+        }
+        try {
+            $env:GIT_CONFIG_NOSYSTEM = '1'
+            $env:GIT_CONFIG_GLOBAL = Join-Path $TestDrive 'empty.gitconfig'
+            $invokeGit = {
+                param([string[]]$GitArgs)
+                (Invoke-NativeCommand -Executable $git -Arguments $GitArgs).Stdout.Trim()
+            }
+
+            $null = & $invokeGit @('init', '-q', $repo)
+            $null = & $invokeGit @('-C', $repo, 'config', 'user.name', 'Fixture')
+            $null = & $invokeGit @('-C', $repo, 'config', 'user.email', 'fixture@example.invalid')
+            Set-Content -LiteralPath (Join-Path $repo 'file') -Value 'a'
+            $null = & $invokeGit @('-C', $repo, 'add', 'file')
+            $null = & $invokeGit @('-C', $repo, 'commit', '-qm', 'init')
+            $null = & $invokeGit @('-C', $repo, 'tag', '-a', 'v1.2.3', '-m', 'release')
+            Get-BannerVersion -RepositoryRoot $repo | Should -BeExactly 'v1.2.3'
+
+            $null = & $invokeGit @('-C', $repo, 'commit', '--allow-empty', '-qm', 'ahead')
+            $null = & $invokeGit @('-C', $repo, 'tag', '-a', 'other-tag', '-m', 'non-release')
+            Set-Content -LiteralPath (Join-Path $repo 'file') -Value 'b'
+            $sha = & $invokeGit @('-C', $repo, 'rev-parse', '--short', 'HEAD')
+            Get-BannerVersion -RepositoryRoot $repo | Should -BeExactly "v1.2.3-1-g$sha-dirty"
+
+            $null = & $invokeGit @('clone', '-q', '--no-local', '--depth', '1', '--no-tags', $repo, $shallow)
+            Get-BannerVersion -RepositoryRoot $shallow | Should -BeExactly $sha
+
+            $nested = Join-Path $repo 'subdir'
+            $null = New-Item -ItemType Directory -Path $nested -Force
+            Get-BannerVersion -RepositoryRoot $nested | Should -BeNullOrEmpty
+        } finally {
+            foreach ($key in $gitKeys) {
+                if ($null -eq $savedEnv[$key]) {
+                    Remove-Item -LiteralPath "Env:$key" -ErrorAction SilentlyContinue
+                } else {
+                    Set-Item -LiteralPath "Env:$key" -Value $savedEnv[$key]
+                }
+            }
+        }
+    }
+
+    It 'keeps the Windows release-tag selector aligned with Unix startup-banner.sh' {
+        $root = Join-Path $PSScriptRoot '../../..'
+        $unix = [regex]::Match([IO.File]::ReadAllText((Join-Path $root 'bootstrap/scripts/startup-banner.sh')), "--match '([^']+)'")
+        $windows = [regex]::Match([IO.File]::ReadAllText((Join-Path $root 'bootstrap/windows/common.ps1')), "'--match', '([^']+)'")
+        $unix.Success | Should -BeTrue
+        $windows.Success | Should -BeTrue
+        $windows.Groups[1].Value | Should -BeExactly $unix.Groups[1].Value
+    }
+
+    It 'returns nothing when git is absent' {
+        $null = New-Item -ItemType Directory -Path (Join-Path $TestDrive '.git') -Force
+        Mock Get-PathApplication { $null }
+        Get-BannerVersion -RepositoryRoot $TestDrive | Should -BeNullOrEmpty
+    }
+}
+
 Describe 'PowerShell version floor' {
     BeforeAll {
         $root = Join-Path $PSScriptRoot '../../..'

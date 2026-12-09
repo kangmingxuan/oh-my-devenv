@@ -2,7 +2,8 @@ param(
     [ValidateSet('Sample', 'Banner', 'Probe', 'Failure', 'Live', 'Timeout')][string]$Case,
     [ValidateSet('actual', 'both', 'stdout', 'stderr')][string]$Terminals,
     [int]$Columns,
-    [ValidateSet('Ansi', 'PlainText')][string]$Rendering
+    [ValidateSet('Ansi', 'PlainText')][string]$Rendering,
+    [AllowEmptyString()][string]$BannerVersion
 )
 
 Set-StrictMode -Version Latest
@@ -45,7 +46,13 @@ switch ($Case) {
         Write-LogDetail -Message 'script: install, line 29'
         Write-LogSummaryFailed -Message 'Checks failed.' -Counts '1 missing'
     }
-    'Banner' { Write-StartupBanner -Platform 'Fixture OS, arm64' }
+    'Banner' {
+        if ($PSBoundParameters.ContainsKey('BannerVersion')) {
+            Write-StartupBanner -Platform 'Fixture OS, arm64' -Version $BannerVersion
+        } else {
+            Write-StartupBanner -Platform 'Fixture OS, arm64'
+        }
+    }
     default {
         $pwsh = Join-Path $PSHOME $(if ($IsWindows) { 'pwsh.exe' } else { 'pwsh' })
         if ($Case -eq 'Timeout') {

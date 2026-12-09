@@ -20,14 +20,34 @@ _banner_width() {
   awk 'length > width { width = length } END { print width }' "$1"
 }
 
+_banner_version() {
+  local source_dir="$1" git_bin version
+  [[ -n "$source_dir" && -e "$source_dir/.git" ]] || return 0
+  git_bin="$(command -v git)" || return 0
+  if [[ "$git_bin" == /usr/bin/git && "$(uname -s)" == Darwin ]]; then
+    xcode-select -p >/dev/null 2>&1 || return 0
+  fi
+  version="$(GIT_TERMINAL_PROMPT=0 "$git_bin" --no-optional-locks -C "$source_dir" describe --always --dirty --match 'v[0-9]*' </dev/null 2>/dev/null)" || return 0
+  version="${version%$'\r'}"
+  if [[ -n "$version" && "$version" != *$'\n'* ]]; then
+    printf '%s\n' "$version"
+  fi
+}
+
 print_startup_banner() {
   [[ -t 1 && "${NO_LOGO:-}" != 1 && -z "${CI:-}" ]] || return 0
 
   local assets_dir="${common_repo_root:?source common.sh before startup-banner.sh}/bootstrap/assets"
   local art="$assets_dir/banner-wide.txt"
-  local width cols line i ch span style r g b
+  local width cols line i ch span style r g b pad max_width version candidate footer="$1"
   local colored=0 truecolor=0 dim='' reset=''
   local subtitle='bootstrap your dev env at lightning speed'
+
+  if (( $# >= 2 )); then
+    version="$2"
+  else
+    version="$(_banner_version "$common_repo_root")"
+  fi
 
   width="$(_banner_width "$art")"
   cols="$(terminal_columns)"
@@ -36,6 +56,12 @@ print_startup_banner() {
     width="$(_banner_width "$art")"
   fi
   span=$((width - 1))
+  max_width=$width
+  if (( cols < max_width )); then max_width=$cols; fi
+  if [[ -n "$version" ]]; then
+    candidate="$version | $1"
+    if (( ${#candidate} <= max_width )); then footer="$candidate"; fi
+  fi
 
   if _log_rich 1; then
     colored=1
@@ -69,8 +95,9 @@ print_startup_banner() {
     printf '\n'
   done <"$art"
 
-  for line in "$subtitle" "$1"; do
-    printf '%*s%s%s%s\n' "$((width - ${#line}))" '' "$dim" "$line" "$reset"
-  done
+  pad=$(( width > ${#subtitle} ? width - ${#subtitle} : 0 ))
+  printf '%*s%s%s%s\n' "$pad" '' "$dim" "$subtitle" "$reset"
+  pad=$(( max_width > ${#footer} ? max_width - ${#footer} : 0 ))
+  printf '%*s%s%s%s\n' "$pad" '' "$dim" "$footer" "$reset"
   printf '\n'
 }
