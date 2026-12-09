@@ -7,6 +7,8 @@ versioning and release policy lives in
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-09
+
 ### Changed
 
 - Update the Go toolchain and tools within the 1.27 line: Go to `1.27.4`
@@ -886,7 +888,8 @@ Before the next apply, migrate manually:
   again when the mise configuration changes, and the environment check reports
   stale uv tool environments.
 
-[Unreleased]: https://github.com/kangmingxuan/oh-my-devenv/compare/v0.12.1...HEAD
+[Unreleased]: https://github.com/kangmingxuan/oh-my-devenv/compare/v0.13.0...HEAD
+[0.13.0]: https://github.com/kangmingxuan/oh-my-devenv/compare/v0.12.1...v0.13.0
 [0.12.1]: https://github.com/kangmingxuan/oh-my-devenv/compare/v0.12.0...v0.12.1
 [0.12.0]: https://github.com/kangmingxuan/oh-my-devenv/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/kangmingxuan/oh-my-devenv/compare/v0.10.0...v0.11.0
