@@ -7,6 +7,13 @@ versioning and release policy lives in
 
 ## [Unreleased]
 
+### Added
+
+- Show the source checkout's Git revision in the interactive apply banner when
+  available and space permits. Updating `bootstrap/windows/common.ps1` changes
+  its hash, so existing Windows machines rerun hooks that hash it once on the
+  next apply.
+
 ## [0.13.0] - 2026-12-09
 
 ### Changed

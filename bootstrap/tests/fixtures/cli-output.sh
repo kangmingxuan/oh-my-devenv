@@ -32,7 +32,13 @@ case "$OUTPUT_CASE" in
   plain|rich) sample_output ;;
   stdout_redirected) sample_output >"$OUTPUT_REDIRECTED" ;;
   stderr_redirected) sample_output 2>"$OUTPUT_REDIRECTED" ;;
-  banner) print_startup_banner 'Fixture OS, arm64' ;;
+  banner)
+    if [[ "${OUTPUT_BANNER_VERSION+x}" == x ]]; then
+      print_startup_banner 'Fixture OS, arm64' "$OUTPUT_BANNER_VERSION"
+    else
+      print_startup_banner 'Fixture OS, arm64'
+    fi
+    ;;
   failure)
     install_error_trap fixture
     bash -c 'exit 7'

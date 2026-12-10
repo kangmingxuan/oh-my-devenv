@@ -207,10 +207,28 @@ function Get-LogTerminalWidth {
     80
 }
 
+function Get-BannerVersion {
+    param([string]$RepositoryRoot = (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)))
+    try {
+        if (-not $RepositoryRoot -or -not (Test-Path -LiteralPath (Join-Path $RepositoryRoot '.git'))) { return }
+        $git = Get-PathApplication -Name git -Optional
+        if (-not $git) { return }
+        $result = Invoke-NativeCommand -Executable $git.Source -Arguments @(
+            '--no-optional-locks', '-C', $RepositoryRoot, 'describe', '--always', '--dirty', '--match', 'v[0-9]*'
+        ) -Environment @{ GIT_TERMINAL_PROMPT = '0' } -CloseStandardInput -AllowFailure -TimeoutSeconds 5
+        if ($result.ExitCode -ne 0) { return }
+        $version = $result.Stdout.TrimEnd("`r`n")
+        if ($version -and $version -notmatch '[\r\n]') { $version }
+    } catch {
+        return
+    }
+}
+
 function Write-StartupBanner {
-    param([string]$Platform)
+    param([string]$Platform, [AllowEmptyString()][string]$Version)
     if (-not (Test-LogTerminal) -or $env:NO_LOGO -ceq '1' -or $env:CI) { return }
 
+    $resolvedVersion = if ($PSBoundParameters.ContainsKey('Version')) { $Version } else { Get-BannerVersion }
     $assets = Join-Path $PSScriptRoot '../assets'
     $columns = Get-LogTerminalWidth
     $art = Get-Content -LiteralPath (Join-Path $assets 'banner-wide.txt')
@@ -218,6 +236,12 @@ function Write-StartupBanner {
     if ($columns -lt ($width + 2)) {
         $art = Get-Content -LiteralPath (Join-Path $assets 'banner-narrow.txt')
         $width = ($art | Measure-Object -Property Length -Maximum).Maximum
+    }
+    $maxWidth = [Math]::Min($width, $columns)
+    $footer = $Platform
+    if ($resolvedVersion) {
+        $candidate = "$resolvedVersion | $Platform"
+        if ($candidate.Length -le $maxWidth) { $footer = $candidate }
     }
     $span = $width - 1
     $colored = Test-LogRich
@@ -245,8 +269,12 @@ function Write-StartupBanner {
         }
         Write-Host $rendered.ToString()
     }
-    foreach ($line in 'bootstrap your dev env at lightning speed', $Platform) {
-        $padding = ' ' * [Math]::Max(0, $width - $line.Length)
+    foreach ($row in @(
+        @{ Text = 'bootstrap your dev env at lightning speed'; Width = $width }
+        @{ Text = $footer; Width = $maxWidth }
+    )) {
+        $line = $row.Text
+        $padding = ' ' * [Math]::Max(0, $row.Width - $line.Length)
         if ($colored) { $line = "`e[2m$line`e[0m" }
         Write-Host "$padding$line"
     }
@@ -339,7 +367,7 @@ function Get-HookProfilePath {
 function Invoke-NativeCommand {
     param(
         [Parameter(Mandatory)][string]$Executable,
-        [Parameter(Mandatory)][string[]]$Arguments,
+        [Parameter(Mandatory)][AllowEmptyString()][string[]]$Arguments,
         [hashtable]$Environment = @{},
         [string]$WorkingDirectory,
         [ValidateRange(0, 2147483)][int]$TimeoutSeconds = 0,

@@ -24,17 +24,20 @@ BeforeAll {
             [string]$Terminals = 'actual',
             [int]$Columns = 80,
             [string]$Rendering = 'Ansi',
-            [hashtable]$Variables = @{}
+            [hashtable]$Variables = @{},
+            [AllowEmptyString()][string]$BannerVersion
         )
         $environment = @{
             CI = $null; NO_COLOR = $null; NO_LOGO = $null
             TERM = 'xterm'; COLORTERM = $null; WT_SESSION = $null
         }
         foreach ($key in $Variables.Keys) { $environment[$key] = $Variables[$key] }
-        Invoke-NativeCommand -Executable $pwsh -Arguments @(
+        $arguments = @(
             '-NoLogo', '-NoProfile', '-File', $harness, '-Case', $Case, '-Terminals', $Terminals,
             '-Columns', [string]$Columns, '-Rendering', $Rendering
-        ) -Environment $environment -AllowFailure -TimeoutSeconds 30
+        )
+        if ($PSBoundParameters.ContainsKey('BannerVersion')) { $arguments += @('-BannerVersion', $BannerVersion) }
+        Invoke-NativeCommand -Executable $pwsh -Arguments $arguments -Environment $environment -AllowFailure -TimeoutSeconds 30
     }
 
     function Assert-GoldenOutput {
@@ -129,11 +132,11 @@ Describe 'PowerShell CLI output' {
         $artWidth = ($artLines | Measure-Object -Property Length -Maximum).Maximum
         $expected = @($artLines) + @(
             'bootstrap your dev env at lightning speed'.PadLeft($artWidth)
-            'Fixture OS, arm64'.PadLeft($artWidth)
+            'v1.2.3 | Fixture OS, arm64'.PadLeft($artWidth)
             ''
             ''
         )
-        $result = Invoke-OutputHarness -Case Banner -Terminals stdout -Columns $columns -Variables $Variables
+        $result = Invoke-OutputHarness -Case Banner -Terminals stdout -Columns $columns -Variables $Variables -BannerVersion 'v1.2.3'
         $result.ExitCode | Should -Be 0
         $result.Stderr | Should -BeExactly ''
         ($result.Stdout -creplace '\r\n', "`n" -creplace "`e\[[0-9;]+m", '') |
@@ -153,15 +156,57 @@ Describe 'PowerShell CLI output' {
         }
     }
 
-    It 'hides the banner with <Name>' -ForEach @(
+    It 'falls back to platform-only footer for <Name>' -ForEach @(
+        @{ Name = 'empty version'; Version = '' }
+        @{ Name = 'overlong version'; Version = 'v' + ('0' * 80) }
+    ) {
+        $assets = Join-Path $PSScriptRoot '../../assets'
+        $artLines = Get-Content -LiteralPath (Join-Path $assets 'banner-narrow.txt')
+        $artWidth = ($artLines | Measure-Object -Property Length -Maximum).Maximum
+        $expected = @($artLines) + @(
+            'bootstrap your dev env at lightning speed'.PadLeft($artWidth)
+            'Fixture OS, arm64'.PadLeft($artWidth)
+            ''
+            ''
+        )
+        $result = Invoke-OutputHarness -Case Banner -Terminals stdout -Columns ($artWidth + 2) -Variables @{ NO_COLOR = '1' } -BannerVersion $Version
+        $result.ExitCode | Should -Be 0
+        $result.Stderr | Should -BeExactly ''
+        ($result.Stdout -creplace '\r\n', "`n") | Should -BeExactly ($expected -join "`n")
+    }
+
+    It 'pads the versioned footer to terminal width when narrower than the narrow artwork' {
+        $assets = Join-Path $PSScriptRoot '../../assets'
+        $artLines = Get-Content -LiteralPath (Join-Path $assets 'banner-narrow.txt')
+        $artWidth = ($artLines | Measure-Object -Property Length -Maximum).Maximum
+        $expected = @($artLines) + @(
+            'bootstrap your dev env at lightning speed'.PadLeft($artWidth)
+            'v1.2.3 | Fixture OS, arm64'.PadLeft(44)
+            ''
+            ''
+        )
+        $result = Invoke-OutputHarness -Case Banner -Terminals stdout -Columns 44 -Variables @{ NO_COLOR = '1' } -BannerVersion 'v1.2.3'
+        $result.ExitCode | Should -Be 0
+        $result.Stderr | Should -BeExactly ''
+        ($result.Stdout -creplace '\r\n', "`n") | Should -BeExactly ($expected -join "`n")
+    }
+
+    It 'hides the banner with <Name> without invoking git' -ForEach @(
         @{ Name = 'NO_LOGO'; Terminals = 'stdout'; Variables = @{ NO_LOGO = '1' } }
         @{ Name = 'CI'; Terminals = 'stdout'; Variables = @{ CI = 'anything' } }
         @{ Name = 'stdout redirected'; Terminals = 'actual'; Variables = @{} }
     ) {
-        $result = Invoke-OutputHarness -Case Banner -Terminals $Terminals -Variables $Variables
+        $stubDir = Join-Path $TestDrive 'git-stub'
+        $marker = Join-Path $TestDrive 'git-called'
+        $null = New-Item -ItemType Directory -Path $stubDir -Force
+        Set-Content -LiteralPath (Join-Path $stubDir 'git.cmd') -Value "@echo off`r`necho x>`"$marker`"`r`nexit /b 1"
+        $vars = $Variables.Clone()
+        $vars['Path'] = "$stubDir$([IO.Path]::PathSeparator)$env:Path"
+        $result = Invoke-OutputHarness -Case Banner -Terminals $Terminals -Variables $vars
         $result.ExitCode | Should -Be 0
         $result.Stdout | Should -BeExactly ''
         $result.Stderr | Should -BeExactly ''
+        Test-Path -LiteralPath $marker | Should -BeFalse
     }
 
     It 'renders captured child failures as error details and exits with the child status' {

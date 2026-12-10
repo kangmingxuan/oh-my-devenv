@@ -16,7 +16,7 @@ include hashes of the manifests, installers, and shared code each hook uses.
 
 | Hook | Purpose | Unix cadence | Native Windows cadence |
 |------|---------|--------------|------------------------|
-| 00 | Check the Unix configuration root or the Windows environment and print the startup banner. Suppress the banner with `NO_LOGO=1`. | Every apply, before writes | Every apply, before writes |
+| 00 | Check the Unix configuration root or the Windows environment and print the startup banner with the platform and, when available and space permits, the source revision. Suppress the banner with `NO_LOGO=1`. | Every apply, before writes | Every apply, before writes |
 | 10 | Back up pre-existing managed files and ensure bootstrap prerequisites. | Once, before writes | Once, before writes |
 | 15 | Reconcile the PowerShell profile and user `Path`. | — | Every apply |
 | 20 | Install system packages with the platform package manager. | On change | On change |
@@ -287,7 +287,7 @@ setting use plain mode on terminal streams as well.
 
 | Variable | Effect |
 |----------|--------|
-| `NO_LOGO=1` | Hide the startup banner. |
+| `NO_LOGO=1` | Hide the startup banner (and skip the banner Git lookup). |
 | `NO_COLOR` (non-empty) | Use plain labels and show the banner without color. |
 | `CI` (non-empty) | Use plain labels and hide the banner. |
 | `COLORTERM=truecolor`, `COLORTERM=24bit`, or a set `WT_SESSION` | Use a truecolor gradient on the banner when rich mode is active. Other rich terminals use magenta. |
