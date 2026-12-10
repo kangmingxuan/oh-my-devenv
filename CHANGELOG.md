@@ -14,6 +14,15 @@ versioning and release policy lives in
   its hash, so existing Windows machines rerun hooks that hash it once on the
   next apply.
 
+### Changed
+
+- Update the pinned Maple Mono NF CN desktop font archive for Linux and native
+  Windows from `7.9` to `8.0-beta.4` (adds decorator/symbol glyphs needed by
+  Claude Code and updates Nerd Font to 3.5.0). On native Windows, close
+  applications using `Maple Mono NF CN` before running `chezmoi apply` if the
+  previous version is still installed so the font files can be replaced. macOS
+  continues to install `font-maple-mono-nf-cn` via Homebrew cask.
+
 ## [0.13.0] - 2026-12-09
 
 ### Changed
