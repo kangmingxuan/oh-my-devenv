@@ -65,7 +65,8 @@ to it instead of copying long instructions in multiple places.
 
 ## Branching Model
 
-- `main` is the only long-lived branch. It must remain in a deployable state.
+- `main` is the development branch and must remain in a deployable state.
+- `stable` is the release branch and advances only to tagged `main` commits.
 - All work happens on short-lived feature branches branched from `main`.
 - Changes into `main` go through the repository's normal review workflow with a
   green CI pipeline.
@@ -101,8 +102,8 @@ hooks if a stack choice is missing or invalid. The guard also stops
 `chezmoi apply` to recover. The active config requires booleans for `go`,
 `node`, `python-tools`, and `agents` under `[data.stacks]`.
 
-Users pull the latest `main` through `chezmoi update`. Because changes reach
-machines immediately, prefer:
+Users on `stable` receive tagged releases through `chezmoi update`. The
+maintainer and testers can use `main` as the edge branch. Prefer:
 
 - Small, reviewable merge requests.
 - Direct replacement of superseded behavior, with no compatibility path left
@@ -112,9 +113,17 @@ machines immediately, prefer:
 
 Milestones cut annotated git tags (`v0.<M>.0`). After a milestone's final MR
 merges, the maintainer pushes the tag manually to keep tagging a deliberate act.
-Tag messages follow the `v<version> — <milestone-name>` convention. See
-[`design/01-release-and-versioning.en.md`](design/01-release-and-versioning.en.md)
-for the versioning policy.
+Tag messages follow the `v<version> — <milestone-name>` convention. After
+pushing the annotated tag, advance `stable` to its commit:
+
+```bash
+git push origin 'v<version>^{commit}:refs/heads/stable'
+```
+
+Replace `<version>` with the release version. See the
+[channel policy](design/01-release-and-versioning.en.md#4-release-channels)
+and [release procedure](design/01-release-and-versioning.en.md#5-release-procedure)
+for the push details.
 
 ## README Demo
 
