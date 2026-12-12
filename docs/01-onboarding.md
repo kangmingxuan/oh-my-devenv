@@ -329,6 +329,10 @@ If a check fails, the script exits with a nonzero status and prints diagnostics.
 2. Re-run with **`chezmoi apply --verbose --debug`** (or `chezmoi init --apply ...` again) and capture the failing step.
 3. If the bootstrap warned about overwriting existing files, inspect backups under **`${XDG_STATE_HOME:-$HOME/.local/state}/chezmoi-first-run-backup/<timestamp>/`**, where each file keeps its original absolute path.
 
+Uninstall keeps these first-run backups in place, including with `--no-backup`.
+To restore a saved file, copy it from a timestamped directory at the path
+printed by uninstall to its original path.
+
 ## Native Windows
 
 ### Prerequisites
@@ -486,6 +490,10 @@ if a cache directory is unsafe or any `*.ps1` entry is unowned, damaged, or a
 directory. Move the reported item aside and retry.
 Uninstall keeps the first-run backups, installed packages, mise, runtimes, Go
 tools, uv tools, unowned completion scripts, and pre-existing matching fonts.
+If uninstall owns the user `Path` entry for `%USERPROFILE%\.local\bin` and the
+directory is non-empty, it keeps the entry and its ownership record.
+Pass `-Apply -RemoveNonEmptyBinPath` to remove the recorded entry while keeping
+the files. You can also run uninstall again after the directory is empty.
 Close applications that are using a font if uninstall reports that it cannot
 delete the file.
 After removal, uninstall resets chezmoi's script and entry state so that the

@@ -218,8 +218,8 @@ or the same command with `-IncludeDesktop:$false`. Here `<helper>` is the
 source checkout's `bootstrap/windows/install-agent-clis.ps1`. For an existing
 launcher whose `--version` fails, repair the resolved copy with its own installer.
 
-Confirmed uninstall keeps the source checkout, local overlays, and
-`~/.oh-my-zsh`. See [disposable environment reset](03-maintenance.md#disposable-environment-reset)
+Confirmed uninstall keeps the source checkout, local overlays, first-run
+backups, and `~/.oh-my-zsh`. See [disposable environment reset](03-maintenance.md#disposable-environment-reset)
 for manual Oh My Zsh removal. Uninstall backs up
 removed files, including dangling symlinks, unless `--no-backup` is passed.
 It clears the main chezmoi `scriptState` and `entryState` buckets after removal
