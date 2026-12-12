@@ -20,6 +20,12 @@ OrbStack shell and SSH
 initialization remains in the documented
 [local vendor integration overlays](local-overlay-examples/README.md#optional-vendor-integrations).
 
+## Release channels
+
+Use `stable` for tagged releases or `main` for edge updates. See the
+[release channel guide](02-reference.md#release-channels) to select or switch
+channels.
+
 ## What you'll be prompted for
 
 `chezmoi` asks for a **Git author name**, **email address**, and whether to
@@ -255,7 +261,7 @@ After a successful first `chezmoi apply`, you should have:
 - **Optional desktop baseline**: an all-or-nothing platform bundle with Ghostty and Maple Mono NF CN on supported workstations, plus OrbStack on macOS.
 - **Python workflow**: `uv` as the only documented package / auth / publish path; no pip-era machine-global config in the baseline.
 
-Exact versions move with `main`. The final check prints core tool versions and validates selected tool versions.
+Exact versions move with tagged releases on `stable` or with `main` on the edge branch. The final check prints core tool versions and validates selected tool versions.
 
 ### What to expect during apply
 
