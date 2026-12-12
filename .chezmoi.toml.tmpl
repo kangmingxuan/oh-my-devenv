@@ -5,8 +5,14 @@
 {{-     fail (printf "bootstrap/manifests/stacks.txt:%d: stack prompt conflicts with desktop prompt %q" (add1 $index) $desktopPrompt) -}}
 {{-   end -}}
 {{- end -}}
-{{- $gitName := promptStringOnce . "name" "Git author name" "" -}}
-{{- $gitEmail := promptStringOnce . "email" "Git author email address" "" -}}
+{{- $gitName := promptStringOnce . "name" "Git author name" "" | trim -}}
+{{- if not $gitName -}}
+{{-   fail "Git author name is required. Enter a non-blank value during 'chezmoi init'. To fix a saved value, set data.name with 'chezmoi edit-config'." -}}
+{{- end -}}
+{{- $gitEmail := promptStringOnce . "email" "Git author email address" "" | trim -}}
+{{- if not $gitEmail -}}
+{{-   fail "Git author email address is required. Enter a non-blank value during 'chezmoi init'. To fix a saved value, set data.email with 'chezmoi edit-config'." -}}
+{{- end -}}
 {{- $isSupportedDesktop := eq (includeTemplate "desktop-platform-supported" .) "true" -}}
 {{- $hasGraphicalSession := or
     (ne (env "XDG_CURRENT_DESKTOP") "")

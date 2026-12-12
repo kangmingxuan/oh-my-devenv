@@ -34,16 +34,21 @@ for guard_key in $full_stacks; do
   done
 done
 
-for guard_agents in true false; do
-  {
-    printf '[data]\ndesktopBaseline = "false"\n'
-    stack_fixture_data toml false "agents=$guard_agents"
-  } >"$guard_config"
-  expect_failure "$tmp_dir/desktop-guard.err" chezmoi --config="$guard_config" --source="$guard_source" \
-    --destination="$guard_home" --persistent-state="$tmp_dir/stack-guard.boltdb" apply
-  assert_file_contains "$tmp_dir/desktop-guard.err" "requires a boolean desktopBaseline. Run 'chezmoi init' first."
-  [[ ! -e "$guard_home/.stack-guard" && ! -e "$guard_home/.hook-ran" ]] \
-    || fail_test "invalid desktopBaseline reached managed writes or a before hook with agents=$guard_agents"
+for guard_desktop in missing nonboolean; do
+  for guard_agents in true false; do
+    {
+      printf '[data]\n'
+      if [[ "$guard_desktop" == nonboolean ]]; then
+        printf 'desktopBaseline = "false"\n'
+      fi
+      stack_fixture_data toml false "agents=$guard_agents"
+    } >"$guard_config"
+    expect_failure "$tmp_dir/desktop-guard.err" chezmoi --config="$guard_config" --source="$guard_source" \
+      --destination="$guard_home" --persistent-state="$tmp_dir/stack-guard.boltdb" apply
+    assert_file_contains "$tmp_dir/desktop-guard.err" "requires a boolean desktopBaseline. Run 'chezmoi init' first."
+    [[ ! -e "$guard_home/.stack-guard" && ! -e "$guard_home/.hook-ran" ]] \
+      || fail_test "$guard_desktop desktopBaseline reached managed writes or a before hook with agents=$guard_agents"
+  done
 done
 
 # Synthetic chezmoi platform data for boundary renders. --override-data merges
@@ -113,6 +118,76 @@ for unsupported_xdg in "$tmp_dir/custom-config" "relative/config" "" "$banner_ho
   [[ "$(cat "$banner_home/.existing")" == original && ! -e "$banner_home/.new" && ! -e "$banner_home/later-hook" ]] \
     || fail_test "a rejected XDG_CONFIG_HOME changed targets or ran a later hook"
 done
+
+smoke_phase "Checking the Git preflight before managed writes..."
+# shellcheck source=/dev/null
+source "$script_dir/git-version.sh"
+git_guard_bin="$tmp_dir/git-guard-bin"
+git_guard_manifest="$tmp_dir/git-guard-minimum.txt"
+git_guard_error="$tmp_dir/git-guard.err"
+mkdir -p "$git_guard_bin"
+for fixture_command in mktemp rm; do
+  ln -s "$(command -v "$fixture_command")" "$git_guard_bin/$fixture_command"
+done
+printf '2.35\n' >"$git_guard_manifest"
+PATH="$git_guard_bin" expect_failure "$git_guard_error" confirm_git_version "$git_guard_manifest"
+assert_file_contains "$git_guard_error" 'Git was not found on PATH.'
+assert_file_contains "$git_guard_error" 'Git 2.35 or newer is required for merge.conflictstyle = zdiff3.'
+cat >"$git_guard_bin/git" <<'EOF'
+#!/bin/sh
+[ "$#" -eq 1 ] && [ "$1" = --version ] || exit 99
+printf '%s\n' "$GIT_GUARD_OUTPUT"
+exit "${GIT_GUARD_EXIT:-0}"
+EOF
+chmod +x "$git_guard_bin/git"
+for invalid_git_version in 2.34.1 2.9.0 1.9.5; do
+  PATH="$git_guard_bin" GIT_GUARD_OUTPUT="git version $invalid_git_version" \
+    expect_failure "$git_guard_error" confirm_git_version "$git_guard_manifest"
+  assert_file_contains "$git_guard_error" "Found 'git version $invalid_git_version'."
+  assert_file_contains "$git_guard_error" 'Git 2.35 or newer is required for merge.conflictstyle = zdiff3.'
+done
+for valid_git_version in 2.35 2.35.0 '2.39.5 (Apple Git-154)' 2.47.0 2.54.0.windows.1 2.43.0-1ubuntu7 3.0; do
+  actual_git_version="$(PATH="$git_guard_bin" GIT_GUARD_OUTPUT="git version $valid_git_version" \
+    confirm_git_version "$git_guard_manifest")"
+  [[ "$actual_git_version" == "${valid_git_version%% *}" ]] \
+    || fail_test "Unexpected parsed Git version: $actual_git_version"
+done
+for invalid_git_output in 'fixture version 99.0' 'git version 2.35oops' 'git version 2.35.0 garbage'; do
+  PATH="$git_guard_bin" GIT_GUARD_OUTPUT="$invalid_git_output" \
+    expect_failure "$git_guard_error" confirm_git_version "$git_guard_manifest"
+  assert_file_contains "$git_guard_error" "Could not parse 'git --version'."
+  assert_file_contains "$git_guard_error" "$invalid_git_output"
+done
+PATH="$git_guard_bin" GIT_GUARD_OUTPUT='fixture Git failed' GIT_GUARD_EXIT=7 \
+  expect_failure "$git_guard_error" confirm_git_version "$git_guard_manifest"
+assert_file_contains "$git_guard_error" "Could not run 'git --version'."
+assert_file_contains "$git_guard_error" 'fixture Git failed'
+printf '3.1.10\n' >"$git_guard_manifest"
+PATH="$git_guard_bin" GIT_GUARD_OUTPUT='git version 3.1.9' \
+  expect_failure "$git_guard_error" confirm_git_version "$git_guard_manifest"
+assert_file_contains "$git_guard_error" 'Git 3.1.10 or newer'
+PATH="$git_guard_bin" GIT_GUARD_OUTPUT='git version 3.1.10' confirm_git_version "$git_guard_manifest" >/dev/null
+for invalid_git_minimum in '' '2' '2.35 # comment' $'2.35\n\n' $'2.35\n3.0'; do
+  printf '%s' "$invalid_git_minimum" >"$git_guard_manifest"
+  expect_failure "$git_guard_error" confirm_git_version "$git_guard_manifest"
+  assert_file_contains "$git_guard_error" "Invalid Git minimum version manifest '$git_guard_manifest'."
+done
+printf '2.35\0\n' >"$git_guard_manifest"
+expect_failure "$git_guard_error" confirm_git_version "$git_guard_manifest"
+assert_file_contains "$git_guard_error" "Invalid Git minimum version manifest '$git_guard_manifest'."
+rm "$git_guard_manifest"
+expect_failure "$git_guard_error" confirm_git_version "$git_guard_manifest"
+assert_file_contains "$git_guard_error" "Invalid Git minimum version manifest '$git_guard_manifest'."
+
+git_minimum="$(<"$repo_root/bootstrap/manifests/git-min-version.txt")"
+expect_failure "$git_guard_error" env -i PATH="$git_guard_bin:$PATH" HOME="$banner_home" \
+  GIT_GUARD_OUTPUT='git version 0.0' chezmoi --config="$banner_config" \
+  --source="$banner_source" --destination="$banner_home" \
+  --persistent-state="$tmp_dir/banner-state.boltdb" apply --force
+assert_file_contains "$git_guard_error" "Found 'git version 0.0'. Git $git_minimum or newer"
+[[ "$(cat "$banner_home/.existing")" == original && ! -e "$banner_home/.new" && ! -e "$banner_home/later-hook" ]] \
+  || fail_test 'An unsupported Git version changed targets or ran a later hook'
+
 for supported_xdg_mode in unset default; do
   supported_xdg_env=()
   if [[ "$supported_xdg_mode" == default ]]; then
@@ -1164,29 +1239,35 @@ for hook_platform in "${hook_platforms[@]}" "windows|$windows_chezmoi_data"; do
     windows_desktop_neighbor="$(dirname "$windows_desktop_target")/other.json"
     mkdir -p "$(dirname "$windows_desktop_target")"
     printf 'keep\n' >"$windows_desktop_neighbor"
-    for windows_desktop_setting in '"desktopBaseline":false,' ''; do
-      chezmoi --source="$repo_root" --destination="$windows_desktop_home" \
-        --override-data "$platform_override" apply --exclude=scripts "$windows_desktop_home/AppData"
-      [[ -s "$windows_desktop_target" ]] || fail_test 'Windows desktop apply did not write its Terminal fragment'
-      windows_minimal_override="{$windows_desktop_setting\"stacks\":$full_stacks_json,\"chezmoi\":$windows_chezmoi_data}"
-      managed_windows_minimal="$(chezmoi --source="$repo_root" --destination="$windows_desktop_home" \
-        --override-data "$windows_minimal_override" managed --format=)"
-      if grep -Fxq '.chezmoiscripts/22-install-desktop-assets.ps1' <<<"$managed_windows_minimal"; then
-        fail_test 'Windows manages the desktop installer with the baseline disabled or omitted'
-      fi
-      grep -Fxq '.chezmoiscripts/20-install-system-packages.ps1' <<<"$managed_windows_minimal" \
-        || fail_test 'Windows disables system packages with the desktop baseline'
-      grep -Fxq "$windows_prompt_theme" <<<"$managed_windows_minimal" \
-        || fail_test 'Windows does not manage the prompt theme with the desktop baseline disabled or omitted'
-      chezmoi --source="$repo_root" --destination="$windows_desktop_home" \
-        --override-data "$windows_minimal_override" apply --exclude=scripts "$windows_desktop_home/AppData"
-      [[ ! -e "$windows_desktop_target" ]] || fail_test 'Windows desktop opt-out left the Terminal fragment in place'
-      [[ "$(cat "$windows_desktop_neighbor")" == keep ]] || fail_test 'Windows desktop opt-out changed another Terminal fragment'
-      chezmoi --source="$repo_root" --destination="$windows_desktop_home" --override-data "$windows_minimal_override" \
-        execute-template --file "$repo_root/.chezmoiscripts/run_after_60-check.ps1.tmpl" >"$tmp_dir/windows-check-disabled.ps1"
-      # shellcheck disable=SC2016
-      assert_file_contains "$tmp_dir/windows-check-disabled.ps1" '-DesktopBaseline:$false'
-    done
+    chezmoi --source="$repo_root" --destination="$windows_desktop_home" \
+      --override-data "$platform_override" apply --exclude=scripts "$windows_desktop_home/AppData"
+    [[ -s "$windows_desktop_target" ]] || fail_test 'Windows desktop apply did not write its Terminal fragment'
+    windows_without_desktop="{\"stacks\":$full_stacks_json,\"chezmoi\":$windows_chezmoi_data}"
+    expect_failure "$tmp_dir/windows-desktop-guard.err" chezmoi --source="$repo_root" \
+      --destination="$windows_desktop_home" --override-data "$windows_without_desktop" \
+      apply --exclude=scripts "$windows_desktop_home/AppData"
+    assert_file_contains "$tmp_dir/windows-desktop-guard.err" "requires a boolean desktopBaseline. Run 'chezmoi init' first."
+    cmp -s "$windows_desktop_target" "$tmp_dir/windows-desktop.json" \
+      || fail_test 'Missing Windows desktop choice changed the Terminal fragment'
+
+    windows_minimal_override="{\"desktopBaseline\":false,\"stacks\":$full_stacks_json,\"chezmoi\":$windows_chezmoi_data}"
+    managed_windows_minimal="$(chezmoi --source="$repo_root" --destination="$windows_desktop_home" \
+      --override-data "$windows_minimal_override" managed --format=)"
+    if grep -Fxq '.chezmoiscripts/22-install-desktop-assets.ps1' <<<"$managed_windows_minimal"; then
+      fail_test 'Windows manages the desktop installer with the baseline disabled'
+    fi
+    grep -Fxq '.chezmoiscripts/20-install-system-packages.ps1' <<<"$managed_windows_minimal" \
+      || fail_test 'Windows disables system packages with the desktop baseline'
+    grep -Fxq "$windows_prompt_theme" <<<"$managed_windows_minimal" \
+      || fail_test 'Windows does not manage the prompt theme with the desktop baseline disabled'
+    chezmoi --source="$repo_root" --destination="$windows_desktop_home" \
+      --override-data "$windows_minimal_override" apply --exclude=scripts "$windows_desktop_home/AppData"
+    [[ ! -e "$windows_desktop_target" ]] || fail_test 'Windows desktop opt-out left the Terminal fragment in place'
+    [[ "$(cat "$windows_desktop_neighbor")" == keep ]] || fail_test 'Windows desktop opt-out changed another Terminal fragment'
+    chezmoi --source="$repo_root" --destination="$windows_desktop_home" --override-data "$windows_minimal_override" \
+      execute-template --file "$repo_root/.chezmoiscripts/run_after_60-check.ps1.tmpl" >"$tmp_dir/windows-check-disabled.ps1"
+    # shellcheck disable=SC2016
+    assert_file_contains "$tmp_dir/windows-check-disabled.ps1" '-DesktopBaseline:$false'
     # Native syntax and lint checks of the rendered hooks run in Windows CI.
     for runtime_hook in 30-install-mise 40-install-runtimes 50-sync-ecosystem-tools; do
       grep -Fxq ".chezmoiscripts/$runtime_hook.ps1" <<<"$managed_platform" \
@@ -1312,6 +1393,7 @@ set -eu
 source "$HOOK_RECORD"
 record_quoted_invocation "$0" "$@" >>"$HOOK_ARGV"
 case "${0##*/}:$*" in
+  git:--version) printf 'git version %s\n' "$HOOK_GIT_VERSION" ;;
   curl:* | git:*) exit 99 ;;
   mise:--version) printf 'fixture mise\n' ;;
   mise:which\ go) printf '%s/go\n' "${0%/*}" ;;
@@ -1354,7 +1436,10 @@ check_quoted_hook() {
     || fail_test "$platform $hook_name did not preserve bootstrap_dir"
 
   case "${hook_name##*_}" in
-    00-*) record_quoted_invocation "$quoted_scripts/startup-banner.sh" "$platform_label, fixture-arch" ;;
+    00-*)
+      record_quoted_invocation "$quoted_bin/git" --version
+      record_quoted_invocation "$quoted_scripts/startup-banner.sh" "$platform_label, fixture-arch"
+      ;;
     10-*) record_quoted_invocation "$quoted_executable" "--config=$quoted_config" "--source=$quoted_source" \
       "--destination=$quoted_home" "--persistent-state=$quoted_tmp/listing/chezmoistate.boltdb" \
       managed --include=files,symlinks --path-style=absolute --format= ;;
@@ -1397,7 +1482,8 @@ check_quoted_hook() {
 
   : >"$quoted_argv"
   env -i HOME="$quoted_home" PATH="$quoted_bin" TMPDIR="$quoted_tmp" NO_COLOR=1 \
-    HOOK_ARGV="$quoted_argv" HOOK_RECORD="$quoted_record" bash "$rendered" >"$rendered.out" \
+    HOOK_ARGV="$quoted_argv" HOOK_RECORD="$quoted_record" HOOK_GIT_VERSION="$git_minimum" \
+    bash "$rendered" >"$rendered.out" \
     || fail_test "$platform $hook_name failed with special-character paths"
   cmp -s "$quoted_expected" "$quoted_argv" \
     || fail_test "$platform $hook_name changed child paths or arguments"
@@ -1429,20 +1515,13 @@ mkdir -p "${quoted_intel_brew%/*}"
 mv "$quoted_bin/brew" "$quoted_intel_brew"
 check_quoted_hook macos "$darwin_chezmoi_data" "$repo_root/.chezmoiscripts/run_once_before_10-bootstrap.sh.tmpl"
 
-# These installers must parse and execute on Bash 3.2 through their normal CLI.
-# Put only fixture commands on PATH, so the apt and Go commands cannot escape.
+# The Go installer must parse and execute on Bash 3.2 through its normal CLI.
 installer_fixture="$tmp_dir/installer-output"
 mkdir -p "$installer_fixture/bin" "$installer_fixture/home" \
   "$installer_fixture/old-go/bin" "$installer_fixture/selected-go/bin"
 for fixture_command in awk bash dirname mkdir mktemp rm sed; do
   ln -s "$(command -v "$fixture_command")" "$installer_fixture/bin/$fixture_command"
 done
-cat >"$installer_fixture/bin/sudo" <<'EOF'
-#!/bin/bash
-printf 'stub sudo:'
-printf ' <%s>' "$@"
-printf '\n'
-EOF
 cat >"$installer_fixture/bin/mise" <<'EOF'
 #!/bin/bash
 [[ "$PWD" == / && "$*" == "which go" ]] || exit 1
@@ -1482,19 +1561,9 @@ case "$*" in
     ;;
 esac
 EOF
-chmod +x "$installer_fixture/bin/sudo" "$installer_fixture/bin/mise" \
+chmod +x "$installer_fixture/bin/mise" \
   "$installer_fixture/old-go/bin/go" "$installer_fixture/selected-go/bin/go"
-printf 'fixture-package\n' >"$installer_fixture/apt.txt"
 printf 'example.com/fixture@v1.2.3\n' >"$installer_fixture/go.txt"
-env -i PATH="$installer_fixture/bin" HOME="$installer_fixture/home" NO_COLOR=1 \
-  bash "$script_dir/install-apt-packages.sh" "$installer_fixture/apt.txt" >"$installer_fixture/apt.out"
-cat >"$installer_fixture/apt.expected" <<'EOF'
-stub sudo: <env> <DEBIAN_FRONTEND=noninteractive> <apt-get> <update> <-qq>
-stub sudo: <env> <DEBIAN_FRONTEND=noninteractive> <apt-get> <install> <-y> <--no-install-recommends> <fixture-package>
-EOF
-sed -n '/^stub sudo: <-v>$/d; /^stub sudo:/p' "$installer_fixture/apt.out" >"$installer_fixture/apt.calls"
-cmp -s "$installer_fixture/apt.expected" "$installer_fixture/apt.calls" \
-  || fail_test "Unexpected apt package installer arguments: $(cat "$installer_fixture/apt.calls")"
 for path_go in old-go selected-go; do
   : >"$installer_fixture/home/go.calls"
   env -i PATH="$installer_fixture/$path_go/bin:$installer_fixture/bin" HOME="$installer_fixture/home" \

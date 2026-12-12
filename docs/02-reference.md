@@ -161,7 +161,7 @@ mise current
 mise list
 
 # Preview an uninstall of only what this baseline applied (dry-run; add --confirm to act)
-bash bootstrap/scripts/uninstall.sh
+bash "$(chezmoi source-path)/bootstrap/scripts/uninstall.sh"
 ```
 
 The environment check resolves the repository from the script location. Run it

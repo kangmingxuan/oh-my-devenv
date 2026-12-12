@@ -8,6 +8,7 @@ $ErrorActionPreference = 'Stop'
 BeforeAll {
     $helpers = Join-Path $PSScriptRoot '..'
     . (Join-Path $helpers 'common.ps1')
+    . (Join-Path $helpers 'git-version.ps1')
     . (Join-Path $helpers 'backup.ps1')
     . (Join-Path $helpers 'profile.ps1')
     . (Join-Path $helpers 'local-overlays.ps1')
@@ -83,6 +84,93 @@ Describe 'Banner version' {
         $null = New-Item -ItemType Directory -Path (Join-Path $TestDrive '.git') -Force
         Mock Get-PathApplication { $null }
         Get-BannerVersion -RepositoryRoot $TestDrive | Should -BeNullOrEmpty
+    }
+}
+
+Describe 'Git version floor' {
+    BeforeEach {
+        $gitMinimumPath = Join-Path $TestDrive 'git-minimum.txt'
+        [IO.File]::WriteAllText($gitMinimumPath, "2.35`n")
+        Mock Get-PathApplication { @{ Source = 'fixture-git.exe' } }
+    }
+
+    It 'accepts Git <Version>' -ForEach @(
+        @{ Version = '2.35' }, @{ Version = '2.35.0' }, @{ Version = '2.47.0' },
+        @{ Version = '2.39.5 (Apple Git-154)' }, @{ Version = '2.54.0.windows.1' },
+        @{ Version = '2.43.0-1ubuntu7' }, @{ Version = '3.0' }
+    ) {
+        Mock Invoke-NativeCommand { @{ Stdout = "git version $Version`r`n" } }
+        Confirm-GitVersion -ManifestPath $gitMinimumPath | Should -BeExactly "git version $Version"
+        Should -Invoke Invoke-NativeCommand -Times 1 -Exactly -ParameterFilter {
+            $Executable -ceq 'fixture-git.exe' -and $Arguments.Count -eq 1 -and $Arguments[0] -ceq '--version'
+        }
+    }
+
+    It 'rejects Git <Version> with the observed and required versions' -ForEach @(
+        @{ Version = '2.34.1' }, @{ Version = '2.9.0' }, @{ Version = '1.9.5' }
+    ) {
+        Mock Invoke-NativeCommand { @{ Stdout = "git version $Version`r`n" } }
+        { Confirm-GitVersion -ManifestPath $gitMinimumPath } |
+            Should -Throw "*Found 'git version $Version'. Git 2.35 or newer is required for merge.conflictstyle = zdiff3.*"
+    }
+
+    It 'checks patch versions numerically when the owner specifies a patch' {
+        [IO.File]::WriteAllText($gitMinimumPath, "3.1.10`n")
+        Mock Invoke-NativeCommand { @{ Stdout = 'git version 3.1.9' } }
+        { Confirm-GitVersion -ManifestPath $gitMinimumPath } | Should -Throw '*Git 3.1.10 or newer*'
+    }
+
+    It 'reads the repository owner when no manifest override is given' {
+        $ownerPath = Join-Path $PSScriptRoot '../../manifests/git-min-version.txt'
+        $minimum = [IO.File]::ReadAllText($ownerPath).TrimEnd("`r`n")
+        Mock Invoke-NativeCommand { @{ Stdout = "git version $minimum" } }
+        Confirm-GitVersion | Should -BeExactly "git version $minimum"
+    }
+
+    It 'rejects malformed Git output' {
+        Mock Invoke-NativeCommand { @{ Stdout = 'git version 2.35oops' } }
+        { Confirm-GitVersion -ManifestPath $gitMinimumPath } |
+            Should -Throw "*Could not parse 'git --version' output 'git version 2.35oops'.*"
+    }
+
+    It 'reports a failed native version probe and preserves its exit code' {
+        Mock Invoke-NativeCommand {
+            throw (ConvertTo-NativeCommandException -Message 'fixture Git failed' -Result @{
+                ExitCode = 29; Stdout = ''; Stderr = 'fixture Git diagnostic'
+            })
+        }
+        $failure = $null
+        try { $null = Confirm-GitVersion -ManifestPath $gitMinimumPath } catch { $failure = $_ }
+        $failure | Should -Not -BeNullOrEmpty
+        $failure.Exception.Message | Should -Match "^Could not run 'git --version'\. Git 2\.35 or newer"
+        $failure.Exception.InnerException.Message | Should -Match 'fixture Git diagnostic'
+        $failure.Exception.InnerException.Data['NativeExitCode'] | Should -Be 29
+        Get-BootstrapExitCode -Failure $failure | Should -Be 29
+    }
+
+    It 'reports a missing Git application' {
+        Mock Get-PathApplication { $null }
+        { Confirm-GitVersion -ManifestPath $gitMinimumPath } |
+            Should -Throw '*Git was not found on PATH. Git 2.35 or newer*'
+    }
+
+    It 'rejects an invalid owner file with <Case>' -ForEach @(
+        @{ Case = 'no data'; Content = '' },
+        @{ Case = 'a missing component'; Content = '2' },
+        @{ Case = 'an inline comment'; Content = '2.35 # comment' },
+        @{ Case = 'a blank line'; Content = "2.35`n`n" },
+        @{ Case = 'a NUL byte'; Content = "2.35`0`n" },
+        @{ Case = 'two versions'; Content = "2.35`n3.0`n" }
+    ) {
+        [IO.File]::WriteAllText($gitMinimumPath, $Content)
+        { Confirm-GitVersion -ManifestPath $gitMinimumPath } |
+            Should -Throw "*Invalid Git minimum version manifest '$gitMinimumPath'.*"
+    }
+
+    It 'reports a missing owner file' {
+        $missingOwnerPath = Join-Path $TestDrive 'missing-git-minimum.txt'
+        { Confirm-GitVersion -ManifestPath $missingOwnerPath } |
+            Should -Throw "*Invalid Git minimum version manifest '$missingOwnerPath'.*"
     }
 }
 

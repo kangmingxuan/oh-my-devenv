@@ -49,7 +49,7 @@ check_config="$check_root/home/.config/chezmoi/chezmoi.toml"
 mkdir -p "$check_stub_bin" "$check_root/bootstrap/scripts" "$check_root/.chezmoitemplates" \
   "$check_root/dot_local/share/oh-my-devenv" "$check_root/home/.config/mise" "$check_root/home/.config/chezmoi" \
   "$check_root/home/.config/ghostty" "$check_root/home/Library/Fonts"
-cp "$script_dir"/{check,common,local-overlays,desktop-font,go-tools,stack-selection,uv-tools,install-uv-tools,install-agent-clis}.sh \
+cp "$script_dir"/{check,common,local-overlays,desktop-font,git-version,go-tools,stack-selection,uv-tools,install-uv-tools,install-agent-clis}.sh \
   "$check_root/bootstrap/scripts/"
 cp -R "$repo_root/bootstrap/manifests" "$check_root/bootstrap/"
 check_go_manifest="$check_root/bootstrap/manifests/ecosystem/go-tools.txt"
@@ -195,7 +195,14 @@ case "$name" in
     [[ "${FAIL_CHECK:-}" != ghostty ]] || exit 1
     [[ "$1" != --version ]] || printf 'ghostty fixture\n'
     ;;
-  git) printf 'git version fixture\n' ;;
+  git)
+    [[ "$#" == 1 && "$1" == --version ]]
+    if [[ "${FAIL_CHECK:-}" == git-version ]]; then
+      printf 'git version 0.0\n'
+    else
+      printf 'git version %s\n' "$(<"$CHECK_ROOT/bootstrap/manifests/git-min-version.txt")"
+    fi
+    ;;
   awk)
     if [[ "${FAIL_CHECK:-}" == uv-inventory-parser && "${1:-}" == -v && "${2:-}" == name=fixture-unpinned ]]; then
       printf 'fixture uv inventory parser failed\n' >&2
@@ -305,6 +312,9 @@ assert_file_contains "$check_root/global-toolchain.log" 'smoke-runtime'
 assert_file_not_contains "$check_root/global-toolchain.log" 'project-runtime'
 assert_file_not_contains "$check_root/global-toolchain.log" 'fixture mise success diagnostic'
 cp "$check_root/calls" "$check_root/global-toolchain.calls"
+FAIL_CHECK=git-version expect_completed_check_failure "$check_root/old-git.log" '1 failed check'
+assert_file_contains "$check_root/old-git.log" "Found 'git version 0.0'. Git $git_minimum or newer"
+assert_file_contains "$check_root/old-git.log" 'smoke-runtime'
 
 # Keep each binary in its installer-owned directory while corrupting its metadata.
 pin_failures=0

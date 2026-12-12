@@ -1,36 +1,105 @@
 # shellcheck shell=bash
-# Stubbed agent, pacman and uv installers, plus uv grammar.
+# Stubbed agent, apt, pacman and uv installers, plus uv grammar.
 
 smoke_phase "Exercising the agent installer with stub downloads..."
 bash "$bootstrap_dir/tests/agent-clis.sh" "$script_dir/install-agent-clis.sh"
 
 
-smoke_phase "Exercising the pacman installer with a stubbed sudo..."
-pacman_stub_bin="$tmp_dir/pacman-stub-bin"
-pacman_manifest="$tmp_dir/pacman-packages.txt"
-pacman_log="$tmp_dir/pacman-args"
-mkdir -p "$pacman_stub_bin"
-cat >"$pacman_stub_bin/sudo" <<'STUB'
-#!/usr/bin/env bash
-[[ "${1:-}" == -n || "${1:-}" == -v ]] && exit 0
-printf '%s\n' "$@" >"$PACMAN_TEST_LOG"
-exit "${PACMAN_TEST_EXIT:-0}"
+smoke_phase "Exercising apt and pacman installers as root and non-root..."
+package_source="$tmp_dir/package-source"
+package_bin="$tmp_dir/package-bin"
+package_sudo_bin="$tmp_dir/package-sudo-bin"
+package_home="$tmp_dir/package-home"
+package_manifest="$tmp_dir/fixture-packages.txt"
+package_log="$tmp_dir/package-calls"
+mkdir -p "$package_source/bootstrap/scripts" "$package_source/bootstrap/manifests" \
+  "$package_source/dot_local/share/oh-my-devenv" "$package_bin" "$package_sudo_bin" "$package_home"
+cp "$script_dir/local-overlays.sh" "$package_source/bootstrap/scripts/"
+cp "$smoke_xdg_resolver" "$package_source/dot_local/share/oh-my-devenv/xdg.sh"
+cp "$repo_root/bootstrap/manifests/local-overlays.tsv" "$package_source/bootstrap/manifests/"
+# Bash fixes EUID at startup. Substitute a fixture value in the disposable
+# copies so both branches can run without changing the process's privileges.
+for package_script in common install-apt-packages install-pacman-packages; do
+  # shellcheck disable=SC2016
+  sed 's/${EUID:-/${FIXTURE_EUID:-/g' "$script_dir/$package_script.sh" \
+    >"$package_source/bootstrap/scripts/$package_script.sh"
+done
+for fixture_command in awk bash dirname env sed; do
+  ln -s "$(command -v "$fixture_command")" "$package_bin/$fixture_command"
+done
+cat >"$package_sudo_bin/sudo" <<'STUB'
+#!/bin/sh
+{
+  printf 'sudo %d\n' "$#"
+  printf '[%s]\n' "$@"
+} >>"$PACKAGE_TEST_LOG"
+[ "$1" = -v ] || exec "$@"
 STUB
-chmod +x "$pacman_stub_bin/sudo"
-run_pacman_installer() {
-  PATH="$pacman_stub_bin:$PATH" PACMAN_TEST_LOG="$pacman_log" \
-    bash "$script_dir/install-pacman-packages.sh" "$pacman_manifest"
-}
-printf '# test inventory\nexample-one\n\nexample-two # inline comment\n' >"$pacman_manifest"
-run_pacman_installer
-printf 'pacman\n-S\n--needed\n--noconfirm\n--\nexample-one\nexample-two\n' >"$tmp_dir/pacman-expected"
-cmp -s "$tmp_dir/pacman-expected" "$pacman_log" \
-  || fail_test "pacman installer passed unexpected arguments: $(<"$pacman_log")"
-if PACMAN_TEST_EXIT=42 run_pacman_installer >/dev/null 2>&1; then
-  fail_test "pacman installer must propagate package manager failures"
+cat >"$package_bin/package-manager" <<'STUB'
+#!/bin/sh
+cmd="${0##*/}"
+if [ "$cmd" = apt-get ] && [ "${DEBIAN_FRONTEND:-}" != noninteractive ]; then
+  exit 98
 fi
-printf '%s\n' '--bad-option' >"$pacman_manifest"
-expect_failure "$tmp_dir/pacman.err" run_pacman_installer
+{
+  printf '%s %d\n' "$cmd" "$#"
+  printf '[%s]\n' "$@"
+} >>"$PACKAGE_TEST_LOG"
+exit "${PACKAGE_TEST_EXIT:-0}"
+STUB
+chmod +x "$package_sudo_bin/sudo" "$package_bin/package-manager"
+ln -s package-manager "$package_bin/apt-get"
+ln -s package-manager "$package_bin/pacman"
+run_package_installer() {
+  local uid="$1" installer="$2" test_path="$package_bin"
+  if [[ "$uid" != 0 ]]; then test_path="$package_sudo_bin:$test_path"; fi
+  env -i PATH="$test_path" HOME="$package_home" NO_COLOR=1 FIXTURE_EUID="$uid" \
+    PACKAGE_TEST_LOG="$package_log" PACKAGE_TEST_EXIT="${PACKAGE_TEST_EXIT:-0}" \
+    bash "$package_source/bootstrap/scripts/install-$installer-packages.sh" "$package_manifest"
+}
+record_expected_package_call() {
+  printf '%s %d\n' "$1" "$(($# - 1))"
+  shift
+  printf '[%s]\n' "$@"
+}
+for package_manager in apt pacman; do
+  printf '# test inventory\nexample-one\n\nexample-two\n' >"$package_manifest"
+  if [[ "$package_manager" == pacman ]]; then
+    printf '# test inventory\nexample-one\n\nexample-two # inline comment\n' >"$package_manifest"
+  fi
+  for package_uid in 0 1000; do
+    : >"$package_log"
+    run_package_installer "$package_uid" "$package_manager"
+    {
+      if [[ "$package_uid" != 0 ]]; then record_expected_package_call sudo -v; fi
+      case "$package_manager" in
+        apt)
+          apt_install_args=(install -y --no-install-recommends example-one example-two)
+          if [[ "$package_uid" != 0 ]]; then
+            record_expected_package_call sudo env DEBIAN_FRONTEND=noninteractive apt-get update -qq
+          fi
+          record_expected_package_call apt-get update -qq
+          if [[ "$package_uid" != 0 ]]; then
+            record_expected_package_call sudo env DEBIAN_FRONTEND=noninteractive apt-get "${apt_install_args[@]}"
+          fi
+          record_expected_package_call apt-get "${apt_install_args[@]}"
+          ;;
+        pacman)
+          pacman_args=(pacman -S --needed --noconfirm -- example-one example-two)
+          if [[ "$package_uid" != 0 ]]; then record_expected_package_call sudo "${pacman_args[@]}"; fi
+          record_expected_package_call "${pacman_args[@]}"
+          ;;
+      esac
+    } >"$tmp_dir/package-expected"
+    cmp -s "$tmp_dir/package-expected" "$package_log" \
+      || fail_test "$package_manager installer passed unexpected arguments as UID $package_uid: $(<"$package_log")"
+  done
+done
+package_status=0
+PACKAGE_TEST_EXIT=42 run_package_installer 1000 pacman >/dev/null 2>&1 || package_status=$?
+[[ "$package_status" == 42 ]] || fail_test "pacman installer must propagate package manager failures"
+printf '%s\n' '--bad-option' >"$package_manifest"
+expect_failure "$tmp_dir/pacman.err" run_package_installer 1000 pacman
 assert_file_contains "$tmp_dir/pacman.err" "invalid pacman package"
 
 smoke_phase "Exercising the uv tool installer against stale tool environments..."

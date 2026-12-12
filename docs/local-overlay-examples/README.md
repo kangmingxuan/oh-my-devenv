@@ -132,29 +132,43 @@ it writes a project-local `mise.local.toml` in the current directory.
 
 The managed `~/.gitconfig` sets your default identity and the portable diff,
 fetch, and merge defaults in [`dot_gitconfig.tmpl`](../../dot_gitconfig.tmpl).
-Git 2.35 or newer is required for the `zdiff3` conflict style; on Git 2.35 or
-newer, the managed config loads the local Git include last so it can override
-all three defaults.
+Git 2.35 or newer is required for the `zdiff3` conflict style. The managed
+config loads the local Git include last so it can override all three defaults.
 
 On Windows, use the user-owned Git include to
 [select System32 OpenSSH](../05-windows-dev-setup.md#git-ssh-on-windows) if you want
 Git to use the Windows SSH agent.
 
-Copy the Git config and guardrail examples into the project-owned XDG namespace:
+Copy the Git config and guardrail examples into the project-owned XDG namespace.
+If either target exists, merge the examples into your local files manually.
 
 ```bash
-export XDG_CONFIG_HOME="$HOME/.config"
-install -d "$XDG_CONFIG_HOME/oh-my-devenv/git/hooks"
-cp docs/local-overlay-examples/git-config.example \
-  "$XDG_CONFIG_HOME/oh-my-devenv/git/config"
-cp docs/local-overlay-examples/git-pre-push.example \
-  "$XDG_CONFIG_HOME/oh-my-devenv/git/hooks/pre-push"
-chmod 755 "$XDG_CONFIG_HOME/oh-my-devenv/git/hooks/pre-push"
-git config --file "$XDG_CONFIG_HOME/oh-my-devenv/git/config" \
-  hook.oh-my-devenv-identity-guard.command \
-  "$XDG_CONFIG_HOME/oh-my-devenv/git/hooks/pre-push"
-git config --file "$XDG_CONFIG_HOME/oh-my-devenv/git/config" \
-  hook.oh-my-devenv-identity-guard.event pre-push
+(
+  set -eC
+  export XDG_CONFIG_HOME="$HOME/.config"
+  examples="$(chezmoi source-path)/docs/local-overlay-examples"
+  git_overlay="$XDG_CONFIG_HOME/oh-my-devenv/git"
+  git_config="$git_overlay/config"
+  pre_push="$git_overlay/hooks/pre-push"
+  for target in "$git_config" "$pre_push"; do
+    if [[ -e "$target" || -L "$target" ]]; then
+      printf 'Target already exists: %s. Merge the examples manually.\n' "$target" >&2
+      exit 1
+    fi
+  done
+  for example in "$examples/git-config.example" "$examples/git-pre-push.example"; do
+    if [[ ! -f "$example" || ! -r "$example" ]]; then
+      printf 'Cannot read Git overlay example: %s\n' "$example" >&2
+      exit 1
+    fi
+  done
+  install -d "$git_overlay/hooks"
+  cat <"$examples/git-config.example" >"$git_config"
+  cat <"$examples/git-pre-push.example" >"$pre_push"
+  chmod 755 "$pre_push"
+  git config --file "$git_config" hook.oh-my-devenv-identity-guard.command "$pre_push"
+  git config --file "$git_config" hook.oh-my-devenv-identity-guard.event pre-push
+)
 ```
 
 Git does not expand `$XDG_CONFIG_HOME` in config values, so the setup commands

@@ -30,9 +30,13 @@ fi
 
 log_info "Installing apt packages from $MANIFEST"
 
-require_sudo "install apt packages"
+apt_get=(env DEBIAN_FRONTEND=noninteractive apt-get)
+if [[ ${EUID:-$(id -u)} -ne 0 ]]; then
+  require_sudo "install apt packages"
+  apt_get=(sudo "${apt_get[@]}")
+fi
 
-sudo env DEBIAN_FRONTEND=noninteractive apt-get update -qq
-sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "${packages[@]}"
+"${apt_get[@]}" update -qq
+"${apt_get[@]}" install -y --no-install-recommends "${packages[@]}"
 
 log_ok apt "Packages installed."

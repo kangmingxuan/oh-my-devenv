@@ -24,6 +24,8 @@ source "$scripts_dir/common.sh"
 # shellcheck disable=SC1091
 source "$scripts_dir/desktop-font.sh"
 # shellcheck disable=SC1091
+source "$scripts_dir/git-version.sh"
+# shellcheck disable=SC1091
 source "$scripts_dir/go-tools.sh"
 # shellcheck disable=SC1091
 source "$scripts_dir/stack-selection.sh"
@@ -576,7 +578,6 @@ print_version_line() {
   if output="$(capture_probe "$executable" --version)"; then
     case "$name" in
       chezmoi) version="$(awk 'NR==1 {gsub(/,/, "", $3); print $3}' <<<"$output")" ;;
-      git)     version="$(awk 'NR==1 {print $3}' <<<"$output")" ;;
       mise)    version="$(awk 'NR==1 {print $1}' <<<"$output")" ;;
       ghostty) version="$(awk 'NR==1 {print $2}' <<<"$output")" ;;
     esac
@@ -610,7 +611,12 @@ print_mise_toolchain() {
 
 log_info "Core tools in this environment:"
 print_version_line chezmoi
-print_version_line git
+if git_version="$(confirm_git_version)"; then
+  log_ok git "$git_version"
+  core_tools=$((core_tools + 1))
+else
+  errors=$((errors + 1))
+fi
 print_version_line mise
 print_mise_toolchain
 if [[ "$include_desktop" == true ]]; then
