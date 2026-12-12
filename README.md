@@ -112,10 +112,11 @@ Run step 2 in the same terminal.
 **2. Apply the baseline.**
 
 ```bash
-chezmoi init --apply https://github.com/kangmingxuan/oh-my-devenv.git
+chezmoi init --apply --branch stable https://github.com/kangmingxuan/oh-my-devenv.git
 ```
 
-Use `git@github.com:kangmingxuan/oh-my-devenv.git` instead if you clone over SSH.
+For SSH, use `chezmoi init --apply --branch stable git@github.com:kangmingxuan/oh-my-devenv.git`.
+Omit `--branch stable` to track `main`, the edge branch.
 chezmoi asks for your Git name and email, then whether to install the desktop
 baseline and the Go, Node.js, Python tools, and AI agent CLI stacks. All four stacks default
 to yes. `Install AI agent CLI stack` adds Codex CLI, Claude Code, Antigravity
@@ -158,8 +159,11 @@ available OpenSSH client on `PATH`. For the
 desktop baseline, Windows Terminal must be on `PATH`. Then apply:
 
 ```powershell
-chezmoi init --apply https://github.com/kangmingxuan/oh-my-devenv.git
+chezmoi init --apply --branch stable https://github.com/kangmingxuan/oh-my-devenv.git
 ```
+
+For SSH, replace the URL with `git@github.com:kangmingxuan/oh-my-devenv.git`.
+Omit `--branch stable` to track `main`, the edge branch.
 
 After apply succeeds, open a new `pwsh` terminal to load the prompt and
 completions. If device policy blocks the hooks, the `winget` source, or an
@@ -181,7 +185,7 @@ The commands in this section are for macOS and Linux. On native Windows, see
 check, and uninstall.
 
 - **Preview first.** On a machine without a chezmoi source, run
-  `chezmoi init <repo-url>` without `--apply`, then `chezmoi diff` to see the
+  `chezmoi init --branch stable <repo-url>` without `--apply`, then `chezmoi diff` to see the
   file changes. Run `chezmoi apply` when you are ready. If the chezmoi source
   directory already holds a Git checkout, `init` reuses it; check that checkout
   and its remote before you continue.
@@ -229,6 +233,9 @@ you can also run the check command below at any time. The
 | Upgrade an existing configuration to add required choices | `chezmoi update --init`. Apply and `chezmoi managed` stop if a current stack key or `desktopBaseline` is missing or is not a boolean. Recover with `chezmoi init`, then `chezmoi apply`. Both uninstallers can enumerate targets from the current repository inventory when saved selection data fails validation. [Upgrade details](docs/03-maintenance.md#release--rollout) |
 | Reapply after you edit the local source | `chezmoi apply` |
 | Check the environment without applying configuration or installing tools (macOS and Linux) | `bash "$(chezmoi source-path)/bootstrap/scripts/check.sh"` |
+
+`chezmoi update` follows the initialized branch: `stable` for tagged releases
+or `main` for edge changes. See [CHANGELOG.md](CHANGELOG.md) for upgrade notes.
 
 Native Windows uses the PowerShell check in
 [Native Windows](docs/01-onboarding.md#native-windows).

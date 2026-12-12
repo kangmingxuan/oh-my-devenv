@@ -9,6 +9,8 @@ versioning and release policy lives in
 
 ### Added
 
+- Add the `stable` release branch, fast-forwarded to each tagged release.
+  Quick Start recommends `--branch stable`; `main` remains the edge branch.
 - Show the source checkout's Git revision in the interactive apply banner when
   available and space permits. Updating `bootstrap/windows/common.ps1` changes
   its hash, so existing Windows machines rerun hooks that hash it once on the

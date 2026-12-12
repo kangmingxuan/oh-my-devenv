@@ -27,7 +27,17 @@ Use Semantic Versioning 2.0 for the baseline while it is still maturing.
 - Every user-visible change updates the `Unreleased` section in the same PR that ships it.
 - Write entries for the reader of a future version, not as commit notes.
 
-## 4. Release Procedure
+## 4. Release Channels
+
+- `stable` points to the latest annotated release tag on `main`. Advance it
+  only by fast-forward. Do not backport or cherry-pick changes onto `stable`.
+  It is not a separate supported compatibility line.
+- `main` is the edge branch for development and testing.
+
+Create the `stable` branch on `origin` before users initialize with
+`--branch stable`.
+
+## 5. Release Procedure
 
 The release procedure stays lightweight:
 
@@ -36,8 +46,18 @@ The release procedure stays lightweight:
 3. Move the shipped entries from `Unreleased` under a new version heading in `CHANGELOG.md`.
 4. Create an annotated tag from `main` (`v<version>`).
 5. Push the tag.
+6. Advance `stable` to the tagged commit:
 
-## 5. Follow-Up Automation
+   ```bash
+   git push origin 'v<version>^{commit}:refs/heads/stable'
+   ```
+
+   Replace `<version>` with the release version. Single quotes protect `^`
+   and `{}` in shells such as zsh and PowerShell. `^{commit}` dereferences
+   the annotated tag to its commit. Omitting `+` makes the push fast-forward
+   only.
+
+## 6. Follow-Up Automation
 
 Once the manual process is stable, optional accelerators include:
 

@@ -126,6 +126,36 @@ Ghostty's configuration and the installed faces declared in
 `monospace` preference. Ubuntu rendering remains the manual acceptance check
 for this narrowly scoped workaround.
 
+## Release channels
+
+Initialize with `--branch stable` to follow tagged releases. Omit the option
+to follow `main`, the edge branch. `chezmoi update` follows the initialized
+branch. See [CHANGELOG.md](../CHANGELOG.md) for upgrade notes. The `stable`
+branch must exist on `origin` before you use it. See the
+[channel policy](design/01-release-and-versioning.en.md#4-release-channels).
+
+To switch an existing `main` checkout to `stable`, first check that the source
+checkout has no uncommitted changes and that resetting any existing local
+`stable` branch will not discard commits you need. On macOS or Linux, run:
+
+```bash
+git -C "$(chezmoi source-path)" fetch origin stable
+git -C "$(chezmoi source-path)" checkout -B stable --track origin/stable
+git -C "$(chezmoi source-path)" status -sb
+```
+
+In PowerShell, run:
+
+```powershell
+git -C "$(chezmoi source-path)" fetch origin stable
+git -C "$(chezmoi source-path)" checkout -B stable --track origin/stable
+git -C "$(chezmoi source-path)" status -sb
+```
+
+Stop if a command fails. Confirm the final status shows `stable` tracking
+`origin/stable`. Run `chezmoi diff` to preview the managed changes, then run
+`chezmoi apply` when ready.
+
 ## Day-to-day commands
 
 ```bash
@@ -146,7 +176,7 @@ chezmoi status ~/.config
 chezmoi diff ~/.config
 
 # First-time bootstrap on a clean machine
-chezmoi init --apply https://github.com/kangmingxuan/oh-my-devenv.git
+chezmoi init --apply --branch stable https://github.com/kangmingxuan/oh-my-devenv.git
 
 # Change this machine's persisted desktop-baseline choice:
 # edit [data].desktopBaseline, then apply

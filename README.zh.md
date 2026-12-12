@@ -108,10 +108,10 @@ apply 之前请先把 Arch 完整升级。引导过程不会刷新软件包数�
 **2. 应用基线。**
 
 ```bash
-chezmoi init --apply https://github.com/kangmingxuan/oh-my-devenv.git
+chezmoi init --apply --branch stable https://github.com/kangmingxuan/oh-my-devenv.git
 ```
 
-如果你通过 SSH 克隆，改用 `git@github.com:kangmingxuan/oh-my-devenv.git`。chezmoi 会询问你的 Git 姓名和邮箱，再询问是否安装桌面基线、Go 工具链、Node.js 工具链、Python 工具和 AI agent CLI。四个工具栈默认开启。`Install AI agent CLI stack` 安装 Codex CLI、Claude Code、Antigravity CLI 和 `herdr-core`。在受支持的桌面上，同时开启桌面基线即可安装 Herdr 图形界面（`herdr-app`）。Windows ARM64 跳过两项 Herdr 工具，Intel Mac 仅跳过图形界面。详见 [agent 清单](bootstrap/manifests/ecosystem/agent-clis.txt)。在 Linux 上，安装系统软件包的步骤会请求 `sudo`。
+如果通过 SSH 克隆，运行 `chezmoi init --apply --branch stable git@github.com:kangmingxuan/oh-my-devenv.git`。省略 `--branch stable` 会跟踪开发分支 `main`。chezmoi 会询问你的 Git 姓名和邮箱，再询问是否安装桌面基线、Go 工具链、Node.js 工具链、Python 工具和 AI agent CLI。四个工具栈默认开启。`Install AI agent CLI stack` 安装 Codex CLI、Claude Code、Antigravity CLI 和 `herdr-core`。在受支持的桌面上，同时开启桌面基线即可安装 Herdr 图形界面（`herdr-app`）。Windows ARM64 跳过两项 Herdr 工具，Intel Mac 仅跳过图形界面。详见 [agent 清单](bootstrap/manifests/ecosystem/agent-clis.txt)。在 Linux 上，安装系统软件包的步骤会请求 `sudo`。
 
 **3. 看到成功信号。** 在环境检查的汇总里找到 `All checks passed.`。打开一个新终端，让 shell 加载新安装的工具。
 
@@ -141,8 +141,10 @@ Get-ExecutionPolicy
 如果缺少 `ssh`，请启用 Windows 的 OpenSSH 客户端可选功能，或者把已有的 OpenSSH 客户端加入 `PATH`。桌面基线要求 Windows Terminal 在 `PATH` 中。然后执行 apply：
 
 ```powershell
-chezmoi init --apply https://github.com/kangmingxuan/oh-my-devenv.git
+chezmoi init --apply --branch stable https://github.com/kangmingxuan/oh-my-devenv.git
 ```
+
+通过 SSH 克隆时，将地址替换为 `git@github.com:kangmingxuan/oh-my-devenv.git`。省略 `--branch stable` 会跟踪开发分支 `main`。
 
 apply 成功后，打开一个新的 `pwsh` 终端，加载提示符和补全。如果设备策略阻止了 hook、`winget` 源或某个安装程序，请停下来联系设备管理员。apply 安装的内容、备份、检查和卸载见 [Native Windows](docs/01-onboarding.md#native-windows)。
 
@@ -154,7 +156,7 @@ apply 成功后，打开一个新的 `pwsh` 终端，加载提示符和补全。
 
 本节的命令适用于 macOS 和 Linux。原生 Windows 的备份路径、检查和卸载见 [Native Windows](docs/01-onboarding.md#native-windows)。
 
-- **先预览。** 在还没有 chezmoi 源码的机器上，运行不带 `--apply` 的 `chezmoi init <仓库地址>`，再用 `chezmoi diff` 查看文件改动。准备好后运行 `chezmoi apply`。如果 chezmoi 源码目录里已经有 Git 仓库，`init` 会沿用它；继续之前先确认这个仓库和它的 remote。diff 不包含安装 hook；hook 的作用见 [hook 列表](docs/01-onboarding.md#what-to-expect-during-apply)。
+- **先预览。** 在还没有 chezmoi 源码的机器上，运行不带 `--apply` 的 `chezmoi init --branch stable <仓库地址>`，再用 `chezmoi diff` 查看文件改动。准备好后运行 `chezmoi apply`。如果 chezmoi 源码目录里已经有 Git 仓库，`init` 会沿用它；继续之前先确认这个仓库和它的 remote。diff 不包含安装 hook；hook 的作用见 [hook 列表](docs/01-onboarding.md#what-to-expect-during-apply)。
 - **原有文件会备份。** 首次 apply 会把受管路径上已有文件的内容复制到 `${XDG_STATE_HOME:-$HOME/.local/state}/chezmoi-first-run-backup/<timestamp>/`。它会跟随符号链接，跳过失效的链接。
 - **一个脚本就能移除。** `bash "$(chezmoi source-path)/bootstrap/scripts/uninstall.sh"` 会预览将要移除的文件和目录。检查列表后，加上 `--confirm` 即可归档并移除。已安装的软件包、运行时和 `~/.oh-my-zsh` 会保留。要删除 Oh My Zsh，先备份自定义文件，再运行卸载预览显示的命令。首次 apply 的备份会保留在原位，使用 `--no-backup` 时也会保留。要恢复文件，请在卸载输出所示的路径中检查带时间戳的备份目录，再把需要的文件复制回原来的路径。详见 [disposable environment reset](docs/03-maintenance.md#disposable-environment-reset)。
 - **已经有别的 dotfiles 配置？** apply 之前先读上面链接的重置说明。在受限网络中，从[本地 overlay 示例](docs/local-overlay-examples/README.md)开始。
@@ -179,6 +181,8 @@ chezmoi 先渲染 dotfiles，再运行有序 hook。hook 从 `bootstrap/manifest
 | 升级现有配置并补齐必填选项 | `chezmoi update --init`。当前工具栈键或 `desktopBaseline` 缺失或类型不是布尔值时，apply 和 `chezmoi managed` 会停止。先运行 `chezmoi init`，再运行 `chezmoi apply` 恢复。如果已保存的选项未通过验证，两个卸载脚本都可以按当前仓库清单枚举受管路径。[升级说明](docs/03-maintenance.md#release--rollout) |
 | 编辑本地源码后重新应用 | `chezmoi apply` |
 | 检查环境，不应用配置也不安装工具（macOS 和 Linux） | `bash "$(chezmoi source-path)/bootstrap/scripts/check.sh"` |
+
+`chezmoi update` 跟踪初始化时选择的分支：`stable` 接收标签发布，`main` 接收开发更新。升级说明见 [CHANGELOG.md](CHANGELOG.md)。
 
 原生 Windows 使用 [Native Windows](docs/01-onboarding.md#native-windows) 里的 PowerShell 检查。
 
