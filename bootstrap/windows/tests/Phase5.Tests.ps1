@@ -389,59 +389,65 @@ class ChezmoiStub {
             @{ Case = 'a dangling bin junction'; NonEmpty = $false; ForceRemoval = $false; Dangling = $true }
         ) {
             $bin = Join-Path $destination '.local/bin'
-            if ($Dangling) {
-                $junctionTarget = Join-Path $localData 'junction-target'
-                [void][IO.Directory]::CreateDirectory($junctionTarget)
-                [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($bin))
-                $null = New-Item -ItemType Junction -Path $bin -Target $junctionTarget
-                [IO.Directory]::Delete($junctionTarget)
-            } else {
-                [void][IO.Directory]::CreateDirectory($bin)
+            try {
+                if ($Dangling) {
+                    $junctionTarget = Join-Path $localData 'junction-target'
+                    [void][IO.Directory]::CreateDirectory($junctionTarget)
+                    [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($bin))
+                    $null = New-Item -ItemType Junction -Path $bin -Target $junctionTarget
+                    [IO.Directory]::Delete($junctionTarget)
+                } else {
+                    [void][IO.Directory]::CreateDirectory($bin)
+                }
+                $tool = Join-Path $bin 'fixture.exe'
+                if ($NonEmpty) { [IO.File]::WriteAllText($tool, 'keep installed tool') }
+                $binEntry = $bin.ToUpperInvariant()
+                $other = Join-Path $destination 'other-managed'
+                $unowned = Join-Path $destination 'user-owned'
+                $key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($registry)
+                try { $key.SetValue('Path', $unowned, 'ExpandString') }
+                finally { $key.Dispose() }
+                Add-ManagedUserPath -Entries @($binEntry, $other) -RegistryPath $registry -StatePath $pathRecord -Notify {}
+                $pathBefore = Read-UserPath -RegistryPath $registry
+                $recordBefore = [IO.File]::ReadAllBytes($pathRecord)
+                $invocation = $command + $arguments
+                if ($ForceRemoval) { $invocation += '-RemoveNonEmptyBinPath' }
+                $preview = Invoke-NativeCommand @options -Arguments $invocation
+                $preview.Stdout | Should -Match ([regex]::Escape("remove user Path entry '$other'."))
+                $pathAfterPreview = Read-UserPath -RegistryPath $registry
+                $pathAfterPreview.Value | Should -BeExactly $pathBefore.Value
+                [Linq.Enumerable]::SequenceEqual[byte]([IO.File]::ReadAllBytes($pathRecord), $recordBefore) | Should -BeTrue
+                $retainsBin = $NonEmpty -and -not $ForceRemoval
+                if ($retainsBin) {
+                    $preview.Stdout | Should -Match ([regex]::Escape("skip non-empty user Path entry '$binEntry' (pass -RemoveNonEmptyBinPath to remove it)."))
+                    $preview.Stdout | Should -Match ([regex]::Escape("update user Path record '$pathRecord'."))
+                    $preview.Stdout | Should -Not -Match ([regex]::Escape("remove user Path record '$pathRecord'."))
+                } else {
+                    $preview.Stdout | Should -Match ([regex]::Escape("remove user Path entry '$binEntry'."))
+                    $preview.Stdout | Should -Match ([regex]::Escape("remove user Path record '$pathRecord'."))
+                }
+                $applied = Invoke-NativeCommand @options -Arguments ($invocation + '-Apply')
+                $applied.Stdout | Should -Match ([regex]::Escape('Re-run chezmoi apply to restore the baseline.'))
+                $pathAfter = Read-UserPath -RegistryPath $registry
+                $pathAfter.Kind | Should -Be $pathBefore.Kind
+                if ($retainsBin) {
+                    $applied.Stderr | Should -Match ([regex]::Escape("'$binEntry' is non-empty and was kept on user Path. Pass -RemoveNonEmptyBinPath"))
+                    $pathAfter.Value | Should -BeExactly "$unowned;$binEntry"
+                    @(Read-UserPathRecord -StatePath $pathRecord) | Should -BeExactly @($binEntry)
+                    [IO.File]::Delete($tool)
+                    $null = Invoke-NativeCommand @options -Arguments ($invocation + '-Apply')
+                    (Read-UserPath -RegistryPath $registry).Value | Should -BeExactly $unowned
+                } else {
+                    $pathAfter.Value | Should -BeExactly $unowned
+                    if ($NonEmpty) { [IO.File]::ReadAllText($tool) | Should -BeExactly 'keep installed tool' }
+                }
+                $pathRecord | Should -Not -Exist
+                Assert-FixtureUninstallFinished
+            } finally {
+                if ($Dangling -and [IO.Directory]::Exists($bin)) {
+                    [IO.Directory]::Delete($bin)
+                }
             }
-            $tool = Join-Path $bin 'fixture.exe'
-            if ($NonEmpty) { [IO.File]::WriteAllText($tool, 'keep installed tool') }
-            $binEntry = $bin.ToUpperInvariant()
-            $other = Join-Path $destination 'other-managed'
-            $unowned = Join-Path $destination 'user-owned'
-            $key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($registry)
-            try { $key.SetValue('Path', $unowned, 'ExpandString') }
-            finally { $key.Dispose() }
-            Add-ManagedUserPath -Entries @($binEntry, $other) -RegistryPath $registry -StatePath $pathRecord -Notify {}
-            $pathBefore = Read-UserPath -RegistryPath $registry
-            $recordBefore = [IO.File]::ReadAllBytes($pathRecord)
-            $invocation = $command + $arguments
-            if ($ForceRemoval) { $invocation += '-RemoveNonEmptyBinPath' }
-            $preview = Invoke-NativeCommand @options -Arguments $invocation
-            $preview.Stdout | Should -Match ([regex]::Escape("remove user Path entry '$other'."))
-            $pathAfterPreview = Read-UserPath -RegistryPath $registry
-            $pathAfterPreview.Value | Should -BeExactly $pathBefore.Value
-            [Linq.Enumerable]::SequenceEqual[byte]([IO.File]::ReadAllBytes($pathRecord), $recordBefore) | Should -BeTrue
-            $retainsBin = $NonEmpty -and -not $ForceRemoval
-            if ($retainsBin) {
-                $preview.Stdout | Should -Match ([regex]::Escape("skip non-empty user Path entry '$binEntry' (pass -RemoveNonEmptyBinPath to remove it)."))
-                $preview.Stdout | Should -Match ([regex]::Escape("update user Path record '$pathRecord'."))
-                $preview.Stdout | Should -Not -Match ([regex]::Escape("remove user Path record '$pathRecord'."))
-            } else {
-                $preview.Stdout | Should -Match ([regex]::Escape("remove user Path entry '$binEntry'."))
-                $preview.Stdout | Should -Match ([regex]::Escape("remove user Path record '$pathRecord'."))
-            }
-            $applied = Invoke-NativeCommand @options -Arguments ($invocation + '-Apply')
-            $applied.Stdout | Should -Match ([regex]::Escape('Re-run chezmoi apply to restore the baseline.'))
-            $pathAfter = Read-UserPath -RegistryPath $registry
-            $pathAfter.Kind | Should -Be $pathBefore.Kind
-            if ($retainsBin) {
-                $applied.Stderr | Should -Match ([regex]::Escape("'$binEntry' is non-empty and was kept on user Path. Pass -RemoveNonEmptyBinPath"))
-                $pathAfter.Value | Should -BeExactly "$unowned;$binEntry"
-                @(Read-UserPathRecord -StatePath $pathRecord) | Should -BeExactly @($binEntry)
-                [IO.File]::Delete($tool)
-                $null = Invoke-NativeCommand @options -Arguments ($invocation + '-Apply')
-                (Read-UserPath -RegistryPath $registry).Value | Should -BeExactly $unowned
-            } else {
-                $pathAfter.Value | Should -BeExactly $unowned
-                if ($NonEmpty) { [IO.File]::ReadAllText($tool) | Should -BeExactly 'keep installed tool' }
-            }
-            $pathRecord | Should -Not -Exist
-            Assert-FixtureUninstallFinished
         }
 
         It 'previews and backs up owned cache files and preserves unowned files' {
