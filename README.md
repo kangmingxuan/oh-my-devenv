@@ -196,10 +196,10 @@ check, and uninstall.
   `--confirm` to archive and remove them. Installed packages, runtimes, and
   `~/.oh-my-zsh` stay. To remove Oh My Zsh, back up your custom files first and
   then run the command printed by the uninstall preview.
-  The script does not restore your previous files. To restore files saved on
-  the first apply, extract `tree-chezmoi-first-run-backup.tgz` from the
-  uninstall backup directory into a separate directory. Then copy the files you
-  need from its timestamped backup back to their original paths. See
+  First-run backups stay in place, including with `--no-backup`.
+  To restore files saved on the first apply, inspect the timestamped
+  directories at the path printed by uninstall and copy the files you need
+  back to their original paths. See
   [disposable environment reset](docs/03-maintenance.md#disposable-environment-reset).
 - **Coming from another dotfiles setup?** Read the reset notes linked above
   before you apply. On a restricted network, start from the
@@ -226,7 +226,7 @@ you can also run the check command below at any time. The
 | Task | Command |
 | --- | --- |
 | Pull the latest source and reapply | `chezmoi update` |
-| Upgrade an existing configuration to add missing stack choices | `chezmoi update --init`. The active config must have all four stack keys as booleans. With a missing or invalid key, a plain `chezmoi update` stops at apply. `chezmoi managed` and both uninstallers also fail. Recover with `chezmoi init`, then `chezmoi apply`. [Upgrade details](docs/03-maintenance.md#release--rollout) |
+| Upgrade an existing configuration to add required choices | `chezmoi update --init`. Apply and `chezmoi managed` stop if a current stack key or `desktopBaseline` is missing or is not a boolean. Recover with `chezmoi init`, then `chezmoi apply`. Both uninstallers can enumerate targets from the current repository inventory when saved selection data fails validation. [Upgrade details](docs/03-maintenance.md#release--rollout) |
 | Reapply after you edit the local source | `chezmoi apply` |
 | Check the environment without applying configuration or installing tools (macOS and Linux) | `bash "$(chezmoi source-path)/bootstrap/scripts/check.sh"` |
 

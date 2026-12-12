@@ -96,10 +96,14 @@ v0.9.0 or later. It keeps existing stack choices and asks
 earlier also get the missing toolchain prompts.
 
 A plain `chezmoi update` pulls the source and stops before managed writes and
-hooks if a stack choice is missing or invalid. The guard also stops
-`chezmoi managed` and both uninstallers. Run `chezmoi init` followed by
-`chezmoi apply` to recover. The active config requires booleans for `go`,
-`node`, `python-tools`, and `agents` under `[data.stacks]`.
+hooks if a current stack key or `desktopBaseline` is missing or is not a boolean.
+The guard also stops `chezmoi managed`. Run `chezmoi init` followed by
+`chezmoi apply` to recover. The active config requires a boolean under
+`[data.stacks]` for every entry in
+[`bootstrap/manifests/stacks.txt`](../bootstrap/manifests/stacks.txt).
+If the same validation error stops managed-file enumeration, both uninstallers
+warn and enumerate targets using the current repository inventory. They leave
+the saved config in place and print the commands to restore the baseline.
 
 Users pull the latest `main` through `chezmoi update`. Because changes reach
 machines immediately, prefer:
@@ -567,24 +571,29 @@ container, a CI scratch image, or a VM you are about to re-image. The script is
 intentionally narrow: it does **not** remove apt/Homebrew packages, mise shims,
 or language runtimes the bootstrap installed; it only reverses chezmoi-managed
 destination files, including files under `~/.config`, the completion
-assets enumerated by `install-shell-completions.sh list`, plus a short whitelist
-of bootstrap-owned directories (`~/.local/state/chezmoi-first-run-backup/`,
-the marker-owned Maple Mono
-user-font directory). The source checkout always stays in place. The
-`chezmoi managed` call requests plain
-line output explicitly with `--format=`, and a failing producer aborts the run
-rather than shrinking the candidate list. Like the bootstrap hooks, the script
+assets enumerated by `install-shell-completions.sh list`, and the marker-owned
+Maple Mono user-font directory. The source checkout stays in place. The
+`chezmoi managed` call requests plain line output with `--format=`. Uninstall
+retries enumeration on a selection validation error and stops if enumeration
+still fails. Like the bootstrap hooks, the script
 sources `bootstrap/scripts/common.sh`, so it resolves the XDG directories and
 loads `bootstrap.env` before it computes any path.
+
+The Unix uninstaller keeps `chezmoi-first-run-backup` in place, including when
+`bootstrap.env` moves `XDG_STATE_HOME` and when you pass `--no-backup`. To restore
+a file saved on the first apply, inspect the timestamped directories at the
+path printed by uninstall and copy the file back to its original path.
 
 Uninstall preserves the Oh My Zsh directory because bootstrap can reuse it and
 it can contain custom plugins and themes. To remove Oh My Zsh, back up your custom
 files and use the removal command from the uninstall preview.
 
-On Windows, uninstall keeps the agent binaries and vendor-specific Path
-entries. If the baseline added and recorded `%USERPROFILE%\.local\bin`,
-uninstall removes one exact occurrence. A Claude Code executable in that
-directory stays on disk and needs another Path entry to remain discoverable.
+On Windows, uninstall keeps agent binaries and vendor-specific `Path` entries.
+If the baseline added and recorded `%USERPROFILE%\.local\bin`, uninstall
+keeps the user `Path` entry and its ownership record while the directory is
+non-empty. Uninstall removes one exact occurrence when the directory is empty
+or absent. Pass `-RemoveNonEmptyBinPath` to remove the recorded entry even when
+the directory is non-empty.
 
 ### Defaults and flags
 

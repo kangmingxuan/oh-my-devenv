@@ -581,5 +581,19 @@ Describe 'Windows phase 4 helpers' -Skip:(-not $IsWindows) {
             (Read-UserPath -RegistryPath $registry).Value | Should -BeExactly ($entries -join ';')
             Should -Invoke Send-UserPathChange -Times 0 -Exactly
         }
+
+        It 'leaves a renamed Path entry outside the removal plan' {
+            Add-ManagedUserPath @target -Entries @($entries[0])
+            $replacement = $entries[0].ToUpperInvariant()
+            $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($registry, $true)
+            try { $key.SetValue('Path', $replacement, 'String') }
+            finally { $key.Dispose() }
+
+            (Get-UserPathRemoval @target).Entries.Count | Should -Be 0
+            Remove-ManagedUserPath @target
+            (Read-UserPath -RegistryPath $registry).Value | Should -BeExactly $replacement
+            [IO.File]::Exists($state) | Should -BeFalse
+            Should -Invoke Send-UserPathChange -Times 1 -Exactly
+        }
     }
 }

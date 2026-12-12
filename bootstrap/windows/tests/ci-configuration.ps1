@@ -836,8 +836,20 @@ function Assert-FixturePathUninstall {
     $beforePreview = Get-FixturePathSnapshot -RegistryPath $pathTarget.RegistryPath
     $remaining = [Collections.Generic.List[string]]::new()
     $remaining.AddRange([string[]]($before.Value -split ';'))
+    # The hosted apply can install tools in the real .local\bin. Stub mode sends
+    # uv tools to UV_TOOL_BIN_DIR and uses a separate uninstall destination.
+    $bin = Join-Path $destination '.local\bin'
+    $binKey = ConvertTo-PathKey $bin
+    $retained = @()
+    if ([IO.Directory]::Exists($bin) -and (Get-ChildItem -LiteralPath $bin -Force | Select-Object -First 1)) {
+        $retained = @($recordedPath | Where-Object { (ConvertTo-PathKey $_) -ceq $binKey })
+    }
+    if ($Mode -eq 'apply' -and $retained.Count -ne 1) {
+        throw 'Hosted apply must exercise retention of exactly one recorded, non-empty .local\bin entry.'
+    }
     foreach ($entry in $recordedPath) {
-        if (-not $remaining.Remove($entry)) { throw "The fixture Path lacked recorded entry '$entry'." }
+        if (-not $remaining.Contains($entry)) { throw "The fixture Path lacked recorded entry '$entry'." }
+        if ($entry -cnotin $retained) { [void]$remaining.Remove($entry) }
     }
     $expected = $remaining -join ';'
     $previewOptions = $Options.Clone()
@@ -845,7 +857,12 @@ function Assert-FixturePathUninstall {
     $preview = (& $uninstall @previewOptions 6>&1 | Out-String)
     if ($LASTEXITCODE -ne 0) { throw "Uninstall preview failed with exit $LASTEXITCODE." }
     foreach ($entry in $recordedPath) {
-        if (-not $preview.Contains("  $previewLabel remove user Path entry '$entry'.")) {
+        $expectedPreview = if ($entry -cin $retained) {
+            "  $previewLabel skip non-empty user Path entry '$entry' (pass -RemoveNonEmptyBinPath to remove it)."
+        } else {
+            "  $previewLabel remove user Path entry '$entry'."
+        }
+        if (-not $preview.Contains($expectedPreview)) {
             throw "Uninstall preview omitted '$entry'."
         }
     }
@@ -853,10 +870,15 @@ function Assert-FixturePathUninstall {
     & $uninstall @Options
     if ($LASTEXITCODE -ne 0) { throw "Uninstall failed with exit $LASTEXITCODE." }
     $after = Read-UserPath -RegistryPath $pathTarget.RegistryPath
-    if ($after.Value -cne $expected -or $after.Kind -ne $before.Kind -or [IO.File]::Exists($pathTarget.StatePath)) {
-        throw 'Uninstall did not remove exactly the recorded user Path entries and their record.'
+    $afterRecord = @(Read-UserPathRecord -StatePath $pathTarget.StatePath)
+    if ($after.Value -cne $expected -or $after.Kind -ne $before.Kind) {
+        throw 'Uninstall changed the wrong user Path entries.'
     }
-    Write-Host 'Uninstall removed exactly the recorded entries and preserved the pre-existing user Path entries.'
+    if (-not [Linq.Enumerable]::SequenceEqual[string]([string[]]$retained, [string[]]$afterRecord) -or
+        [IO.File]::Exists($pathTarget.StatePath) -ne ($retained.Count -gt 0)) {
+        throw 'The post-uninstall user Path ownership record does not match the retained entries.'
+    }
+    Write-Host 'Uninstall updated the recorded user Path entries and preserved the pre-existing entries.'
 }
 
 function Write-FixturePhase4Diagnostic {
@@ -1236,15 +1258,33 @@ function prompt {{ 'overlay prompt> ' }}
     $managedPath = @(Get-ManagedProfilePathEntry -Go)
     $seedPath = Read-UserPath -RegistryPath $pathTarget.RegistryPath
     # Keep one managed directory as a user-owned entry to check ownership on uninstall.
-    $preexistingPath = $managedPath[1]
+    $preexistingPath = if ($Mode -eq 'apply') { $managedPath[0] } else { $managedPath[1] }
+    $originalValue = $seedPath.Value
+    if ($Mode -eq 'apply') {
+        # The runner snapshot covers this temporary removal. Hook 15 must own
+        # the bin entry after apply, even on an image with a pre-seeded Path.
+        $binKey = ConvertTo-PathKey $managedPath[1]
+        if ($null -ne $seedPath.Value) {
+            $seedPath.Value = ($seedPath.Value -split ';' | Where-Object {
+                (Get-UserPathEntryKey -Entry $_ -PathValue $seedPath) -cne $binKey
+            }) -join ';'
+        }
+        $env:UV_TOOL_BIN_DIR = $managedPath[1]
+        $env:UV_TOOL_DIR = Join-Path $fixture 'uv-tools'
+    }
     if (@(Get-MissingUserPathEntry -PathValue $seedPath -Entries @($preexistingPath)).Count) {
+        $seedPath.Value = if ($seedPath.Value) { "$($seedPath.Value);$preexistingPath" } else { $preexistingPath }
+    }
+    if ($seedPath.Value -cne $originalValue) {
         $key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($pathTarget.RegistryPath)
         try {
-            $seed = if ($seedPath.Value) { "$($seedPath.Value);$preexistingPath" } else { $preexistingPath }
-            $key.SetValue('Path', $seed, ($seedPath.Kind ?? [Microsoft.Win32.RegistryValueKind]::ExpandString))
+            $key.SetValue('Path', $seedPath.Value, ($seedPath.Kind ?? [Microsoft.Win32.RegistryValueKind]::ExpandString))
         } finally { $key.Dispose() }
     }
     $managedMissingBeforeApply = @(Get-MissingUserPathEntry -PathValue (Read-UserPath -RegistryPath $pathTarget.RegistryPath) -Entries $managedPath)
+    if ($Mode -eq 'apply' -and $managedPath[1] -cnotin $managedMissingBeforeApply) {
+        throw 'The hosted fixture did not clear the user .local\bin Path entry before apply.'
+    }
     if ($fixtureConfig.data.stacks.agents) {
         $agentProfiles = @(Get-FixtureAgentProfileState -ExpectedManagedText ($oldProfile + (Get-ManagedProfileLine -Destination $destination) + "`n"))
     }

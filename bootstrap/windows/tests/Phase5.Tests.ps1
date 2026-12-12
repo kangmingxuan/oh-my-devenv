@@ -191,6 +191,10 @@ Describe 'PowerShell completion lifecycle' {
 
     Context 'Windows init cache checks and uninstall' -Skip:(-not $IsWindows) {
         BeforeAll {
+            . (Join-Path $helpers 'backup.ps1')
+            . (Join-Path $helpers 'local-overlays.ps1')
+            . (Join-Path $helpers 'user-path.ps1')
+
             function Invoke-FixtureToolInit {
                 $generator = Join-Path $localData 'zoxide.ps1'
                 [IO.File]::WriteAllText($generator, "`$global:LASTEXITCODE = 0`n'''fixture init'''`n")
@@ -219,10 +223,11 @@ Describe 'PowerShell completion lifecycle' {
             $config = Join-Path $localData 'chezmoi.json'
             $stacks = @{}
             foreach ($stack in Get-KnownStack) { $stacks[$stack] = $false }
-            @{
+            $fixtureConfig = @{
                 persistentState = Join-Path $localData 'chezmoi.boltdb'
                 data = @{ name = 'Fixture'; email = 'fixture@example.invalid'; desktopBaseline = $false; stacks = $stacks }
-            } | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $config
+            }
+            $fixtureConfig | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $config
             $chezmoi = (Get-Command chezmoi -CommandType Application | Select-Object -First 1).Source
             $stateArgs = @("--config=$config", "--destination=$destination", 'state')
             foreach ($bucket in 'scriptState', 'entryState') {
@@ -230,12 +235,213 @@ Describe 'PowerShell completion lifecycle' {
             }
             $uninstall = Join-Path $helpers 'uninstall.ps1'
             $command = @('-NoProfile', '-File', $uninstall)
+            $registry = "Software\oh-my-devenv-tests\$([guid]::NewGuid())"
+            $pathRecord = Join-Path $localData 'user-path.json'
             $arguments = @(
                 '-Config', $config, '-Destination', $destination, '-ProfilePath', (Join-Path $localData 'profile.ps1')
-                '-BackupRoot', (Join-Path $localData 'backups'), '-RegistryPath', "Software\oh-my-devenv-tests\$([guid]::NewGuid())"
-                '-StatePath', (Join-Path $localData 'user-path.json')
+                '-BackupRoot', (Join-Path $localData 'backups'), '-RegistryPath', $registry, '-StatePath', $pathRecord
             )
             $options = @{ Executable = Join-Path $PSHOME 'pwsh.exe'; TimeoutSeconds = 30 }
+        }
+
+        AfterEach {
+            [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree($registry, $false)
+        }
+
+        It 'previews and removes the full inventory with <Selection> while managed and apply reject it' -ForEach @(
+            @{ Selection = 'a missing stack' }
+            @{ Selection = 'invalid desktop data' }
+            @{ Selection = 'omitted desktop data' }
+            @{ Selection = 'a non-boolean stack' }
+        ) {
+            $source = [IO.Path]::GetFullPath((Join-Path $helpers '../..'))
+            $paths = @(Get-ManagedFile -Executable $chezmoi -Config $config -Source $source -Destination $destination |
+                ForEach-Object { [IO.Path]::GetFullPath($_) })
+            $fragment = [IO.Path]::GetFullPath((Join-Path $destination 'AppData/Local/Microsoft/Windows Terminal/Fragments/oh-my-devenv/desktop.json'))
+            $paths | Should -Contain $fragment
+            foreach ($path in $paths) {
+                [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($path))
+                [IO.File]::WriteAllText($path, "original $path")
+            }
+            $overlayManifest = Join-Path $source 'bootstrap/manifests/local-overlays.tsv'
+            $overlay = Read-LocalOverlay -Manifest $overlayManifest | Where-Object Id -CEQ 'powershell_profile'
+            $overlayPath = Join-Path $destination (Expand-LocalOverlayLocation -Location $overlay.Location)
+            [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($overlayPath))
+            [IO.File]::WriteAllText($overlayPath, '# keep overlay')
+            $backupRoot = Join-Path $localData 'backups'
+            $firstRun = Join-Path $localData 'chezmoi-first-run-backup/fixture'
+            [void][IO.Directory]::CreateDirectory($firstRun)
+            $original = Get-BackupPath -Path $fragment -RunDirectory $firstRun
+            [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($original))
+            [IO.File]::WriteAllText($original, '# keep first-run backup')
+
+            $stack = Get-KnownStack | Select-Object -First 1
+            $key = 'desktopBaseline'
+            switch -CaseSensitive ($Selection) {
+                'a missing stack' {
+                    $fixtureConfig.data.stacks.Remove($stack)
+                    $key = "stacks.$stack"
+                }
+                'a non-boolean stack' {
+                    $fixtureConfig.data.stacks[$stack] = 'invalid'
+                    $key = "stacks.$stack"
+                }
+                'omitted desktop data' { $fixtureConfig.data.Remove('desktopBaseline') }
+                'invalid desktop data' { $fixtureConfig.data.desktopBaseline = 'invalid' }
+            }
+            $fixtureConfig | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $config
+            $configBytes = [IO.File]::ReadAllBytes($config)
+            $chezmoiArgs = @("--config=$config", "--source=$source", "--destination=$destination")
+            foreach ($invocation in @('managed'), @('apply', '--exclude=scripts', $fragment)) {
+                $strict = Invoke-NativeCommand -Executable $chezmoi -Arguments ($chezmoiArgs + $invocation) -AllowFailure
+                $strict.ExitCode | Should -Not -Be 0
+                $strict.Stderr | Should -Match ([regex]::Escape("chezmoi configuration requires a boolean $key."))
+            }
+            $stateBefore = (Invoke-NativeCommand -Executable $chezmoi -Arguments ($stateArgs + 'data')).Stdout
+            $preview = Invoke-NativeCommand @options -Arguments ($command + $arguments)
+            $preview.Stderr | Should -Match 'enumerating managed targets from the current repository inventory'
+            foreach ($path in $paths) {
+                $preview.Stdout | Should -Match ([regex]::Escape("remove '$path'"))
+                [IO.File]::ReadAllText($path) | Should -BeExactly "original $path"
+            }
+            $backupRoot | Should -Not -Exist
+            (Invoke-NativeCommand -Executable $chezmoi -Arguments ($stateArgs + 'data')).Stdout | Should -BeExactly $stateBefore
+
+            $applied = Invoke-NativeCommand @options -Arguments ($command + $arguments + '-Apply')
+            $applied.Stderr | Should -Match 'The saved chezmoi configuration.*enumerating managed targets from the current repository inventory'
+            $applied.Stdout | Should -Match ([regex]::Escape("Run 'chezmoi init', then 'chezmoi apply' to restore the baseline."))
+            $applied.Stdout | Should -Not -Match ([regex]::Escape('Re-run chezmoi apply to restore the baseline.'))
+            $run = @(Get-ChildItem -LiteralPath $backupRoot -Directory)
+            $run.Count | Should -Be 1
+            foreach ($path in $paths) {
+                $path | Should -Not -Exist
+                [IO.File]::ReadAllText((Get-BackupPath -Path $path -RunDirectory $run[0].FullName)) | Should -BeExactly "original $path"
+            }
+            [IO.File]::ReadAllText($overlayPath) | Should -BeExactly '# keep overlay'
+            [IO.File]::ReadAllText($original) | Should -BeExactly '# keep first-run backup'
+            [Linq.Enumerable]::SequenceEqual[byte]([IO.File]::ReadAllBytes($config), $configBytes) | Should -BeTrue
+            Assert-FixtureUninstallFinished
+        }
+
+        It 'stops before backup, removal, and state reset on <Failure>' -ForEach @(
+            @{ Failure = 'an unrelated inventory error'; SelectionError = $false }
+            @{ Failure = 'a retry error with partial output'; SelectionError = $true }
+        ) {
+            $bin = Join-Path $localData 'stub-bin'
+            [void][IO.Directory]::CreateDirectory($bin)
+            $stubSource = Join-Path $bin 'chezmoi.cs'
+            $stub = Join-Path $bin 'chezmoi.exe'
+            $calls = Join-Path $bin 'calls.txt'
+            $target = Join-Path $destination '.gitconfig'
+            [IO.File]::WriteAllText($target, '# original managed file')
+            [IO.File]::WriteAllText($stubSource, @'
+using System;
+using System.IO;
+using System.Text;
+
+class ChezmoiStub {
+    static int Main(string[] args) {
+        bool isManaged = Array.IndexOf(args, "managed") >= 0;
+        bool isRetry = Array.Exists(args, arg => arg.StartsWith("--override-data=", StringComparison.Ordinal));
+        File.AppendAllText(Environment.GetEnvironmentVariable("FIXTURE_CALLS"),
+            !isManaged ? "unexpected\n" : isRetry ? "retry\n" : "managed\n");
+        if (isRetry) {
+            Console.OutputEncoding = new UTF8Encoding(false);
+            Console.WriteLine(Environment.GetEnvironmentVariable("FIXTURE_TARGET"));
+            Console.Error.WriteLine("chezmoi: fixture inventory retry failed");
+        } else if (Environment.GetEnvironmentVariable("FIXTURE_SELECTION_ERROR") == "1") {
+            Console.Error.WriteLine("error calling fail: chezmoi configuration requires a boolean desktopBaseline.");
+        } else {
+            Console.Error.WriteLine("chezmoi: fixture inventory failed");
+        }
+        return 1;
+    }
+}
+'@)
+            $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
+            $null = Invoke-NativeCommand -Executable $compiler -Arguments @('/nologo', "/out:$stub", $stubSource)
+            $stateBefore = (Invoke-NativeCommand -Executable $chezmoi -Arguments ($stateArgs + 'data')).Stdout
+            $environment = @{
+                PATH = "$bin;$env:PATH"
+                FIXTURE_CALLS = $calls
+                FIXTURE_TARGET = $target
+                FIXTURE_SELECTION_ERROR = if ($SelectionError) { '1' } else { '0' }
+            }
+            $failed = Invoke-NativeCommand @options -Arguments ($command + $arguments + '-Apply') -Environment $environment -AllowFailure
+            $failed.ExitCode | Should -Not -Be 0
+            if ($SelectionError) {
+                [IO.File]::ReadAllText($calls) | Should -BeExactly "managed`nretry`n"
+                $failed.Stderr | Should -Match 'fixture inventory retry failed'
+            } else {
+                [IO.File]::ReadAllText($calls) | Should -BeExactly "managed`n"
+                $failed.Stderr | Should -Not -Match 'enumerating managed targets from the current repository inventory'
+            }
+            (Join-Path $localData 'backups') | Should -Not -Exist
+            [IO.File]::ReadAllText($target) | Should -BeExactly '# original managed file'
+            [IO.File]::ReadAllText($ownedPath) | Should -BeExactly "$marker`n# owned"
+            (Invoke-NativeCommand -Executable $chezmoi -Arguments ($stateArgs + 'data')).Stdout | Should -BeExactly $stateBefore
+        }
+
+        It 'previews and processes recorded user Path entries with <Case>' -ForEach @(
+            @{ Case = 'an empty bin'; NonEmpty = $false; ForceRemoval = $false; Dangling = $false }
+            @{ Case = 'a non-empty bin'; NonEmpty = $true; ForceRemoval = $false; Dangling = $false }
+            @{ Case = 'a non-empty bin and the removal switch'; NonEmpty = $true; ForceRemoval = $true; Dangling = $false }
+            @{ Case = 'a dangling bin junction'; NonEmpty = $false; ForceRemoval = $false; Dangling = $true }
+        ) {
+            $bin = Join-Path $destination '.local/bin'
+            if ($Dangling) {
+                $junctionTarget = Join-Path $localData 'junction-target'
+                [void][IO.Directory]::CreateDirectory($junctionTarget)
+                [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($bin))
+                $null = New-Item -ItemType Junction -Path $bin -Target $junctionTarget
+                [IO.Directory]::Delete($junctionTarget)
+            } else {
+                [void][IO.Directory]::CreateDirectory($bin)
+            }
+            $tool = Join-Path $bin 'fixture.exe'
+            if ($NonEmpty) { [IO.File]::WriteAllText($tool, 'keep installed tool') }
+            $binEntry = $bin.ToUpperInvariant()
+            $other = Join-Path $destination 'other-managed'
+            $unowned = Join-Path $destination 'user-owned'
+            $key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($registry)
+            try { $key.SetValue('Path', $unowned, 'ExpandString') }
+            finally { $key.Dispose() }
+            Add-ManagedUserPath -Entries @($binEntry, $other) -RegistryPath $registry -StatePath $pathRecord -Notify {}
+            $pathBefore = Read-UserPath -RegistryPath $registry
+            $recordBefore = [IO.File]::ReadAllBytes($pathRecord)
+            $invocation = $command + $arguments
+            if ($ForceRemoval) { $invocation += '-RemoveNonEmptyBinPath' }
+            $preview = Invoke-NativeCommand @options -Arguments $invocation
+            $preview.Stdout | Should -Match ([regex]::Escape("remove user Path entry '$other'."))
+            $pathAfterPreview = Read-UserPath -RegistryPath $registry
+            $pathAfterPreview.Value | Should -BeExactly $pathBefore.Value
+            [Linq.Enumerable]::SequenceEqual[byte]([IO.File]::ReadAllBytes($pathRecord), $recordBefore) | Should -BeTrue
+            $retainsBin = $NonEmpty -and -not $ForceRemoval
+            if ($retainsBin) {
+                $preview.Stdout | Should -Match ([regex]::Escape("skip non-empty user Path entry '$binEntry' (pass -RemoveNonEmptyBinPath to remove it)."))
+                $preview.Stdout | Should -Match ([regex]::Escape("update user Path record '$pathRecord'."))
+                $preview.Stdout | Should -Not -Match ([regex]::Escape("remove user Path record '$pathRecord'."))
+            } else {
+                $preview.Stdout | Should -Match ([regex]::Escape("remove user Path entry '$binEntry'."))
+                $preview.Stdout | Should -Match ([regex]::Escape("remove user Path record '$pathRecord'."))
+            }
+            $applied = Invoke-NativeCommand @options -Arguments ($invocation + '-Apply')
+            $applied.Stdout | Should -Match ([regex]::Escape('Re-run chezmoi apply to restore the baseline.'))
+            $pathAfter = Read-UserPath -RegistryPath $registry
+            $pathAfter.Kind | Should -Be $pathBefore.Kind
+            if ($retainsBin) {
+                $applied.Stderr | Should -Match ([regex]::Escape("'$binEntry' is non-empty and was kept on user Path. Pass -RemoveNonEmptyBinPath"))
+                $pathAfter.Value | Should -BeExactly "$unowned;$binEntry"
+                @(Read-UserPathRecord -StatePath $pathRecord) | Should -BeExactly @($binEntry)
+                [IO.File]::Delete($tool)
+                $null = Invoke-NativeCommand @options -Arguments ($invocation + '-Apply')
+                (Read-UserPath -RegistryPath $registry).Value | Should -BeExactly $unowned
+            } else {
+                $pathAfter.Value | Should -BeExactly $unowned
+                if ($NonEmpty) { [IO.File]::ReadAllText($tool) | Should -BeExactly 'keep installed tool' }
+            }
+            $pathRecord | Should -Not -Exist
+            Assert-FixtureUninstallFinished
         }
 
         It 'previews and backs up owned cache files and preserves unowned files' {
