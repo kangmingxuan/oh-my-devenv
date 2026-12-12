@@ -55,9 +55,9 @@ assert_init_choices "$tmp_chezmoi_toml" true true
 
 render_fresh_init() {
   local platform="$1" output="$2" answers="$3"
-  local override="{\"name\":\"Smoke Tests\",\"email\":\"smoke@example.com\",\"chezmoi\":$platform}"
-  XDG_CURRENT_DESKTOP=fixture chezmoi --source="$repo_root" --override-data "$override" \
-    execute-template --init --file "$repo_root/.chezmoi.toml.tmpl" --promptBool "$answers" >"$output"
+  XDG_CURRENT_DESKTOP=fixture chezmoi --source="$repo_root" --override-data "{\"chezmoi\":$platform}" \
+    execute-template --init --file "$repo_root/.chezmoi.toml.tmpl" --promptBool "$answers" \
+    --promptString 'Git author name=Smoke Tests,Git author email address=smoke@example.com' >"$output"
 }
 
 stack_inventory="$(read_stack_inventory)"
@@ -109,6 +109,84 @@ partial_chezmoi() {
   chezmoi --config="$config" --source="$partial_source" --destination="$tmp_dir/partial-home" \
     --persistent-state="$tmp_dir/partial.boltdb" "$@"
 }
+fresh_identity_config="$tmp_dir/fresh-identity.toml"
+saved_identity_config="$tmp_dir/saved-identity.toml"
+fresh_init_choices="$(init_answers false false)"
+for blank_git_value in '' '   '; do
+  for blank_git_field in 'Git author name' 'Git author email address'; do
+    git_name_answer='Smoke Tests'
+    git_email_answer='smoke@example.com'
+    if [[ "$blank_git_field" == 'Git author name' ]]; then
+      git_name_answer="$blank_git_value"
+      blank_git_key=data.name
+    else
+      git_email_answer="$blank_git_value"
+      blank_git_key=data.email
+    fi
+    expect_failure "$tmp_dir/invalid-identity.err" partial_chezmoi "$fresh_identity_config" --no-tty init \
+      --promptBool "$fresh_init_choices" \
+      --promptString "Git author name=$git_name_answer,Git author email address=$git_email_answer" </dev/null
+    assert_file_contains "$tmp_dir/invalid-identity.err" "$blank_git_field is required."
+    [[ ! -e "$fresh_identity_config" ]] || fail_test "init wrote a configuration with a blank $blank_git_field"
+
+    printf '[data]\nname = "%s"\nemail = "%s"\ndesktopBaseline = false\n' \
+      "$git_name_answer" "$git_email_answer" >"$saved_identity_config"
+    cp "$saved_identity_config" "$saved_identity_config.before"
+    expect_failure "$tmp_dir/invalid-identity.err" partial_chezmoi "$saved_identity_config" --no-tty init \
+      --promptBool "$fresh_init_choices" \
+      --promptString 'Git author name=Smoke Tests,Git author email address=smoke@example.com' </dev/null
+    assert_file_contains "$tmp_dir/invalid-identity.err" "set $blank_git_key with 'chezmoi edit-config'"
+    cmp -s "$saved_identity_config.before" "$saved_identity_config" \
+      || fail_test "init changed a configuration with a blank $blank_git_field"
+  done
+done
+partial_chezmoi "$fresh_identity_config" --no-tty init --promptBool "$fresh_init_choices" \
+  --promptString 'Git author name=  Smoke Tests  ,Git author email address=  smoke@example.com  ' </dev/null
+assert_toml_section_contains "$fresh_identity_config" data 'name = "Smoke Tests"'
+assert_toml_section_contains "$fresh_identity_config" data 'email = "smoke@example.com"'
+assert_init_choices "$fresh_identity_config" false false
+partial_chezmoi "$fresh_identity_config" managed >/dev/null
+
+smoke_phase "Checking saved Git identity before apply..."
+cp "$repo_root/dot_gitconfig.tmpl" "$partial_source/"
+identity_target="$tmp_dir/partial-home/.gitconfig"
+identity_sentinel="$tmp_dir/gitconfig-sentinel"
+printf '# preserve the existing Git configuration\n' >"$identity_sentinel"
+cp "$identity_sentinel" "$identity_target"
+for identity_key in name email; do
+  for identity_value in '""' '"   "' true missing; do
+    {
+      printf '[data]\ndesktopBaseline = false\n'
+      for saved_key in name email; do
+        if [[ "$saved_key" != "$identity_key" ]]; then
+          printf '%s = "fixture@example.invalid"\n' "$saved_key"
+        elif [[ "$identity_value" != missing ]]; then
+          printf '%s = %s\n' "$saved_key" "$identity_value"
+        fi
+      done
+      stack_fixture_data toml false
+    } >"$saved_identity_config"
+    expect_failure "$tmp_dir/invalid-identity.err" partial_chezmoi "$saved_identity_config" apply --force
+    assert_file_contains "$tmp_dir/invalid-identity.err" "Set data.$identity_key to a non-blank string with 'chezmoi edit-config'."
+    cmp -s "$identity_sentinel" "$identity_target" \
+      || fail_test "Invalid data.$identity_key changed the managed Git configuration"
+  done
+done
+{
+  cat <<'EOF'
+[data]
+name = '  Fixture "Quoted" \ User  '
+email = "  fixture@example.invalid  "
+desktopBaseline = false
+EOF
+  stack_fixture_data toml false
+} >"$saved_identity_config"
+partial_chezmoi "$saved_identity_config" apply --force >/dev/null
+[[ "$(git config --file "$identity_target" --get user.name)" == 'Fixture "Quoted" \ User' ]] \
+  || fail_test 'Apply did not trim and quote the saved Git author name'
+[[ "$(git config --file "$identity_target" --get user.email)" == fixture@example.invalid ]] \
+  || fail_test 'Apply did not trim the saved Git author email address'
+
 for missing_value in false true; do
   cp "$partial_config.seed" "$partial_config"
   expect_failure "$tmp_dir/partial-managed.err" partial_chezmoi "$partial_config" managed

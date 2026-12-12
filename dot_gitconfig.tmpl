@@ -1,10 +1,18 @@
+{{- $gitName := index . "name" -}}
+{{- if not (and (kindIs "string" $gitName) (trim $gitName)) -}}
+{{-   fail "Git author name is required. Set data.name to a non-blank string with 'chezmoi edit-config'." -}}
+{{- end -}}
+{{- $gitEmail := index . "email" -}}
+{{- if not (and (kindIs "string" $gitEmail) (trim $gitEmail)) -}}
+{{-   fail "Git author email address is required. Set data.email to a non-blank string with 'chezmoi edit-config'." -}}
+{{- end -}}
 {{- $configRoot := joinPath .chezmoi.homeDir ".config" -}}
 {{- if eq .chezmoi.os "windows" -}}
 {{-   $configRoot = joinPath .chezmoi.destDir ".config" -}}
 {{- end -}}
 [user]
-    name = {{ .name | quote }}
-    email = {{ .email | quote }}
+    name = {{ trim $gitName | quote }}
+    email = {{ trim $gitEmail | quote }}
 {{- if eq .chezmoi.os "windows" }}
 
 [core]

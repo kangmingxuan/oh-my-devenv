@@ -46,7 +46,7 @@ chezmoi apply
 The Git values become the default identity in the managed `~/.gitconfig`.
 The managed `merge.conflictstyle = zdiff3` default requires Git 2.35 or newer
 (satisfied by Ubuntu 24.04+, Debian 12+, Arch Linux, current macOS Homebrew,
-and Windows WinGet). On Git 2.35 or newer, use the
+and Windows WinGet). Use the
 [local Git include](local-overlay-examples/README.md#git-configuration-and-hooks)
 to override the managed diff, fetch, and merge defaults. If
 you later need a different identity for a specific repository, prefer repo-local

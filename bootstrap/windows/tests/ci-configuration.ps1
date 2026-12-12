@@ -371,6 +371,56 @@ function Assert-FixtureCheckFailure {
     Write-Host $output
 }
 
+function Assert-FixtureGitFloorFailure {
+    $floorSource = Join-Path $fixture 'git-floor-source'
+    $floorDestination = Join-Path $fixture 'git-floor-home'
+    $floorConfigPath = Join-Path $fixture 'git-floor.json'
+    $floorBackup = Join-Path $fixture 'git-floor-backup'
+    $floorHooks = [IO.Directory]::CreateDirectory((Join-Path $floorSource '.chezmoiscripts')).FullName
+    foreach ($entry in @('.chezmoiignore', '.chezmoitemplates', 'bootstrap', 'dot_config', 'dot_gitconfig.tmpl')) {
+        Copy-Item -LiteralPath (Join-Path $source $entry) -Destination $floorSource -Recurse
+    }
+    foreach ($hook in @('run_before_00-banner.ps1.tmpl', 'run_once_before_10-bootstrap.ps1.tmpl',
+        'run_onchange_after_20-install-system-packages.ps1.tmpl')) {
+        Copy-Item -LiteralPath (Join-Path $source ".chezmoiscripts/$hook") -Destination $floorHooks
+    }
+    $minimum = '99.0'
+    Set-FixtureText -Path (Join-Path $floorSource 'bootstrap/manifests/git-min-version.txt') -Content "$minimum`n"
+    $floorConfig = $fixtureConfig.Clone()
+    $floorConfig.persistentState = Join-Path $fixture 'git-floor-state.boltdb'
+    $floorConfig.scriptEnv = $fixtureConfig.scriptEnv.Clone()
+    $floorConfig.scriptEnv.OH_MY_DEVENV_WINDOWS_BACKUP_ROOT = $floorBackup
+    Set-FixtureText -Path $floorConfigPath -Content ($floorConfig | ConvertTo-Json -Depth 4)
+
+    $sentinel = "# pre-existing Git configuration`n"
+    $floorGitConfig = Join-Path $floorDestination '.gitconfig'
+    $newTarget = Join-Path $floorDestination '.git-floor-new'
+    Set-FixtureText -Path $floorGitConfig -Content $sentinel
+    Set-FixtureText -Path (Join-Path $floorSource 'dot_git-floor-new') -Content 'managed content'
+    $observed = (Invoke-NativeCommand -Executable $git.Source -Arguments @('--version')).Stdout.Trim()
+    $expected = [regex]::Escape("Found '$observed'. Git $minimum or newer is required for merge.conflictstyle = zdiff3.")
+    $failedApply = Invoke-NativeCommand -Executable $chezmoi.Source -AllowFailure -TimeoutSeconds 60 -Arguments @(
+        "--source=$floorSource", "--config=$floorConfigPath", "--destination=$floorDestination", 'apply', '--force'
+    )
+    if ($failedApply.ExitCode -eq 0 -or ($failedApply.Stderr + $failedApply.Stdout) -notmatch $expected) {
+        throw "Expected Hook 00 to reject Git below the fixture floor.`n$($failedApply.Stderr)`n$($failedApply.Stdout)"
+    }
+    if (-not [IO.File]::Exists($floorGitConfig) -or [IO.File]::ReadAllText($floorGitConfig) -cne $sentinel -or
+        [IO.File]::Exists($newTarget) -or [IO.Directory]::Exists($floorBackup) -or
+        [IO.File]::Exists($env:OH_MY_DEVENV_TEST_WINGET_LOG)) {
+        throw 'The Git preflight allowed managed writes, backup, or WinGet activity.'
+    }
+    $floorChecker = Join-Path $floorSource 'bootstrap/windows/check.ps1'
+    $failedCheck = Invoke-NativeCommand -Executable $pwsh -AllowFailure -TimeoutSeconds 60 -Arguments @(
+        '-NoLogo', '-NoProfile', '-File', $floorChecker, '-Destination', $floorDestination,
+        '-Config', $floorConfigPath, '-ProfilePath', $profilePath, '-RegistryPath', $pathTarget.RegistryPath
+    )
+    if ($failedCheck.ExitCode -eq 0 -or ($failedCheck.Stderr + $failedCheck.Stdout) -notmatch $expected) {
+        throw "Expected the direct checker to reject Git below the fixture floor.`n$($failedCheck.Stderr)`n$($failedCheck.Stdout)"
+    }
+    Write-Host 'Hook 00 and the direct checker rejected the synthetic Git floor.'
+}
+
 function Initialize-FixtureMiseInventory {
     param([hashtable]$Versions)
 
@@ -1088,6 +1138,8 @@ function prompt {{ 'overlay prompt> ' }}
         Push-Location $fixture
         try { Invoke-Pester -Path $PSScriptRoot -Output Detailed -CI }
         finally { Pop-Location }
+
+        Assert-FixtureGitFloorFailure
 
         # An alternate desktop destination must fail before writing the fragment or reaching the installer.
         $fixtureConfig.data.desktopBaseline = $true

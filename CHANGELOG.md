@@ -13,6 +13,10 @@ versioning and release policy lives in
   available and space permits. Updating `bootstrap/windows/common.ps1` changes
   its hash, so existing Windows machines rerun hooks that hash it once on the
   next apply.
+- Check the minimum Git version before apply writes managed files and during
+  environment checks. Install Git at or above the
+  [required version](bootstrap/manifests/git-min-version.txt) and ensure it is on
+  PATH before applying the configuration.
 
 ### Changed
 
@@ -22,6 +26,26 @@ versioning and release policy lives in
   applications using `Maple Mono NF CN` before running `chezmoi apply` if the
   previous version is still installed so the font files can be replaced. macOS
   continues to install `font-maple-mono-nf-cn` via Homebrew cask.
+- Require an explicit Boolean `desktopBaseline` choice. Run `chezmoi init`
+  if the saved choice is missing or invalid.
+- Trim the Git author name and email address during `chezmoi init` and when
+  rendering the managed Git configuration. Apply requires both saved fields
+  to be non-blank strings. Use `chezmoi edit-config` to correct `data.name`
+  or `data.email`.
+
+### Fixed
+
+- Run the Hook 20 and Hook 22 apt and pacman package installers directly
+  when applying as root without `sudo`. Have supported Git, `curl`, and
+  `chezmoi` available before apply. The installer changes rerun Hook 20 once
+  on existing apt and pacman systems. They also rerun Hook 22 where the Linux
+  desktop installer uses those scripts. macOS and Windows Hook 20 hashes are
+  unchanged.
+- Resolve the Git overlay setup examples from the chezmoi source directory.
+  The setup stops when either source is missing or either target exists.
+  Merge the examples into existing local files manually.
+- Resolve the Unix uninstall script from the chezmoi source directory in the
+  reference guide.
 
 ## [0.13.0] - 2026-12-09
 

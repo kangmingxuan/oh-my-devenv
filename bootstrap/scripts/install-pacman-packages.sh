@@ -23,7 +23,11 @@ while read -r package; do
 done <<<"$entries"
 (( ${#packages[@]} > 0 )) || exit 0
 
-require_sudo "install pacman packages"
+pacman_cmd=(pacman)
+if [[ ${EUID:-$(id -u)} -ne 0 ]]; then
+  require_sudo "install pacman packages"
+  pacman_cmd=(sudo "${pacman_cmd[@]}")
+fi
 # Use the existing synchronized databases. Never refresh with -Sy alone:
 # Arch requires a full system upgrade, which is a separate user action.
-sudo pacman -S --needed --noconfirm -- "${packages[@]}"
+"${pacman_cmd[@]}" -S --needed --noconfirm -- "${packages[@]}"

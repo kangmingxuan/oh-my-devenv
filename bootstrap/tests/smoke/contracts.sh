@@ -1,6 +1,23 @@
 # shellcheck shell=bash
 # Bash compatibility, CI path classification and final lint checks.
 
+smoke_phase "Checking documented Git minimum versions..."
+for git_minimum_doc in README.md README.zh.md docs/01-onboarding.md \
+  docs/local-overlay-examples/README.md docs/local-overlay-examples/git-config.example; do
+  documented_git_versions="$(awk '/zdiff3/ {
+    while (match($0, /Git [0-9]+\.[0-9]+(\.[0-9]+)?/)) {
+      print substr($0, RSTART + 4, RLENGTH - 4)
+      $0 = substr($0, RSTART + RLENGTH)
+    }
+  }' "$repo_root/$git_minimum_doc")"
+  [[ -n "$documented_git_versions" ]] \
+    || fail_test "$git_minimum_doc must document Git $git_minimum as the minimum for zdiff3"
+  while IFS= read -r documented_git_minimum; do
+    [[ "$documented_git_minimum" == "$git_minimum" ]] \
+      || fail_test "$git_minimum_doc documents Git $documented_git_minimum as the minimum for zdiff3, expected $git_minimum"
+  done <<<"$documented_git_versions"
+done
+
 smoke_phase "Checking Bash 3.2 compatibility..."
 # All Bash code must run on macOS /bin/bash 3.2. Bash sources are discovered:
 # files with a Bash shebang or ShellCheck directive, Bash dotfiles, and Bash
@@ -39,8 +56,11 @@ assert_ci_needs_checks() {
   [[ "$actual" == "$expected" ]] \
     || fail_test "ci-needs-checks.sh printed $actual, expected $expected, for: $paths"
 }
-assert_ci_needs_checks false $'README.md\ndocs/design/README.md\n'
-assert_ci_needs_checks true $'README.md\nbootstrap/scripts/common.sh\n'
+assert_ci_needs_checks false $'docs/02-reference.md\ndocs/design/README.md\n'
+assert_ci_needs_checks true $'README.md\n'
+assert_ci_needs_checks true $'README.zh.md\n'
+assert_ci_needs_checks true $'docs/01-onboarding.md\n'
+assert_ci_needs_checks true $'docs/02-reference.md\nbootstrap/scripts/common.sh\n'
 assert_ci_needs_checks true $'docs/local-overlay-examples/README.md\n'
 assert_ci_needs_checks true $'docs/hook.sh\n'
 assert_ci_needs_checks true $'docs/dot_bashrc.md\n'

@@ -16,6 +16,8 @@ if ($PSVersionTable.PSVersion -lt [version]'7.6') {
 }
 
 Update-HookPath
+. {{ includeTemplate "powershell-literal" (joinPath .chezmoi.sourceDir "bootstrap/windows/git-version.ps1") }}
+$null = Confirm-GitVersion
 $architecture = [Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString().ToLowerInvariant()
 Write-StartupBanner -Platform "Windows, $architecture"
 {{ if eq (includeTemplate "desktop-baseline" .) "true" -}}

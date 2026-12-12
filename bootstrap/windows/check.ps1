@@ -25,6 +25,7 @@ if ($PSVersionTable.PSVersion -lt [version]'7.6') {
 . (Join-Path $PSScriptRoot 'profile.ps1')
 . (Join-Path $PSScriptRoot 'system-packages.ps1')
 . (Join-Path $PSScriptRoot 'desktop.ps1')
+. (Join-Path $PSScriptRoot 'git-version.ps1')
 . (Join-Path $PSScriptRoot 'user-path.ps1')
 . (Join-Path $PSScriptRoot 'mise.ps1')
 . (Join-Path $PSScriptRoot 'check-user-path.ps1')
@@ -55,7 +56,8 @@ try {
         $DesktopBaseline = $savedDesktop
     }
     $Go = 'go' -cin $EnabledStacks
-    $checkName = 'Environment'
+    $checkName = 'git'
+    $gitVersion = Confirm-GitVersion
     $git = Get-PathApplication -Name git
 
     $checkName = 'Managed files'
@@ -159,7 +161,7 @@ try {
     $checkName = 'chezmoi'
     Write-LogOk -Name chezmoi -Detail (Invoke-NativeCommand -Executable $chezmoi.Source -Arguments @('--version')).Stdout.Trim()
     $checkName = 'git'
-    Write-LogOk -Name git -Detail (Invoke-NativeCommand -Executable $git.Source -Arguments @('--version')).Stdout.Trim()
+    Write-LogOk -Name git -Detail $gitVersion
     $checkName = 'mise'
     Write-LogOk -Name mise -Detail (Invoke-GlobalMise -Arguments @('--version')).Stdout.Trim()
     $checkName = 'ssh'

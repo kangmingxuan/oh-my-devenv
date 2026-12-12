@@ -14,6 +14,8 @@ bootstrap_dir={{ includeTemplate "shell-literal" (joinPath .chezmoi.sourceDir "b
 scripts_dir="$bootstrap_dir/scripts"
 
 source "$scripts_dir/common.sh"
+source "$scripts_dir/git-version.sh"
+confirm_git_version >/dev/null
 source "$scripts_dir/startup-banner.sh"
 
 print_startup_banner {{ includeTemplate "shell-literal" (printf "%s, %s" $platform .chezmoi.arch) }}

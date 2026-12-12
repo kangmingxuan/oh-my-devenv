@@ -90,6 +90,100 @@ done
 git_config_example="$overlay_examples_dir/git-config.example"
 git config --file "$git_config_example" --list >/dev/null
 
+smoke_phase "Exercising the documented Git overlay setup..."
+git_recipe_root="$tmp_dir/git-overlay-recipe"
+mkdir -p "$git_recipe_root/bin" "$git_recipe_root/foreign"
+awk '
+  /^## Git Configuration and Hooks$/ { section = 1 }
+  section && $0 == "```bash" { code = 1; next }
+  code && $0 == "```" { exit }
+  code { print }
+' "$overlay_examples_dir/README.md" >"$git_recipe_root/setup.sh"
+[[ -s "$git_recipe_root/setup.sh" ]] || fail_test 'Git overlay setup block is missing'
+cat >"$git_recipe_root/bin/chezmoi" <<'STUB'
+#!/bin/sh
+[ "$#" -eq 1 ] && [ "$1" = source-path ] || exit 99
+printf '%s\n' "$GIT_RECIPE_SOURCE"
+STUB
+chmod +x "$git_recipe_root/bin/chezmoi"
+run_git_overlay_recipe() (
+  cd "$git_recipe_root/foreign"
+  HOME="$1" GIT_RECIPE_SOURCE="$2" PATH="$git_recipe_root/bin:$PATH" bash "$git_recipe_root/setup.sh"
+)
+git_recipe_config_location="$(local_overlay_location gitconfig exact)"
+git_recipe_hook_glob="$(local_overlay_location git_hooks glob)"
+git_recipe_hook_location="${git_recipe_hook_glob/\*/pre-push}"
+git_recipe_files="$(local_overlay_inventory "$overlay_manifest" |
+  awk -F '\t' '$1 == "gitconfig" || $1 == "git_hooks" { print $1 "=" $2 }')"
+git_recipe_config_example="$(sed -n 's/^gitconfig=//p' <<<"$git_recipe_files")"
+git_recipe_hook_example="$(sed -n 's/^git_hooks=//p' <<<"$git_recipe_files")"
+for git_recipe_case in fresh existing-config existing-hook dangling-config dangling-hook missing-config missing-hook; do
+  git_recipe_home="$git_recipe_root/home $git_recipe_case"
+  git_recipe_source="$repo_root"
+  mkdir -p "$git_recipe_home"
+  git_recipe_config="$(XDG_CONFIG_HOME="$git_recipe_home/.config" local_overlay_expand "$git_recipe_config_location" exact)"
+  git_recipe_hook="$(XDG_CONFIG_HOME="$git_recipe_home/.config" local_overlay_expand "$git_recipe_hook_location" exact)"
+  case "$git_recipe_case" in
+    fresh)
+      run_git_overlay_recipe "$git_recipe_home" "$git_recipe_source"
+      cp "$overlay_examples_dir/$git_recipe_config_example" "$git_recipe_root/expected-config"
+      git config --file "$git_recipe_root/expected-config" hook.oh-my-devenv-identity-guard.command "$git_recipe_hook"
+      git config --file "$git_recipe_root/expected-config" hook.oh-my-devenv-identity-guard.event pre-push
+      [[ -x "$git_recipe_hook" ]] || fail_test 'Git overlay setup did not make the hook executable'
+      expect_failure "$git_recipe_root/setup.err" run_git_overlay_recipe "$git_recipe_home" "$git_recipe_source"
+      assert_file_contains "$git_recipe_root/setup.err" 'Merge the examples manually.'
+      cmp -s "$git_recipe_root/expected-config" "$git_recipe_config" \
+        || fail_test 'Git overlay setup did not produce or preserve the inventory Git config'
+      cmp -s "$overlay_examples_dir/$git_recipe_hook_example" "$git_recipe_hook" \
+        || fail_test 'Git overlay setup did not produce or preserve the inventory hook'
+      ;;
+    existing-* | dangling-*)
+      git_recipe_existing="$git_recipe_config"
+      git_recipe_other="$git_recipe_hook"
+      if [[ "$git_recipe_case" == *-hook ]]; then
+        git_recipe_existing="$git_recipe_hook"
+        git_recipe_other="$git_recipe_config"
+      fi
+      mkdir -p "$(dirname "$git_recipe_existing")"
+      git_recipe_link="$git_recipe_home/missing"
+      if [[ "$git_recipe_case" == dangling-* ]]; then
+        ln -s "$git_recipe_link" "$git_recipe_existing"
+      else
+        printf 'keep existing overlay\n' >"$git_recipe_existing"
+        cp "$git_recipe_existing" "$git_recipe_root/original"
+      fi
+      expect_failure "$git_recipe_root/setup.err" run_git_overlay_recipe "$git_recipe_home" "$git_recipe_source"
+      assert_file_contains "$git_recipe_root/setup.err" "Target already exists: $git_recipe_existing."
+      assert_file_contains "$git_recipe_root/setup.err" 'Merge the examples manually.'
+      [[ ! -e "$git_recipe_other" && ! -L "$git_recipe_other" ]] \
+        || fail_test 'Git overlay setup created the other target after rejection'
+      if [[ "$git_recipe_case" == dangling-* ]]; then
+        [[ "$(readlink "$git_recipe_existing")" == "$git_recipe_link" && ! -e "$git_recipe_link" ]] \
+          || fail_test 'Git overlay setup changed a dangling symlink or wrote through it'
+      else
+        cmp -s "$git_recipe_root/original" "$git_recipe_existing" \
+          || fail_test 'Git overlay setup changed an existing file'
+      fi
+      ;;
+    missing-*)
+      git_recipe_source="$git_recipe_root/source $git_recipe_case"
+      git_recipe_present="$git_recipe_hook_example"
+      git_recipe_missing="$git_recipe_config_example"
+      if [[ "$git_recipe_case" == missing-hook ]]; then
+        git_recipe_present="$git_recipe_config_example"
+        git_recipe_missing="$git_recipe_hook_example"
+      fi
+      mkdir -p "$git_recipe_source/docs/local-overlay-examples"
+      cp "$overlay_examples_dir/$git_recipe_present" "$git_recipe_source/docs/local-overlay-examples/"
+      expect_failure "$git_recipe_root/setup.err" run_git_overlay_recipe "$git_recipe_home" "$git_recipe_source"
+      assert_file_contains "$git_recipe_root/setup.err" "Cannot read Git overlay example: $git_recipe_source/docs/local-overlay-examples/$git_recipe_missing"
+      [[ ! -e "$git_recipe_config" && ! -L "$git_recipe_config" &&
+        ! -e "$git_recipe_hook" && ! -L "$git_recipe_hook" ]] \
+        || fail_test 'Git overlay setup left a target after a source was missing'
+      ;;
+  esac
+done
+
 smoke_phase "Applying main-source configuration under temporary homes..."
 config_test_home="$tmp_dir/main-config-home"
 desktop_config="$tmp_dir/desktop-chezmoi.toml"
