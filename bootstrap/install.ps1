@@ -1,3 +1,7 @@
+[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingWriteHost', '',
+    Justification = 'Send installer usage and status directly to process stdout for shell callers.')]
+param()
+
 # This guard and the rest of the file must parse in Windows PowerShell 5.1.
 if ($PSVersionTable.PSVersion -lt [version]'7.6') {
     [Console]::Error.WriteLine('PowerShell 7.6 or later is required. Install it with: winget install --id Microsoft.PowerShell --exact --source winget')

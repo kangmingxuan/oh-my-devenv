@@ -293,7 +293,8 @@ bootstrap_snapshot="$bootstrap_fixture/snapshot"
 mkdir -p "$bootstrap_home" "$bootstrap_bin" "$bootstrap_snapshot"
 # Snapshot the current source, including untracked files, in an isolated Git fixture.
 # The fixture commit never changes the working repository or its index.
-git -C "$repo_root" ls-files --cached --others --exclude-standard >"$bootstrap_fixture/files"
+# The checkout can belong to a different user in a CI container.
+git -c safe.directory="$repo_root" -C "$repo_root" ls-files --cached --others --exclude-standard >"$bootstrap_fixture/files"
 tar -C "$repo_root" -cf "$bootstrap_fixture/source.tar" -T "$bootstrap_fixture/files"
 tar -C "$bootstrap_snapshot" -xf "$bootstrap_fixture/source.tar"
 fixture_preset='fixture-desktop-test'
