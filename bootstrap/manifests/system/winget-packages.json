@@ -13,6 +13,8 @@
         { "PackageIdentifier": "GitHub.cli", "Scope": "user" },
         { "PackageIdentifier": "BurntSushi.ripgrep.MSVC", "Scope": "user" },
         { "PackageIdentifier": "jqlang.jq", "Scope": "user" },
+        { "PackageIdentifier": "sharkdp.bat", "Scope": "user" },
+        { "PackageIdentifier": "sharkdp.fd", "Scope": "user" },
         { "PackageIdentifier": "JanDeDobbeleer.OhMyPosh", "Scope": "user" },
         { "PackageIdentifier": "junegunn.fzf", "Scope": "user" },
         { "PackageIdentifier": "ajeetdsouza.zoxide", "Scope": "user" }

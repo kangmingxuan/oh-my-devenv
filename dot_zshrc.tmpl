@@ -1,5 +1,5 @@
 {{- $shellPluginManifest := include "bootstrap/manifests/shell/oh-my-zsh-plugins.txt" -}}
-{{- $ohMyZshPlugins := list "git" "z" -}}
+{{- $ohMyZshPlugins := list "git" -}}
 {{- $zshCompletionsPath := "" -}}
 {{- range $line := splitList "\n" $shellPluginManifest -}}
 {{- $line = trim $line -}}
@@ -70,6 +70,11 @@ fi
 # Initialize fzf shell integration if fzf is installed.
 if command -v fzf >/dev/null 2>&1; then
   eval "$(fzf --zsh)"
+fi
+
+# Initialize zoxide when it is available.
+if command -v zoxide >/dev/null 2>&1; then
+  eval "$(zoxide init zsh)"
 fi
 
 # Set GPG_TTY for GPG agent to work properly in terminal.
