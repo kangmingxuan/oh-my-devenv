@@ -108,7 +108,7 @@ allow_raw_output "bootstrap/scripts/check.sh" "[error] %s [chezmoi-config-file]"
 # Pre-source XDG_CONFIG_HOME guard before common.sh is loaded.
 allow_raw_output "bootstrap/scripts/check.sh" "unsupported XDG_CONFIG_HOME="
 # Pre-source argument guard before common.sh is loaded.
-allow_raw_output "bootstrap/scripts/ci-apply.sh" "[error] %s <desktop-baseline: true|false> <agents: true|false>"
+allow_raw_output "bootstrap/scripts/ci-apply.sh" "[error] %s --minimal | <desktop-baseline: true|false> <agents: true|false>"
 # Pre-source CI=true guard before common.sh is loaded.
 allow_raw_output "bootstrap/scripts/ci-apply.sh" "applies to and uninstalls from the home directory."
 

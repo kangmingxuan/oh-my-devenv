@@ -12,6 +12,7 @@ if (-not $IsWindows -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted') {
 
 $helpers = Split-Path -Parent $PSScriptRoot
 . (Join-Path $helpers 'common.ps1')
+. (Join-Path $helpers 'preflight.ps1')
 . (Join-Path $helpers 'backup.ps1')
 . (Join-Path $helpers 'profile.ps1')
 . (Join-Path $helpers 'local-overlays.ps1')
@@ -419,6 +420,71 @@ function Assert-FixtureGitFloorFailure {
         throw "Expected the direct checker to reject Git below the fixture floor.`n$($failedCheck.Stderr)`n$($failedCheck.Stdout)"
     }
     Write-Host 'Hook 00 and the direct checker rejected the synthetic Git floor.'
+}
+
+function Assert-FixturePrerequisiteFailure {
+    param([ValidateSet('ssh', 'redistributable')][string]$Prerequisite)
+
+    $root = Join-Path $fixture "missing-$Prerequisite"
+    $testSource = Join-Path $root 'source'
+    $testDestination = Join-Path $root 'home'
+    $testHooks = [IO.Directory]::CreateDirectory((Join-Path $testSource '.chezmoiscripts')).FullName
+    foreach ($entry in @('.chezmoiignore', '.chezmoitemplates', 'bootstrap', 'dot_config', 'dot_gitconfig.tmpl')) {
+        Copy-Item -LiteralPath (Join-Path $source $entry) -Destination $testSource -Recurse
+    }
+    foreach ($hook in @('run_before_00-banner.ps1.tmpl', 'run_once_before_10-bootstrap.ps1.tmpl')) {
+        Copy-Item -LiteralPath (Join-Path $source ".chezmoiscripts/$hook") -Destination $testHooks
+    }
+    $helper = Join-Path $testSource 'bootstrap/windows/preflight.ps1'
+    if ($Prerequisite -eq 'ssh') {
+        # Stub lookup in this source copy after Hook 00 has found and checked Git.
+        Add-Content -LiteralPath $helper -Value @'
+
+function Get-PathApplication {
+    param([string]$Name, [switch]$Optional)
+    if ($Name -cne 'ssh' -or -not $Optional) { throw "Unexpected lookup for '$Name'." }
+    $null
+}
+'@
+        $expected = 'ssh is missing from PATH.*Windows OpenSSH Client optional feature'
+    } else {
+        # Run the real probe against an empty directory instead of Windows System32.
+        $systemDirectory = [IO.Directory]::CreateDirectory((Join-Path $root 'system')).FullName
+        $escapedDirectory = $systemDirectory.Replace("'", "''")
+        Add-Content -LiteralPath $helper -Value (
+            "`n`$PSDefaultParameterValues['Confirm-WindowsPrerequisite:SystemDirectory'] = '$escapedDirectory'"
+        )
+        $architecture = [Runtime.InteropServices.RuntimeInformation]::OSArchitecture
+        $expected = "vcruntime140\.dll.*Microsoft Visual C\+\+ 2015\+ Redistributable for $architecture at machine scope"
+    }
+
+    $backup = Join-Path $root 'backup'
+    $testConfigPath = Join-Path $root 'chezmoi.json'
+    $testData = $fixtureConfig.data.Clone()
+    $testData.desktopBaseline = $false
+    Set-FixtureText -Path $testConfigPath -Content (@{
+        data = $testData
+        interpreters = $fixtureConfig.interpreters
+        persistentState = Join-Path $root 'state.boltdb'
+        scriptEnv = @{ OH_MY_DEVENV_WINDOWS_BACKUP_ROOT = $backup }
+    } | ConvertTo-Json -Depth 4)
+    $testGitConfig = Join-Path $testDestination '.gitconfig'
+    $newTarget = Join-Path $testDestination '.preflight-new'
+    $sentinel = "# pre-existing Git configuration`n"
+    Set-FixtureText -Path $testGitConfig -Content $sentinel
+    Set-FixtureText -Path (Join-Path $testSource 'dot_preflight-new') -Content 'managed content'
+
+    $failedApply = Invoke-NativeCommand -Executable $chezmoi.Source -AllowFailure -TimeoutSeconds 60 -Arguments @(
+        "--source=$testSource", "--config=$testConfigPath", "--destination=$testDestination", 'apply', '--force'
+    )
+    if ($failedApply.ExitCode -eq 0 -or ($failedApply.Stderr + $failedApply.Stdout) -notmatch $expected) {
+        throw "Expected Hook 00 to reject missing $Prerequisite.`n$($failedApply.Stderr)`n$($failedApply.Stdout)"
+    }
+    if (-not [IO.File]::Exists($testGitConfig) -or [IO.File]::ReadAllText($testGitConfig) -cne $sentinel -or
+        [IO.File]::Exists($newTarget) -or [IO.Directory]::Exists($backup)) {
+        throw "Hook 00 allowed managed writes or backup with missing $Prerequisite."
+    }
+    Write-Host "Hook 00 rejected missing $Prerequisite before managed writes or backup."
 }
 
 function Initialize-FixtureMiseInventory {
@@ -1024,6 +1090,12 @@ try {
     if ($Mode -eq 'apply' -and $ssh.Source -ne (Join-Path $openSsh 'ssh.exe')) {
         throw "Expected Windows OpenSSH at '$openSsh'. Resolved '$($ssh.Source)'."
     }
+    # Both native architectures exercise an explicit system directory.
+    $tempSystem = [IO.Directory]::CreateDirectory((Join-Path $fixture 'native-system')).FullName
+    $runtimePath = Join-Path ([Environment]::SystemDirectory) 'vcruntime140.dll'
+    Copy-Item -LiteralPath $runtimePath -Destination $tempSystem
+    Confirm-WindowsPrerequisite -SystemDirectory $tempSystem
+    Write-Host 'Loaded the native Visual C++ runtime from the fixture directory.'
     $chezmoiArgs = @(
         "--source=$source", "--config=$config", "--destination=$destination"
     )
@@ -1037,6 +1109,8 @@ try {
         "--source=$source", "--config=$renderedConfig", 'dump-config', '--format=json'
     )
     $fixtureConfig.interpreters = (ConvertFrom-Json -InputObject $effectiveConfig.Stdout -AsHashtable).interpreters
+    Assert-FixturePrerequisiteFailure -Prerequisite ssh
+    Assert-FixturePrerequisiteFailure -Prerequisite redistributable
     $gitConfig = Join-Path $destination '.gitconfig'
     if ($Mode -eq 'smoke') {
         $env:GIT_CONFIG_GLOBAL = $gitConfig

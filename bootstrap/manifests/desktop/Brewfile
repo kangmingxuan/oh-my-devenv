@@ -1,4 +1,3 @@
 # Shared macOS desktop workstation bundle.
 cask "ghostty"
 cask "font-maple-mono-nf-cn"
-cask "orbstack"

@@ -7,6 +7,24 @@ versioning and release policy lives in
 
 ## [Unreleased]
 
+### Added
+
+- Document unattended initialization for a minimal server and exercise its
+  public prompt options in smoke tests and an Ubuntu apply round trip.
+- Check for OpenSSH and the architecture-matched Microsoft Visual C++ 2015+
+  Redistributable before Windows apply writes managed files. Enable the Windows
+  OpenSSH Client or put an existing `ssh` on PATH. Ask the device administrator
+  to install or repair the redistributable at machine scope if Hook 00 cannot
+  load it. Ensure the native `pwsh` that matches the Windows architecture is
+  first on PATH when you run chezmoi.
+
+### Removed
+
+- Remove OrbStack from the macOS desktop baseline in
+  `bootstrap/manifests/desktop/Brewfile`. Existing installations remain in place.
+  This Brewfile change reruns Hook 22 once on macOS machines with the desktop
+  baseline selected.
+
 ### Changed
 
 - Skip installed Go tools whose package path, pinned module version, Go

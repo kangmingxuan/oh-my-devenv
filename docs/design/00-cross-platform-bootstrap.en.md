@@ -60,7 +60,6 @@ for the Windows-specific adapters.
 - Build tools
 - Common Unix utilities
 - Ghostty on supported desktop platforms
-- OrbStack on the selected macOS desktop baseline
 
 Examples:
 
@@ -218,8 +217,7 @@ Requirements:
 - Use Homebrew for system tools
 - Manage package list with `Brewfile`
 - Install via `brew bundle`
-- When `desktopBaseline` is selected, install Ghostty, Maple Mono NF CN, and OrbStack together from the separate desktop `Brewfile`
-- Install the OrbStack cask without claiming that first-launch setup, Docker runtime state, or licensing is complete
+- When `desktopBaseline` is selected, install Ghostty and Maple Mono NF CN together from the separate desktop `Brewfile`
 - Manage shell framework and plugins outside Homebrew via a dedicated shell asset script that uses `git clone`
 
 ### Ubuntu / Debian
@@ -339,7 +337,7 @@ Notes:
 - Run only on macOS
 - Validate `brew` exists
 - Run `brew bundle` from a source-only `Brewfile` under `bootstrap/manifests/`
-- Keep baseline CLI tools in the system `Brewfile` and the selected Ghostty/font/OrbStack bundle in the desktop `Brewfile`; unrelated GUI apps remain outside this repository's bootstrap contract
+- Keep baseline CLI tools in the system `Brewfile` and the selected Ghostty/font bundle in the desktop `Brewfile`; unrelated GUI apps remain outside this repository's bootstrap contract
 
 ### `install-maple-mono-font`
 

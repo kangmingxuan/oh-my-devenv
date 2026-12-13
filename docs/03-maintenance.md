@@ -191,8 +191,8 @@ categories:
   `bootstrap/manifests/system/winget-packages.json`). Prefer stable distro names over
   version pins.
 - **Desktop assets**: keep the explicit, all-or-nothing platform bundle in
-  `bootstrap/manifests/desktop/`. The macOS Brewfile owns Ghostty, its font
-  cask, and OrbStack; the Ubuntu 26.04+ apt manifest and Arch pacman manifest
+  `bootstrap/manifests/desktop/`. The macOS Brewfile owns Ghostty and its font
+  cask; the Ubuntu 26.04+ apt manifest and Arch pacman manifest
   own Ghostty and Fontconfig; `winget-packages.json` declares Windows desktop
   packages. `maple-mono-nf-cn.env` supplies the font family to the managed
   desktop templates and the required faces to the desktop checks. The Linux and
@@ -453,7 +453,7 @@ reflect
   injection.
 - The baseline's managed `mise` config turns GitHub Artifact Attestations
   verification off. This is a reliability tradeoff for shared egress
-  environments (OrbStack VMs, shared CI runners, corp NAT) where anonymous
+  environments (local Linux VMs, shared CI runners, corp NAT) where anonymous
   GitHub API rate limits can otherwise break a clean install before the
   toolchain is usable.
 - The Linux font installer accepts a resumable alternate download URL on
@@ -510,8 +510,10 @@ the pull request cannot merge.
     All apply jobs use the fixed `$HOME/.config` root.
   - `apply-ubuntu-desktop` uses an `ubuntu:26.04` container,
     `apply-arch` uses an `archlinux:base` container, and `apply-macos` uses
-    `macos-latest`. These three enable the desktop baseline. The macOS job
-    installs the OrbStack cask without launching OrbStack.
+    `macos-latest`. These three enable the desktop baseline.
+- `apply-linux-minimal` uses `ubuntu-latest`. It starts with the public
+  unattended init options and sets the desktop baseline and every stack to
+  `false`. It runs the same round trip without a Go build cache.
 - `smoke-tests-windows` lints the PowerShell helpers, profile, and rendered
   hooks, runs Pester, and applies the configuration to a temporary destination
   with fixture profile and backup paths.
@@ -528,8 +530,9 @@ the pull request cannot merge.
 
 `ci-apply.sh` runs the following round trip on macOS and Linux.
 
-1. Seed pre-existing user files and render the chezmoi config at its default
-   location.
+1. Seed pre-existing user files. The minimal job creates the configuration
+   with `chezmoi init --no-tty` and closed stdin. The other jobs render the
+   chezmoi config at its default location.
 2. Apply, then require `All checks passed.` from the final hook and a passing
    `bootstrap/scripts/check.sh`. When the job selects the desktop baseline,
    require evidence that hook 22 entered the desktop installation branch
