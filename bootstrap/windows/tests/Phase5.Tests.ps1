@@ -478,8 +478,10 @@ class ChezmoiStub {
         It 'prints only the applicable repair for <Failure>' -ForEach @(
             @{ Failure = 'missing agent'; ExpectedExit = 1 }
             @{ Failure = 'broken agent'; ExpectedExit = 29 }
+            @{ Failure = 'missing Go launcher with healthy uv'; ExpectedExit = 1 }
             @{ Failure = 'missing uv launcher with no force setting'; ExpectedExit = 1; PreviousForce = $null }
             @{ Failure = 'missing uv launcher with a force setting'; ExpectedExit = 1; PreviousForce = 'fixture' }
+            @{ Failure = 'missing uv launcher with healthy Go'; ExpectedExit = 1; PreviousForce = $null }
         ) {
             . (Join-Path $helpers 'profile.ps1')
             $source = [IO.Path]::GetFullPath((Join-Path $helpers '../..'))
@@ -489,14 +491,16 @@ class ChezmoiStub {
             }
             $probeHelpers = [IO.Path]::Combine($probeSource, 'bootstrap', 'windows')
             $probeManifests = [IO.Path]::Combine($probeSource, 'bootstrap', 'manifests')
+            $missingGo = $Failure -ceq 'missing Go launcher with healthy uv'
             $missingUv = $Failure.StartsWith('missing uv launcher')
-            # Stub runtime selection while retaining the real uv checker and installer.
+            $goEnabled = $missingGo -or $Failure -ceq 'missing uv launcher with healthy Go'
+            # Stub runtime selection while retaining the real ecosystem checker.
             Set-Content -LiteralPath (Join-Path $probeHelpers 'mise.ps1') -Value @'
 function Confirm-MiseToolchain {}
 function Get-MiseProfileCommand { param($ConfigPath, $ShimsDirectory) }
 function Get-MiseToolExecutable { param($Name) Join-Path $env:FIXTURE_UV_BIN "$Name.exe" }
 '@
-            if (-not $missingUv) {
+            if (-not ($missingGo -or $missingUv)) {
                 Set-Content -LiteralPath (Join-Path $probeHelpers 'ecosystem.ps1') -Value @'
 function Confirm-EcosystemTool {
     param($UvManifest, $EnabledStacks)
@@ -511,7 +515,8 @@ function Confirm-EcosystemTool {
             if ($Failure -ceq 'broken agent') { [IO.File]::WriteAllText($launcher, "@exit /b 29`r`n") }
             $uvDirectory = Join-Path $localData 'uv environments'
             $uvLauncher = Join-Path $bin 'fixture-uv.exe'
-            if ($missingUv) {
+            $goManifest = [IO.Path]::Combine($probeManifests, 'ecosystem', 'go-tools.txt')
+            if ($missingGo -or $missingUv) {
                 $manifest = [IO.Path]::Combine($probeManifests, 'ecosystem', 'uv-tools.txt')
                 [IO.File]::WriteAllText($manifest, 'fixture-uv==1.2.3')
                 $uvPython = Join-Path $uvDirectory 'fixture-uv/Scripts/python.exe'
@@ -525,6 +530,14 @@ using System.IO;
 class Fixture {
     static int Main(string[] args) {
         string bin = Environment.GetEnvironmentVariable("FIXTURE_UV_BIN");
+        if (args.Length == 2 && args[0] == "env" && args[1] == "GOBIN") {
+            Console.WriteLine(Environment.GetEnvironmentVariable("GOBIN"));
+            return 0;
+        }
+        if (args.Length == 3 && args[0] == "version" && args[1] == "-m" && args[2] == Path.Combine(bin, "fixture-go.exe")) {
+            Console.WriteLine("\tpath\texample.com/fixture-go\n\tmod\texample.com/fixture-go\tv1.2.3");
+            return 0;
+        }
         if (args.Length == 2 && args[0] == "-c") {
             Console.WriteLine("3.13.7");
             return 0;
@@ -556,9 +569,16 @@ class Fixture {
                 $null = Invoke-NativeCommand -Executable $compiler -Arguments @('/nologo', "/out:$uv", $stubSource)
                 [IO.File]::Copy($uv, (Join-Path $bin 'python.exe'))
                 [IO.File]::Copy($uv, $uvPython)
+                if (-not $missingUv) { [IO.File]::Copy($uv, $uvLauncher) }
+                if ($goEnabled) {
+                    [IO.File]::WriteAllText($goManifest, 'example.com/fixture-go@v1.2.3')
+                    [IO.File]::Copy($uv, (Join-Path $bin 'go.exe'))
+                    if (-not $missingGo) { [IO.File]::Copy($uv, (Join-Path $bin 'fixture-go.exe')) }
+                }
             }
 
             $fixtureConfig.data.stacks.agents = $true
+            $fixtureConfig.data.stacks.go = $goEnabled
             $fixtureConfig.sourceDir = $probeSource
             $fixtureConfig | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $config
             foreach ($managed in Get-ManagedFile -Executable $chezmoi -Config $config -Source $source -Destination $destination) {
@@ -567,13 +587,16 @@ class Fixture {
             }
             $profilePath = Join-Path $localData 'profile.ps1'
             [IO.File]::WriteAllText($profilePath, (Get-ManagedProfileLine -Destination $destination))
-            Add-ManagedUserPath -Entries @(Get-ManagedProfilePathEntry) -RegistryPath $registry -StatePath $pathRecord -Notify {}
+            $entries = @(Get-ManagedProfilePathEntry)
+            if ($goEnabled) { $entries += $bin }
+            Add-ManagedUserPath -Entries $entries -RegistryPath $registry -StatePath $pathRecord -Notify {}
 
             $check = @('-NoProfile', '-File', (Join-Path $probeHelpers 'check.ps1'), '-Destination', $destination,
                 '-Config', $config, '-ProfilePath', $profilePath, '-RegistryPath', $registry)
             $environment = @{
                 PATH = "$bin;$env:PATH"
                 GIT_CONFIG_GLOBAL = Join-Path $destination '.gitconfig'
+                GOBIN = $bin
                 MISE_INSTALLS_DIR = Join-Path $localData 'mise installs'
                 FIXTURE_UV_BIN = $bin
                 FIXTURE_UV_DIR = $uvDirectory
@@ -598,9 +621,20 @@ class Fixture {
                     $nextLines.Count | Should -Be 1
                     ($result.Stdout + $result.Stderr) | Should -Not -Match 'install-agent-clis\.ps1'
                 }
+                'missing Go launcher with healthy uv' {
+                    $result.Stderr | Should -Match ([regex]::Escape("Application 'fixture-go.exe' was not found on PATH."))
+                    $result.Stdout | Should -Not -Match 'install-uv-tools\.ps1|DOTFILES_FORCE_REINSTALL'
+                    $nextLines.Count | Should -Be 2
+                    $installer = (Join-Path $probeHelpers 'install-go-tools.ps1').Replace("'", "''")
+                    $manifestArgument = $goManifest.Replace("'", "''")
+                    $nextLines[0] | Should -BeExactly "  $nextLabel & '$installer' -ManifestPath '$manifestArgument'"
+                }
                 default {
                     $result.Stderr | Should -Match ([regex]::Escape("Application 'fixture-uv.exe' was not found on PATH."))
+                    $result.Stdout | Should -Not -Match 'install-go-tools\.ps1'
                     $nextLines.Count | Should -Be 2
+                    $nextLines[0] | Should -Match 'install-uv-tools\.ps1.*-ManifestPath'
+                    $nextLines[0] | Should -Match '\$env:DOTFILES_FORCE_REINSTALL = ''1'''
                     $uvLauncher | Should -Not -Exist
                     $environment.DOTFILES_FORCE_REINSTALL = $PreviousForce
                     $repair = $nextLines[0].Substring("  $nextLabel ".Length)

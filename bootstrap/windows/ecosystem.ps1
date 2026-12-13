@@ -175,7 +175,7 @@ function Confirm-EcosystemTool {
     )
 
     $goTools = @(if ($GoManifest) { Read-GoToolManifest -Path $GoManifest })
-    $uvTools = @(Read-UvToolManifest -Path $UvManifest -EnabledStacks $EnabledStacks)
+    $uvTools = @(if ($UvManifest) { Read-UvToolManifest -Path $UvManifest -EnabledStacks $EnabledStacks })
     if ($GoManifest) {
         $go = Get-MiseToolExecutable -Name go
         $goBin = Get-GoToolBin -GoExecutable $go

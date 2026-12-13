@@ -140,19 +140,19 @@ try {
     $runtimes = @(Get-MiseProfileCommand -ConfigPath $configPath -ShimsDirectory $managedEntries[0])
     $checkName = 'Ecosystem tools'
     $stackArgs = '@(' + (($EnabledStacks | ForEach-Object { Format-RepairArgument $_ }) -join ', ') + ')'
-    $ecosystem = @{ UvManifest = Join-Path $manifestRoot 'ecosystem/uv-tools.txt'; EnabledStacks = $EnabledStacks }
-    if ($Go) { $ecosystem.GoManifest = Join-Path $manifestRoot 'ecosystem/go-tools.txt' }
-    $checkRepair = @(
-        if ($Go) {
-            $goScript = Format-RepairArgument (Join-Path $PSScriptRoot 'install-go-tools.ps1')
-            "& $goScript -ManifestPath $(Format-RepairArgument $ecosystem.GoManifest)"
-        }
-        $uvScript = Format-RepairArgument (Join-Path $PSScriptRoot 'install-uv-tools.ps1')
-        $uvInstall = "& $uvScript -ManifestPath $(Format-RepairArgument $ecosystem.UvManifest) -EnabledStacks $stackArgs"
-        '& { $previousForce = $env:DOTFILES_FORCE_REINSTALL; try { $env:DOTFILES_FORCE_REINSTALL = ''1''; ' +
-            $uvInstall + ' } finally { $env:DOTFILES_FORCE_REINSTALL = $previousForce } }'
-    )
-    $commands = $runtimes + @(Confirm-EcosystemTool @ecosystem)
+    $commands = $runtimes
+    if ($Go) {
+        $goManifest = Join-Path $manifestRoot 'ecosystem/go-tools.txt'
+        $goScript = Format-RepairArgument (Join-Path $PSScriptRoot 'install-go-tools.ps1')
+        $checkRepair = "& $goScript -ManifestPath $(Format-RepairArgument $goManifest)"
+        $commands += @(Confirm-EcosystemTool -GoManifest $goManifest -EnabledStacks $EnabledStacks)
+    }
+    $uvManifest = Join-Path $manifestRoot 'ecosystem/uv-tools.txt'
+    $uvScript = Format-RepairArgument (Join-Path $PSScriptRoot 'install-uv-tools.ps1')
+    $uvInstall = "& $uvScript -ManifestPath $(Format-RepairArgument $uvManifest) -EnabledStacks $stackArgs"
+    $checkRepair = '& { $previousForce = $env:DOTFILES_FORCE_REINSTALL; try { $env:DOTFILES_FORCE_REINSTALL = ''1''; ' +
+        $uvInstall + ' } finally { $env:DOTFILES_FORCE_REINSTALL = $previousForce } }'
+    $commands += @(Confirm-EcosystemTool -UvManifest $uvManifest -EnabledStacks $EnabledStacks)
     if ('agents' -cin $EnabledStacks) {
         $checkName = 'Agent CLIs'
         $checkRepair = $null
