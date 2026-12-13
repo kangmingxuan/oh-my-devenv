@@ -134,6 +134,84 @@ done
 assert_toml_section_contains "$tmp_dir/windows-init.toml" "interpreters.ps1" 'command = "pwsh"'
 assert_toml_section_contains "$tmp_dir/windows-init.toml" "interpreters.ps1" 'args = ["-NoLogo", "-NoProfile", "-File"]'
 
+smoke_phase "Checking preset schema and first-init answers..."
+# shellcheck source=presets.sh
+source "$script_dir/presets.sh"
+desktop_prompt="$(sed -n 's/.*[$]desktopPrompt := "\([^"]*\)".*/\1/p' "$init_template")"
+[[ "$(preset_answers "$(awk -F '\t' '!/^#/ && NR > 1 && $1 != "preset" { print $1; exit }' "$bootstrap_dir/manifests/presets.tsv")")" == "$desktop_prompt="* ]] || fail_test 'Preset desktop prompt differs from the init template'
+while IFS= read -r preset_row; do
+  case "$preset_row" in \#*|preset$'\t'*) continue ;; esac
+  preset_id="${preset_row%%$'\t'*}"
+  answers="$(preset_answers "$preset_id")" || fail_test "Cannot read preset $preset_id"
+  preset_values="${preset_row#*$'\t'}"
+  preset_desktop="${preset_values%%$'\t'*}"
+  preset_values="${preset_values#*$'\t'}"
+  preset_overrides=()
+  for stack_name in $full_stacks; do
+    preset_overrides+=("$stack_name=${preset_values%%$'\t'*}")
+    if [[ "$preset_values" == *$'\t'* ]]; then preset_values="${preset_values#*$'\t'}"; fi
+  done
+  for platform in "${hook_platforms[@]}" "windows|$windows_chezmoi_data"; do
+    preset_config="$tmp_dir/preset-$preset_id-${platform%%|*}.toml"
+    chezmoi --config="$preset_config" --source="$repo_root" --destination="$tmp_dir" \
+      --persistent-state="$tmp_dir/preset-state.boltdb" --override-data "{\"chezmoi\":${platform#*|}}" \
+      --no-tty init --promptBool "$answers" \
+      --promptString 'Git author name=Smoke Tests,Git author email address=smoke@example.com' </dev/null
+    assert_init_choices "$preset_config" "$preset_desktop" false "${preset_overrides[@]}"
+    if grep -Eq '^[[:space:]]*(preset|profile)[[:space:]]*=' "$preset_config"; then
+      fail_test 'Preset or profile was persisted in the init configuration'
+    fi
+  done
+done <"$bootstrap_dir/manifests/presets.tsv"
+preset_status=0
+preset_answers invalid-preset >/dev/null 2>&1 || preset_status=$?
+[[ "$preset_status" -eq 2 ]] || fail_test 'Unknown preset must return status 2'
+preset_status=0
+uppercase_preset="$(awk -F '\t' '!/^#/ && $1 != "preset" { print toupper($1); exit }' "$bootstrap_dir/manifests/presets.tsv")"
+( shopt -s nocasematch nocaseglob; preset_answers "$uppercase_preset" ) >/dev/null 2>&1 || preset_status=$?
+[[ "$preset_status" -eq 2 ]] || fail_test 'Preset reader accepted a case-insensitive ID'
+preset_fixture="$tmp_dir/preset-source"
+mkdir -p "$preset_fixture/bootstrap/scripts" "$preset_fixture/bootstrap/manifests"
+cp "$script_dir/presets.sh" "$script_dir/stack-selection.sh" "$preset_fixture/bootstrap/scripts/"
+cp "$bootstrap_dir/manifests/presets.tsv" "$preset_fixture/bootstrap/manifests/"
+for drift in added removed reordered; do
+  case "$drift" in
+    added) { cat "$bootstrap_dir/manifests/stacks.txt"; printf 'fixture-stack\tInstall fixture stack\n'; } >"$preset_fixture/bootstrap/manifests/stacks.txt" ;;
+    removed) sed '$d' "$bootstrap_dir/manifests/stacks.txt" >"$preset_fixture/bootstrap/manifests/stacks.txt" ;;
+    reordered) awk 'NR==1 { first=$0; next } NR==2 { print; print first; next } { print }' "$bootstrap_dir/manifests/stacks.txt" >"$preset_fixture/bootstrap/manifests/stacks.txt" ;;
+  esac
+  preset_status=0
+  (
+    # shellcheck source=stack-selection.sh
+    source "$preset_fixture/bootstrap/scripts/stack-selection.sh"
+    # shellcheck source=presets.sh
+    source "$preset_fixture/bootstrap/scripts/presets.sh"
+    preset_answers invalid-preset
+  ) > /dev/null 2>"$tmp_dir/preset-drift.err" || preset_status=$?
+  [[ "$preset_status" -eq 1 ]] || fail_test "Preset reader did not reject $drift stack inventory as invalid"
+  assert_file_contains "$tmp_dir/preset-drift.err" 'header does not match'
+done
+cp "$bootstrap_dir/manifests/stacks.txt" "$preset_fixture/bootstrap/manifests/stacks.txt"
+for invalid_kind in cr nul blank duplicate boolean; do
+  cp "$bootstrap_dir/manifests/presets.tsv" "$preset_fixture/bootstrap/manifests/presets.tsv"
+  case "$invalid_kind" in
+    cr) printf '\r\n' >>"$preset_fixture/bootstrap/manifests/presets.tsv" ;;
+    nul) printf '\000' >>"$preset_fixture/bootstrap/manifests/presets.tsv" ;;
+    blank) printf '\n' >>"$preset_fixture/bootstrap/manifests/presets.tsv" ;;
+    duplicate) awk -F '\t' '!/^#/ && $1 != "preset" { print; exit }' "$bootstrap_dir/manifests/presets.tsv" >>"$preset_fixture/bootstrap/manifests/presets.tsv" ;;
+    boolean) awk -F '\t' 'BEGIN { OFS="\t" } !/^#/ && $1 != "preset" { $1="fixture"; $2="maybe"; print; exit }' "$bootstrap_dir/manifests/presets.tsv" >>"$preset_fixture/bootstrap/manifests/presets.tsv" ;;
+  esac
+  preset_status=0
+  (
+    # shellcheck source=stack-selection.sh
+    source "$preset_fixture/bootstrap/scripts/stack-selection.sh"
+    # shellcheck source=presets.sh
+    source "$preset_fixture/bootstrap/scripts/presets.sh"
+    preset_answers invalid-preset
+  ) >/dev/null 2>&1 || preset_status=$?
+  [[ "$preset_status" -eq 1 ]] || fail_test "Preset reader accepted $invalid_kind data"
+done
+
 # Omit one choice and save both boolean values for the others.
 IFS=' ' read -r missing_stack saved_off_stack _ <<<"$full_stacks"
 partial_config="$tmp_dir/partial.toml"

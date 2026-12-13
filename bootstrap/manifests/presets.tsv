@@ -1,0 +1,8 @@
+# Canonical first-init seed presets for bootstrap/install.sh and bootstrap/install.ps1.
+# Pure init seed: maps to chezmoi init --promptBool answers.
+# Writes no preset or profile key to chezmoi.toml (P1).
+# Stack columns must match bootstrap/manifests/stacks.txt exactly (P2).
+preset	desktopBaseline	go	node	python-tools	agents
+workstation	true	true	true	true	true
+server	false	true	true	true	true
+minimal	false	false	false	false	false

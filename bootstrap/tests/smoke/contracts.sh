@@ -64,6 +64,9 @@ assert_ci_needs_checks true $'docs/02-reference.md\nbootstrap/scripts/common.sh\
 assert_ci_needs_checks true $'docs/local-overlay-examples/README.md\n'
 assert_ci_needs_checks true $'docs/hook.sh\n'
 assert_ci_needs_checks true $'docs/dot_bashrc.md\n'
+for bootstrap_path in bootstrap/install.sh bootstrap/install.ps1 bootstrap/manifests/presets.tsv bootstrap/scripts/presets.sh bootstrap/windows/presets.ps1; do
+  assert_ci_needs_checks true "$bootstrap_path"$'\n'
+done
 assert_ci_needs_checks true $'LICENSE\n'
 assert_ci_needs_checks true ''
 [[ "$(printf '%s\n' README.md bootstrap/manifests/ecosystem/go-tools.txt | bash "$script_dir/ci-needs-agents.sh")" == false ]] \
@@ -260,6 +263,7 @@ done < <(find "$bootstrap_dir/scripts" "$bootstrap_dir/tests" \
   -path "$bootstrap_dir/tests/smoke" -prune -o \
   -type f -name '*.sh' ! -path "$bootstrap_dir/scripts/run-smoke-tests.sh" -print)
 shellcheck -P "$repo_root" -x "${standalone_sources[@]}" \
+  "$bootstrap_dir/install.sh" \
   "$repo_root/docs/local-overlay-examples/git-pre-push.example"
 # Follow the entry point's sources so ShellCheck sees the shared fixture state.
 shellcheck -x -a "$bootstrap_dir/scripts/run-smoke-tests.sh"

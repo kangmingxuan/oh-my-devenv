@@ -51,6 +51,12 @@
 
 ## 快速开始
 
+在已审阅的检出目录中，运行 `bash bootstrap/install.sh --dry-run --preset '<preset>'`
+预览安装。移除 `--dry-run` 后，脚本安装缺少的前置工具、检出 `stable` 并执行
+`chezmoi init --apply`。Windows 使用
+`pwsh -NoProfile -File bootstrap/install.ps1 -DryRun -Preset '<preset>'`；移除
+`-DryRun` 后执行安装。选项和预设见 [bootstrap 参考](docs/02-reference.md#bootstrap-presets)。
+
 - **全新工作站** → 按下方对应平台的步骤使用 `--branch stable`。
 - **已有 dotfiles** → [放心试用](#放心试用)。用仓库地址运行 `chezmoi init --branch stable`，再通过 `chezmoi diff` 检查改动。
 - **无桌面的虚拟机、SSH 会话或无人值守服务器** → [无人值守初始化](#无人值守初始化)。
