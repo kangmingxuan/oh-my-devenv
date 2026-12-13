@@ -540,8 +540,10 @@ finally { $key.Dispose() }
             [IO.File]::WriteAllText($launcher, '@exit /b 29')
             { Confirm-AgentCli -IncludeDesktop:$false -ManifestPath $manifest } | Should -Throw "*$launcher --version*exit 29*"
 
+            (Get-UserPathRemoval -RegistryPath $registry -StatePath $record).Entries | Should -BeExactly @($managed)
             Remove-ManagedUserPath -RegistryPath $registry -StatePath $record -Notify {}
             (Read-UserPath -RegistryPath $registry).Value | Should -BeExactly $fixtureBin
+            [IO.File]::Exists($record) | Should -BeFalse
             [IO.File]::Exists($launcher) | Should -BeTrue
         } finally {
             $env:PATH = $originalPath

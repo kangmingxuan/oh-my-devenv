@@ -7,6 +7,9 @@ Close editors and wait for running Git commands to finish before uninstall becau
 
 .PARAMETER Apply
 Back up candidates, remove the managed configuration and recorded assets and user Path entries, and reset chezmoi script and entry state.
+
+.PARAMETER RemoveNonEmptyBinPath
+Remove the recorded .local\bin entry from the user Path even when the directory is non-empty.
 #>
 [CmdletBinding(SupportsShouldProcess)]
 param(
@@ -17,7 +20,8 @@ param(
     [string]$BackupRoot,
     [string]$RegistryPath,
     [string]$StatePath,
-    [hashtable]$FontTarget
+    [hashtable]$FontTarget,
+    [switch]$RemoveNonEmptyBinPath
 )
 
 Set-StrictMode -Version Latest
@@ -40,6 +44,7 @@ if (-not $IsWindows) {
 . (Join-Path $PSScriptRoot 'user-path.ps1')
 . (Join-Path $PSScriptRoot 'desktop.ps1')
 . (Join-Path $PSScriptRoot 'completions.ps1')
+. (Join-Path $PSScriptRoot 'stack-selection.ps1')
 . (Join-Path $PSScriptRoot '../../dot_config/oh-my-devenv/powershell/init-cache.ps1')
 
 if ($PSVersionTable.PSVersion -lt [version]'7.6') {
@@ -51,10 +56,104 @@ $pathTarget = if ($RegistryPath -or $StatePath) {
 } else {
     Get-HookUserPathTarget -Destination $Destination -HomeDirectory $HOME
 }
-$pathRemoval = Get-UserPathRemoval @pathTarget
 if ([IO.Path]::GetFullPath($Destination) -ne [IO.Path]::GetFullPath($HOME)) {
     if (-not $PSBoundParameters.ContainsKey('ProfilePath') -or ($Apply -and (-not $BackupRoot -or -not $Config))) {
         throw 'For alternate destinations, specify -ProfilePath. With -Apply, also pass -BackupRoot and the -Config used for apply.'
+    }
+}
+
+function Get-UninstallManagedFile {
+    param([string]$Executable, [string]$Config, [string]$Source, [string]$Destination)
+
+    try {
+        return @{ Paths = @(Get-ManagedFile @PSBoundParameters); SelectionRecovered = $false }
+    } catch {
+        if ($_.Exception.Message -cnotmatch 'error calling fail: chezmoi configuration requires a boolean (stacks\.|desktopBaseline\.)') {
+            throw
+        }
+    }
+
+    $stacks = @{}
+    foreach ($stack in Get-KnownStack) { $stacks[$stack] = $true }
+    $data = ConvertTo-Json -InputObject @{ desktopBaseline = $true; stacks = $stacks } -Compress
+    Write-LogWarn -Message 'The saved chezmoi configuration has missing or invalid selection keys. Uninstall is enumerating managed targets from the current repository inventory.'
+    $temporary = [IO.Directory]::CreateTempSubdirectory('oh-my-devenv-uninstall-').FullName
+    try {
+        $result = Invoke-NativeCommand -Executable $Executable -Arguments @(
+            "--config=$Config", "--source=$Source", "--destination=$Destination"
+            "--persistent-state=$(Join-Path $temporary 'state.boltdb')", "--override-data=$data"
+            'managed', '--include=files,symlinks', '--path-style=absolute', '--format='
+        )
+        @{ Paths = @($result.Stdout -split '\r?\n' | Where-Object { $_ -ne '' }); SelectionRecovered = $true }
+    } finally {
+        [IO.Directory]::Delete($temporary, $true)
+    }
+}
+
+function Get-UninstallRetainedPathEntry {
+    param([string]$Bin, [string[]]$Entries, [switch]$RemoveNonEmptyBinPath)
+
+    if ($RemoveNonEmptyBinPath) { return }
+    $binKey = ConvertTo-PathKey $Bin
+    $binEntries = @($Entries | Where-Object { (ConvertTo-PathKey $_) -ceq $binKey })
+    if (-not $binEntries.Count) { return }
+    $attributes = Get-FileAttribute -Path $Bin
+    if ($null -eq $attributes -or -not ($attributes -band [IO.FileAttributes]::Directory)) { return }
+    $contents = $null
+    try {
+        $contents = [IO.Directory]::EnumerateFileSystemEntries($Bin).GetEnumerator()
+        if ($contents.MoveNext()) { $binEntries }
+    } catch [IO.DirectoryNotFoundException] {
+        # A directory link can outlive its target.
+        return
+    } finally {
+        if ($null -ne $contents) { $contents.Dispose() }
+    }
+}
+
+function Update-UninstallUserPath {
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '',
+        Justification = 'The uninstaller gates all changes with ShouldProcess.')]
+    param([hashtable]$Target, [string]$Bin, [switch]$RemoveNonEmptyBinPath)
+
+    $removal = Get-UserPathRemoval @Target
+    $retained = @(Get-UninstallRetainedPathEntry -Bin $Bin -Entries $removal.Entries -RemoveNonEmptyBinPath:$RemoveNonEmptyBinPath)
+    if (-not $retained.Count) {
+        if ($Target.RegistryPath -eq 'Environment') { Remove-ManagedUserPath @Target }
+        else { Remove-ManagedUserPath @Target -Notify {} }
+        return
+    }
+
+    $before = Read-UserPath -RegistryPath $Target.RegistryPath
+    $remaining = [Collections.Generic.List[string]]::new()
+    $remaining.AddRange([string[]]($before.Value -split ';'))
+    foreach ($entry in $removal.Entries) {
+        if ($entry -cnotin $retained) { [void]$remaining.Remove($entry) }
+    }
+    $pathValue = $remaining -join ';'
+    $directory = [IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($Target.StatePath))
+    $temporary = Join-Path $directory ([IO.Path]::GetRandomFileName())
+    $registryUpdated = $false
+    try {
+        [IO.File]::WriteAllText($temporary, (ConvertTo-Json -InputObject $retained -Compress))
+        if ($null -ne $before.Value -and $before.Value -cne $pathValue) {
+            $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($Target.RegistryPath, $true)
+            if ($null -ne $key) {
+                try {
+                    $key.SetValue('Path', $pathValue, $before.Kind)
+                    $registryUpdated = $true
+                } finally { $key.Dispose() }
+            }
+        }
+        [IO.File]::Move($temporary, $Target.StatePath, $true)
+    } finally {
+        try { [IO.File]::Delete($temporary) }
+        finally {
+            if ($registryUpdated -and $Target.RegistryPath -eq 'Environment') { Send-UserPathChange }
+        }
+    }
+    foreach ($entry in $retained) {
+        Write-LogWarn -Message "User Path entry '$entry' is non-empty and was kept on user Path. Pass -RemoveNonEmptyBinPath to remove it."
     }
 }
 
@@ -63,6 +162,9 @@ $source = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
 $manifest = Join-Path $source 'bootstrap/manifests/local-overlays.tsv'
 $overlays = @(Read-LocalOverlay -Manifest $manifest)
 $root = [IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetFullPath($Destination))
+$localBin = Join-Path $root '.local\bin'
+$pathRemoval = Get-UserPathRemoval @pathTarget
+$retainedPath = @(Get-UninstallRetainedPathEntry -Bin $localBin -Entries $pathRemoval.Entries -RemoveNonEmptyBinPath:$RemoveNonEmptyBinPath)
 $localData = Get-CompletionLocalData -Destination $root
 $cacheFiles = @(Get-OwnedInitCacheFile -LocalData $localData)
 $completionManifest = Join-Path $source 'bootstrap/manifests/shell/completions.txt'
@@ -72,10 +174,10 @@ if (-not $FontTarget -and (ConvertTo-PathKey $root) -ceq (ConvertTo-PathKey $HOM
 }
 $fonts = @(if ($FontTarget) { Get-OwnedDesktopFont @FontTarget })
 $prefix = $root + [IO.Path]::DirectorySeparatorChar
-$paths = @(Get-ManagedFile -Executable $chezmoi.Source -Config $Config -Source $source -Destination $root)
+$inventory = Get-UninstallManagedFile -Executable $chezmoi.Source -Config $Config -Source $source -Destination $root
 
 # Validate the full candidate list before editing the profile or removing files.
-$candidates = foreach ($path in $paths) {
+$candidates = foreach ($path in $inventory.Paths) {
     $fullPath = [IO.Path]::GetFullPath($path)
     if (-not $fullPath.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) {
         throw "Managed path '$path' escapes '$root'."
@@ -113,10 +215,15 @@ if (-not $Apply) {
         Write-LogWould -Action remove -Target "desktop font record '$($FontTarget.StatePath)'."
     }
     foreach ($entry in $pathRemoval.Entries) {
-        Write-LogWould -Action remove -Target "user Path entry '$entry'."
+        if ($entry -cin $retainedPath) {
+            Write-LogWould -Action skip -Target "non-empty user Path entry '$entry' (pass -RemoveNonEmptyBinPath to remove it)."
+        } else {
+            Write-LogWould -Action remove -Target "user Path entry '$entry'."
+        }
     }
     if ([IO.File]::Exists($pathTarget.StatePath)) {
-        Write-LogWould -Action remove -Target "user Path record '$($pathTarget.StatePath)'."
+        $action = if ($retainedPath.Count) { 'update' } else { 'remove' }
+        Write-LogWould -Action $action -Target "user Path record '$($pathTarget.StatePath)'."
     }
     foreach ($bucket in $stateBuckets) {
         Write-LogWould -Action reset -Target "chezmoi state bucket '$bucket'."
@@ -165,20 +272,27 @@ foreach ($path in $cacheFiles) {
     }
 }
 if ($FontTarget) { Remove-OwnedDesktopFont @FontTarget }
-if ($pathTarget.RegistryPath -ne 'Environment') {
-    Remove-ManagedUserPath @pathTarget -Notify {}
-} else {
-    Remove-ManagedUserPath @pathTarget
-}
+Update-UninstallUserPath -Target $pathTarget -Bin $localBin -RemoveNonEmptyBinPath:$RemoveNonEmptyBinPath
 
 # Use the state database selected by the apply configuration.
 foreach ($bucket in $stateBuckets) {
-    $null = Invoke-NativeCommand -Executable $chezmoi.Source -Arguments @(
+    $result = Invoke-NativeCommand -Executable $chezmoi.Source -Arguments @(
         "--config=$Config", "--source=$source", "--destination=$root", 'state', 'delete-bucket', "--bucket=$bucket"
-    )
-    Write-LogOk -Name reset -Detail "chezmoi state bucket '$bucket'."
+    ) -AllowFailure
+    if ($result.ExitCode -eq 0) {
+        Write-LogOk -Name reset -Detail "chezmoi state bucket '$bucket'."
+    } elseif ($result.Stderr.Trim() -ceq 'chezmoi: bucket not found') {
+        Write-LogSkip -Message "chezmoi state bucket '$bucket' is already absent."
+    } else {
+        throw (ConvertTo-NativeCommandException -Message "Could not reset chezmoi state bucket '$bucket'." -Result $result)
+    }
 }
 Write-LogPhaseDone
 Write-LogSummary -Message 'Uninstall finished. Source checkout kept.'
-Write-LogNext -Message 'Re-run chezmoi apply to restore the baseline.'
+$next = if ($inventory.SelectionRecovered) {
+    "Run 'chezmoi init', then 'chezmoi apply' to restore the baseline."
+} else {
+    'Re-run chezmoi apply to restore the baseline.'
+}
+Write-LogNext -Message $next
 exit 0

@@ -351,6 +351,7 @@ uninstall_config_home="$uninstall_home/.config"
 uninstall_data_home="$tmp_dir/uninstall-data"
 uninstall_state_home="$tmp_dir/uninstall-state"
 mkdir -p "$uninstall_home" "$uninstall_config_home/chezmoi" "$uninstall_state_home"
+uninstall_config="$uninstall_config_home/chezmoi/chezmoi.toml"
 {
   cat <<EOF
 persistentState = "$uninstall_state_home/main.boltdb"
@@ -359,8 +360,9 @@ name = "Uninstall Smoke"
 email = "uninstall@example.com"
 desktopBaseline = false
 EOF
-  stack_fixture_data toml true go=false
-} >"$uninstall_config_home/chezmoi/chezmoi.toml"
+  stack_fixture_data toml false
+} >"$uninstall_config"
+cp "$uninstall_config" "$tmp_dir/uninstall-valid.toml"
 
 # Every command, including every --confirm invocation, uses explicit fixture
 # roots. Resolve symlinks before checking HOME so an alias cannot pass the guard.
@@ -417,18 +419,11 @@ with_uninstall_fixture chezmoi --source="$repo_root" apply --exclude=scripts "$u
 # Inactive templates still own removal of their previous targets. Seed those
 # files as well so uninstall covers every moved template on every host.
 while IFS= read -r uninstall_target; do
-  [[ "$uninstall_target" == "$uninstall_config_home/"* ]] || continue
-  if [[ ! -f "$uninstall_target" ]]; then
+  if [[ ! -f "$uninstall_target" && ! -L "$uninstall_target" ]]; then
     mkdir -p "$(dirname "$uninstall_target")"
     printf '# previously deployed config\n' >"$uninstall_target"
   fi
 done <<<"$uninstall_main_listing"
-uninstall_config_listing="$(while IFS= read -r uninstall_target; do
-  if [[ "$uninstall_target" == "$uninstall_config_home/"* && -f "$uninstall_target" ]]; then
-    printf '%s\n' "$uninstall_target"
-  fi
-done <<<"$uninstall_main_listing")"
-[[ -n "$uninstall_config_listing" ]] || fail_test "main apply created no managed config fixture"
 # shellcheck disable=SC2016
 uninstall_omz_dir="$(with_uninstall_fixture bash -c \
   'source "$1"; oh_my_devenv_oh_my_zsh_dir' _ "$script_dir/common.sh")"
@@ -436,9 +431,18 @@ uninstall_custom_plugin="$uninstall_omz_dir/custom/plugins/smoke/smoke.plugin.zs
 mkdir -p "$(dirname "$uninstall_custom_plugin")"
 printf '# keep existing custom plugin\n' >"$uninstall_custom_plugin"
 # shellcheck disable=SC2016
-uninstall_owned_directory="$(with_uninstall_fixture bash -c \
+uninstall_first_run_backups="$(with_uninstall_fixture bash -c \
   'source "$1"; first_run_backup_root' _ "$script_dir/common.sh")"
+mkdir -p "$uninstall_first_run_backups/fixture"
+cp "$tmp_dir/uninstall-file.expected" "$uninstall_first_run_backups/fixture/original"
+# shellcheck disable=SC2016
+uninstall_owned_directory="$(with_uninstall_fixture bash -c \
+  'source "$1"; source "$2"; maple_mono_font_dir' _ "$script_dir/common.sh" "$script_dir/desktop-font.sh")"
+# shellcheck disable=SC2016
+uninstall_font_marker="$(with_uninstall_fixture bash -c \
+  'source "$1"; source "$2"; maple_mono_font_marker' _ "$script_dir/common.sh" "$script_dir/desktop-font.sh")"
 mkdir -p "$uninstall_owned_directory"
+touch "$uninstall_font_marker"
 printf 'owned tree fixture\n' >"$uninstall_owned_directory/smoke-owned"
 cp "$uninstall_owned_directory/smoke-owned" "$tmp_dir/uninstall-tree.expected"
 uninstall_sentinel="$uninstall_home/unrelated/sentinel"
@@ -460,14 +464,94 @@ create_uninstall_overlays() {
 }
 overlay_fixture_listing="$(with_uninstall_fixture create_uninstall_overlays)"
 
+assert_uninstall_selection_rejected() {
+  local expected="$1"
+  shift
+  if with_uninstall_fixture chezmoi --source="$repo_root" "$@" >"$tmp_dir/uninstall-strict.log" 2>&1; then
+    fail_test "chezmoi $1 accepted an invalid selection"
+  fi
+  assert_file_contains "$tmp_dir/uninstall-strict.log" "error calling fail: chezmoi configuration requires a boolean $expected."
+}
+
+assert_first_run_backup_preserved() {
+  cmp -s "$tmp_dir/uninstall-file.expected" "$1/fixture/original" \
+    || fail_test "uninstall changed the first-run backup under $1"
+}
+
 for uninstall_bucket in scriptState entryState smokePreserved; do
   with_uninstall_fixture chezmoi --source="$repo_root" state set \
     --bucket="$uninstall_bucket" --key=smoke --value='{"seeded":true}'
 done
-uninstall_preview="$(with_uninstall_fixture bash "$script_dir/uninstall.sh")"
+
+# A failed inventory must not reach backup, deletion, or state reset.
+uninstall_inventory_stub_bin="$tmp_dir/uninstall-inventory-stub-bin"
+mkdir -p "$uninstall_inventory_stub_bin"
+cat >"$uninstall_inventory_stub_bin/chezmoi" <<'STUB'
+#!/usr/bin/env bash
+set -euo pipefail
+printf '%s\n' "$*" >>"$UNINSTALL_TEST_CALLS"
+case "$*" in
+  *--override-data=*)
+    printf '%s\n' "$UNINSTALL_TEST_TARGET"
+    printf 'chezmoi: fixture inventory retry failed\n' >&2
+    ;;
+  *)
+    printf '%s\n' "$UNINSTALL_TEST_DIAGNOSTIC" >&2
+    ;;
+esac
+exit 1
+STUB
+chmod +x "$uninstall_inventory_stub_bin/chezmoi"
+uninstall_inventory_calls="$tmp_dir/uninstall-inventory-calls"
+uninstall_failure_log="$tmp_dir/uninstall-inventory-failure"
+uninstall_inventory_warning="Uninstall is enumerating managed targets from the current repository inventory."
+uninstall_recovery_hint="Run 'chezmoi init', then 'chezmoi apply' to restore the baseline."
+for uninstall_failure in unrelated retry; do
+  : >"$uninstall_inventory_calls"
+  uninstall_diagnostic='chezmoi: fixture inventory failed'
+  if [[ "$uninstall_failure" == retry ]]; then
+    uninstall_diagnostic='error calling fail: chezmoi configuration requires a boolean desktopBaseline.'
+  fi
+  if with_uninstall_fixture env PATH="$uninstall_inventory_stub_bin:$PATH" \
+    UNINSTALL_TEST_CALLS="$uninstall_inventory_calls" UNINSTALL_TEST_TARGET="$uninstall_main_file" \
+    UNINSTALL_TEST_DIAGNOSTIC="$uninstall_diagnostic" \
+    bash "$script_dir/uninstall.sh" --confirm >"$uninstall_failure_log" 2>&1; then
+    fail_test "uninstall accepted the $uninstall_failure inventory failure"
+  fi
+  if [[ "$uninstall_failure" == retry ]]; then
+    [[ "$(wc -l <"$uninstall_inventory_calls")" -eq 2 ]] || fail_test 'expected precisely one inventory retry'
+    assert_file_contains <(sed -n '2p' "$uninstall_inventory_calls") '--override-data='
+    assert_file_contains "$uninstall_failure_log" 'fixture inventory retry failed'
+    assert_file_contains "$uninstall_failure_log" "$uninstall_inventory_warning"
+  else
+    [[ "$(wc -l <"$uninstall_inventory_calls")" -eq 1 ]] || fail_test 'unrelated inventory failure triggered a retry'
+    assert_file_not_contains "$uninstall_failure_log" "$uninstall_inventory_warning"
+  fi
+  assert_file_contains <(sed -n '1p' "$uninstall_inventory_calls") 'managed --include=files,symlinks'
+  assert_file_not_contains <(sed -n '1p' "$uninstall_inventory_calls") '--override-data='
+  cmp -s "$uninstall_main_file" "$tmp_dir/uninstall-file.expected" || fail_test 'failed enumeration changed a managed file'
+  [[ -z "$(find "$uninstall_state_home" -name '*.tgz')" ]] || fail_test 'failed enumeration created an archive'
+  for uninstall_bucket in scriptState entryState smokePreserved; do
+    [[ "$(with_uninstall_fixture chezmoi --source="$repo_root" state get-bucket --bucket="$uninstall_bucket")" == *seeded* ]] \
+      || fail_test "failed enumeration reset $uninstall_bucket"
+  done
+done
+
+uninstall_missing_stack="${full_stacks%% *}"
+sed "/^$uninstall_missing_stack = /d" "$tmp_dir/uninstall-valid.toml" >"$uninstall_config"
+assert_uninstall_selection_rejected "stacks.$uninstall_missing_stack" managed
+assert_uninstall_selection_rejected "stacks.$uninstall_missing_stack" apply --exclude=scripts "$uninstall_main_file"
+cmp -s "$uninstall_main_file" "$tmp_dir/uninstall-file.expected" || fail_test 'strict apply changed the managed fixture'
+uninstall_preview="$(with_uninstall_fixture bash "$script_dir/uninstall.sh" 2>&1)"
+assert_file_contains <(printf '%s\n' "$uninstall_preview") "$uninstall_inventory_warning"
+assert_file_contains <(printf '%s\n' "$uninstall_preview") "First-run backups stay in $(printf '%q' "$uninstall_first_run_backups")."
+assert_file_not_contains <(printf '%s\n' "$uninstall_preview") "remove directory (whitelist): $uninstall_first_run_backups"
+assert_file_contains <(printf '%s\n' "$uninstall_preview") "remove directory (whitelist): $uninstall_owned_directory"
+assert_first_run_backup_preserved "$uninstall_first_run_backups"
 uninstall_omz_quoted="$(printf '%q' "$uninstall_omz_dir")"
 uninstall_help="$(with_uninstall_fixture bash "$script_dir/uninstall.sh" --help)"
 assert_file_contains <(printf '%s\n' "$uninstall_help") "Oh My Zsh stays in $uninstall_omz_quoted."
+assert_file_contains <(printf '%s\n' "$uninstall_help") "First-run backups stay in place, including with --no-backup."
 assert_file_contains <(printf '%s\n' "$uninstall_preview") "rm -r -- $uninstall_omz_quoted"
 assert_file_not_contains <(printf '%s\n' "$uninstall_preview") "$plain_would_label remove directory (whitelist): $uninstall_omz_dir"
 for uninstall_bucket in scriptState entryState; do
@@ -476,9 +560,7 @@ for uninstall_bucket in scriptState entryState; do
   uninstall_bucket_data="$(with_uninstall_fixture chezmoi --source="$repo_root" state get-bucket --bucket="$uninstall_bucket")"
   [[ "$uninstall_bucket_data" == *seeded* ]] || fail_test "uninstall preview changed $uninstall_bucket"
 done
-uninstall_removed_files="$uninstall_main_file
-$uninstall_dangling_link
-$uninstall_config_listing
+uninstall_removed_files="$uninstall_main_listing
 $uninstall_owned_completions"
 while IFS= read -r uninstall_target; do
   [[ -n "$uninstall_target" ]] || continue
@@ -494,15 +576,6 @@ for uninstall_target in "$uninstall_unowned_completion" "$uninstall_linked_compl
     fail_test "uninstall preview includes an unowned completion: $uninstall_target"
   fi
 done
-
-# bootstrap.env may move the state root; the producer and uninstall must agree.
-uninstall_bootstrap_env="$(fixture_bootstrap_env "$uninstall_home")"
-uninstall_overlay_state_home="$tmp_dir/uninstall-overlay-state"
-printf 'export XDG_STATE_HOME=%q\n' "$uninstall_overlay_state_home" >"$uninstall_bootstrap_env"
-mkdir -p "$uninstall_overlay_state_home/chezmoi-first-run-backup"
-uninstall_overlay_preview="$(with_uninstall_fixture bash "$script_dir/uninstall.sh")"
-assert_file_contains <(printf '%s\n' "$uninstall_overlay_preview") "$uninstall_overlay_state_home/"
-: >"$uninstall_bootstrap_env"
 
 # Replace one owned file during backup to exercise the final ownership check.
 uninstall_backup_stub_bin="$tmp_dir/uninstall-backup-stub-bin"
@@ -520,7 +593,11 @@ chmod +x "$uninstall_backup_stub_bin/tar"
 uninstall_log="$tmp_dir/uninstall-confirm.log"
 with_uninstall_fixture env PATH="$uninstall_backup_stub_bin:$PATH" \
   UNINSTALL_TEST_TAR="$uninstall_real_tar" UNINSTALL_TEST_COMPLETION="$uninstall_replaced_completion" \
-  bash "$script_dir/uninstall.sh" --confirm >"$uninstall_log"
+  bash "$script_dir/uninstall.sh" --confirm >"$uninstall_log" 2>&1
+assert_file_contains "$uninstall_log" "$uninstall_inventory_warning"
+assert_file_contains "$uninstall_log" "$uninstall_recovery_hint"
+assert_file_contains "$uninstall_log" "First-run backups stay in $(printf '%q' "$uninstall_first_run_backups")."
+assert_first_run_backup_preserved "$uninstall_first_run_backups"
 assert_file_contains "$uninstall_custom_plugin" '# keep existing custom plugin'
 assert_file_contains "$uninstall_log" "rm -r -- $uninstall_omz_quoted"
 assert_file_contains "$uninstall_log" "$plain_skip_label completion is no longer owned: $uninstall_replaced_completion"
@@ -565,31 +642,141 @@ done <<<"$uninstall_preserved_files"
 [[ -d "$repo_root" && -f "$script_dir/uninstall.sh" ]] \
   || fail_test "uninstall removed the source checkout"
 
-# Confirm uninstall with Go enabled as well. This run skips backup but must
-# still delete owned files and clear both script buckets.
-find "$uninstall_state_home" -name '*.tgz' | sort >"$tmp_dir/uninstall-backups-before"
-uninstall_config="$uninstall_config_home/chezmoi/chezmoi.toml"
-sed 's/^go = false$/go = true/' "$uninstall_config" >"$tmp_dir/uninstall-go-on.toml"
-mv "$tmp_dir/uninstall-go-on.toml" "$uninstall_config"
+# Exercise more invalid saved selections with a state root moved by bootstrap.env.
+uninstall_bootstrap_env="$(fixture_bootstrap_env "$uninstall_home")"
+for uninstall_selection in invalid-desktop missing-desktop invalid-stack; do
+  uninstall_overlay_state_home="$tmp_dir/uninstall-overlay-state-$uninstall_selection"
+  printf 'export XDG_STATE_HOME=%q\n' "$uninstall_overlay_state_home" >"$uninstall_bootstrap_env"
+  # shellcheck disable=SC2016
+  uninstall_overlay_backups="$(with_uninstall_fixture bash -c \
+    'source "$1"; first_run_backup_root' _ "$script_dir/common.sh")"
+  [[ "$uninstall_overlay_backups" == "$uninstall_overlay_state_home/"* ]] \
+    || fail_test "bootstrap.env did not move the first-run backup root"
+  mkdir -p "$uninstall_overlay_backups/fixture"
+  cp "$tmp_dir/uninstall-file.expected" "$uninstall_overlay_backups/fixture/original"
+  uninstall_selection_key=desktopBaseline
+  case "$uninstall_selection" in
+    invalid-desktop) uninstall_config_edit='s/^desktopBaseline = false$/desktopBaseline = "invalid"/' ;;
+    missing-desktop) uninstall_config_edit='/^desktopBaseline = /d' ;;
+    invalid-stack)
+      uninstall_selection_key="stacks.$uninstall_missing_stack"
+      uninstall_config_edit="s/^$uninstall_missing_stack = false$/$uninstall_missing_stack = \"invalid\"/"
+      ;;
+  esac
+  sed "$uninstall_config_edit" "$tmp_dir/uninstall-valid.toml" >"$uninstall_config"
+  while IFS= read -r uninstall_target; do
+    cp "$tmp_dir/uninstall-file.expected" "$uninstall_target"
+  done <<<"$uninstall_main_listing"
+  assert_uninstall_selection_rejected "$uninstall_selection_key" managed
+  assert_uninstall_selection_rejected "$uninstall_selection_key" apply --exclude=scripts "$uninstall_main_file"
+  cmp -s "$uninstall_main_file" "$tmp_dir/uninstall-file.expected" || fail_test 'strict apply changed a fixture'
+  for uninstall_bucket in scriptState entryState; do
+    with_uninstall_fixture chezmoi --source="$repo_root" state set \
+      --bucket="$uninstall_bucket" --key=smoke --value='{"seeded":true}'
+  done
+  cp "$uninstall_config" "$tmp_dir/uninstall-invalid.toml"
+  uninstall_preview="$(with_uninstall_fixture bash "$script_dir/uninstall.sh" 2>&1)"
+  assert_file_contains <(printf '%s\n' "$uninstall_preview") "$uninstall_inventory_warning"
+  assert_file_contains <(printf '%s\n' "$uninstall_preview") "First-run backups stay in $(printf '%q' "$uninstall_overlay_backups")."
+  assert_file_not_contains <(printf '%s\n' "$uninstall_preview") "remove directory (whitelist): $uninstall_overlay_backups"
+  assert_first_run_backup_preserved "$uninstall_overlay_backups"
+  while IFS= read -r uninstall_target; do
+    assert_file_contains <(printf '%s\n' "$uninstall_preview") "$plain_would_label remove file: $uninstall_target"
+    cmp -s "$uninstall_target" "$tmp_dir/uninstall-file.expected" || fail_test 'preview changed a managed fixture'
+  done <<<"$uninstall_main_listing"
+  [[ -z "$(find "$uninstall_overlay_state_home" -name '*.tgz')" ]] || fail_test 'preview created an archive'
+  with_uninstall_fixture bash "$script_dir/uninstall.sh" --confirm >"$uninstall_log" 2>&1
+  assert_file_contains "$uninstall_log" "$uninstall_inventory_warning"
+  assert_file_contains "$uninstall_log" "$uninstall_recovery_hint"
+  assert_file_contains "$uninstall_log" "First-run backups stay in $(printf '%q' "$uninstall_overlay_backups")."
+  assert_first_run_backup_preserved "$uninstall_overlay_backups"
+  cmp -s "$uninstall_config" "$tmp_dir/uninstall-invalid.toml" || fail_test 'uninstall changed saved selection data'
+  uninstall_archive="$(find "$uninstall_overlay_state_home" -name managed-files.tgz)"
+  tar -tzf "$uninstall_archive" 2>/dev/null | sed 's|^/||' >"$tmp_dir/uninstall-archive-list"
+  while IFS= read -r uninstall_target; do
+    [[ ! -e "$uninstall_target" ]] || fail_test "uninstall left a managed file with $uninstall_selection: $uninstall_target"
+    grep -Fxq "${uninstall_target#/}" "$tmp_dir/uninstall-archive-list" \
+      || fail_test "uninstall archive omitted a managed file with $uninstall_selection: $uninstall_target"
+  done <<<"$uninstall_main_listing"
+  for uninstall_bucket in scriptState entryState; do
+    [[ "$(with_uninstall_fixture chezmoi --source="$repo_root" state get-bucket --bucket="$uninstall_bucket")" == '{}' ]] \
+      || fail_test "uninstall with $uninstall_selection did not clear $uninstall_bucket"
+  done
+done
+while IFS= read -r overlay_fixture; do
+  if [[ "$overlay_fixture" == "$uninstall_bootstrap_env" ]]; then
+    assert_file_contains "$overlay_fixture" "export XDG_STATE_HOME="
+  else
+    assert_file_contains "$overlay_fixture" '# keep overlay'
+  fi
+done <<<"$overlay_fixture_listing"
+
+# The no-backup run must preserve both first-run backup roots.
+find "$uninstall_overlay_state_home" -name '*.tgz' | sort >"$tmp_dir/uninstall-backups-before"
+sed '/^\[data.stacks\]/,$s/ = false$/ = true/' "$tmp_dir/uninstall-valid.toml" >"$uninstall_config"
 uninstall_data_home="$tmp_dir/uninstall-go-on-data"
 with_uninstall_fixture run_completion_installer "$uninstall_data_home" \
   install "$uninstall_completion_platform" "$completion_manifest" >/dev/null
 printf 'managed fixture without backup\n' >"$uninstall_main_file"
-for uninstall_bucket in scriptState entryState; do
-  with_uninstall_fixture chezmoi --source="$repo_root" state set \
-    --bucket="$uninstall_bucket" --key=smoke --value='{"seeded":true}'
-done
-with_uninstall_fixture bash "$script_dir/uninstall.sh" --confirm --no-backup >"$uninstall_log"
+with_uninstall_fixture chezmoi --source="$repo_root" state set \
+  --bucket=scriptState --key=smoke --value='{"seeded":true}'
+with_uninstall_fixture bash "$script_dir/uninstall.sh" --confirm --no-backup >"$uninstall_log" 2>&1
+assert_file_contains "$uninstall_log" "First-run backups stay in $(printf '%q' "$uninstall_overlay_backups")."
+assert_first_run_backup_preserved "$uninstall_overlay_backups"
+assert_first_run_backup_preserved "$uninstall_first_run_backups"
+assert_file_not_contains "$uninstall_log" "$uninstall_inventory_warning"
+assert_file_contains "$uninstall_log" "Re-run chezmoi apply to restore the baseline."
+assert_file_not_contains "$uninstall_log" "$uninstall_recovery_hint"
 assert_file_contains "$uninstall_custom_plugin" '# keep existing custom plugin'
 assert_file_contains "$uninstall_log" "$plain_skip_label backup (--no-backup)"
 assert_file_not_contains "$uninstall_log" "$plain_ok_label backed-up"
+assert_file_contains "$uninstall_log" "$plain_ok_label reset main chezmoi state bucket: scriptState"
+assert_file_contains "$uninstall_log" "$plain_skip_label main chezmoi state bucket already absent: entryState"
 [[ ! -e "$uninstall_main_file" ]] || fail_test "--no-backup did not remove the managed fixture"
 [[ -z "$(find "$uninstall_data_home" -type f)" ]] \
   || fail_test "confirmed Go-on uninstall left owned completions"
-find "$uninstall_state_home" -name '*.tgz' | sort >"$tmp_dir/uninstall-backups-after"
+find "$uninstall_overlay_state_home" -name '*.tgz' | sort >"$tmp_dir/uninstall-backups-after"
 cmp -s "$tmp_dir/uninstall-backups-before" "$tmp_dir/uninstall-backups-after" \
   || fail_test "--no-backup changed the backup inventory"
 for uninstall_bucket in scriptState entryState; do
   [[ "$(with_uninstall_fixture chezmoi --source="$repo_root" state get-bucket --bucket="$uninstall_bucket")" == '{}' ]] \
     || fail_test "--no-backup did not clear $uninstall_bucket"
 done
+[[ "$(with_uninstall_fixture chezmoi --source="$repo_root" state get-bucket --bucket=smokePreserved)" == *seeded* ]] \
+  || fail_test "--no-backup reset an unrelated state bucket"
+
+# The state root can reach the font directory through a different pathname.
+uninstall_data_home="$tmp_dir/uninstall-data"
+mkdir -p "$uninstall_owned_directory"
+touch "$uninstall_font_marker"
+uninstall_font_alias="$tmp_dir/uninstall-font-alias"
+ln -s "$uninstall_owned_directory" "$uninstall_font_alias"
+printf 'export XDG_STATE_HOME=%q\n' "$uninstall_font_alias" >"$uninstall_bootstrap_env"
+# shellcheck disable=SC2016
+uninstall_nested_backups="$(with_uninstall_fixture bash -c \
+  'source "$1"; first_run_backup_root' _ "$script_dir/common.sh")"
+mkdir -p "$uninstall_nested_backups/fixture"
+cp "$tmp_dir/uninstall-file.expected" "$uninstall_nested_backups/fixture/original"
+uninstall_nested_skip="font directory contains the first-run backup root $uninstall_nested_backups: $uninstall_owned_directory"
+with_uninstall_fixture bash "$script_dir/uninstall.sh" >"$uninstall_log" 2>&1
+assert_file_contains "$uninstall_log" "$plain_would_label skip $uninstall_nested_skip"
+assert_file_not_contains "$uninstall_log" "remove directory (whitelist): $uninstall_owned_directory"
+assert_first_run_backup_preserved "$uninstall_nested_backups"
+with_uninstall_fixture bash "$script_dir/uninstall.sh" --confirm --no-backup >"$uninstall_log" 2>&1
+assert_file_contains "$uninstall_log" "$plain_skip_label $uninstall_nested_skip"
+assert_first_run_backup_preserved "$uninstall_nested_backups"
+
+# A marked symlink directory and a real directory with a symlink marker are unowned.
+printf 'export XDG_STATE_HOME=%q\n' "$uninstall_overlay_state_home" >"$uninstall_bootstrap_env"
+uninstall_link_target="$tmp_dir/uninstall-font-link-target"
+mv "$uninstall_owned_directory" "$uninstall_link_target"
+ln -s "$uninstall_link_target" "$uninstall_owned_directory"
+with_uninstall_fixture bash "$script_dir/uninstall.sh" --confirm --no-backup >"$uninstall_log" 2>&1
+[[ -L "$uninstall_owned_directory" ]] || fail_test 'uninstall removed a symlink font directory'
+rm "$uninstall_owned_directory"
+mv "$uninstall_link_target" "$uninstall_owned_directory"
+rm "$uninstall_font_marker"
+ln -s "$tmp_dir/uninstall-file.expected" "$uninstall_font_marker"
+with_uninstall_fixture bash "$script_dir/uninstall.sh" --confirm --no-backup >"$uninstall_log" 2>&1
+[[ -L "$uninstall_font_marker" ]] || fail_test 'uninstall removed a directory with a symlink font marker'
+assert_first_run_backup_preserved "$uninstall_nested_backups"

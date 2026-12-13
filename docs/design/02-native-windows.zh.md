@@ -196,7 +196,7 @@ hook 20 的设备策略规则停止 apply。
 - 注册表值变更时，广播带有 `Environment` 的 `WM_SETTINGCHANGE`。已经在运行、且不处理该通知的应用，要重启后才能看到变更。
 - 不修改机器 `Path`，因为它需要提权。
 - 不持久化 `GOPATH` 或 `GOBIN`，因为它们的值与 Go 的默认值相同。
-- 卸载预览列出用户 `Path` 中仍存在的已记录条目。执行卸载时，每个记录只移除一条完全相同的条目，并删除记录文件。保留首次 apply 前已存在的同路径条目，以及所有其他条目。卸载不恢复整个 `Path` 的旧快照。
+- 卸载预览列出用户 `Path` 中仍存在的已记录条目。执行卸载时，每个记录只移除一条完全相同的条目。如果受管的 `~/.local/bin` 目录非空，默认保留对应条目。传入 `-RemoveNonEmptyBinPath` 可移除该条目。记录文件只保存保留的条目。没有受管条目时，卸载会删除记录文件。首次 apply 前已有的条目及其他用户条目会保留。
 - 用户 `Path` 缺少根据实际生效的 Go 栈选项确定的上述必需目录中的任意一个时，`check.ps1` 失败，包括首次 apply 前已有条目所指的目录。归属记录只决定卸载可以移除哪些条目，不决定要检查哪些目录。
 - `Path` 的写入、读取和卸载辅助函数把注册表目标作为显式参数。smoke test 传入 fixture 目标并模拟变更通知，因为临时 home 不会隔离 `HKCU`。真实 apply job 检查并恢复 runner 账户的用户 `Path`。
 - profile 保留自己的 `PATH` 设置。它决定 PowerShell 会话中的顺序，且不依赖持久化条目。
@@ -378,10 +378,10 @@ WinGet 将清单要求的用户范围应用到 Oh My Posh MSIX。
 - 将字体复制到 `%LOCALAPPDATA%\Microsoft\Windows\Fonts`。在 `HKCU\Software\Microsoft\Windows NT\CurrentVersion\Fonts` 下为每个字面写入完整文件路径，值类型为字符串。字体为当前用户持久注册。如果当前会话无法使用字体，注销并重新登录。[Microsoft 字体安装器实现](https://github.com/microsoft/winget-cli/blob/master/src/AppInstallerCommonCore/Fonts.cpp)、[FontLab 用户级注册表实现](https://github.com/fontlaborg/fontlift-win-cli/blob/main/src/sys_utils.cpp)。
 - 启用 `desktopBaseline` 时，hook 00、hook 22 和检查器要求目标目录的 `AppData/Local` 与实际生效的 LocalAppData 一致。它们还要求在 `PATH` 上找到 `wt.exe` 或 `WindowsTerminal.exe`。Windows 11 通常自带 Terminal。禁用别名时，需在 `PATH` 上提供可执行文件。
 - 检查器要求每个字面的文件和注册项都存在。它解析已部署的 JSON，并验证 fragment 为 PowerShell 7 配置清单中的字体族。
-- `desktopBaseline` 为 false 或缺省时，fragment 模板渲染为空，chezmoi 在 apply 时删除该文件。卸载也会移除受管 fragment。[Chezmoi 模板行为](https://www.chezmoi.io/reference/templates/)
+- `desktopBaseline` 为 false 时，fragment 模板渲染为空，chezmoi 在 apply 时删除该文件。`desktopBaseline` 缺失或类型不是布尔值时，apply 会停止。卸载也会移除受管 fragment。[Chezmoi 模板行为](https://www.chezmoi.io/reference/templates/)
 - hook 22 在写入字体文件或新增注册值之前，将对应归属写入 `%LOCALAPPDATA%\oh-my-devenv\fonts.json`。已有的匹配文件和注册值保留原归属。遇到冲突的非受管文件或注册值时，字体安装停止。若非受管文件冲突，请删除或重命名该文件后重新 apply。检查器会校验已有的归属记录。安装、检查和卸载使用共享的路径规范化逻辑来比较注册表路径。
 - 卸载预览并移除已记录的字体文件，以及仍指向这些文件的已记录 HKCU 注册值。文件和注册值分别清理。没有剩余受管项时，删除归属记录。若有项移除失败，归属记录仅保留剩余的受管项，并汇总报告错误。若字体被占用，请关闭使用它的应用后重试卸载。
-- 卸载保留 WinGet 包、mise、mise 管理的运行时以及 Go 和 uv 工具。此规则沿用 Unix，因为 Git 等软件包可能已安装并由其他应用共享。Windows 保留首次运行备份。默认情况下，Unix 确认卸载时先将首次运行备份目录归档到删除前备份，再移除原目录。使用 `--confirm --no-backup` 时，卸载会移除原目录，但不创建该归档。
+- 卸载保留 WinGet 包、mise、mise 管理的运行时以及 Go 和 uv 工具。此规则沿用 Unix，因为 Git 等软件包可能已安装并由其他应用共享。两个卸载器均在原位保留首次运行备份。Unix 使用 `--confirm --no-backup` 时也会保留首次运行备份。
 
 ## 12. 本地 Overlay
 

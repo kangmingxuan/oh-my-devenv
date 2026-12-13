@@ -48,6 +48,16 @@ versioning and release policy lives in
   Merge the examples into existing local files manually.
 - Resolve the Unix uninstall script from the chezmoi source directory in the
   reference guide.
+- Keep Unix first-run backups in place during uninstall, including with
+  `--confirm --no-backup`.
+- Allow both uninstallers to enumerate managed targets from the current
+  repository inventory when a missing or invalid saved selection blocks
+  `chezmoi managed`.
+- Keep an owned Windows `%USERPROFILE%\.local\bin` entry on the user `Path`
+  while the directory is non-empty. Pass `-RemoveNonEmptyBinPath` to remove
+  the entry.
+- The uninstall fixes leave `common.sh` and `common.ps1` untouched, preserving
+  the hashes used by hooks that depend on these files.
 
 ## [0.13.0] - 2026-12-09
 

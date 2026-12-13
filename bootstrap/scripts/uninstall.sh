@@ -12,6 +12,8 @@ repo_root="$(cd "$script_dir/../.." && pwd)"
 source "$script_dir/common.sh"
 # shellcheck disable=SC1091
 source "$script_dir/desktop-font.sh"
+# shellcheck disable=SC1091
+source "$script_dir/stack-selection.sh"
 
 oh_my_zsh_dir="$(oh_my_devenv_oh_my_zsh_dir)"
 oh_my_zsh_dir_quoted="$(printf '%q' "$oh_my_zsh_dir")"
@@ -23,6 +25,7 @@ usage() {
   log_info "--no-backup: skip the pre-delete tarball with --confirm."
   log_info "The source checkout and installed packages, mise shims, and Go and uv tools stay in place."
   log_info "Oh My Zsh stays in $oh_my_zsh_dir_quoted."
+  log_info "First-run backups stay in place, including with --no-backup."
   log_phase_done
 }
 
@@ -70,14 +73,28 @@ report_uninstall_skip() {
 }
 
 is_whitelist_dir() {
-  case "$1" in
-    "$(maple_mono_font_dir)" | \
-      "$(first_run_backup_root)")
-      return 0
-      ;;
-  esac
+  local marker
+  marker="$(maple_mono_font_marker)"
+  [[ "$1" == "$(maple_mono_font_dir)" && ! -L "$1" && -d "$1" && ! -L "$marker" && -f "$marker" ]]
+}
 
-  return 1
+can_remove_whitelist_dir() {
+  local font_path backup_path
+  if ! is_whitelist_dir "$1"; then
+    report_uninstall_skip "directory is not an owned whitelist directory: $1"
+    return 1
+  fi
+  if [[ ! -d "$first_run_backups" ]]; then return 0; fi
+  if ! font_path="$(cd -P -- "$1" && pwd -P)" ||
+    ! backup_path="$(cd -P -- "$first_run_backups" && pwd -P)"; then
+    report_uninstall_skip "cannot resolve the font directory and first-run backup root: $1"
+    return 1
+  fi
+  if [[ "$backup_path" == "$font_path" || "$backup_path" == "$font_path/"* ||
+    "$first_run_backups" == "$1/"* ]]; then
+    report_uninstall_skip "font directory contains the first-run backup root $first_run_backups: $1"
+    return 1
+  fi
 }
 
 # Print one path per line, longest first, so nested files disappear before
@@ -102,27 +119,53 @@ list_owned_completions() {
     "$repo_root/bootstrap/manifests/shell/completions.txt"
 }
 
-candidates="$(
-  chezmoi --source="$repo_root" managed \
-    --include=files,symlinks \
-    --path-style=absolute \
-    --format=
-)" || {
-  log_error "chezmoi managed failed."
-  exit 1
+list_managed_files() {
+  local diagnostic diagnostic_file stack known_stacks stack_json
+  local -a managed=(managed '--include=files,symlinks' --path-style=absolute --format=)
+  local -a selections=()
+
+  diagnostic_file="$(mktemp)" || return 1
+  if candidates="$(chezmoi --source="$repo_root" "${managed[@]}" 2>"$diagnostic_file")"; then
+    cat "$diagnostic_file" >&2
+    rm -f "$diagnostic_file"
+    return 0
+  fi
+  diagnostic="$(cat "$diagnostic_file")"
+  rm -f "$diagnostic_file"
+  case "$diagnostic" in
+    *"error calling fail: chezmoi configuration requires a boolean stacks."* | \
+      *"error calling fail: chezmoi configuration requires a boolean desktopBaseline."*) ;;
+    *)
+      log_error "chezmoi managed failed." "$diagnostic"
+      return 1
+      ;;
+  esac
+  known_stacks="$(read_known_stacks)" || return 1
+  while IFS= read -r stack; do
+    [[ -n "$stack" ]] || continue
+    selections+=("\"$stack\":true")
+  done <<<"$known_stacks"
+  stack_json="$(IFS=,; printf '%s' "${selections[*]-}")"
+  log_warn "The saved chezmoi configuration has missing or invalid selection keys. Uninstall is enumerating managed targets from the current repository inventory."
+  candidates="$(chezmoi --source="$repo_root" --override-data="{\"desktopBaseline\":true,\"stacks\":{$stack_json}}" "${managed[@]}")" || {
+    log_error "chezmoi managed failed with the current repository inventory."
+    return 1
+  }
+  selection_recovered=1
 }
+
+selection_recovered=0
+list_managed_files || exit 1
 completion_candidates="$(list_owned_completions)" || {
   log_error "shell completion inventory failed."
   exit 1
 }
 candidates+=$'\n'"$completion_candidates"
 
-if [[ -f "$(maple_mono_font_marker)" ]]; then
-  candidates+=$'\n'"$(maple_mono_font_dir)"
-fi
-
-if [[ -d "$(first_run_backup_root)" ]]; then
-  candidates+=$'\n'"$(first_run_backup_root)"
+font_directory="$(maple_mono_font_dir)"
+first_run_backups="$(first_run_backup_root)"
+if is_whitelist_dir "$font_directory"; then
+  candidates+=$'\n'"$font_directory"
 fi
 
 rem_files=()
@@ -137,11 +180,9 @@ while IFS= read -r p; do
   fi
 
   if [[ -d "$p" ]]; then
-    if is_whitelist_dir "$p"; then
+    if can_remove_whitelist_dir "$p"; then
       if (( CONFIRM == 0 )); then log_would remove "directory (whitelist): $p"; fi
       rem_dirs+=("$p")
-    else
-      report_uninstall_skip "directory not on whitelist (manual cleanup if needed): $p"
     fi
     continue
   fi
@@ -164,6 +205,9 @@ done < <(local_overlay_existing_paths)
 
 if [[ -e "$oh_my_zsh_dir" || -L "$oh_my_zsh_dir" ]]; then
   log_info "Oh My Zsh stays in $oh_my_zsh_dir_quoted. Back up custom files before running rm -r -- $oh_my_zsh_dir_quoted"
+fi
+if [[ -e "$first_run_backups" || -L "$first_run_backups" ]]; then
+  log_info "First-run backups stay in $(printf '%q' "$first_run_backups"). Inspect the timestamped directories and copy any files you want to restore to their original paths."
 fi
 
 if (( CONFIRM == 0 )); then
@@ -197,7 +241,7 @@ if (( NO_BACKUP == 0 )); then
   fi
 
   for d in ${rem_dirs[@]+"${rem_dirs[@]}"}; do
-    [[ -d "$d" ]] || continue
+    can_remove_whitelist_dir "$d" || continue
     arc="$backup_root/tree-$(basename "$d").tgz"
     tar -czf "$arc" -C "$(dirname "$d")" "$(basename "$d")"
     log_ok backed-up "$arc"
@@ -225,7 +269,7 @@ for p in ${rem_files[@]+"${rem_files[@]}"}; do
 done
 
 for d in ${rem_dirs[@]+"${rem_dirs[@]}"}; do
-  if [[ -d "$d" ]]; then
+  if can_remove_whitelist_dir "$d"; then
     rm -rf "$d"
     log_ok removed "$d"
   fi
@@ -235,10 +279,20 @@ done
 # Reset run_once scriptState and run_onchange entryState for the install hooks.
 # The every-apply hook 60 does not depend on either bucket.
 for bucket in scriptState entryState; do
-  chezmoi --source="$repo_root" state delete-bucket --bucket="$bucket"
-  log_ok reset "main chezmoi state bucket: $bucket"
+  if state_result="$(chezmoi --source="$repo_root" state delete-bucket --bucket="$bucket" 2>&1)"; then
+    log_ok reset "main chezmoi state bucket: $bucket"
+  elif [[ "$state_result" == "chezmoi: bucket not found" ]]; then
+    log_skip "main chezmoi state bucket already absent: $bucket"
+  else
+    log_error "Could not reset main chezmoi state bucket: $bucket" "$state_result"
+    exit 1
+  fi
 done
 
 log_phase_done
 log_summary "Uninstall finished (--confirm). Source checkout kept."
-log_next "Re-run chezmoi apply to restore the baseline."
+if (( selection_recovered )); then
+  log_next "Run 'chezmoi init', then 'chezmoi apply' to restore the baseline."
+else
+  log_next "Re-run chezmoi apply to restore the baseline."
+fi
