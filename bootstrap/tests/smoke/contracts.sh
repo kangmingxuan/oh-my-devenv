@@ -18,6 +18,27 @@ for git_minimum_doc in README.md README.zh.md docs/01-onboarding.md \
   done <<<"$documented_git_versions"
 done
 
+smoke_phase "Checking bootstrap checkout defaults..."
+# The Unix installer owns these defaults. The standalone Windows installer
+# and the copyable init commands need their values before a checkout exists.
+bootstrap_default_branch="$(sed -n 's/^branch=//p' "$bootstrap_dir/install.sh")"
+bootstrap_default_repo="$(sed -n 's/^repo=//p' "$bootstrap_dir/install.sh")"
+[[ -n "$bootstrap_default_branch" && -n "$bootstrap_default_repo" ]] \
+  || fail_test 'Cannot read the Unix installer checkout defaults'
+[[ "$(sed -n "s/^[$]branch = '\\([^']*\\)'$/\\1/p" "$bootstrap_dir/install.ps1")" == "$bootstrap_default_branch" &&
+   "$(sed -n "s/^[$]repo = '\\([^']*\\)'$/\\1/p" "$bootstrap_dir/install.ps1")" == "$bootstrap_default_repo" ]] \
+  || fail_test 'Windows installer checkout defaults differ from the Unix installer'
+for bootstrap_doc in README.md README.zh.md docs/02-reference.md; do
+  documented_branches="$(sed -En 's/^chezmoi init --(apply|no-tty) --branch ([^ ]+).*/\2/p' "$repo_root/$bootstrap_doc" | sort -u)"
+  documented_repos="$(sed -En 's@^(chezmoi init --apply --branch [^ ]+ |  )(https://[^ ]+)( </dev/null)?$@\2@p' "$repo_root/$bootstrap_doc" | sort -u)"
+  [[ "$documented_branches" == "$bootstrap_default_branch" && "$documented_repos" == "$bootstrap_default_repo" ]] \
+    || fail_test "$bootstrap_doc HTTPS init examples differ from the Unix installer checkout defaults"
+done
+demo_dir="$repo_root/docs/assets/demo"
+[[ "$(sed -n 's@^      "\(https://[^"]*\)"$@\1@p' "$demo_dir/Dockerfile")" == "$bootstrap_default_repo" &&
+   "$(sed -n 's@^Type "chezmoi init --apply \(https://[^"]*\)"$@\1@p' "$demo_dir/demo.tape.tmpl")" == "$bootstrap_default_repo" ]] \
+  || fail_test 'README demo repository differs from the Unix installer'
+
 smoke_phase "Checking Bash 3.2 compatibility..."
 # All Bash code must run on macOS /bin/bash 3.2. Bash sources are discovered:
 # files with a Bash shebang or ShellCheck directive, Bash dotfiles, and Bash
@@ -56,11 +77,11 @@ assert_ci_needs_checks() {
   [[ "$actual" == "$expected" ]] \
     || fail_test "ci-needs-checks.sh printed $actual, expected $expected, for: $paths"
 }
-assert_ci_needs_checks false $'docs/02-reference.md\ndocs/design/README.md\n'
+assert_ci_needs_checks false $'docs/design/README.md\n'
 assert_ci_needs_checks true $'README.md\n'
 assert_ci_needs_checks true $'README.zh.md\n'
 assert_ci_needs_checks true $'docs/01-onboarding.md\n'
-assert_ci_needs_checks true $'docs/02-reference.md\nbootstrap/scripts/common.sh\n'
+assert_ci_needs_checks true $'docs/02-reference.md\n'
 assert_ci_needs_checks true $'docs/local-overlay-examples/README.md\n'
 assert_ci_needs_checks true $'docs/hook.sh\n'
 assert_ci_needs_checks true $'docs/dot_bashrc.md\n'

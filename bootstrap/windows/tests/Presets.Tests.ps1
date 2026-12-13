@@ -39,6 +39,11 @@ Describe 'Bootstrap preset reader' {
         [IO.File]::WriteAllText($presetPath, "preset`tdesktopBaseline`t$($names -join "`t")`nfixture`ttrue`tfalse`ttrue`tfalse`n")
         Get-PresetAnswer 'fixture' | Should -BeExactly 'Install desktop baseline=true,Install fixture Go=false,Install fixture Node=true,Install fixture other=false'
     }
+    It 'produces only the desktop answer for an empty stack inventory' {
+        [IO.File]::WriteAllText($stackPath, '')
+        [IO.File]::WriteAllText($presetPath, "preset`tdesktopBaseline`nfixture`tfalse`n")
+        Get-PresetAnswer 'fixture' | Should -BeExactly 'Install desktop baseline=false'
+    }
     It 'rejects an unknown preset' {
         { Get-PresetAnswer 'invalid-preset' } | Should -Throw '*Unknown preset*Valid presets*'
     }
@@ -77,13 +82,14 @@ Describe 'Bootstrap preset reader' {
             'id' { ($firstRow -creplace '^[^\t]+', 'INVALID') + "`n" }
         }
         [IO.File]::AppendAllText($presetPath, $Suffix)
+        $manifestSuffix = "*$([IO.Path]::DirectorySeparatorChar)$([IO.Path]::GetFileName($presetPath))"
         $expectedError = switch ($Invalid) {
-            { $_ -in 'CR', 'NUL' } { "${presetPath}: NUL or CR is not allowed." }
-            { $_ -in 'blank', 'duplicate', 'width', 'id' } { "${presetPath}: invalid or duplicate preset or wrong column count." }
-            'boolean' { "${presetPath}: invalid boolean in fixture." }
+            { $_ -in 'CR', 'NUL' } { "${manifestSuffix}: NUL or CR is not allowed." }
+            { $_ -in 'blank', 'duplicate', 'width', 'id' } { "${manifestSuffix}: invalid or duplicate preset or wrong column count." }
+            'boolean' { "${manifestSuffix}: invalid boolean in fixture." }
         }
         try { Get-PresetAnswer 'invalid-preset'; throw 'Expected invalid data to fail.' }
-        catch { $_.Exception.Message | Should -BeExactly $expectedError }
+        catch { $_.Exception.Message | Should -BeLikeExactly $expectedError }
     }
 }
 
@@ -113,13 +119,26 @@ Describe 'Bootstrap installer with a disposable checkout' {
         $fixture = Join-Path $TestDrive 'installer'
         $bin = Join-Path $fixture 'bin'
         $homeDir = Join-Path $fixture 'home'
+        $snapshot = Join-Path $fixture 'snapshot'
         $remote = Join-Path $fixture 'remote.git'
         $initLog = Join-Path $fixture 'init.log'
+        $branch = 'fixture-bootstrap'
+        $headless = 'fixture-headless'
         New-Item -ItemType Directory -Path $bin, $homeDir -Force | Out-Null
-        & git clone --bare --quiet $repository $remote
-        if ($LASTEXITCODE -ne 0) { throw 'Could not create the bare Git fixture.' }
-        & git "--git-dir=$remote" update-ref refs/heads/stable HEAD
+        & git clone --quiet $repository $snapshot
+        if ($LASTEXITCODE -ne 0) { throw 'Could not create the source fixture.' }
+        & git -C $snapshot switch -q -c $branch
         if ($LASTEXITCODE -ne 0) { throw 'Could not create the fixture branch.' }
+        $table = Join-Path $snapshot 'bootstrap/manifests/presets.tsv'
+        $header = Get-Content -LiteralPath $table | Where-Object { $_.StartsWith("preset`t") } | Select-Object -First 1
+        $answers = "`tfalse" * ($header.Split("`t").Count - 1)
+        [IO.File]::WriteAllText($table, "$header`n$headless$answers`n")
+        & git -C $snapshot add -- bootstrap/manifests/presets.tsv
+        if ($LASTEXITCODE -ne 0) { throw 'Could not stage the fixture preset.' }
+        & git -C $snapshot -c 'user.name=Smoke Fixture' -c user.email=fixture@example.invalid -c commit.gpgsign=false -c core.hooksPath=NUL commit -qm 'test: seed a headless fixture preset'
+        if ($LASTEXITCODE -ne 0) { throw 'Could not commit the fixture preset.' }
+        & git clone --bare --quiet $snapshot $remote
+        if ($LASTEXITCODE -ne 0) { throw 'Could not create the bare Git fixture.' }
         @'
 @echo off
 if "%1"=="source-path" (
@@ -146,8 +165,6 @@ exit /b 1
         $env:OH_MY_DEVENV_TEST_ALLOW_LOCAL_REPO = '1'
         $env:BOOTSTRAP_TEST_HOME = $homeDir
         $env:BOOTSTRAP_TEST_LOG = $initLog
-        $table = Join-Path $repository 'bootstrap/manifests/presets.tsv'
-        $firstPreset = @([IO.File]::ReadAllLines($table) | Where-Object { $_ -and -not $_.StartsWith('#') } | Select-Object -Skip 1)[0].Split("`t")[0]
     }
     AfterAll {
         $env:Path = $originalPath
@@ -156,16 +173,54 @@ exit /b 1
         $env:BOOTSTRAP_TEST_LOG = $originalTestLog
     }
     It 'previews without writing to the fixture home' {
-        & pwsh -NoProfile -File $installer -Repo $remote -Preset $firstPreset -DryRun 2>&1 | Out-Null
+        & pwsh -NoProfile -File $installer -Repo $remote -Branch $branch -Preset $headless -DryRun 2>&1 | Out-Null
         $LASTEXITCODE | Should -Be 0
         @(Get-ChildItem -LiteralPath $homeDir -Force).Count | Should -Be 0
         Test-Path -LiteralPath $initLog | Should -BeFalse
     }
+    It 'preserves session tools when WinGet adds a missing prerequisite' {
+        $portable = (New-Item -ItemType Directory -Path (Join-Path $fixture 'portable')).FullName
+        '@exit /b 0' | Set-Content -LiteralPath (Join-Path $portable 'git.cmd') -Encoding Ascii
+        '@exit /b 0' | Set-Content -LiteralPath (Join-Path $portable 'ssh.cmd') -Encoding Ascii
+        @'
+@echo off
+copy /y "%~dp0chezmoi.stub" "%~dp0chezmoi.cmd" > nul
+exit /b %errorlevel%
+'@ | Set-Content -LiteralPath (Join-Path $portable 'winget.cmd') -Encoding Ascii
+        @'
+@echo off
+set Path > "%~dp0path.log"
+exit /b 42
+'@ | Set-Content -LiteralPath (Join-Path $portable 'chezmoi.stub') -Encoding Ascii
+        $isolated = @{
+            Path = "$PSHOME;$portable;$portable;$env:SystemRoot\System32"
+            HOME = $homeDir
+            USERPROFILE = $homeDir
+            XDG_DATA_HOME = Join-Path $homeDir '.local/share'
+            XDG_CONFIG_HOME = Join-Path $homeDir '.config'
+            XDG_CACHE_HOME = Join-Path $homeDir '.cache'
+        }
+        $saved = @{}
+        try {
+            foreach ($key in $isolated.Keys) {
+                $saved[$key] = [Environment]::GetEnvironmentVariable($key, 'Process')
+                [Environment]::SetEnvironmentVariable($key, $isolated[$key], 'Process')
+            }
+            $expectedPath = & {
+                . (Join-Path $repository 'bootstrap/windows/common.ps1')
+                (Get-HookPath) -join [IO.Path]::PathSeparator
+            }
+            $output = & (Join-Path $PSHOME 'pwsh.exe') -NoProfile -File $installer -Repo (Join-Path $fixture 'missing.git') -Branch $branch 2>&1 | Out-String
+            $LASTEXITCODE | Should -Be 1
+            $output | Should -Match 'Could not resolve chezmoi source'
+            $pathRecord = Get-Content -LiteralPath (Join-Path $portable 'path.log') | Where-Object { $_ -match '^Path=' }
+            ($pathRecord -ireplace '^Path=', '') | Should -BeExactly $expectedPath
+        } finally {
+            foreach ($key in $saved.Keys) { [Environment]::SetEnvironmentVariable($key, $saved[$key], 'Process') }
+        }
+    }
     It 'clones and passes answers to init, then refuses an existing config' {
-        # Choose a non-desktop row so this test does not depend on the CI host's desktop.
-        $rows = @([IO.File]::ReadAllLines($table) | Where-Object { $_ -and -not $_.StartsWith('#') } | Select-Object -Skip 1)
-        $headless = @($rows | Where-Object { $_.Split("`t")[1] -ceq 'false' })[0].Split("`t")[0]
-        & pwsh -NoProfile -File $installer -Repo $remote -Preset $headless -Name Fixture -Email fixture@example.invalid 2>&1 | Out-Null
+        & pwsh -NoProfile -File $installer -Repo $remote -Branch $branch -Preset $headless -Name Fixture -Email fixture@example.invalid 2>&1 | Out-Null
         $LASTEXITCODE | Should -Be 0
         $initArguments = [IO.File]::ReadAllText($initLog)
         $initArguments | Should -Match '--promptBool.*--apply'
@@ -184,11 +239,11 @@ exit /b 1
         $config = Join-Path $homeDir '.config/chezmoi/chezmoi.toml'
         New-Item -ItemType Directory -Path (Split-Path $config) -Force | Out-Null
         [IO.File]::WriteAllText($config, 'sentinel')
-        $output = & pwsh -NoProfile -File $installer -Repo $remote -Preset $headless 2>&1 | Out-String
+        $output = & pwsh -NoProfile -File $installer -Repo $remote -Branch $branch -Preset $headless 2>&1 | Out-String
         $LASTEXITCODE | Should -Be 1
         $output | Should -Match 'seeds first-time initialization only'
         [IO.File]::ReadAllText($config) | Should -BeExactly 'sentinel'
-        $output = & pwsh -NoProfile -File $installer -Repo (Join-Path $fixture 'other.git') 2>&1 | Out-String
+        $output = & pwsh -NoProfile -File $installer -Repo (Join-Path $fixture 'other.git') -Branch $branch 2>&1 | Out-String
         $LASTEXITCODE | Should -Be 1
         $output | Should -Match 'different origin'
     }

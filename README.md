@@ -53,7 +53,8 @@
 
 From a reviewed checkout, `bash bootstrap/install.sh --dry-run --preset '<preset>'`
 previews the bootstrap. Remove `--dry-run` to install missing prerequisites,
-check out `stable`, and run `chezmoi init --apply`. On Windows, use
+check out the branch shown in the preview, and run `chezmoi init --apply`.
+On Windows, use
 `pwsh -NoProfile -File bootstrap/install.ps1 -DryRun -Preset '<preset>'` and remove
 `-DryRun` to run it. See the [bootstrap reference](docs/02-reference.md#bootstrap-presets)
 for options and preset ownership.

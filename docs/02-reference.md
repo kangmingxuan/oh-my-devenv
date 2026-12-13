@@ -17,8 +17,8 @@ change saved choices.
 
 Run `bash bootstrap/install.sh --help` for the Unix options. Run
 `pwsh -NoProfile -File bootstrap/install.ps1 -Help` for the Windows options.
-Both accept a preset, branch, repository URL, Git author name and email. The
-default branch is `stable`. Use `--dry-run` or `-DryRun` to preview without
+Both accept a preset, branch, repository URL, Git author name and email. Use
+`--dry-run` or `-DryRun` to see the selected repository and branch without
 installing packages, cloning, or writing to the home directory. The installer
 checks an existing source checkout's origin, branch, and cleanliness. It
 installs missing bootstrap prerequisites and then delegates to chezmoi hooks.

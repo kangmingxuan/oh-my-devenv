@@ -9,7 +9,7 @@ function Get-PresetAnswer {
     if ($content.Contains("`0") -or $content.Contains("`r")) { throw "${path}: NUL or CR is not allowed." }
     $known = @(Get-KnownStack)
     $stackPath = Join-Path $PSScriptRoot '../manifests/stacks.txt'
-    $stackRows = ([IO.File]::ReadAllText($stackPath) -creplace '\n\z', '').Split("`n")
+    $stackRows = [IO.File]::ReadAllLines($stackPath)
     $prompts = @('Install desktop baseline') + @($stackRows | ForEach-Object { $_.Split("`t")[1] })
     $expected = @('preset', 'desktopBaseline') + $known
     $rows = @((($content -creplace '\n\z', '').Split("`n")) | Where-Object { -not $_.StartsWith('#') })

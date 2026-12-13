@@ -39,6 +39,7 @@ function Assert-Checkout([string]$SourceDir, [string]$Repo, [string]$Branch) {
         throw "Checkout $SourceDir has a different origin, branch, or uncommitted changes. Inspect it before retrying."
     }
 }
+# Keep these defaults in sync with bootstrap/install.sh.
 $branch = 'stable'
 $repo = 'https://github.com/kangmingxuan/oh-my-devenv.git'
 $preset = ''; $name = ''; $email = ''; $dryRun = $false; $showHelp = $false
@@ -111,7 +112,14 @@ try {
         Invoke-Checked $winget.Source $installArgs
     }
     if ($missing.Count) {
-        $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + [IO.Path]::PathSeparator + [Environment]::GetEnvironmentVariable('Path', 'User')
+        # Match Get-HookPath before the checkout is available.
+        $parts = @(
+            $env:Path
+            [Environment]::GetEnvironmentVariable('Path', 'Machine')
+            [Environment]::GetEnvironmentVariable('Path', 'User')
+        )
+        $entries = $parts -split [IO.Path]::PathSeparator | Where-Object { $_ } | Select-Object -Unique
+        $env:Path = $entries -join [IO.Path]::PathSeparator
     }
     foreach ($tool in @('git', 'chezmoi')) { if (-not (Get-Command $tool -CommandType Application -ErrorAction SilentlyContinue)) { throw "$tool was not found on PATH after installation. Open a new terminal and retry." } }
     & git check-ref-format --branch $branch *> $null
