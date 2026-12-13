@@ -10,26 +10,6 @@ prepend_path() {
   esac
 }
 
-xdg_helper="$HOME/.local/share/oh-my-devenv/xdg.sh"
-if [[ -f "$xdg_helper" ]]; then
-  # shellcheck source=../share/oh-my-devenv/xdg.sh
-  source "$xdg_helper"
-  shims="$(XDG_DATA_HOME="$(oh_my_devenv_resolve_xdg_data_home)" oh_my_devenv_mise_shims_dir)"
-  if [[ "$OSTYPE" == darwin* ]] && brew_bin="$(oh_my_devenv_brew_command)"; then
-    prepend_path "${brew_bin%/*}"
-  fi
-else
-  # Before the helper has been deployed, resolve the standard user paths.
-  shims="${MISE_SHIMS_DIR:-${MISE_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/mise}/shims}"
-  if [[ "$OSTYPE" == darwin* ]]; then
-    prepend_path /usr/local/bin
-    prepend_path /opt/homebrew/bin
-  fi
-fi
-prepend_path "$shims"
-prepend_path "$HOME/.local/bin"
-export PATH
-
 # Inspect the binding and keep the original argument vector for the dispatcher.
 config_args=()
 head_arg="${1:-}"
@@ -58,6 +38,21 @@ if [[ -z "$head_arg" ]]; then
   printf 'Usage: omd [--config <path>] <command> (see omd --help)\n' >&2
   exit 2
 fi
+
+xdg_helper="$HOME/.local/share/oh-my-devenv/xdg.sh"
+if [[ ! -f "$xdg_helper" || -L "$xdg_helper" ]]; then
+  printf 'Expected a regular managed helper at "%s". Run chezmoi apply.\n' "$xdg_helper" >&2
+  exit 1
+fi
+# shellcheck source=../share/oh-my-devenv/xdg.sh
+source "$xdg_helper"
+shims="$(XDG_DATA_HOME="$(oh_my_devenv_resolve_xdg_data_home)" oh_my_devenv_mise_shims_dir)"
+if [[ "$OSTYPE" == darwin* ]] && brew_bin="$(oh_my_devenv_brew_command)"; then
+  prepend_path "${brew_bin%/*}"
+fi
+prepend_path "$shims"
+prepend_path "$HOME/.local/bin"
+export PATH
 
 source_dir=
 if chezmoi_bin="$(type -P -- "${CHEZMOI_EXECUTABLE:-chezmoi}")" &&

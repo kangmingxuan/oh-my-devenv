@@ -43,6 +43,14 @@ versioning and release policy lives in
   load it. Ensure the native `pwsh` that matches the Windows architecture is
   first on PATH when you run chezmoi.
 
+### Fixed
+
+- Make `omd where` report the first-run backup root from the selected
+  chezmoi configuration on Unix and Windows. Unix `omd uninstall` also
+  uses the configured state directory. If a launcher cannot find its
+  managed environment helper, it prints the path and asks you to run
+  `chezmoi apply`.
+
 ### Removed
 
 - Remove OrbStack from the macOS desktop baseline in

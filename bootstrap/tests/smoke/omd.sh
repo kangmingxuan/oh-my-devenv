@@ -65,6 +65,17 @@ STUB
     fi
   }
 
+  helper="$omd_xdg_data/oh-my-devenv/xdg.sh"
+  mv "$helper" "$helper.saved"
+  omd_expect 1 where
+  assert_file_contains "$omd_fixture/stderr" "$helper"
+  assert_file_contains "$omd_fixture/stderr" 'chezmoi apply'
+  mkdir "$helper"
+  omd_expect 1 where
+  assert_file_contains "$omd_fixture/stderr" "$helper"
+  rmdir "$helper"
+  mv "$helper.saved" "$helper"
+
   omd_expect 0 --help
   assert_file_contains "$omd_fixture/stdout" 'omd overlay init <id>'
   assert_file_not_contains "$omd_fixture/stdout" 'restore'
@@ -278,6 +289,17 @@ STUB
   assert_file_contains "$omd_fixture/stdout" 'Uninstall preview'
   assert_file_contains "$omd_fixture/stdout" "$launcher"
   [[ -f "$launcher" ]] || fail_test 'preview removed omd'
+
+  omd_hook_state="$omd_fixture/state from scriptEnv"
+  printf '\n[scriptEnv]\nXDG_STATE_HOME = "%s"\n' "$omd_hook_state" >>"$alternate"
+  omd_expect 0 --config "$alternate" where
+  assert_file_contains "$omd_fixture/stdout" "backup_root: $omd_hook_state/chezmoi-first-run-backup"
+  printf '\n[scriptEnv]\nXDG_STATE_HOME = "%s"\n' "$omd_hook_state" >>"$omd_config"
+  mkdir -p "$omd_hook_state/chezmoi-first-run-backup"
+  omd_expect 0 uninstall
+  assert_file_contains "$omd_fixture/stdout" 'First-run backups stay in'
+  assert_file_contains "$omd_fixture/stdout" "$(printf '%q' "$omd_hook_state/chezmoi-first-run-backup")"
+
   omd_expect 0 uninstall --no-backup --confirm
   [[ ! -e "$launcher" && -f "$omd_home/.ssh/config.d/fragment.conf" && -x "$omd_bin/chezmoi" ]] ||
     fail_test 'omd uninstall did not remove itself and preserve unowned files'

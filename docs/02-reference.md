@@ -237,9 +237,14 @@ the SSH include directory. Review the new file and edit active placeholders
 before running `omd check`. To enable a Git hook, follow its registration
 instructions. See [Local overlay examples](local-overlay-examples/README.md).
 
-Use `--config <path>` or `--config=<path>` before the subcommand. Unix uninstall
-requires the same config file and destination as the uninstaller's default
-chezmoi context. For uninstall flags, see
+Use `--config <path>` or `--config=<path>` before the subcommand. `omd where`
+uses the selected configuration's `scriptEnv` for the first-run backup root.
+The setting is `OH_MY_DEVENV_WINDOWS_BACKUP_ROOT` on Windows or
+`XDG_STATE_HOME` on Unix. Unix `omd uninstall` also uses this state directory
+and requires the same config file and destination as the uninstaller's
+default chezmoi context. If the launcher reports a missing or invalid managed
+environment helper, run `chezmoi apply` with the intended configuration.
+For uninstall flags, see
 [Disposable environment reset](03-maintenance.md#disposable-environment-reset).
 Commands return `0` on success, `1` for an operational failure, or `2` for a
 usage error. Update, check, and uninstall forward the delegated exit status.

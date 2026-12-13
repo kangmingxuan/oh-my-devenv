@@ -46,7 +46,17 @@ function Get-OmdLocation {
     if ($paths.Count -ne 3 -or '' -in $paths) { throw 'Could not read the source, config, and destination from chezmoi.' }
     $source, $configPath, $destination = $paths
     $configExists = [IO.File]::Exists($configPath).ToString().ToLowerInvariant()
-    $backup = Get-HookBackupRoot -Destination $destination -HomeDirectory $HOME
+    $effectiveConfig = Invoke-NativeCommand -Executable $chezmoi.Source -Arguments ($configOption + @('dump-config', '--format=json'))
+    $scriptEnv = (ConvertFrom-Json -InputObject $effectiveConfig.Stdout -AsHashtable).scriptEnv
+    $originalBackupRoot = $env:OH_MY_DEVENV_WINDOWS_BACKUP_ROOT
+    try {
+        if ($null -ne $scriptEnv -and $scriptEnv.Contains('OH_MY_DEVENV_WINDOWS_BACKUP_ROOT')) {
+            $env:OH_MY_DEVENV_WINDOWS_BACKUP_ROOT = $scriptEnv['OH_MY_DEVENV_WINDOWS_BACKUP_ROOT']
+        }
+        $backup = Get-HookBackupRoot -Destination $destination -HomeDirectory $HOME
+    } finally {
+        $env:OH_MY_DEVENV_WINDOWS_BACKUP_ROOT = $originalBackupRoot
+    }
     Assert-OmdGitRoot
     $head = Invoke-NativeCommand -Executable $git.Source -Arguments ($gitContext + @('symbolic-ref', '--quiet', '--short', 'HEAD')) -AllowFailure
     $branch = if ($head.ExitCode -eq 0) { $head.Stdout.TrimEnd("`r`n") } else { 'detached' }

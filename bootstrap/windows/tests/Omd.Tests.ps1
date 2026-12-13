@@ -17,24 +17,28 @@ Describe 'omd' {
         $dispatcher = Join-Path $checkout 'bootstrap/windows/omd.ps1'
         [IO.File]::Copy((Join-Path $source 'bootstrap/windows/omd.ps1'), $dispatcher, $true)
         $launcherPath = Join-Path $source 'dot_local/bin/omd.ps1'
+        $environmentHelper = Join-Path $homeDirectory '.config/oh-my-devenv/powershell/environment.ps1'
+        [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($environmentHelper))
+        [IO.File]::Copy((Join-Path $source 'dot_config/oh-my-devenv/powershell/environment.ps1'), $environmentHelper)
         $config = Join-Path $TestDrive 'chezmoi [omd] config.json'
         $backup = Join-Path $TestDrive 'first-run backups'
-        $configData = @{ sourceDir = $checkout; destDir = $homeDirectory }
+        $configData = @{
+            sourceDir = $checkout
+            destDir = $homeDirectory
+            scriptEnv = @{ OH_MY_DEVENV_WINDOWS_BACKUP_ROOT = $backup }
+        }
         [IO.File]::WriteAllText($config, (ConvertTo-Json -InputObject $configData -Compress))
         $runner = Join-Path $TestDrive 'run-core.ps1'
         [IO.File]::WriteAllText($runner, @'
 Set-StrictMode -Version Latest
 $command = ConvertFrom-Json -InputObject $env:OMD_TEST_ARGUMENTS -NoEnumerate
-if ($env:OMD_TEST_ENTRY -ceq $env:OMD_TEST_DISPATCHER) {
-    Set-Variable -Name HOME -Value $env:OMD_TEST_HOME -Force
-}
 & $env:OMD_TEST_ENTRY @command
 exit $LASTEXITCODE
 '@)
         $testEnvironment = @{
-            OMD_TEST_HOME = $homeDirectory
-            OMD_TEST_DISPATCHER = $dispatcher
-            OH_MY_DEVENV_WINDOWS_BACKUP_ROOT = $backup
+            HOME = $homeDirectory
+            USERPROFILE = $homeDirectory
+            OH_MY_DEVENV_WINDOWS_BACKUP_ROOT = $null
             NO_COLOR = '1'
         }
 
@@ -116,6 +120,24 @@ exit $LASTEXITCODE
         (Invoke-TestOmd -Launcher -Command @("--config=$emptyConfig", '-h')).ExitCode | Should -Be 0
     }
 
+    It 'requires a regular managed environment helper' {
+        $saved = "$environmentHelper.saved"
+        [IO.File]::Move($environmentHelper, $saved)
+        try {
+            $missing = Invoke-TestOmd -Launcher -Command @('--config', $config, 'where')
+            $missing.ExitCode | Should -Be 1
+            $missing.Stderr | Should -Match ([regex]::Escape($environmentHelper))
+            $missing.Stderr | Should -Match 'chezmoi apply'
+            [void][IO.Directory]::CreateDirectory($environmentHelper)
+            $directory = Invoke-TestOmd -Launcher -Command @('--config', $config, 'where')
+            $directory.ExitCode | Should -Be 1
+            $directory.Stderr | Should -Match ([regex]::Escape($environmentHelper))
+        } finally {
+            if ([IO.Directory]::Exists($environmentHelper)) { [IO.Directory]::Delete($environmentHelper) }
+            [IO.File]::Move($saved, $environmentHelper)
+        }
+    }
+
     It 'preserves a joined config path when called through cmd.exe' -Skip:(-not $IsWindows) {
         $bin = [IO.Directory]::CreateDirectory((Join-Path $TestDrive 'launcher [omd] bin')).FullName
         [IO.File]::Copy($launcherPath, (Join-Path $bin 'omd.ps1'))
@@ -127,9 +149,11 @@ exit $LASTEXITCODE
         $result.ExitCode | Should -Be 0 -Because $result.Stderr
         $result.Stderr | Should -BeNullOrEmpty
         $result.Stdout.Replace('\', '/') | Should -Match ('(?m)^config: ' + [regex]::Escape($config.Replace('\', '/')) + '\r?$')
+        $result.Stdout | Should -Match ('(?m)^backup_root: ' + [regex]::Escape($backup) + '\r?$')
     }
 
     It 'forwards a dispatcher-only verb and preserves the caller Path on success and failure' {
+        Set-Variable -Name HOME -Value $homeDirectory -Force -Scope Local
         $sentinel = [IO.Directory]::CreateDirectory((Join-Path $TestDrive 'sentinel path')).FullName
         $emptySource = [IO.Directory]::CreateDirectory((Join-Path $TestDrive 'invalid future checkout')).FullName
         $emptyConfig = Join-Path $TestDrive 'invalid future config.json'
@@ -215,6 +239,21 @@ exit 0
         ConvertTo-PathKey ($rows[4].Substring('backup_root: '.Length)) | Should -BeExactly (ConvertTo-PathKey $backup)
         $rows | Should -Contain "branch: $expectedBranch"
         $rows[-1] | Should -Match $sha
+    }
+
+    It 'reports the selected alternate destination backup root from scriptEnv' {
+        $alternate = [IO.Directory]::CreateDirectory((Join-Path $TestDrive 'alternate where destination')).FullName
+        $alternateConfig = Join-Path $TestDrive 'alternate where config.json'
+        $alternateBackup = Join-Path $TestDrive 'alternate first-run backups'
+        $configData = @{
+            sourceDir = $checkout
+            destDir = $alternate
+            scriptEnv = @{ OH_MY_DEVENV_WINDOWS_BACKUP_ROOT = $alternateBackup }
+        }
+        [IO.File]::WriteAllText($alternateConfig, (ConvertTo-Json -InputObject $configData -Compress))
+        $result = Invoke-TestOmd -Launcher -Command @("--config=$alternateConfig", 'where')
+        $result.ExitCode | Should -Be 0 -Because $result.Stderr
+        $result.Stdout | Should -Match ('(?m)^backup_root: ' + [regex]::Escape($alternateBackup) + '\r?$')
     }
 
     It 'guards update and delegates once with the bound source and config' {

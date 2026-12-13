@@ -35,23 +35,20 @@ if ($arguments.Count -le $offset -or -not $arguments[$offset]) {
     exit 2
 }
 
+$environmentHelper = Join-Path $HOME '.config/oh-my-devenv/powershell/environment.ps1'
+if (-not [IO.File]::Exists($environmentHelper) -or
+    ([IO.File]::GetAttributes($environmentHelper) -band [IO.FileAttributes]::ReparsePoint)) {
+    [Console]::Error.WriteLine("Expected a regular managed helper at '$environmentHelper'. Run chezmoi apply.")
+    exit 1
+}
+
 $source = $null
 $dispatcher = $null
 $originalPath = $env:PATH
 try {
     try {
-        $environmentHelper = Join-Path $HOME '.config/oh-my-devenv/powershell/environment.ps1'
-        $hasHelper = [IO.File]::Exists($environmentHelper)
-        if ($hasHelper) {
-            . $environmentHelper
-            $managedPath = @(Get-ManagedProfilePathEntry)
-        } else {
-            $managedPath = @(
-                $localData = [Environment]::GetFolderPath('LocalApplicationData')
-                if ($localData) { Join-Path $localData 'mise/shims' }
-                Join-Path $HOME '.local/bin'
-            )
-        }
+        . $environmentHelper
+        $managedPath = @(Get-ManagedProfilePathEntry)
         $currentPath = @(
             $env:PATH
             [Environment]::GetEnvironmentVariable('Path', 'Machine')
@@ -59,11 +56,7 @@ try {
         )
         $env:PATH = (($managedPath + ($currentPath -split [IO.Path]::PathSeparator)) |
             Where-Object { $_ } | Select-Object -Unique) -join [IO.Path]::PathSeparator
-        $chezmoi = if ($hasHelper) {
-            Get-PathApplication -Name chezmoi -Optional
-        } else {
-            Get-Command -Name chezmoi -CommandType Application -TotalCount 1 -ErrorAction SilentlyContinue
-        }
+        $chezmoi = Get-PathApplication -Name chezmoi -Optional
         if ($chezmoi) {
             $source = & $chezmoi.Source @configOption source-path 2>$null
             if ($LASTEXITCODE -ne 0 -or $source -isnot [string] -or -not $source) {

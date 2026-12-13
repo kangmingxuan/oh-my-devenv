@@ -63,6 +63,17 @@ resolve_chezmoi() {
   if [[ "$chezmoi_bin" != /* ]]; then chezmoi_bin="$PWD/$chezmoi_bin"; fi
 }
 
+load_backup_state_home() {
+  local script_state
+  # The trailing dot distinguishes an explicit empty value from an absent key.
+  script_state="$(
+    "$chezmoi_bin" ${config_args[@]+"${config_args[@]}"} dump-config --format=json |
+      "$chezmoi_bin" ${config_args[@]+"${config_args[@]}"} execute-template --with-stdin \
+        '{{ with (mustFromJson .chezmoi.stdin).scriptEnv }}{{ if hasKey . "XDG_STATE_HOME" }}{{ index . "XDG_STATE_HOME" }}.{{ end }}{{ end }}'
+  )" || return 1
+  if [[ -n "$script_state" ]]; then export XDG_STATE_HOME="${script_state%.}"; fi
+}
+
 git_source() {
   git --no-optional-locks -C "$repo_root" "$@"
 }
@@ -81,6 +92,7 @@ show_location() {
     fail 'Could not read the source, config, and destination from chezmoi.'
   if [[ -f "$config_path" ]]; then config_exists=true; fi
   backup="$(
+    load_backup_state_home || exit 1
     # shellcheck source=common.sh
     source "$omd_script_dir/common.sh" >&2 || exit 1
     first_run_backup_root
@@ -297,6 +309,7 @@ run_uninstall() {
   # The wrapped uninstaller removes bootstrap-owned assets under HOME too.
   [[ "$default_context" == *" true" ]] || fail 'Uninstall requires the chezmoi destination to be HOME.'
 
+  load_backup_state_home || exit 1
   exec bash "$omd_script_dir/uninstall.sh" ${flags[@]+"${flags[@]}"}
 }
 
