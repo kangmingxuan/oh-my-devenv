@@ -56,7 +56,7 @@ check_config="$check_root/home/.config/chezmoi/chezmoi.toml"
 mkdir -p "$check_stub_bin" "$check_root/bootstrap/scripts" "$check_root/.chezmoitemplates" \
   "$check_root/dot_local/share/oh-my-devenv" "$check_root/home/.config/mise" "$check_root/home/.config/chezmoi" \
   "$check_root/home/.config/ghostty" "$check_root/home/Library/Fonts"
-cp "$script_dir"/{check,common,local-overlays,desktop-font,git-version,go-tools,stack-selection,uv-tools,install-uv-tools,install-agent-clis}.sh \
+cp "$script_dir"/{check,common,local-overlays,desktop-font,git-version,go-tools,stack-selection,uv-tools,install-go-tools,install-uv-tools,install-oh-my-zsh-assets,install-agent-clis}.sh \
   "$check_root/bootstrap/scripts/"
 cp -R "$repo_root/bootstrap/manifests" "$check_root/bootstrap/"
 check_go_manifest="$check_root/bootstrap/manifests/ecosystem/go-tools.txt"
@@ -104,6 +104,8 @@ case "$name" in
   chezmoi | selected-chezmoi)
     if [[ "${1:-}" == --version ]]; then
       printf 'chezmoi version fixture,\n'
+    elif [[ "${FAIL_CHECK:-}" == repair-path && "${1:-}" == init ]]; then
+      [[ "$#" == 3 && "$2" == "--source=$CHECK_ROOT" && "$3" == "--config=$CHECK_ROOT/missing config.toml" ]]
     else
       exec "$REAL_CHEZMOI" --override-data "{\"chezmoi\":$CHECK_PLATFORM_DATA}" "$@"
     fi
@@ -138,6 +140,7 @@ case "$name" in
         esac
         ;;
       --version) printf 'fixture\n' ;;
+      install) [[ "$#" == 1 && "$PWD" == / ]] ;;
       *) exit 1 ;;
     esac
     ;;
@@ -158,6 +161,13 @@ case "$name" in
     ;;
   pacman) [[ "$1" == -Q && ( "${FAIL_CHECK:-}" != packages || "$2" != fixture-package-* ) ]] ;;
   selected-go)
+    if [[ "${1:-}" == install ]]; then
+      [[ "$#" == 2 && -z "${GOROOT+x}" ]]
+      grep -Fxq -- "$2" "$CHECK_ROOT/bootstrap/manifests/ecosystem/go-tools.txt"
+      name="${2##*/}"
+      cp "$CHECK_ROOT/bin/check-tool" "$CHECK_GO_BIN_DIR/${name%%@*}"
+      exit 0
+    fi
     if [[ "$*" == 'env GOBIN' ]]; then
       [[ "$PWD" == / && -z "${GOROOT+x}" && "$GOTOOLCHAIN" == local ]]
       printf '%s\n' "$CHECK_GO_BIN_DIR"
@@ -191,7 +201,11 @@ case "$name" in
         cat "$CHECK_ROOT/uv-tool-list"
         ;;
       'tool uninstall') ;;
-      'tool install') printf '%s\n' "$5" >>"$CHECK_ROOT/uv-installs" ;;
+      'tool install')
+        [[ "$#" == 5 && "$3" == --python && "$4" == "$CHECK_ROOT/python" ]]
+        printf '%s\n' "$5" >>"$CHECK_ROOT/uv-installs"
+        cp "$CHECK_ROOT/bin/check-tool" "$CHECK_ROOT/uv-bin/${5%%==*}"
+        ;;
       *) exit 1 ;;
     esac
     ;;
@@ -204,7 +218,7 @@ case "$name" in
     [[ "$1" != --version ]] || printf 'ghostty fixture\n'
     ;;
   git)
-    [[ "$#" == 1 && "$1" == --version ]]
+    if [[ "$#" != 1 || "$1" != --version ]]; then exec "$REAL_GIT" "$@"; fi
     if [[ "${FAIL_CHECK:-}" == git-version ]]; then
       printf 'git version 0.0\n'
     else
@@ -222,8 +236,9 @@ esac
 EOF
 chmod +x "$check_stub_bin/check-tool"
 for fixture_command in chezmoi mise brew dpkg-query pacman fc-list ghostty git awk; do
-  ln -s check-tool "$check_stub_bin/$fixture_command"
+  ln -s "$check_stub_bin/check-tool" "$check_stub_bin/$fixture_command"
 done
+ln -s "$(command -v bash)" "$check_stub_bin/bash"
 ln -s "$check_stub_bin/check-tool" "$check_root/selected-go"
 ln -s "$check_stub_bin/check-tool" "$check_root/selected-uv"
 mkdir -p "$check_root/home/.local/bin" "$check_root/data/mise/shims"
@@ -285,17 +300,26 @@ else
   [[ "${FAIL_CHECK:-}" != assets ]]
 fi
 EOF
+check_system_path=/usr/bin:/bin
 run_check_fixture() {
   local platform_data="$1"
   shift
-  env -i PATH="$check_stub_bin:$check_root/uv-bin:/usr/bin:/bin" HOME="$check_root/home" OSTYPE=linux \
+  env -i PATH="$check_stub_bin:$check_root/uv-bin:$check_system_path" HOME="$check_root/home" OSTYPE=linux \
     XDG_CONFIG_HOME="$check_root/home/.config" XDG_DATA_HOME="$check_root/data" \
     XDG_STATE_HOME="$check_root/state" CHECK_ROOT="$check_root" CHECK_GO_BIN_DIR="$check_go_bin_dir" CHECK_FONT_FAMILY="$MAPLE_MONO_FAMILY" \
-    REAL_CHEZMOI="$(command -v chezmoi)" REAL_AWK="$(command -v awk)" \
+    REAL_CHEZMOI="$(command -v chezmoi)" REAL_AWK="$(command -v awk)" REAL_GIT="$(command -v git)" \
+    DOTFILES_OH_MY_ZSH_GIT_URL="$check_root/omz-origin" GIT_ALLOW_PROTOCOL=file \
     CHEZMOI_EXECUTABLE="${CHECK_CHEZMOI_EXECUTABLE-$check_stub_bin/chezmoi}" \
     CHECK_PLATFORM_DATA="$platform_data" FAIL_CHECK="${FAIL_CHECK:-}" \
     GOFLAGS="${CHECK_GOFLAGS:-}" GOROOT=/fixture/stale/go "$@"
 }
+
+# shellcheck disable=SC2016
+printf -v check_repair_path 'PATH=%q' "$(run_check_fixture "$darwin_chezmoi_data" bash -c '
+  source "$CHECK_ROOT/bootstrap/scripts/common.sh"
+  export_tool_path "$CHECK_GO_BIN_DIR"
+  printf "%s" "$PATH"
+')"
 
 expect_completed_check_failure() {
   local log="$1" failed_checks="$2" status=0
@@ -351,7 +375,7 @@ go_version="$(go_tool_version "$go_spec")"
 go_owned_binary="$check_go_bin_dir/$go_name"
 go_build_info="$check_root/go-build-info/$go_name"
 cp "$go_build_info" "$go_build_info.valid"
-printf -v go_repair 'bash %q %q' "$check_root/bootstrap/scripts/install-go-tools.sh" "$check_go_manifest"
+printf -v go_repair '%s bash %q %q' "$check_repair_path" "$check_root/bootstrap/scripts/install-go-tools.sh" "$check_go_manifest"
 for go_problem in version path unreadable malformed; do
   cp "$go_build_info.valid" "$go_build_info"
   failed_probe=""
@@ -387,8 +411,8 @@ mv "$go_build_info.valid" "$go_build_info"
 optional_uv_spec="$(checker_tool_specs uv | awk '/^fixture-optional==/ { print }')"
 optional_uv_tool="$(uv_tool_binary_name "$optional_uv_spec")"
 optional_uv_version="${optional_uv_spec#*==}"
-printf -v uv_repair 'bash %q --config %q %q %q' \
-  "$check_root/bootstrap/scripts/install-uv-tools.sh" "$check_config" "$check_uv_manifest" "$full_stacks"
+printf -v uv_repair '%s DOTFILES_FORCE_REINSTALL=1 bash %q --config %q %q %q' \
+  "$check_repair_path" "$check_root/bootstrap/scripts/install-uv-tools.sh" "$check_config" "$check_uv_manifest" "$full_stacks"
 cp "$check_root/uv-tool-list" "$check_root/uv-tool-list.valid"
 awk -v name="$optional_uv_tool" -v version="${optional_uv_version}.1" \
   '$1 == name { $2 = "v" version } { print }' "$check_root/uv-tool-list.valid" >"$check_root/uv-tool-list"
@@ -526,7 +550,7 @@ printf -v repair 'bash %q %q' "$check_root/bootstrap/scripts/install-oh-my-zsh-a
   "$check_root/bootstrap/manifests/shell/oh-my-zsh-plugins.txt"
 assert_checker_repair "$check_log" 2 "$repair"
 completion_manifest="$check_root/bootstrap/manifests/shell/completions.txt"
-printf -v repair 'bash %q install linux %q %q' "$check_root/bootstrap/scripts/install-shell-completions.sh" \
+printf -v repair '%s bash %q install linux %q %q' "$check_repair_path" "$check_root/bootstrap/scripts/install-shell-completions.sh" \
   "$completion_manifest" "$full_stacks"
 assert_checker_repair "$check_log" 3 "$repair"
 [[ ! -e "$check_root/completion-repair-args" ]] || fail_test 'Checker ran the completion installer'
@@ -542,6 +566,48 @@ mv "$check_omz_dir.saved" "$check_omz_dir"
 for missing_config in mise/config.toml ghostty/config.ghostty; do
   mv "$check_root/home/.config/$missing_config.saved" "$check_root/home/.config/$missing_config"
 done
+
+# Execute both oh-my-zsh repairs against a local origin and no plugin remotes.
+check_zsh_manifest="$check_root/bootstrap/manifests/shell/oh-my-zsh-plugins.txt"
+mv "$check_zsh_manifest" "$check_zsh_manifest.saved"
+: >"$check_zsh_manifest"
+mkdir "$check_root/omz-origin"
+git -C "$check_root/omz-origin" init --quiet
+printf '# fixture entry point\n' >"$check_root/omz-origin/oh-my-zsh.sh"
+printf '# tracked fixture file\n' >"$check_root/omz-origin/tracked"
+git -C "$check_root/omz-origin" add -- oh-my-zsh.sh tracked
+git -C "$check_root/omz-origin" -c user.name=Fixture -c user.email=fixture@example.invalid \
+  -c commit.gpgsign=false commit --quiet -m 'Add fixture entry point'
+mv "$check_omz_dir" "$check_omz_dir.saved"
+check_log="$check_root/no-omz.log"
+expect_completed_check_failure "$check_log" '1 failed check'
+printf -v repair 'bash %q %q' "$check_root/bootstrap/scripts/install-oh-my-zsh-assets.sh" "$check_zsh_manifest"
+assert_checker_repair "$check_log" 1 "$repair"
+repair_command="$(read_checker_repair "$check_log" 1)"
+run_check_fixture "$darwin_chezmoi_data" bash -c "$repair_command"
+[[ -d "$check_omz_dir/.git" && -f "$check_omz_dir/oh-my-zsh.sh" ]] || fail_test 'The shell asset repair did not clone oh-my-zsh'
+
+printf '# local tracked edit\n' >"$check_omz_dir/tracked"
+printf '# untracked fixture file\n' >"$check_omz_dir/local"
+rm "$check_omz_dir/oh-my-zsh.sh"
+check_log="$check_root/damaged-omz.log"
+expect_completed_check_failure "$check_log" '1 failed check'
+[[ ! -e "$check_omz_dir/oh-my-zsh.sh" ]] || fail_test 'Checker restored oh-my-zsh before the operator ran the repair'
+repair_command="$(read_checker_repair "$check_log" 1)"
+run_check_fixture "$darwin_chezmoi_data" bash -c "$repair_command"
+cmp "$check_root/omz-origin/oh-my-zsh.sh" "$check_omz_dir/oh-my-zsh.sh"
+[[ "$(cat "$check_omz_dir/tracked")" == '# local tracked edit' ]] || fail_test 'The shell asset repair overwrote a tracked edit'
+[[ "$(cat "$check_omz_dir/local")" == '# untracked fixture file' ]] || fail_test 'The shell asset repair overwrote an untracked file'
+mv "$check_omz_dir" "$check_root/omz-repaired"
+mkdir "$check_omz_dir"
+printf '# incomplete local directory\n' >"$check_omz_dir/local"
+check_log="$check_root/incomplete-omz.log"
+expect_completed_check_failure "$check_log" '1 failed check'
+assert_file_contains "$check_log" "Move '$check_omz_dir' aside, then run"
+[[ -f "$check_omz_dir/local" ]] || fail_test 'Checker changed an incomplete oh-my-zsh directory'
+mv "$check_omz_dir" "$check_root/omz-incomplete"
+mv "$check_omz_dir.saved" "$check_omz_dir"
+mv "$check_zsh_manifest.saved" "$check_zsh_manifest"
 
 # The constructed PATH must select installer-owned binaries. Symlinks to the
 # same file pass, but distinct same-name executables must fail for both layers.
@@ -577,8 +643,7 @@ for tool_manifest_kind in go uv; do
   assert_file_not_contains "$check_root/missing-tool.log" 'is shadowed:'
   case "$tool_manifest_kind" in
     go) repair="$go_repair" ;;
-    uv) printf -v repair 'bash %q --config %q %q %q' "$check_root/bootstrap/scripts/install-uv-tools.sh" \
-      "$check_config" "$check_uv_manifest" "$full_stacks" ;;
+    uv) repair="$uv_repair" ;;
   esac
   assert_checker_repair "$check_root/missing-tool.log" 1 "$repair"
   mv "$check_owned_bin/$command_name.saved" "$check_owned_bin/$command_name"
@@ -592,6 +657,57 @@ fi
 assert_checker_repair "$check_root/no-gobin.log" 1 "$go_repair"
 assert_file_not_contains "$check_root/no-gobin.log" "$plain_next_label 2."
 mv "$check_go_bin_dir.saved" "$check_go_bin_dir"
+
+# The caller cannot resolve chezmoi or mise, but the checker can. Execute the
+# printed commands in that same caller environment, including a pinned uv tool
+# with a healthy environment and no launcher.
+check_local_bin="$check_root/home/.local/bin"
+mv "$check_stub_bin/chezmoi" "$check_stub_bin/mise" "$check_local_bin/"
+check_system_path="$check_root/system-bin"
+mkdir "$check_system_path"
+for utility in cat cp cut dirname grep mkdir mktemp rm sed tr; do
+  ln -s "$(command -v "$utility")" "$check_system_path/$utility"
+done
+CHECK_CHEZMOI_EXECUTABLE='' run_check_fixture "$darwin_chezmoi_data" bash -c '
+  if command -v chezmoi || command -v mise; then exit 1; fi
+'
+uv_healthy_dir="$check_root/uv-tools/$optional_uv_tool"
+mkdir -p "$uv_healthy_dir/bin"
+ln -s "$check_root/python" "$uv_healthy_dir/bin/python"
+printf 'version_info = %s.final.0\n' "$("$check_root/python")" >"$uv_healthy_dir/pyvenv.cfg"
+grep -Fxq "$optional_uv_tool v$optional_uv_version" "$check_root/uv-tool-list"
+rm "$go_owned_binary" "$check_root/uv-bin/$optional_uv_tool"
+check_log="$check_root/stripped-path.log"
+CHECK_CHEZMOI_EXECUTABLE='' expect_completed_check_failure "$check_log" '2 failed checks'
+[[ ! -e "$go_owned_binary" && ! -e "$check_root/uv-bin/$optional_uv_tool" ]] || fail_test 'Checker ran a repair automatically'
+for repair_number in 1 2; do
+  repair_command="$(read_checker_repair "$check_log" "$repair_number")"
+  CHECK_CHEZMOI_EXECUTABLE='' run_check_fixture "$darwin_chezmoi_data" bash -c "$repair_command"
+done
+[[ -x "$go_owned_binary" ]] || fail_test 'Printed Go repair did not restore its launcher on a stripped PATH'
+[[ -x "$check_root/uv-bin/$optional_uv_tool" ]] || fail_test 'Printed uv repair skipped a healthy pin with a missing launcher'
+CHECK_CHEZMOI_EXECUTABLE='' run_check_fixture "$darwin_chezmoi_data" bash "$check_root/bootstrap/scripts/check.sh" \
+  "$check_config" >"$check_root/stripped-path-recheck.log" 2>&1
+assert_file_contains "$check_root/stripped-path-recheck.log" 'All checks passed.'
+
+check_log="$check_root/stripped-path-mise.log"
+FAIL_CHECK=overlay-go CHECK_CHEZMOI_EXECUTABLE='' expect_completed_check_failure "$check_log" '1 failed check'
+printf -v repair '(cd / && %q install)' "$check_local_bin/mise"
+assert_checker_repair "$check_log" 1 "$repair"
+repair_command="$(read_checker_repair "$check_log" 1)"
+CHECK_CHEZMOI_EXECUTABLE='' run_check_fixture "$darwin_chezmoi_data" bash -c "$repair_command"
+check_log="$check_root/stripped-path-chezmoi.log"
+if CHECK_CHEZMOI_EXECUTABLE='' run_check_fixture "$darwin_chezmoi_data" bash "$check_root/bootstrap/scripts/check.sh" \
+  "$check_root/missing config.toml" >"$check_log" 2>&1; then
+  fail_test 'Checker accepted a missing chezmoi configuration on a stripped PATH'
+fi
+printf -v repair '%q init %q %q' "$check_local_bin/chezmoi" "--source=$check_root" "--config=$check_root/missing config.toml"
+assert_checker_repair "$check_log" 1 "$repair"
+repair_command="$(read_checker_repair "$check_log" 1)"
+FAIL_CHECK=repair-path CHECK_CHEZMOI_EXECUTABLE='' run_check_fixture "$darwin_chezmoi_data" bash -c "$repair_command"
+mv "$check_local_bin/chezmoi" "$check_local_bin/mise" "$check_stub_bin/"
+check_system_path=/usr/bin:/bin
+mv "$uv_healthy_dir" "$check_root/uv-repaired-env"
 
 # A consistent uv environment must still match the Python selected by mise.
 uv_check_name="$(uv_tool_binary_name "$(checker_tool_specs uv | sed -n '1p')")"
@@ -904,7 +1020,8 @@ if FAIL_CHECK=overlay-go run_check_fixture "$darwin_chezmoi_data" bash "$check_r
   fail_test 'environment check accepted a missing overlay-selected Go'
 fi
 assert_file_contains "$check_root/overlay-go.log" "$plain_missing_label go overlay-version"
-assert_checker_repair "$check_root/overlay-go.log" 1 '(cd / && mise install)'
+printf -v repair '(cd / && %q install)' "$check_stub_bin/mise"
+assert_checker_repair "$check_root/overlay-go.log" 1 "$repair"
 mv "$check_agent_manifest.saved" "$check_agent_manifest"
 mv "$check_go_bin_dir.disabled" "$check_go_bin_dir"
 write_checker_config true true

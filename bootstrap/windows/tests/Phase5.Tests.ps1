@@ -475,10 +475,11 @@ class ChezmoiStub {
             (Join-Path $destination '.gitconfig') | Should -Not -Exist
         }
 
-        It 'prints only the applicable repair when <Failure> fails' -ForEach @(
+        It 'prints only the applicable repair for <Failure>' -ForEach @(
             @{ Failure = 'missing agent'; ExpectedExit = 1 }
             @{ Failure = 'broken agent'; ExpectedExit = 29 }
-            @{ Failure = 'uv check'; ExpectedExit = 1 }
+            @{ Failure = 'missing uv launcher with no force setting'; ExpectedExit = 1; PreviousForce = $null }
+            @{ Failure = 'missing uv launcher with a force setting'; ExpectedExit = 1; PreviousForce = 'fixture' }
         ) {
             . (Join-Path $helpers 'profile.ps1')
             $source = [IO.Path]::GetFullPath((Join-Path $helpers '../..'))
@@ -488,23 +489,74 @@ class ChezmoiStub {
             }
             $probeHelpers = [IO.Path]::Combine($probeSource, 'bootstrap', 'windows')
             $probeManifests = [IO.Path]::Combine($probeSource, 'bootstrap', 'manifests')
-            # Stub runtime probes. Exercise the real checker, renderers, and agent helper.
+            $missingUv = $Failure.StartsWith('missing uv launcher')
+            # Stub runtime selection while retaining the real uv checker and installer.
             Set-Content -LiteralPath (Join-Path $probeHelpers 'mise.ps1') -Value @'
 function Confirm-MiseToolchain {}
 function Get-MiseProfileCommand { param($ConfigPath, $ShimsDirectory) }
+function Get-MiseToolExecutable { param($Name) Join-Path $env:FIXTURE_UV_BIN "$Name.exe" }
 '@
-            Set-Content -LiteralPath (Join-Path $probeHelpers 'ecosystem.ps1') -Value @'
+            if (-not $missingUv) {
+                Set-Content -LiteralPath (Join-Path $probeHelpers 'ecosystem.ps1') -Value @'
 function Confirm-EcosystemTool {
     param($UvManifest, $EnabledStacks)
-    if ($env:OH_MY_DEVENV_TEST_FAIL_UV) { throw 'Fixture uv check failed.' }
 }
 '@
+            }
             $agentName = "fixture-agent-$([guid]::NewGuid().ToString('N'))"
             $agentManifest = [IO.Path]::Combine($probeManifests, 'ecosystem', 'agent-clis.txt')
             Set-Content -LiteralPath $agentManifest -Value "$agentName`thttps://installer.invalid/sh`thttps://installer.invalid/ps1`talways"
             $bin = [IO.Directory]::CreateDirectory((Join-Path $localData 'agent bin')).FullName
             $launcher = Join-Path $bin "$agentName.cmd"
             if ($Failure -ceq 'broken agent') { [IO.File]::WriteAllText($launcher, "@exit /b 29`r`n") }
+            $uvDirectory = Join-Path $localData 'uv environments'
+            $uvLauncher = Join-Path $bin 'fixture-uv.exe'
+            if ($missingUv) {
+                $manifest = [IO.Path]::Combine($probeManifests, 'ecosystem', 'uv-tools.txt')
+                [IO.File]::WriteAllText($manifest, 'fixture-uv==1.2.3')
+                $uvPython = Join-Path $uvDirectory 'fixture-uv/Scripts/python.exe'
+                [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($uvPython))
+                [IO.File]::WriteAllText((Join-Path $uvDirectory 'fixture-uv/pyvenv.cfg'), "version_info = 3.13.7.final.0`n")
+                $stubSource = Join-Path $localData 'uv-fixture.cs'
+                [IO.File]::WriteAllText($stubSource, @'
+using System;
+using System.IO;
+
+class Fixture {
+    static int Main(string[] args) {
+        string bin = Environment.GetEnvironmentVariable("FIXTURE_UV_BIN");
+        if (args.Length == 2 && args[0] == "-c") {
+            Console.WriteLine("3.13.7");
+            return 0;
+        }
+        if (args.Length < 2 || args[0] != "tool") return 90;
+        switch (args[1]) {
+            case "list":
+                Console.WriteLine("fixture-uv v1.2.3\n- fixture-uv.exe");
+                return 0;
+            case "dir":
+                Console.WriteLine(args.Length == 3 && args[2] == "--bin"
+                    ? bin : Environment.GetEnvironmentVariable("FIXTURE_UV_DIR"));
+                return 0;
+            case "uninstall":
+                return args.Length == 3 && args[2] == "fixture-uv" ? 0 : 91;
+            case "install":
+                if (args.Length != 5 || args[2] != "--python" || args[3] != Path.Combine(bin, "python.exe")
+                    || args[4] != "fixture-uv==1.2.3") return 92;
+                File.Copy(Path.Combine(bin, "uv.exe"), Path.Combine(bin, "fixture-uv.exe"));
+                return 0;
+            default:
+                return 93;
+        }
+    }
+}
+'@)
+                $uv = Join-Path $bin 'uv.exe'
+                $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
+                $null = Invoke-NativeCommand -Executable $compiler -Arguments @('/nologo', "/out:$uv", $stubSource)
+                [IO.File]::Copy($uv, (Join-Path $bin 'python.exe'))
+                [IO.File]::Copy($uv, $uvPython)
+            }
 
             $fixtureConfig.data.stacks.agents = $true
             $fixtureConfig.sourceDir = $probeSource
@@ -523,7 +575,8 @@ function Confirm-EcosystemTool {
                 PATH = "$bin;$env:PATH"
                 GIT_CONFIG_GLOBAL = Join-Path $destination '.gitconfig'
                 MISE_INSTALLS_DIR = Join-Path $localData 'mise installs'
-                OH_MY_DEVENV_TEST_FAIL_UV = if ($Failure -ceq 'uv check') { '1' } else { $null }
+                FIXTURE_UV_BIN = $bin
+                FIXTURE_UV_DIR = $uvDirectory
                 NO_COLOR = '1'
             }
             $result = Invoke-NativeCommand @options -Arguments $check -Environment $environment -AllowFailure
@@ -545,12 +598,16 @@ function Confirm-EcosystemTool {
                     $nextLines.Count | Should -Be 1
                     ($result.Stdout + $result.Stderr) | Should -Not -Match 'install-agent-clis\.ps1'
                 }
-                'uv check' {
-                    $result.Stderr | Should -Match 'Fixture uv check failed\.'
-                    $installer = (Join-Path $probeHelpers 'install-uv-tools.ps1').Replace("'", "''")
-                    $manifestArgument = [IO.Path]::Combine($probeManifests, 'ecosystem', 'uv-tools.txt').Replace("'", "''")
+                default {
+                    $result.Stderr | Should -Match ([regex]::Escape("Application 'fixture-uv.exe' was not found on PATH."))
                     $nextLines.Count | Should -Be 2
-                    $nextLines[0] | Should -BeExactly "  $nextLabel & '$installer' -ManifestPath '$manifestArgument' -EnabledStacks @('agents')"
+                    $uvLauncher | Should -Not -Exist
+                    $environment.DOTFILES_FORCE_REINSTALL = $PreviousForce
+                    $repair = $nextLines[0].Substring("  $nextLabel ".Length)
+                    $repairCheck = '$ErrorActionPreference = ''Stop''; $before = $env:DOTFILES_FORCE_REINSTALL; ' +
+                        $repair + '; if ($env:DOTFILES_FORCE_REINSTALL -cne $before) { throw ''Force setting was not restored.'' }'
+                    $null = Invoke-NativeCommand @options -Arguments @('-NoProfile', '-Command', $repairCheck) -Environment $environment
+                    $uvLauncher | Should -Exist
                 }
             }
         }

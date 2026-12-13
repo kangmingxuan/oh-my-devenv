@@ -148,7 +148,9 @@ try {
             "& $goScript -ManifestPath $(Format-RepairArgument $ecosystem.GoManifest)"
         }
         $uvScript = Format-RepairArgument (Join-Path $PSScriptRoot 'install-uv-tools.ps1')
-        "& $uvScript -ManifestPath $(Format-RepairArgument $ecosystem.UvManifest) -EnabledStacks $stackArgs"
+        $uvInstall = "& $uvScript -ManifestPath $(Format-RepairArgument $ecosystem.UvManifest) -EnabledStacks $stackArgs"
+        '& { $previousForce = $env:DOTFILES_FORCE_REINSTALL; try { $env:DOTFILES_FORCE_REINSTALL = ''1''; ' +
+            $uvInstall + ' } finally { $env:DOTFILES_FORCE_REINSTALL = $previousForce } }'
     )
     $commands = $runtimes + @(Confirm-EcosystemTool @ecosystem)
     if ('agents' -cin $EnabledStacks) {

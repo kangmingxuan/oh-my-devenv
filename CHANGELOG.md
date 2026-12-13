@@ -13,6 +13,14 @@ versioning and release policy lives in
   Unix and Windows environment checkers. Unix prints each command once in a
   numbered summary. Both checkers leave repair execution to the operator.
 
+### Fixed
+
+- Keep Unix repair commands usable when the caller's PATH omits managed tool
+  directories. Restore a missing `oh-my-zsh.sh` from an existing Git clone while
+  preserving other local changes.
+- Rebuild selected uv tools when running the suggested repair on Unix or Windows,
+  including tools at the expected version with missing launchers.
+
 ## [0.14.0] - 2026-12-13
 
 ### Added

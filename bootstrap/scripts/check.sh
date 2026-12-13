@@ -67,11 +67,12 @@ export_tool_path
 
 # Hooks use the running chezmoi binary; manual and CI callers use PATH.
 chezmoi_bin="${CHEZMOI_EXECUTABLE:-chezmoi}"
-if ! command -v "$chezmoi_bin" >/dev/null 2>&1; then
+if ! chezmoi_bin="$(command -v "$chezmoi_bin")"; then
   log_error "chezmoi is required to check the environment."
   log_next 'Install chezmoi and put its executable on PATH. Re-run the environment check.'
   exit 1
 fi
+if [[ "$chezmoi_bin" != /* ]]; then chezmoi_bin="$PWD/$chezmoi_bin"; fi
 
 chezmoi_config_args=()
 if [[ -n "$config_file" ]]; then
@@ -140,9 +141,15 @@ if [[ " $enabled_stacks " == *" go "* ]] &&
   export_tool_path "$go_bin_dir"
 fi
 
+# These installers resolve their tools through PATH, as the checker does.
+printf -v repair_path 'PATH=%q' "$PATH"
 printf -v mise_install_hook '%q' "$repo_root/.chezmoiscripts/run_onchange_after_30-install-mise.sh.tmpl"
 mise_repair="(set -o pipefail; $chezmoi_repair_bin$chezmoi_target_args execute-template --file $mise_install_hook | bash)"
-mise_tools_repair='(cd / && mise install)'
+mise_bin="$(command -v mise || true)"
+if [[ -n "$mise_bin" ]]; then
+  if [[ "$mise_bin" != /* ]]; then mise_bin="$PWD/$mise_bin"; fi
+  printf -v mise_tools_repair '(cd / && %q install)' "$mise_bin"
+fi
 
 log_phase "Running environment checks..."
 
@@ -255,7 +262,7 @@ check_mise_toolchain() {
   local tool=""
   local version=""
 
-  if ! command -v mise >/dev/null 2>&1; then
+  if [[ -z "$mise_bin" ]]; then
     log_missing "mise"
     record_repair "$mise_repair"
     errors=$((errors + 1))
@@ -265,7 +272,7 @@ check_mise_toolchain() {
   check_path "$XDG_CONFIG_HOME/mise/config.toml" "mise config"
 
   # Only stdout contains the list of missing tools.
-  if ! missing="$(cd / 2>&1 && capture_probe mise ls --current --missing --no-header)"; then
+  if ! missing="$(cd / 2>&1 && capture_probe "$mise_bin" ls --current --missing --no-header)"; then
     log_warn "mise could not inspect the configured toolchain"
     [[ -z "$missing" ]] || log_detail "$missing"
     errors=$((errors + 1))
@@ -381,7 +388,7 @@ check_go_tools() {
     return 0
   fi
   [[ -n "$entries" ]] || return 0
-  repair="$(installer_command install-go-tools.sh "$manifest")"
+  repair="$repair_path $(installer_command install-go-tools.sh "$manifest")"
 
   while IFS= read -r tool_spec; do
     name="$(go_tool_binary_name "$tool_spec")"
@@ -566,7 +573,7 @@ if [[ " $enabled_stacks " == *" go "* ]]; then
   if [[ -n "$go_bin_dir" ]]; then
     check_go_tools "$manifests_dir/ecosystem/go-tools.txt" "$go_executable" "$go_bin_dir"
   else
-    if [[ -z "$go_executable" ]] && command -v mise >/dev/null 2>&1; then
+    if [[ -z "$go_executable" && -n "$mise_bin" ]]; then
       record_repair "$mise_tools_repair"
     fi
     errors=$((errors + 1))
@@ -576,7 +583,7 @@ uv_manifest="$manifests_dir/ecosystem/uv-tools.txt"
 if ! uv_tools="$(read_uv_tool_requirements "$uv_manifest" "$enabled_stacks")"; then
   errors=$((errors + 1))
 elif ! uv_bin="$(resolve_mise_uv)"; then
-  if command -v mise >/dev/null 2>&1; then record_repair "$mise_tools_repair"; fi
+  if [[ -n "$mise_bin" ]]; then record_repair "$mise_tools_repair"; fi
   errors=$((errors + 1))
 else
   uv_bin_dir=""
@@ -586,7 +593,8 @@ else
     uv_bin_dir=""
     errors=$((errors + 1))
   fi
-  uv_repair="$(installer_command install-uv-tools.sh --config "$config_file" "$uv_manifest" "$enabled_stacks")"
+  uv_repair="$repair_path DOTFILES_FORCE_REINSTALL=1 $(installer_command install-uv-tools.sh \
+    --config "$config_file" "$uv_manifest" "$enabled_stacks")"
   check_uv_tools "$uv_tools" "$uv_bin" "$uv_bin_dir" "$uv_repair"
   check_uv_tool_envs "$uv_tools" "$uv_bin" "$uv_repair"
 fi
@@ -622,12 +630,23 @@ fi
 oh_my_zsh_dir="$(oh_my_devenv_oh_my_zsh_dir)"
 zsh_manifest="$manifests_dir/shell/oh-my-zsh-plugins.txt"
 zsh_repair="$(installer_command install-oh-my-zsh-assets.sh "$zsh_manifest")"
-check_path "$oh_my_zsh_dir/oh-my-zsh.sh" "oh-my-zsh" "$zsh_repair"
-check_oh_my_zsh_plugins "$zsh_manifest" "$oh_my_zsh_dir/custom" "$zsh_repair"
+zsh_entrypoint="$oh_my_zsh_dir/oh-my-zsh.sh"
+if [[ -e "$zsh_entrypoint" || ( ! -e "$oh_my_zsh_dir" && ! -L "$oh_my_zsh_dir" ) ]]; then
+  check_path "$zsh_entrypoint" "oh-my-zsh" "$zsh_repair"
+  check_oh_my_zsh_plugins "$zsh_manifest" "$oh_my_zsh_dir/custom" "$zsh_repair"
+elif [[ -d "$oh_my_zsh_dir/.git" ]] && git -C "$oh_my_zsh_dir" cat-file -e HEAD:oh-my-zsh.sh 2>/dev/null; then
+  printf -v zsh_restore 'git -C %q checkout HEAD -- oh-my-zsh.sh' "$oh_my_zsh_dir"
+  check_path "$zsh_entrypoint" "oh-my-zsh" "$zsh_restore"
+  check_oh_my_zsh_plugins "$zsh_manifest" "$oh_my_zsh_dir/custom" "$zsh_repair"
+else
+  log_missing oh-my-zsh "$zsh_entrypoint is missing."
+  log_next "Move '$oh_my_zsh_dir' aside, then run \`$zsh_repair\`."
+  errors=$((errors + 1))
+fi
 completion_installer=install-shell-completions.sh
 completion_manifest="$manifests_dir/shell/completions.txt"
 if ! bash "$scripts_dir/$completion_installer" check "$platform" "$completion_manifest" "$enabled_stacks"; then
-  record_repair "$(installer_command "$completion_installer" install "$platform" "$completion_manifest" "$enabled_stacks")"
+  record_repair "$repair_path $(installer_command "$completion_installer" install "$platform" "$completion_manifest" "$enabled_stacks")"
   errors=$((errors + 1))
 fi
 
