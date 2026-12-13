@@ -21,7 +21,6 @@ fi
 
 go_executable="$(resolve_mise_go)"
 go_bin_dir="$(resolve_go_bin_dir "$go_executable")"
-mkdir -p "$go_bin_dir"
 
 tools=()
 while IFS= read -r tool; do
@@ -38,16 +37,27 @@ for tool in "${tools[@]}"; do
   go_tool_version "$tool" >/dev/null
 done
 
+go_version="$(resolve_go_version "$go_executable")"
+mkdir -p "$go_bin_dir"
 log_info "Syncing Go tools from $MANIFEST"
 log_info "Using Go install directory $go_bin_dir"
 
 # Let the resolved executable derive GOROOT from its own toolchain.
 unset GOROOT
 
-# The ecosystem hook runs this script only when its inputs change, so every
-# tool is installed again. A Go upgrade must rebuild the tools, and the Go
-# build cache keeps reinstalling an unchanged tool fast.
+# A tool needs a new build when its pin or the selected Go version changes.
 for tool in "${tools[@]}"; do
+  binary="$go_bin_dir/$(go_tool_binary_name "$tool")"
+  import_path="${tool%@*}"
+  module_version="$(go_tool_version "$tool")"
+  if [[ "$tool" == "$import_path@$module_version" && -f "$binary" && -x "$binary" ]] &&
+    build_info="$(read_go_tool_build_info "$go_executable" "$binary")" &&
+    [[ "${build_info%%$'\n'*}" == *": $go_version" ]] &&
+    metadata="$(go_tool_build_metadata <<<"$build_info")" &&
+    [[ "$metadata" == "$import_path"$'\t'"$module_version" ]]; then
+    log_skip "$tool is already up to date ($go_version)"
+    continue
+  fi
   log_info "Installing $tool"
   "$go_executable" install "$tool"
 done

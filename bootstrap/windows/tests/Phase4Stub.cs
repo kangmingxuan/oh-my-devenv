@@ -4,6 +4,8 @@ using System.Text.RegularExpressions;
 
 static class Phase4Stub
 {
+    const string GoVersion = "go1.99.0";
+    const string GoArchitecture = "amd64";
     static readonly string Root = Environment.GetEnvironmentVariable("OH_MY_DEVENV_TEST_PHASE4");
     static readonly string RuntimeBin = Path.Combine(Root, "runtime-bin");
     static readonly string Stub = Path.Combine(Root, "stub.exe");
@@ -59,6 +61,9 @@ static class Phase4Stub
         {
             if (Environment.GetEnvironmentVariable("GOBIN") != null || Environment.GetEnvironmentVariable("GOPATH") != null)
                 return 88;
+            if (args.Length > 0 && (args[0] == "env" || args[0] == "version") &&
+                Environment.GetEnvironmentVariable("GOFLAGS") != null)
+                return 88;
             string bin = Environment.GetEnvironmentVariable("OH_MY_DEVENV_TEST_GO_BIN");
             if (args.Length == 2 && args[0] == "install")
             {
@@ -69,8 +74,10 @@ static class Phase4Stub
                 name = name.Substring(name.LastIndexOf('/') + 1);
                 CopyExecutable(bin, name);
                 File.WriteAllLines(Path.Combine(bin, name + ".fixture-build-info"), new[] {
+                    Path.Combine(bin, name + ".exe") + ": " + GoVersion,
                     "\tpath\t" + package,
-                    "\tmod\t" + package + "\t" + spec.Substring(separator + 1)
+                    "\tmod\t" + package + "\t" + spec.Substring(separator + 1),
+                    "\tbuild\tGOARCH=" + GoArchitecture
                 });
                 Log("go install " + spec);
                 return 0;
@@ -82,7 +89,12 @@ static class Phase4Stub
             }
             if (args.Length == 2 && args[0] == "env" && args[1] == "GOARCH")
             {
-                Console.WriteLine("amd64");
+                Console.WriteLine(GoArchitecture);
+                return 0;
+            }
+            if (args.Length == 2 && args[0] == "env" && args[1] == "GOVERSION")
+            {
+                Console.WriteLine(GoVersion);
                 return 0;
             }
             if (args.Length == 3 && args[0] == "version" && args[1] == "-m" && File.Exists(args[2]))

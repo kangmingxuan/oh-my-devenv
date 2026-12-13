@@ -337,23 +337,12 @@ check_go_tools() {
     fi
     expected_path="${tool_spec%%@*}"
 
-    # Use the resolved toolchain and the default text build-info format.
-    if ! build_info="$(
-      unset GOFLAGS GOROOT
-      GOTOOLCHAIN=local capture_probe "$go_executable" version -m "$go_bin_dir/$name"
-    )"; then
+    if ! build_info="$(read_go_tool_build_info "$go_executable" "$go_bin_dir/$name")"; then
       log_error "Go tool $name: could not read build info. Run \`$repair\` to reinstall it." "$build_info"
       errors=$((errors + 1))
       continue
     fi
-    if ! metadata="$(awk -F '\t' '
-      /^\tpath\t/ { paths++; path = $3 }
-      /^\tmod\t/ { modules++; version = $4 }
-      END {
-        if (paths != 1 || modules != 1 || path == "" || version == "") exit 1
-        print path "\t" version
-      }
-    ' <<<"$build_info")"; then
+    if ! metadata="$(go_tool_build_metadata <<<"$build_info")"; then
       log_error "Go tool $name: could not read build info (expected one command path and one module version). Run \`$repair\` to reinstall it." "$build_info"
       errors=$((errors + 1))
       continue

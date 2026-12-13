@@ -33,6 +33,10 @@ See the [native Windows design](design/02-native-windows.en.md)
 and the [optional stacks design](design/03-optional-stacks.en.md) for platform
 and installer details.
 
+Hook 50 keeps an installed Go tool when its command path, module version, and
+Go toolchain version match. On Windows, the installer also checks the target
+architecture and the required Delve build tag on ARM64.
+
 Hook 60 delegates to `bootstrap/scripts/check.sh` on Unix and
 `bootstrap/windows/check.ps1` on Windows. Both print **`All checks passed.`**
 and core tool versions on success.
@@ -355,7 +359,7 @@ ignore inherited `ZSH` and `ZSH_CUSTOM` values.
 
 | Variable | Default | Effect |
 |----------|---------|--------|
-| `DOTFILES_FORCE_REINSTALL=1` | off | Skip the idempotency probe and rebuild the installed uv tools. Go tools are always reinstalled when their hook runs. |
+| `DOTFILES_FORCE_REINSTALL=1` | off | Skip the uv tool checks and rebuild the installed uv tools. |
 
 ### mise
 

@@ -164,6 +164,9 @@ case "$*" in
     printf '%s\n' "$*" >>"$HOME/go.env.calls"
     printf '%s\n' "$STACK_GO_BIN_DIR"
     ;;
+  'env GOVERSION')
+    printf '%s\n' 'go1.99.0'
+    ;;
   'install example.invalid/smoke/fixture-tool@v1.2.3')
     printf 'go tools\n' >>"$STACK_CALLS"
     printf 'retained binary\n' >"$STACK_GO_BIN_DIR/fixture-tool"

@@ -7,6 +7,14 @@ versioning and release policy lives in
 
 ## [Unreleased]
 
+### Changed
+
+- Skip installed Go tools whose package path, pinned module version, and Go
+  toolchain version match. Windows also checks the target architecture and
+  the required Delve build tag on ARM64. This update reruns hook 50 once on
+  Windows and on Unix with Go enabled. On Unix, it also reruns hook 51 when
+  both Go and agents are enabled.
+
 ## [0.14.0] - 2026-12-13
 
 ### Added
