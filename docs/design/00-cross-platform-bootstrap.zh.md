@@ -59,7 +59,6 @@
 - 构建工具
 - 常用 Unix 工具
 - 受支持桌面平台上的 Ghostty
-- 已选择的 macOS 桌面基线中的 OrbStack
 
 示例：
 
@@ -217,8 +216,7 @@ PowerShell 文件参见 [Windows 目录结构](02-native-windows.zh.md#4-仓库�
 - 系统工具使用 Homebrew
 - 通过 `Brewfile` 管理包清单
 - 使用 `brew bundle` 安装
-- 选择 `desktopBaseline` 后，从独立的桌面 `Brewfile` 一起安装 Ghostty、Maple Mono NF CN 与 OrbStack
-- 安装 OrbStack cask，但不声称首次启动设置、Docker runtime 状态或许可证已经就绪
+- 选择 `desktopBaseline` 后，从独立的桌面 `Brewfile` 一起安装 Ghostty 与 Maple Mono NF CN
 - shell 框架和插件不走 Homebrew，改由独立 shell 资产脚本通过 `git clone` 管理
 
 ### Ubuntu / Debian
@@ -337,7 +335,7 @@ bat
 - 仅在 macOS 中运行
 - 校验 `brew` 存在
 - 从 `bootstrap/manifests/` 中的 source-only `Brewfile` 执行 `brew bundle`
-- baseline CLI 工具保留在系统 `Brewfile`，已选择的 Ghostty/字体/OrbStack 组合保留在桌面 `Brewfile`；无关 GUI 应用不属于本仓库的引导契约
+- baseline CLI 工具保留在系统 `Brewfile`，已选择的 Ghostty/字体组合保留在桌面 `Brewfile`；无关 GUI 应用不属于本仓库的引导契约
 
 ### `install-maple-mono-font`
 

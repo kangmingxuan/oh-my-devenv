@@ -44,7 +44,7 @@
     <td valign="top"><strong>Secrets stay local</strong><br>Credentials, private hosts, and machine-only values live in local overlays, so the public baseline is safe to clone.</td>
   </tr>
   <tr>
-    <td valign="top"><strong>Optional desktop baseline</strong><br>Maple Mono NF CN on every desktop-baseline platform. Ghostty on macOS and supported Linux, plus OrbStack on macOS. PowerToys and Windows Terminal settings on Windows. You choose it once at first run.</td>
+    <td valign="top"><strong>Optional desktop baseline</strong><br>Maple Mono NF CN on every desktop-baseline platform. Ghostty on macOS and supported Linux. PowerToys and Windows Terminal settings on Windows. You choose it once at first run.</td>
     <td valign="top"><strong>Backed up and removable</strong><br>The first apply backs up the contents of existing files at managed paths. An uninstall script previews the files and directories it can remove, then removes them on confirmation.</td>
   </tr>
 </table>
