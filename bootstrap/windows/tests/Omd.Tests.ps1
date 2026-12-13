@@ -1,9 +1,14 @@
 #Requires -Version 7.6
+[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseDeclaredVarsMoreThanAssignments', '',
+    Justification = 'Pester shares the BeforeAll HOME snapshot with AfterEach.')]
+param()
+
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
 Describe 'omd' {
     BeforeAll {
+        $pesterHome = $HOME
         $source = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..'))
         . (Join-Path $source 'bootstrap/windows/common.ps1')
         $pwsh = Join-Path $PSHOME $(if ($IsWindows) { 'pwsh.exe' } else { 'pwsh' })
@@ -31,9 +36,18 @@ Describe 'omd' {
         $runner = Join-Path $TestDrive 'run-core.ps1'
         [IO.File]::WriteAllText($runner, @'
 Set-StrictMode -Version Latest
+$fixtureHome = if ($IsWindows) { $env:USERPROFILE } else { $env:HOME }
+if ($HOME -cne $fixtureHome) { throw "Expected fixture HOME '$fixtureHome', got '$HOME'." }
 $command = ConvertFrom-Json -InputObject $env:OMD_TEST_ARGUMENTS -NoEnumerate
+$callerPath = $env:PATH
+$env:OMD_TEST_CALLER_PID = [string]$PID
 & $env:OMD_TEST_ENTRY @command
-exit $LASTEXITCODE
+$status = $LASTEXITCODE
+if ($env:OMD_TEST_LAUNCHER -ceq '1' -and $env:PATH -cne $callerPath) {
+    [Console]::Error.WriteLine('omd changed the caller Path.')
+    exit 97
+}
+exit $status
 '@)
         $testEnvironment = @{
             HOME = $homeDirectory
@@ -47,6 +61,7 @@ exit $LASTEXITCODE
 
             $invocationEnvironment = $Environment.Clone()
             $invocationEnvironment.OMD_TEST_ENTRY = if ($Launcher) { $launcherPath } else { $dispatcher }
+            $invocationEnvironment.OMD_TEST_LAUNCHER = if ($Launcher) { '1' } else { $null }
             $invocationEnvironment.OMD_TEST_ARGUMENTS = ConvertTo-Json -InputObject $Command -Compress
             Invoke-NativeCommand -Executable $pwsh -Arguments @('-NoProfile', '-File', $runner) `
                 -Environment $invocationEnvironment -AllowFailure
@@ -97,6 +112,11 @@ exit $LASTEXITCODE
                 foreach ($example in $examples) { [IO.File]::Delete($example) }
             }
         }
+    }
+
+    AfterEach {
+        # HOME is AllScope. A local assignment can change the value seen by later tests.
+        $HOME | Should -BeExactly $pesterHome -Because 'omd fixtures must preserve HOME in the Pester process'
     }
 
     It 'prints help through both script entry points' {
@@ -153,35 +173,30 @@ exit $LASTEXITCODE
     }
 
     It 'forwards a dispatcher-only verb and preserves the caller Path on success and failure' {
-        Set-Variable -Name HOME -Value $homeDirectory -Force -Scope Local
         $sentinel = [IO.Directory]::CreateDirectory((Join-Path $TestDrive 'sentinel path')).FullName
+        $environment = $testEnvironment.Clone()
+        $environment.PATH = "$sentinel$([IO.Path]::PathSeparator)$env:PATH"
         $emptySource = [IO.Directory]::CreateDirectory((Join-Path $TestDrive 'invalid future checkout')).FullName
         $emptyConfig = Join-Path $TestDrive 'invalid future config.json'
         [IO.File]::WriteAllText($emptyConfig, (@{ sourceDir = $emptySource } | ConvertTo-Json -Compress))
         $originalDispatcher = [IO.File]::ReadAllBytes($dispatcher)
-        [IO.File]::WriteAllText($dispatcher, @"
-if (`$PID -eq $PID) { throw 'Expected the dispatcher to run in a separate process.' }
-`$args
+        [IO.File]::WriteAllText($dispatcher, @'
+if ($PID -eq [int]$env:OMD_TEST_CALLER_PID) { throw 'Expected the dispatcher to run in a separate process.' }
+$args
 exit 0
-"@)
-        $originalPath = $env:PATH
+'@)
         try {
-            $expectedPath = "$sentinel$([IO.Path]::PathSeparator)$originalPath"
-            $env:PATH = $expectedPath
-            $forwarded = @(& $launcherPath --config $config fixture-command 'two words')
-            $LASTEXITCODE | Should -Be 0
-            $forwarded -join "`n" | Should -BeExactly "--config`n$config`nfixture-command`ntwo words"
-            $env:PATH | Should -BeExactly $expectedPath
+            $forwarded = Invoke-TestOmd -Launcher -Environment $environment -Command @('--config', $config, 'fixture-command', 'two words')
+            $forwarded.ExitCode | Should -Be 0 -Because $forwarded.Stderr
+            $forwarded.Stdout.TrimEnd("`r", "`n") -replace '\r\n', "`n" | Should -BeExactly "--config`n$config`nfixture-command`ntwo words"
             $operand = '--literal=C:\fixture [omd]\two words'
-            $forwarded = @(& $launcherPath "--config=$config" fixture-command $operand)
-            $LASTEXITCODE | Should -Be 0
-            $forwarded -join "`n" | Should -BeExactly "--config=$config`nfixture-command`n$operand"
-            $env:PATH | Should -BeExactly $expectedPath
-            $null = & $launcherPath --config $emptyConfig where
-            $LASTEXITCODE | Should -Be 1
-            $env:PATH | Should -BeExactly $expectedPath
+            $forwarded = Invoke-TestOmd -Launcher -Environment $environment -Command @("--config=$config", 'fixture-command', $operand)
+            $forwarded.ExitCode | Should -Be 0 -Because $forwarded.Stderr
+            $forwarded.Stdout.TrimEnd("`r", "`n") -replace '\r\n', "`n" | Should -BeExactly "--config=$config`nfixture-command`n$operand"
+            $failure = Invoke-TestOmd -Launcher -Environment $environment -Command @('--config', $emptyConfig, 'where')
+            $failure.ExitCode | Should -Be 1 -Because $failure.Stderr
+            $failure.Stderr | Should -Match ([regex]::Escape($emptySource))
         } finally {
-            $env:PATH = $originalPath
             [IO.File]::WriteAllBytes($dispatcher, $originalDispatcher)
         }
     }
