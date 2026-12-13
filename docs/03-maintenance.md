@@ -191,7 +191,7 @@ categories:
   `bootstrap/manifests/system/winget-packages.json`). Prefer stable distro names over
   version pins.
 - **Desktop assets**: keep the explicit, all-or-nothing platform bundle in
-  `bootstrap/manifests/desktop/`. The macOS Brewfile owns Ghostty, its font
+  `bootstrap/manifests/desktop/`. The macOS Brewfile owns Ghostty and its font
   cask; the Ubuntu 26.04+ apt manifest and Arch pacman manifest
   own Ghostty and Fontconfig; `winget-packages.json` declares Windows desktop
   packages. `maple-mono-nf-cn.env` supplies the font family to the managed
