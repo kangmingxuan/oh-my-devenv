@@ -1,3 +1,5 @@
+#Requires -Version 7.6
+
 [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingInvokeExpression', '',
     Justification = 'Apply PowerShell initialization emitted by the installed mise, Oh My Posh, and zoxide executables.')]
 param()
@@ -197,6 +199,26 @@ if ($ohMyDevenvInteractive) {
     }
 }
 
+if ($env:OH_MY_DEVENV_PROBE_PROMPT -cne '1' -and
+    ($ohMyDevenvInteractive -or $env:OH_MY_DEVENV_TEST_LOAD_SECRETS -ceq '1')) {
+    $ohMyDevenvLocalSecrets = Join-Path $PSScriptRoot 'secrets.local.ps1'
+    $ohMyDevenvLoadSecrets = & {
+        $ErrorActionPreference = 'Stop'
+        try {
+            . (Join-Path $PSScriptRoot 'overlay-audit.ps1')
+            $audit = Get-OverlayFileAudit -Path $ohMyDevenvLocalSecrets -Secrets
+            if ($null -ne $audit -and $audit.BroadGrant) { throw 'The secrets overlay has a broad access grant.' }
+            $null -ne $audit
+        } catch {
+            Write-Warning "Skipped unsafe secrets overlay '$ohMyDevenvLocalSecrets'."
+            $false
+        }
+    }
+    if ($ohMyDevenvLoadSecrets) {
+        . $ohMyDevenvLocalSecrets
+    }
+    Remove-Variable -Name ohMyDevenvLocalSecrets, ohMyDevenvLoadSecrets
+}
 $ohMyDevenvLocalProfile = Join-Path $PSScriptRoot 'profile.local.ps1'
 if (Test-Path -LiteralPath $ohMyDevenvLocalProfile -PathType Leaf) {
     . $ohMyDevenvLocalProfile

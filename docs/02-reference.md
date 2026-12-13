@@ -426,11 +426,19 @@ common slots:
 - `$XDG_CONFIG_HOME/oh-my-devenv/env.sh` — persistent non-secret exports and quiet shared initialization read by Bash and Zsh.
 - `$XDG_CONFIG_HOME/oh-my-devenv/bootstrap.env` — non-secret settings read only by bootstrap scripts.
 - `$XDG_CONFIG_HOME/oh-my-devenv/secrets.sh` — secrets read by interactive shells only.
+- `$HOME/.config/oh-my-devenv/powershell/secrets.local.ps1` — secrets read before `profile.local.ps1` in an interactive Windows console.
 - `$XDG_CONFIG_HOME/oh-my-devenv/git/config` — user-owned Git preferences and overrides for the managed identity and defaults. See [Git configuration and hooks](local-overlay-examples/README.md#git-configuration-and-hooks).
 - `$XDG_CONFIG_HOME/oh-my-devenv/git/hooks/*` — optional Git 2.54+ configured hooks that coexist with repository-local `.git/hooks/*`.
 - `~/.ssh/config.d/*.conf` — extra SSH hosts.
 - `$XDG_CONFIG_HOME/mise/config.local.toml` — machine-only mise tools and settings merged with the managed global baseline; overriding baseline keys requires mise 2026.8.5 or newer.
 - `$XDG_CONFIG_HOME/ghostty/config.local.ghostty` — machine-only Ghostty overrides loaded after the managed baseline.
+
+The platform checker audits applicable overlay files. It fails on symlinks,
+directories, a Unix secrets file with a mode other than `0600`, or a Windows
+secrets file with a broad NTFS access grant. An unresolved `<placeholder>` on
+an active line produces a warning with the overlay ID, path, and line number.
+See [automation tokens](local-overlay-examples/README.md#automation-tokens)
+for permission setup and explicit loading.
 
 ## Related documents
 

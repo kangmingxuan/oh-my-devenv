@@ -109,6 +109,19 @@ Describe 'Windows phase 4 helpers' -Skip:(-not $IsWindows) {
         . (Join-Path $helpers 'install-uv-tools.ps1')
     }
 
+    Context 'Completion generator commands' {
+        BeforeAll {
+            . (Join-Path $helpers 'completions.ps1')
+        }
+
+        It 'uses the native <Name> completion arguments' -ForEach @(
+            @{ Name = 'gh'; Expected = @('completion', '-s', 'powershell') }
+            @{ Name = 'codex'; Expected = @('completion', 'powershell') }
+        ) {
+            @(Get-PowerShellCompletionArgument -Name $Name) | Should -BeExactly $Expected
+        }
+    }
+
     Context 'Shared manifest parsing' {
         BeforeEach {
             $manifest = Join-Path $TestDrive 'tools.txt'

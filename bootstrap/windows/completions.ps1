@@ -51,7 +51,8 @@ function Get-PowerShellCompletionArgument {
     switch ($Name) {
         { $_ -in 'uv', 'ruff' } { 'generate-shell-completion'; 'powershell' }
         'uvx' { '--generate-shell-completion'; 'powershell' }
-        { $_ -in 'chezmoi', 'golangci-lint', 'dlv', 'mise' } { 'completion'; 'powershell' }
+        'gh' { 'completion'; '-s'; 'powershell' }
+        { $_ -in 'chezmoi', 'golangci-lint', 'dlv', 'mise', 'codex' } { 'completion'; 'powershell' }
         'bat' { '--completion'; 'ps1' }
         default { throw "Unsupported completion generator: '$Name'." }
     }

@@ -157,7 +157,11 @@ if [[ "$agents" == true ]]; then
     decision="$(agent_row_decision "$name" "$scope" "$desktop_baseline")"
     check_label="$(log_ok "$name")"
     checked=false
-    if awk -v label="$check_label" '$0 == label || index($0, label " ") == 1 { found = 1; exit } END { exit !found }' \
+    if awk -v label="$check_label" '
+      index($0, label " shell completion: ") == 1 { next }
+      $0 == label || index($0, label " ") == 1 { found = 1; exit }
+      END { exit !found }
+    ' \
       "$work_dir/agent-check.log"; then checked=true; fi
     if [[ "$decision" != eligible ]]; then
       if [[ "$decision" == desktop-off ]]; then

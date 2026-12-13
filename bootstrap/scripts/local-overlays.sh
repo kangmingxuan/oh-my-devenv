@@ -36,8 +36,8 @@ local_overlay_load() {
       location = $3
       match_type = $4
     }
-    NF != 4 {
-      printf "invalid local overlay inventory row %d: expected 4 fields, got %d\n", NR, NF
+    NF != 5 {
+      printf "invalid local overlay inventory row %d: expected 5 fields, got %d\n", NR, NF
       invalid = 1
       next
     }
@@ -55,6 +55,10 @@ local_overlay_load() {
     }
     match_type != "exact" && match_type != "glob" {
       printf "invalid local overlay match type on row %d: %s\n", NR, match_type
+      invalid = 1
+    }
+    $5 !~ /^(unix|windows|both)$/ {
+      printf "invalid local overlay platform on row %d: %s\n", NR, $5
       invalid = 1
     }
     {
@@ -152,21 +156,42 @@ local_overlay_location() {
   local row=""
   local -a fields=()
 
+  row="$(local_overlay_row "$wanted_id")" || return 1
+  IFS=$'\t' read -r -a fields <<<"$row"
+  if [[ -n "$required_match" && "${fields[3]}" != "$required_match" ]]; then
+    log_error "local overlay $wanted_id requires an $required_match row: ${fields[2]}"
+    return 1
+  fi
+  printf '%s\n' "${fields[2]}"
+}
+
+local_overlay_example() {
+  local row=""
+  local -a fields=()
+
+  row="$(local_overlay_row "$1")" || return 1
+  IFS=$'\t' read -r -a fields <<<"$row"
+  printf '%s\n' "${fields[1]}"
+}
+
+local_overlay_row() {
+  local wanted_id="$1"
+  local row=""
+
   local_overlay_load || return 1
   for row in "${OH_MY_DEVENV_LOCAL_OVERLAY_ROWS[@]}"; do
-    IFS=$'\t' read -r -a fields <<<"$row"
-    if [[ "${fields[0]}" == "$wanted_id" ]]; then
-      if [ -n "$required_match" ] && [ "${fields[3]}" != "$required_match" ]; then
-        log_error "local overlay $wanted_id requires an $required_match row: ${fields[2]}"
-        return 1
-      fi
-      printf '%s\n' "${fields[2]}"
+    if [[ "${row%%$'\t'*}" == "$wanted_id" ]]; then
+      printf '%s\n' "$row"
       return 0
     fi
   done
 
   log_error "local overlay id not found: $wanted_id"
   return 1
+}
+
+local_overlay_platform_matches() {
+  [[ "$1" == both || "$1" == "$2" ]]
 }
 
 local_overlay_matches_path() {

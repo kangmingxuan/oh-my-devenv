@@ -28,16 +28,22 @@ cat >"$completion_stub_bin/completion-generator" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
 command_name="${0##*/}"
-[[ $# == 2 && ( "$2" == bash || "$2" == zsh ) ]] || exit 1
+if [[ "$command_name" == gh ]]; then
+  [[ $# == 3 && "$1" == completion && "$2" == -s && -d "${GH_CONFIG_DIR:-}" && -z "$(ls -A "$GH_CONFIG_DIR")" ]] || exit 1
+  shell_name="$3"
+else
+  [[ $# == 2 ]] || exit 1
+  shell_name="$2"
+fi
+[[ "$shell_name" == bash || "$shell_name" == zsh ]] || exit 1
 case "$command_name:$1" in
   uv:generate-shell-completion | ruff:generate-shell-completion | uvx:--generate-shell-completion | \
-  mise:completion | golangci-lint:completion | dlv:completion | chezmoi:completion) ;;
+  mise:completion | golangci-lint:completion | dlv:completion | chezmoi:completion | gh:completion | codex:completion) ;;
   *)
     printf 'Unexpected completion argv for %s: %s\n' "$command_name" "$*" >&2
     exit 1
     ;;
 esac
-shell_name="$2"
 if [[ "${FAIL_COMPLETION_FOR:-}" == "$command_name" ]]; then
   exit 1
 fi
@@ -80,6 +86,7 @@ cat >"$stack_shell_manifest" <<'EOF'
 uv
 dlv	go
 ruff	python-tools
+codex	agents
 EOF
 stack_completion_rows="$(manifest_entries "$stack_shell_manifest")"
 python_completion_paths="$(
@@ -416,6 +423,7 @@ apply_stack_fixture true true true >"$tmp_dir/agents-off.log" 2>&1
 render_windows_stack_hook run_onchange_after_51-install-agent-clis >"$tmp_dir/agents-windows-off.ps1"
 [[ ! -s "$tmp_dir/agents-windows-off.ps1" ]] || fail_test 'Agent-off Windows hook must render empty'
 [[ ! -e "$stack_home/.local/bin/agy" ]] || fail_test 'Agent-off apply installed agy'
+[[ ! -e "$stack_completion_dir/_codex" ]] || fail_test 'Agent-off apply installed the Codex completion'
 find "$stack_completion_dir" -type f | sort >"$tmp_dir/agents-completions-before"
 mise_calls="$(grep -Fxc 'mise install' "$stack_calls")"
 apply_stack_fixture true true true '' true >"$tmp_dir/agents-on.log" 2>&1
@@ -425,6 +433,8 @@ assert_file_contains "$tmp_dir/agents-windows-on.ps1" '# agent-clis.txt:'
 assert_file_contains "$tmp_dir/agents-on.log" 'Installing agent CLIs...'
 assert_file_not_contains "$tmp_dir/agents-on.log" 'Syncing ecosystem tools...'
 assert_file_contains "$tmp_dir/agents-on.log" 'Installing shell completions...'
+assert_file_not_contains "$tmp_dir/agents-on.log" 'herdr-core --skill'
+assert_file_contains "$stack_completion_dir/_codex" '#compdef codex'
 [[ -x "$stack_home/.local/bin/agy" ]] || fail_test 'Agent-on apply did not install agy'
 for rc in bashrc bash_profile profile zshrc zprofile; do
   cmp -s "$stack_source/dot_$rc" "$stack_home/.$rc" || fail_test "agy changed .$rc during its first apply"
@@ -433,11 +443,22 @@ cp "$stack_calls" "$stack_calls.before"
 apply_stack_fixture true true true '' true >"$tmp_dir/agents-on-unchanged.log" 2>&1
 assert_unchanged_tool_calls 'Unchanged agent-on apply'
 assert_file_not_contains "$tmp_dir/agents-on-unchanged.log" 'Installing agent CLIs...'
+printf '%s\n' $'herdr-core\thttps://installer.invalid/herdr\thttps://installer.invalid/windows\tdesktop' >>"$stack_agent_manifest"
+cat >"$stack_home/.local/bin/herdr-core" <<'EOF'
+#!/bin/sh
+[ "$1" = --version ]
+EOF
+chmod +x "$stack_home/.local/bin/herdr-core"
 for selection in true true false; do
   cp "$stack_calls" "$stack_calls.before"
   apply_stack_fixture true true true '' true "$selection" >"$tmp_dir/agent-desktop.log" 2>&1
   [[ "$(tail -n 1 "$stack_calls")" == "check desktop=$selection" && -x "$stack_home/.local/bin/fixture-ui" ]] \
     || fail_test "Desktop transition to $selection lost the GUI or checker choice"
+  if [[ "$selection" == true ]]; then
+    assert_file_contains "$tmp_dir/agent-desktop.log" 'herdr-core --skill'
+  else
+    assert_file_not_contains "$tmp_dir/agent-desktop.log" 'herdr-core --skill'
+  fi
   if [[ "$(tail -n 1 "$stack_calls.before")" == "check desktop=$selection" ]]; then
     assert_unchanged_tool_calls 'Unchanged desktop choice' "$selection"
     assert_file_not_contains "$tmp_dir/agent-desktop.log" 'Installing agent CLIs...'
@@ -468,8 +489,12 @@ assert_file_not_contains "$tmp_dir/agents-off-again.log" 'Installing agent CLIs.
 assert_file_not_contains "$tmp_dir/agents-off-again.log" 'Syncing ecosystem tools...'
 assert_file_contains "$tmp_dir/agents-off-again.log" 'Installing shell completions...'
 [[ -x "$stack_home/.local/bin/agy" ]] || fail_test 'Agent-off apply removed the installed agent'
+[[ ! -e "$stack_completion_dir/_codex" ]] || fail_test 'Disabling agents left the owned Codex completion'
+[[ -x "$stack_home/.local/bin/codex" ]] || fail_test 'Disabling agents removed the Codex launcher fixture'
+assert_file_not_contains "$tmp_dir/agents-off-again.log" 'herdr-core --skill'
 apply_stack_fixture true true true '' true >"$tmp_dir/agents-reenabled.log" 2>&1
 assert_file_not_contains "$tmp_dir/agents-reenabled.log" 'Installing agent CLIs...'
+assert_file_contains "$stack_completion_dir/_codex" '#compdef codex'
 apply_stack_fixture true true true >"$tmp_dir/agents-off-for-edit.log" 2>&1
 cp "$stack_calls" "$stack_calls.before"
 printf '\n# manifest only, stack off\n' >>"$stack_agent_manifest"
@@ -481,7 +506,7 @@ assert_unchanged_tool_calls 'Agent manifest edit with the stack off'
 [[ "$(grep -Fxc 'agent download' "$stack_calls")" == 1 ]] || fail_test 'Agent installer did not run exactly once'
 [[ "$(grep -Fxc 'mise install' "$stack_calls")" == "$mise_calls" ]] || fail_test 'Agent toggle reran hook 40'
 find "$stack_completion_dir" -type f | sort >"$tmp_dir/agents-completions-after"
-cmp -s "$tmp_dir/agents-completions-before" "$tmp_dir/agents-completions-after" || fail_test 'Agent toggle changed completion targets'
+cmp -s "$tmp_dir/agents-completions-before" "$tmp_dir/agents-completions-after" || fail_test 'Agent on/off round trip changed the agents-off targets'
 
 smoke_phase "Testing completion refresh after a generator upgrade..."
 stack_native_command="$(awk -F '\t' 'NF == 1 && $1 != "bat" && $1 != "mise" { print $1; exit }' <<<"$stack_completion_rows")"
