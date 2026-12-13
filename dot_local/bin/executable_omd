@@ -1,0 +1,78 @@
+#!/usr/bin/env bash
+# shellcheck source-path=SCRIPTDIR
+set -euo pipefail
+shopt -u nocasematch
+
+prepend_path() {
+  case ":${PATH-}:" in
+    *":$1:"*) ;;
+    *) PATH="$1${PATH:+:$PATH}" ;;
+  esac
+}
+
+xdg_helper="$HOME/.local/share/oh-my-devenv/xdg.sh"
+if [[ -f "$xdg_helper" ]]; then
+  # shellcheck source=../share/oh-my-devenv/xdg.sh
+  source "$xdg_helper"
+  shims="$(XDG_DATA_HOME="$(oh_my_devenv_resolve_xdg_data_home)" oh_my_devenv_mise_shims_dir)"
+  if [[ "$OSTYPE" == darwin* ]] && brew_bin="$(oh_my_devenv_brew_command)"; then
+    prepend_path "${brew_bin%/*}"
+  fi
+else
+  # Before the helper has been deployed, resolve the standard user paths.
+  shims="${MISE_SHIMS_DIR:-${MISE_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/mise}/shims}"
+  if [[ "$OSTYPE" == darwin* ]]; then
+    prepend_path /usr/local/bin
+    prepend_path /opt/homebrew/bin
+  fi
+fi
+prepend_path "$shims"
+prepend_path "$HOME/.local/bin"
+export PATH
+
+# Inspect the binding and keep the original argument vector for the dispatcher.
+config_args=()
+head_arg="${1:-}"
+arg_count=$#
+case "$head_arg" in
+  --config)
+    if [[ $# -lt 2 || -z "$2" || "$2" == --* ]]; then
+      printf 'Usage: omd [--config <path>] <command> (see omd --help)\n' >&2
+      exit 2
+    fi
+    config_args=(--config="$2")
+    head_arg="${3:-}"
+    arg_count=$((arg_count - 2))
+    ;;
+  --config=*)
+    if [[ -z "${1#*=}" ]]; then
+      printf 'Usage: omd [--config <path>] <command> (see omd --help)\n' >&2
+      exit 2
+    fi
+    config_args=("$1")
+    head_arg="${2:-}"
+    arg_count=$((arg_count - 1))
+    ;;
+esac
+if [[ -z "$head_arg" ]]; then
+  printf 'Usage: omd [--config <path>] <command> (see omd --help)\n' >&2
+  exit 2
+fi
+
+source_dir=
+if chezmoi_bin="$(type -P -- "${CHEZMOI_EXECUTABLE:-chezmoi}")" &&
+  source_dir="$("$chezmoi_bin" ${config_args[@]+"${config_args[@]}"} source-path 2>/dev/null)" &&
+  [[ -n "$source_dir" && -f "$source_dir/bootstrap/manifests/local-overlays.tsv" &&
+  ! -L "$source_dir/bootstrap/manifests/local-overlays.tsv" &&
+  -f "$source_dir/bootstrap/scripts/omd.sh" && ! -L "$source_dir/bootstrap/scripts/omd.sh" ]]; then
+  exec bash "$source_dir/bootstrap/scripts/omd.sh" "$@"
+fi
+
+if [[ "$arg_count" -eq 1 && ( "$head_arg" == -h || "$head_arg" == --help ) ]]; then
+  printf 'Usage: omd [--config <path>] <command>\n'
+  printf 'Initialize the oh-my-devenv source with chezmoi to see command help.\n'
+  exit 0
+fi
+printf 'Cannot use oh-my-devenv source at "%s". Check chezmoi on PATH and run chezmoi init for this configuration.\n' \
+  "${source_dir:-unresolved}" >&2
+exit 1

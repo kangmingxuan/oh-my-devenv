@@ -153,8 +153,8 @@ for this narrowly scoped workaround.
 ## Release channels
 
 Initialize with `--branch stable` to follow tagged releases. Omit the option
-to follow `main`, the edge branch. `chezmoi update` follows the initialized
-branch. See [CHANGELOG.md](../CHANGELOG.md) for upgrade notes. The `stable`
+to follow `main`, the edge branch. `omd update` follows the current branch's
+configured upstream. See [CHANGELOG.md](../CHANGELOG.md) for upgrade notes. The `stable`
 branch must exist on `origin` before you use it. See the
 [channel policy](design/01-release-and-versioning.en.md#4-release-channels).
 
@@ -182,18 +182,22 @@ Stop if a command fails. Confirm the final status shows `stable` tracking
 
 ## Day-to-day commands
 
+After the first apply, run `omd --help` in a new shell. On native Windows,
+`omd` resolves to `omd.ps1` in PowerShell and to `omd.cmd` in Command Prompt.
+If an existing installation lacks this command, run `chezmoi update --init`.
+
 ```bash
-# Pull the latest source and reapply it
-chezmoi update
+# Pull the latest source, refresh saved choices, and reapply it
+omd update
 
 # Re-render managed files from your local source checkout (no fetch)
 chezmoi apply
 
 # Check the current environment without applying or installing changes
-bash "$(chezmoi source-path)/bootstrap/scripts/check.sh"
+omd check
 
 # Select an explicit chezmoi config for the environment check
-bash "$(chezmoi source-path)/bootstrap/scripts/check.sh" /path/to/chezmoi.toml
+omd --config /path/to/chezmoi.toml check
 
 # Inspect managed configuration through the main source
 chezmoi status ~/.config
@@ -207,16 +211,38 @@ chezmoi init --apply --branch stable https://github.com/kangmingxuan/oh-my-deven
 chezmoi edit-config
 chezmoi apply
 
-# Where is the source tree?
-chezmoi source-path
+# Show the source, config, destination, first-run backup root, and Git revision
+omd where
+
+# Find templates and the state of local overlays
+omd overlay list
 
 # Runtime status (versions and what is installed)
 mise current
 mise list
 
-# Preview an uninstall of only what this baseline applied (dry-run; add --confirm to act)
-bash "$(chezmoi source-path)/bootstrap/scripts/uninstall.sh"
+# Preview baseline removal
+omd uninstall
 ```
+
+`omd update` requires an attached Git branch with an upstream and clean tracked
+files. It runs `chezmoi update --init` once against that checkout. If it fails,
+inspect Git status and the failing phase before retrying. The pull may have
+already completed.
+
+Run `omd overlay init <id>` to copy an example into a new local overlay. Use
+`omd overlay list` to find the ID and target. For a glob, supply the file stem.
+For example, `omd overlay init ssh_config --name work` creates `work.conf` in
+the SSH include directory. Review the new file and edit active placeholders
+before running `omd check`. To enable a Git hook, follow its registration
+instructions. See [Local overlay examples](local-overlay-examples/README.md).
+
+Use `--config <path>` or `--config=<path>` before the subcommand. Unix uninstall
+requires the same config file and destination as the uninstaller's default
+chezmoi context. For uninstall flags, see
+[Disposable environment reset](03-maintenance.md#disposable-environment-reset).
+Commands return `0` on success, `1` for an operational failure, or `2` for a
+usage error. Update, check, and uninstall forward the delegated exit status.
 
 The environment check resolves the repository from the script location. Run it
 from any directory. It reads the platform rules and persisted `desktopBaseline`

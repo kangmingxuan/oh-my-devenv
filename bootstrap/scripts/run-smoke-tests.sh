@@ -98,6 +98,8 @@ source "$bootstrap_dir/tests/smoke/checker.sh"
 source "$bootstrap_dir/tests/smoke/installers-desktop.sh"
 # shellcheck source=../tests/smoke/lifecycle.sh
 source "$bootstrap_dir/tests/smoke/lifecycle.sh"
+# shellcheck source=../tests/smoke/omd.sh
+source "$bootstrap_dir/tests/smoke/omd.sh"
 # shellcheck source=../tests/smoke/render-contracts.sh
 source "$bootstrap_dir/tests/smoke/render-contracts.sh"
 # shellcheck source=../tests/smoke/installers-mise.sh

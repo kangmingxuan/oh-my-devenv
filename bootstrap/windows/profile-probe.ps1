@@ -3,6 +3,7 @@
 param(
     [Parameter(Mandatory)][string]$SuccessMarker,
     [Parameter(Mandatory)][string]$ExpectedPoshConfig,
+    [string]$ExpectedOmdBin,
     [string]$FixtureProfilePath,
     [switch]$Go
 )
@@ -42,6 +43,19 @@ if ($env:OH_MY_DEVENV_PROBE_COMMANDS) {
         if ((ConvertTo-PathKey -Path $resolved.Source) -cnotin $expected) {
             throw "The managed profile resolved '$name' to '$($resolved.Source)'. Expected '$($command.Path)'."
         }
+    }
+}
+if ($ExpectedOmdBin) {
+    $launcher = Get-Command -Name omd -TotalCount 1 -ErrorAction SilentlyContinue
+    $scriptPath = Join-Path $ExpectedOmdBin 'omd.ps1'
+    if (-not $launcher -or $launcher.CommandType -ne 'ExternalScript' -or
+        (ConvertTo-PathKey $launcher.Source) -cne (ConvertTo-PathKey $scriptPath)) {
+        throw "The managed profile did not resolve omd as the PowerShell script '$scriptPath'."
+    }
+    $application = Get-PathApplication -Name omd -Optional
+    $cmdPath = Join-Path $ExpectedOmdBin 'omd.cmd'
+    if (-not $application -or (ConvertTo-PathKey $application.Source) -cne (ConvertTo-PathKey $cmdPath)) {
+        throw "The managed profile did not resolve omd as the application '$cmdPath'."
     }
 }
 if ($env:OH_MY_DEVENV_COMPLETIONS_LOADED -cne '1') {

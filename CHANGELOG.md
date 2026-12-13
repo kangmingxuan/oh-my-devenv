@@ -9,6 +9,10 @@ versioning and release policy lives in
 
 ### Added
 
+- Deploy the `omd` command on macOS, Linux, and native Windows. Use it to
+  inspect the active checkout and backups, update, check the environment,
+  create local overlays, or preview and confirm baseline removal. Run
+  `chezmoi update --init` to get the command on an existing installation.
 - Provide native GitHub CLI completions and enable native Codex completions
   with the agent stack. Check agent launcher versions and report optional
   secrets overlay presence. Sign in from the agent's first launch.

@@ -55,7 +55,8 @@ check_go_bin_dir="$check_root/installed go tools"
 check_config="$check_root/home/.config/chezmoi/chezmoi.toml"
 mkdir -p "$check_stub_bin" "$check_root/bootstrap/scripts" "$check_root/.chezmoitemplates" \
   "$check_root/dot_local/share/oh-my-devenv" "$check_root/home/.config/mise" "$check_root/home/.config/chezmoi" \
-  "$check_root/home/.config/ghostty" "$check_root/home/Library/Fonts"
+  "$check_root/home/.config/ghostty" "$check_root/home/Library/Fonts" "$check_root/home/.local/bin"
+cp "$repo_root/dot_local/bin/executable_omd" "$check_root/home/.local/bin/omd"
 cp "$script_dir"/{check,common,local-overlays,desktop-font,git-version,go-tools,stack-selection,uv-tools,install-go-tools,install-uv-tools,install-oh-my-zsh-assets,install-agent-clis}.sh \
   "$check_root/bootstrap/scripts/"
 cp -R "$repo_root/bootstrap/manifests" "$check_root/bootstrap/"
@@ -656,6 +657,21 @@ for tool_manifest_kind in go uv; do
   assert_checker_repair "$check_root/missing-tool.log" 1 "$repair"
   mv "$check_owned_bin/$command_name.saved" "$check_owned_bin/$command_name"
 done
+checker_omd="$check_root/home/.local/bin/omd"
+printf -v checker_omd_repair '%q apply %q %q' "$check_stub_bin/chezmoi" "--source=$check_root" "--config=$check_config"
+mv "$checker_omd" "$checker_omd.saved"
+for invalid_omd in missing symlink non-executable; do
+  case "$invalid_omd" in
+    symlink) ln -s "$checker_omd.saved" "$checker_omd" ;;
+    non-executable) cp "$checker_omd.saved" "$checker_omd"; chmod 0644 "$checker_omd" ;;
+  esac
+  expect_completed_check_failure "$check_root/omd-$invalid_omd.log" '1 failed check'
+  assert_file_contains "$check_root/omd-$invalid_omd.log" "Expected an executable omd launcher at '$checker_omd'."
+  assert_checker_repair "$check_root/omd-$invalid_omd.log" 1 "$checker_omd_repair"
+  rm -f "$checker_omd"
+done
+mv "$checker_omd.saved" "$checker_omd"
+
 mv "$check_go_bin_dir" "$check_go_bin_dir.saved"
 if run_check_fixture "$darwin_chezmoi_data" bash "$check_root/bootstrap/scripts/check.sh" \
   "$check_config" >"$check_root/no-gobin.log" 2>&1; then

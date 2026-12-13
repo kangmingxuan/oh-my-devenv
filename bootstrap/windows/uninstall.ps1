@@ -91,7 +91,7 @@ function Get-UninstallManagedFile {
 }
 
 function Get-UninstallRetainedPathEntry {
-    param([string]$Bin, [string[]]$Entries, [switch]$RemoveNonEmptyBinPath)
+    param([string]$Bin, [string[]]$Entries, [string[]]$Removing, [switch]$RemoveNonEmptyBinPath)
 
     if ($RemoveNonEmptyBinPath) { return }
     $binKey = ConvertTo-PathKey $Bin
@@ -102,7 +102,9 @@ function Get-UninstallRetainedPathEntry {
     $contents = $null
     try {
         $contents = [IO.Directory]::EnumerateFileSystemEntries($Bin).GetEnumerator()
-        if ($contents.MoveNext()) { $binEntries }
+        while ($contents.MoveNext()) {
+            if ($contents.Current -notin $Removing) { return $binEntries }
+        }
     } catch [IO.DirectoryNotFoundException] {
         # A directory link can outlive its target.
         return
@@ -164,7 +166,6 @@ $overlays = @(Read-LocalOverlay -Manifest $manifest)
 $root = [IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetFullPath($Destination))
 $localBin = Join-Path $root '.local\bin'
 $pathRemoval = Get-UserPathRemoval @pathTarget
-$retainedPath = @(Get-UninstallRetainedPathEntry -Bin $localBin -Entries $pathRemoval.Entries -RemoveNonEmptyBinPath:$RemoveNonEmptyBinPath)
 $localData = Get-CompletionLocalData -Destination $root
 $cacheFiles = @(Get-OwnedInitCacheFile -LocalData $localData)
 $completionManifest = Join-Path $source 'bootstrap/manifests/shell/completions.txt'
@@ -202,6 +203,8 @@ $candidates = foreach ($path in $inventory.Paths) {
 
 $stateBuckets = @('scriptState', 'entryState')
 if (-not $Apply) {
+    $retainedPath = @(Get-UninstallRetainedPathEntry -Bin $localBin -Entries $pathRemoval.Entries `
+        -Removing $candidates -RemoveNonEmptyBinPath:$RemoveNonEmptyBinPath)
     Write-LogPhase -Message 'Uninstall preview'
     Write-LogWould -Action remove -Target "the managed line from '$ProfilePath' if present."
     foreach ($path in @($candidates; $completionFiles; $cacheFiles)) {

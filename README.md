@@ -249,24 +249,24 @@ flowchart LR
 
 chezmoi renders your dotfiles, then runs ordered hooks. The hooks read package
 and tool manifests under `bootstrap/manifests/` and runtimes from the managed
-mise configuration. The final check runs on every apply. On macOS and Linux,
-you can also run the check command below at any time. The
+mise configuration. The final check runs on every apply. The
 [onboarding guide](docs/01-onboarding.md) walks through each hook.
 
 ## Everyday commands
 
 | Task | Command |
 | --- | --- |
-| Pull the latest source and reapply | `chezmoi update` |
-| Upgrade an existing configuration to add required choices | `chezmoi update --init`. Apply and `chezmoi managed` stop if a current stack key or `desktopBaseline` is missing or is not a boolean. Recover with `chezmoi init`, then `chezmoi apply`. Both uninstallers can enumerate targets from the current repository inventory when saved selection data fails validation. [Upgrade details](docs/03-maintenance.md#release--rollout) |
+| Pull the latest source, refresh saved choices, and reapply | `omd update` |
+| Upgrade an existing installation to get `omd` | `chezmoi update --init`. [Upgrade details](docs/03-maintenance.md#release--rollout) |
 | Reapply after you edit the local source | `chezmoi apply` |
-| Check the environment without applying configuration or installing tools (macOS and Linux) | `bash "$(chezmoi source-path)/bootstrap/scripts/check.sh"` |
+| Check the environment without applying configuration or installing tools | `omd check` |
+| Find the source, configuration, destination, and first-run backups | `omd where` |
+| List local overlays and their current state | `omd overlay list` |
+| Preview baseline removal | `omd uninstall` |
 
-`chezmoi update` follows the initialized branch: `stable` for tagged releases
-or `main` for edge changes. See [CHANGELOG.md](CHANGELOG.md) for upgrade notes.
-
-Native Windows uses the PowerShell check in
-[Native Windows](docs/01-onboarding.md#native-windows).
+`omd update` follows the upstream of your current branch. Use `stable` for tagged
+releases or `main` for edge changes. See [the command reference](docs/02-reference.md#day-to-day-commands)
+and [CHANGELOG.md](CHANGELOG.md) for upgrade notes.
 
 Updating an installation from before 0.3.0? Follow the
 [0.3.0 migration steps](CHANGELOG.md#030---2026-11-23) before `chezmoi update`.

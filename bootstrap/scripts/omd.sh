@@ -1,0 +1,362 @@
+#!/usr/bin/env bash
+# shellcheck source-path=SCRIPTDIR
+set -euo pipefail
+shopt -u nocasematch nocaseglob dotglob
+
+usage() {
+  if [[ $# -eq 0 ]]; then
+    printf 'Usage: omd [--config <path>] <command>\n'
+  fi
+  case "${1:-}" in
+    '' | help) printf '  omd --help | help [<command>]\n' ;;
+  esac
+  case "${1:-}" in
+    '' | where) printf '  omd where\n' ;;
+  esac
+  case "${1:-}" in
+    '' | update) printf '  omd update\n' ;;
+  esac
+  case "${1:-}" in
+    '' | check) printf '  omd check\n' ;;
+  esac
+  case "${1:-}" in
+    '' | overlay) printf '  omd overlay list\n  omd overlay init <id> [--name <stem>]\n' ;;
+  esac
+  case "${1:-}" in
+    '' | uninstall) printf '  omd uninstall [--confirm] [--no-backup]\n' ;;
+  esac
+}
+
+usage_error() {
+  printf '%s\n' "$1" >&2
+  usage >&2
+  exit 2
+}
+
+log_error() { printf '%s\n' "$@" >&2; }
+
+fail() {
+  log_error "$1"
+  exit 1
+}
+
+omd_script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+repo_root="$(cd -- "$omd_script_dir/../.." && pwd -P)"
+config=
+config_args=()
+case "${1:-}" in
+  --config)
+    [[ $# -ge 2 && -n "$2" && "$2" != --* ]] || usage_error '--config requires a path.'
+    config="$2"
+    shift 2
+    ;;
+  --config=*)
+    config="${1#*=}"
+    [[ -n "$config" ]] || usage_error '--config requires a path.'
+    shift
+    ;;
+esac
+if [[ -n "$config" ]]; then config_args=(--config="$config"); fi
+
+resolve_chezmoi() {
+  chezmoi_bin="$(type -P -- "${CHEZMOI_EXECUTABLE:-chezmoi}")" || fail 'Put the chezmoi executable on PATH.'
+  if [[ "$chezmoi_bin" != /* ]]; then chezmoi_bin="$PWD/$chezmoi_bin"; fi
+}
+
+git_source() {
+  git --no-optional-locks -C "$repo_root" "$@"
+}
+
+require_git_root() {
+  local prefix
+  prefix="$(git_source rev-parse --show-prefix 2>/dev/null)" && [[ -z "$prefix" ]]
+}
+
+show_location() {
+  local location source_path config_path destination backup branch revision sha config_exists=false
+  resolve_chezmoi
+  location="$("$chezmoi_bin" ${config_args[@]+"${config_args[@]}"} execute-template \
+    '{{ .chezmoi.sourceDir }}{{ "\n" }}{{ .chezmoi.configFile }}{{ "\n" }}{{ .chezmoi.destDir }}')" || exit 1
+  { IFS= read -r source_path; IFS= read -r config_path; IFS= read -r destination; } <<<"$location" ||
+    fail 'Could not read the source, config, and destination from chezmoi.'
+  if [[ -f "$config_path" ]]; then config_exists=true; fi
+  backup="$(
+    # shellcheck source=common.sh
+    source "$omd_script_dir/common.sh" >&2 || exit 1
+    first_run_backup_root
+  )" || exit 1
+  require_git_root || fail "Expected a Git checkout at '$repo_root'."
+  branch="$(git_source symbolic-ref --quiet --short HEAD)" || branch=detached
+  revision="$(git_source describe --always --dirty --match 'v[0-9]*')" || exit 1
+  sha="$(git_source rev-parse --short HEAD)" || exit 1
+  if [[ "$revision" != "$sha" ]]; then revision="$revision ($sha)"; fi
+  printf 'source: %s\nconfig: %s\nconfig_exists: %s\ndestination: %s\nbackup_root: %s\nbranch: %s\nrevision: %s\n' \
+    "$source_path" "$config_path" "$config_exists" "$destination" "$backup" "$branch" "$revision"
+}
+
+update_source() {
+  local branch upstream status
+  local release_docs="$repo_root/docs/02-reference.md#release-channels"
+
+  require_git_root || fail "Expected a Git checkout at '$repo_root'. See $release_docs."
+  status="$(git_source status --porcelain --untracked-files=no)" || exit 1
+  [[ -z "$status" ]] || fail "Commit or set aside tracked changes in '$repo_root' before updating. See $release_docs."
+  branch="$(git_source symbolic-ref --quiet --short HEAD)" ||
+    fail "Switch '$repo_root' to a release channel branch before updating. See $release_docs."
+  upstream="$(git_source rev-parse --abbrev-ref --symbolic-full-name '@{u}' 2>/dev/null)" ||
+    fail "Set the upstream for '$branch' in '$repo_root' before updating. See $release_docs."
+
+  resolve_chezmoi
+  printf 'Updating %s from %s\n' "$branch" "$upstream"
+  exec "$chezmoi_bin" ${config_args[@]+"${config_args[@]}"} --source="$repo_root" update --init
+}
+
+# Walk literal components from HOME. When initializing, mkdir one level at a
+# time so an existing symlink can never satisfy a directory check.
+overlay_parent() {
+  local directory="$1" create="$2" current="${HOME%/}" rest component
+  [[ -n "$current" && "$directory/" == "$current/"* && -d "$current" && ! -L "$current" ]] ||
+    { log_error "Expected a non-linked home directory at '$current'."; return 1; }
+  [[ "$current" != "$directory" ]] || return 0
+  rest="${directory#"$current/"}"
+  while [[ -n "$rest" ]]; do
+    component="${rest%%/*}"
+    case "$component" in
+      '' | . | ..) log_error "Unsafe overlay directory '$directory'."; return 1 ;;
+    esac
+    current="$current/$component"
+    if [[ -L "$current" || ( -e "$current" && ! -d "$current" ) ]]; then
+      log_error "Expected a non-linked directory at '$current'."
+      return 1
+    fi
+    if [[ ! -d "$current" && "$create" == true ]]; then
+      (umask 077; mkdir -- "$current") || return 1
+      if [[ -L "$current" || ! -d "$current" ]]; then
+        log_error "Expected a non-linked directory at '$current'."
+        return 1
+      fi
+    fi
+    if [[ -d "$current" && ! -x "$current" ]]; then
+      log_error "Cannot access overlay directory '$current'."
+      return 1
+    fi
+    [[ "$rest" == */* ]] || break
+    rest="${rest#*/}"
+  done
+}
+
+overlay_state() {
+  local target="$1" match="$2" id="$3" candidate parent="${1%/*}" count=0 mode
+  if ! overlay_parent "$parent" false 2>/dev/null; then
+    printf 'unsafe\n'
+  elif [[ "$match" == exact ]]; then
+    if [[ -L "$target" || ( -e "$target" && ( ! -f "$target" || ! -r "$target" ) ) ]]; then
+      printf 'unsafe\n'
+    elif [[ -f "$target" ]]; then
+      if [[ "$id" == secrets ]]; then
+        case "$(command -p uname -s)" in
+          Darwin) mode="$(/usr/bin/stat -f '%Lp' "$target")" || return 1 ;;
+          *) mode="$(stat -c '%a' "$target")" || return 1 ;;
+        esac
+        if [[ "$mode" != 600 ]]; then printf 'unsafe\n'; return 0; fi
+      fi
+      printf 'present\n'
+    else
+      printf 'absent\n'
+    fi
+  elif [[ -d "$parent" && ! -r "$parent" ]]; then
+    printf 'unsafe\n'
+  else
+    for candidate in "$parent"/* "$parent"/.[!.]* "$parent"/..?*; do
+      # Only the final component of the inventory location is a pattern.
+      # shellcheck disable=SC2053
+      [[ "${candidate##*/}" == ${target##*/} ]] || continue
+      [[ -e "$candidate" || -L "$candidate" ]] || continue
+      if [[ -L "$candidate" || ! -f "$candidate" || ! -r "$candidate" ]]; then
+        printf 'unsafe\n'
+        return 0
+      fi
+      count=$((count + 1))
+    done
+    if (( count )); then printf '%s active\n' "$count"; else printf 'absent\n'; fi
+  fi
+}
+
+prepare_overlay_environment() {
+  # The bootstrap context probes resolve XDG paths in separate subshells.
+  # shellcheck disable=SC2031
+  local config_home_set="${XDG_CONFIG_HOME+x}" config_home="${XDG_CONFIG_HOME-}"
+  if [[ "$config_home_set" == x && "$config_home" != "$HOME/.config" ]]; then
+    fail "Unsupported XDG_CONFIG_HOME='$config_home'. Unset it or set it to '$HOME/.config'."
+  fi
+  # Import the path and inventory helpers without loading bootstrap.env.
+  # shellcheck source=../../dot_local/share/oh-my-devenv/xdg.sh
+  source "$repo_root/dot_local/share/oh-my-devenv/xdg.sh"
+  oh_my_devenv_setup_xdg_config_home
+  [[ ! -L "$repo_root/bootstrap/manifests/local-overlays.tsv" ]] ||
+    fail "Expected a regular inventory in '$repo_root/bootstrap/manifests/local-overlays.tsv'."
+}
+
+list_overlays() {
+  local row id example location match platform target state
+  printf 'id\tplatform\tmatch\ttarget\texample\tstate\n'
+  while IFS=$'\t' read -r id example location match platform; do
+    target="$(local_overlay_expand "$location" exact)" || exit 1
+    if local_overlay_platform_matches "$platform" unix; then
+      state="$(overlay_state "$target" "$match" "$id")" || exit 1
+    else
+      state="unavailable ($platform)"
+    fi
+    printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$id" "$platform" "$match" "$target" "$example" "$state"
+  done <<<"$1"
+}
+
+init_overlay() {
+  local LC_ALL=C
+  local wanted="$1" name="$2" row id example location match platform selected='' valid_ids=''
+  local target pattern suffix source_file parent placeholder_lines mask=077
+  while IFS= read -r row; do
+    IFS=$'\t' read -r id example location match platform <<<"$row"
+    if local_overlay_platform_matches "$platform" unix; then valid_ids="${valid_ids:+$valid_ids, }$id"; fi
+    if [[ "$id" == "$wanted" ]]; then selected="$row"; fi
+  done <<<"$3"
+  [[ -n "$selected" ]] || usage_error "Unknown overlay '$wanted'. Unix IDs: $valid_ids"
+  IFS=$'\t' read -r id example location match platform <<<"$selected"
+  local_overlay_platform_matches "$platform" unix || usage_error "Overlay '$id' is unavailable on Unix ($platform only)."
+  target="$(local_overlay_expand "$location" exact)" || exit 1
+  if [[ "$match" == exact ]]; then
+    [[ -z "$name" ]] || usage_error "Overlay '$id' does not accept --name."
+  else
+    [[ -n "$name" ]] || usage_error "Overlay '$id' requires --name <stem>."
+    [[ "$name" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ && "$name" != *..* && "$name" != *. ]] ||
+      usage_error "Invalid overlay name '$name'."
+    pattern="${target##*/}"
+    suffix="${pattern#\*}"
+    [[ "$pattern" == '*' || ( "$pattern" == '*.'* && "$suffix" =~ ^\.[A-Za-z0-9._-]+$ ) ]] ||
+      fail "Unsupported overlay pattern '$pattern'."
+    if [[ "$name" != *"$suffix" ]]; then name="$name$suffix"; fi
+    target="${target%/*}/$name"
+  fi
+
+  [[ "$example" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*\.example$ ]] || fail "Unsafe overlay example '$example'."
+  source_file="$repo_root/docs/local-overlay-examples/$example"
+  [[ -f "$source_file" && ! -L "$source_file" && -r "$source_file" ]] ||
+    fail "Expected a readable, non-linked example at '$source_file'."
+  parent="${target%/*}"
+  case "${target##*/}" in
+    '' | . | ..) fail "Unsafe overlay target '$target'." ;;
+  esac
+  overlay_parent "$parent" false || exit 1
+  [[ ! -e "$target" && ! -L "$target" ]] || fail "Overlay already exists at '$target'. Move it aside or merge the example manually."
+  overlay_parent "$parent" true || exit 1
+  overlay_parent "$parent" false || exit 1
+  [[ -d "$parent" ]] || fail "Overlay directory disappeared: '$parent'."
+  [[ ! -e "$target" && ! -L "$target" ]] || fail "Overlay appeared at '$target' during initialization."
+  if [[ "$id" == git_hooks ]]; then mask=022; fi
+  (umask "$mask"; set -C; cat <"$source_file" >"$target") || fail "Could not create overlay '$target' exclusively."
+  if [[ "$id" == git_hooks ]]; then
+    overlay_parent "$parent" false || exit 1
+    [[ -f "$target" && ! -L "$target" ]] || fail "Expected a non-linked hook file at '$target'."
+    chmod 0755 "$target" || exit 1
+  fi
+  printf 'Created %s\n' "$target"
+  if [[ "$id" == git_hooks ]]; then
+    printf '[next] Review the hook and register it with the managed Git dispatcher. See docs/local-overlay-examples/README.md.\n'
+  fi
+  if placeholder_lines="$(local_overlay_placeholder_line_numbers "$source_file")" && [[ -n "$placeholder_lines" ]]; then
+    printf '[next] Edit the placeholders in this overlay before running omd check.\n'
+  fi
+}
+
+run_uninstall() {
+  local confirm=false no_backup=false arg explicit_context default_context
+  local -a flags=()
+  for arg in "$@"; do
+    case "$arg" in
+      --confirm) [[ "$confirm" == false ]] || usage_error "Duplicate flag '$arg'."; confirm=true ;;
+      --no-backup) [[ "$no_backup" == false ]] || usage_error "Duplicate flag '$arg'."; no_backup=true ;;
+      *) usage_error "Unknown uninstall argument '$arg'." ;;
+    esac
+    flags+=("$arg")
+  done
+  if [[ "$no_backup" == true && "$confirm" == false ]]; then usage_error '--no-backup requires --confirm.'; fi
+
+  resolve_chezmoi
+  local context='{{ printf "%q %q %t" .chezmoi.configFile .chezmoi.destDir (eq .chezmoi.destDir .chezmoi.homeDir) }}'
+  explicit_context="$("$chezmoi_bin" ${config_args[@]+"${config_args[@]}"} --source="$repo_root" execute-template "$context")" || exit 1
+  default_context="$(
+    # Match the tool resolution and configuration inside uninstall.sh.
+    # shellcheck source=common.sh
+    source "$omd_script_dir/common.sh" >&2 || exit 1
+    [[ "${HOME%/}" == "$invocation_home" && "$(command -v chezmoi)" -ef "$chezmoi_bin" ]] ||
+      fail 'Uninstall uses the default chezmoi executable and HOME. Correct PATH or bootstrap.env and retry.'
+    chezmoi --source="$repo_root" execute-template "$context"
+  )" || exit 1
+  [[ "$explicit_context" == "$default_context" ]] ||
+    fail 'Uninstall requires the default chezmoi config and destination. Preview again with the default config.'
+  # The wrapped uninstaller removes bootstrap-owned assets under HOME too.
+  [[ "$default_context" == *" true" ]] || fail 'Uninstall requires the chezmoi destination to be HOME.'
+
+  exec bash "$omd_script_dir/uninstall.sh" ${flags[@]+"${flags[@]}"}
+}
+
+case "${1:-}" in
+  -h | --help)
+    [[ $# -eq 1 ]] || usage_error 'Unexpected arguments after help.'
+    usage
+    ;;
+  help)
+    [[ $# -le 2 ]] || usage_error 'Expected at most one help topic.'
+    if [[ $# -eq 1 ]]; then
+      usage
+    else
+      case "$2" in
+        help | where | update | check | overlay | uninstall) usage "$2" ;;
+        *) usage_error "Unknown help topic '$2'." ;;
+      esac
+    fi
+    ;;
+  where)
+    [[ $# -eq 1 ]] || usage_error 'where takes no arguments.'
+    show_location
+    ;;
+  update)
+    [[ $# -eq 1 ]] || usage_error 'update takes no arguments.'
+    update_source
+    ;;
+  check)
+    [[ $# -eq 1 ]] || usage_error 'check takes no arguments.'
+    if [[ -n "$config" ]]; then exec bash "$omd_script_dir/check.sh" "$config"; fi
+    exec bash "$omd_script_dir/check.sh"
+    ;;
+  overlay)
+    # Keep the inventory array in script scope on Bash 3.2.
+    # shellcheck source=local-overlays.sh
+    source "$omd_script_dir/local-overlays.sh"
+    case "${2:-}" in
+      list)
+        [[ $# -eq 2 ]] || usage_error 'overlay list takes no arguments.'
+        prepare_overlay_environment
+        inventory="$(local_overlay_inventory)" || exit 1
+        list_overlays "$inventory"
+        ;;
+      init)
+        if [[ $# -ne 3 && ( $# -ne 5 || "$4" != --name || -z "$5" ) ]]; then
+          usage_error 'Expected overlay init <id> [--name <stem>].'
+        fi
+        [[ -n "$3" && "$3" != -* ]] || usage_error 'overlay init requires an ID.'
+        prepare_overlay_environment
+        inventory="$(local_overlay_inventory)" || exit 1
+        init_overlay "$3" "${5:-}" "$inventory"
+        ;;
+      *) usage_error 'Expected overlay list or overlay init.' ;;
+    esac
+    ;;
+  uninstall)
+    shift
+    invocation_home="${HOME%/}"
+    run_uninstall "$@"
+    ;;
+  '') usage_error 'A command is required.' ;;
+  *) usage_error "Unknown command '$1'." ;;
+esac
