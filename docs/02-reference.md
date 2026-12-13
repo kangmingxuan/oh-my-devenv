@@ -223,6 +223,9 @@ mise list
 
 # Preview baseline removal
 omd uninstall
+
+# Preview first-run backup recovery
+omd restore
 ```
 
 `omd update` requires an attached Git branch with an upstream and clean tracked
@@ -238,7 +241,8 @@ before running `omd check`. To enable a Git hook, follow its registration
 instructions. See [Local overlay examples](local-overlay-examples/README.md).
 
 Use `--config <path>` or `--config=<path>` before the subcommand. `omd where`
-uses the selected configuration's `scriptEnv` for the first-run backup root.
+and `omd restore` use the selected configuration's `scriptEnv` for the
+first-run backup root.
 The setting is `OH_MY_DEVENV_WINDOWS_BACKUP_ROOT` on Windows or
 `XDG_STATE_HOME` on Unix. Unix `omd uninstall` also uses this state directory
 and requires the same config file and destination as the uninstaller's
@@ -248,6 +252,14 @@ For uninstall flags, see
 [Disposable environment reset](03-maintenance.md#disposable-environment-reset).
 Commands return `0` on success, `1` for an operational failure, or `2` for a
 usage error. Update, check, and uninstall forward the delegated exit status.
+
+`omd restore [<timestamp>] [--apply]` previews first-run backup recovery by
+default. When several snapshots exist, select a timestamp for apply. Apply
+restores missing files and preserves files that already occupy their targets.
+Differing contents or occupied non-file paths are conflicts. Apply reports
+every conflict and exits `1` if any remain. An explicit `--config` must target
+HOME. Unix also requires the standard `XDG_CONFIG_HOME`.
+After uninstall, use the [retained-source recovery command](03-maintenance.md#restore-first-run-backups).
 
 The environment check resolves the repository from the script location. Run it
 from any directory. It reads the platform rules and persisted `desktopBaseline`

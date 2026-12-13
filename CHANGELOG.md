@@ -9,6 +9,10 @@ versioning and release policy lives in
 
 ### Added
 
+- Add `omd restore [<timestamp>] [--apply]` on Unix and Windows. Preview
+  first-run snapshots and restore missing files while preserving conflicts
+  and local overlays. Confirmed uninstall prints a recovery command that
+  runs from the retained checkout after it removes the launchers.
 - Deploy the `omd` command on macOS, Linux, and native Windows. Use it to
   inspect the active checkout and backups, update, check the environment,
   create local overlays, or preview and confirm baseline removal. Run

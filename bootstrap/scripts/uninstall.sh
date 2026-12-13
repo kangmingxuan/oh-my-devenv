@@ -207,7 +207,7 @@ if [[ -e "$oh_my_zsh_dir" || -L "$oh_my_zsh_dir" ]]; then
   log_info "Oh My Zsh stays in $oh_my_zsh_dir_quoted. Back up custom files before running rm -r -- $oh_my_zsh_dir_quoted"
 fi
 if [[ -e "$first_run_backups" || -L "$first_run_backups" ]]; then
-  log_info "First-run backups stay in $(printf '%q' "$first_run_backups"). Inspect the timestamped directories and copy any files you want to restore to their original paths."
+  log_info "First-run backups stay in $(printf '%q' "$first_run_backups")."
 fi
 
 if (( CONFIRM == 0 )); then
@@ -295,4 +295,12 @@ if (( selection_recovered )); then
   log_next "Run 'chezmoi init', then 'chezmoi apply' to restore the baseline."
 else
   log_next "Re-run chezmoi apply to restore the baseline."
+fi
+if [[ -d "$first_run_backups" && ! -L "$first_run_backups" ]]; then
+  for snapshot in "$first_run_backups"/*; do
+    [[ -d "$snapshot" && ! -L "$snapshot" ]] || continue
+    log_next "To recover pre-baseline files, preview: bash $(printf '%q' "$script_dir/omd.sh") restore"
+    log_next "Add --apply after reviewing the preview."
+    break
+  done
 fi
