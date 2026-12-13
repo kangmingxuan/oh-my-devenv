@@ -571,19 +571,20 @@ Describe 'Fresh profile probe' {
         if ($IsWindows) { @{ Load = '1'; Probe = $null; Unsafe = $true; Expected = 'skipped' } }
     ) {
         $source = Join-Path $PSScriptRoot '../../../dot_config/oh-my-devenv/powershell'
+        $directory = [IO.Directory]::CreateDirectory((Join-Path $TestDrive 'secrets-startup')).FullName
         foreach ($file in 'profile.ps1', 'completions.ps1', 'overlay-audit.ps1') {
-            [IO.File]::Copy((Join-Path $source $file), (Join-Path $TestDrive $file), $true)
+            [IO.File]::Copy((Join-Path $source $file), (Join-Path $directory $file), $true)
         }
-        [IO.File]::WriteAllText((Join-Path $TestDrive 'environment.ps1'), @'
+        [IO.File]::WriteAllText((Join-Path $directory 'environment.ps1'), @'
 function Read-ManagedGoStack { param([string]$Path) $false }
 function Get-ManagedProfilePathEntry { param([switch]$Go) }
 function ConvertTo-PathKey { param([string]$Path) $Path.ToUpperInvariant() }
 function Get-PathApplication { param([string]$Name, [switch]$Optional) }
 '@)
-        $secretsPath = Join-Path $TestDrive 'secrets.local.ps1'
+        $secretsPath = Join-Path $directory 'secrets.local.ps1'
         [IO.File]::WriteAllText($secretsPath, '$env:FIXTURE_SECRETS = ''loaded''')
-        [IO.File]::WriteAllText((Join-Path $TestDrive 'profile.local.ps1'), '[Console]::Write(($env:FIXTURE_SECRETS ?? ''skipped''))')
-        $runner = Join-Path $TestDrive 'check-secrets-startup.ps1'
+        [IO.File]::WriteAllText((Join-Path $directory 'profile.local.ps1'), '[Console]::Write(($env:FIXTURE_SECRETS ?? ''skipped''))')
+        $runner = Join-Path $directory 'check-secrets-startup.ps1'
         [IO.File]::WriteAllText($runner, @'
 $ErrorActionPreference = 'Stop'
 if (-not $IsWindows) {
@@ -618,7 +619,7 @@ if (-not $IsWindows) {
                 FIXTURE_SECRETS = $null
                 OH_MY_DEVENV_TEST_LOAD_SECRETS = $Load
                 OH_MY_DEVENV_PROBE_PROMPT = $Probe
-                OH_MY_DEVENV_PROBE_COMPLETION_LOCAL_DATA = $TestDrive
+                OH_MY_DEVENV_PROBE_COMPLETION_LOCAL_DATA = $directory
             }
             $result.Stdout | Should -BeExactly $Expected
             if ($Unsafe) {
@@ -897,11 +898,12 @@ if (Get-Module -Name PSReadLine) {
         @{ Loads = 2; ReadLine = $true; Fzf = $false; Zoxide = $true; OverlayInit = $true; OptionsCase = 'unset'; ZoxideOptions = $null }
     ) {
         $source = Join-Path $PSScriptRoot '../../../dot_config/oh-my-devenv/powershell'
+        $directory = [IO.Directory]::CreateDirectory((Join-Path $TestDrive 'optional-shell-tools')).FullName
         $themes = @(Get-ChildItem -LiteralPath $source -Filter '*.omp.json' -File)
         $themes.Count | Should -Be 1
         $theme = $themes[0].Name
         foreach ($file in @('profile.ps1', $theme, 'completions.ps1', 'init-cache.ps1')) {
-            [IO.File]::Copy((Join-Path $source $file), (Join-Path $TestDrive $file), $true)
+            [IO.File]::Copy((Join-Path $source $file), (Join-Path $directory $file), $true)
         }
         $profileAst = [Management.Automation.Language.Parser]::ParseFile((Join-Path $source 'profile.ps1'), [ref]$null, [ref]$null)
         $fzfBindings = @($profileAst.FindAll({
@@ -911,7 +913,7 @@ if (Get-Module -Name PSReadLine) {
                 $node.Extent.Text -match '\s-BriefDescription\s+[''"]?Fzf\w+'
         }, $true))
         $fzfBindings.Count | Should -BeGreaterThan 0
-        [IO.File]::WriteAllText((Join-Path $TestDrive 'environment.ps1'), @'
+        [IO.File]::WriteAllText((Join-Path $directory 'environment.ps1'), @'
 function Read-ManagedGoStack { param([string]$Path) $false }
 function Get-ManagedProfilePathEntry { param([switch]$Go) 'fixture-managed-bin' }
 function ConvertTo-PathKey { param([string]$Path) $Path.ToUpperInvariant() }
@@ -924,7 +926,7 @@ function Get-PathApplication {
     }
 }
 '@)
-        [IO.File]::WriteAllText((Join-Path $TestDrive 'oh-my-posh.ps1'), @'
+        [IO.File]::WriteAllText((Join-Path $directory 'oh-my-posh.ps1'), @'
 param($Init, $Shell, $ConfigFlag, $Theme)
 $global:fixturePoshCalls++
 $global:LASTEXITCODE = 0
@@ -932,7 +934,7 @@ $global:LASTEXITCODE = 0
 '$env:POSH_SESSION_ID = "fixture"'
 'function prompt { "posh> " }'
 '@)
-        [IO.File]::WriteAllText((Join-Path $TestDrive 'zoxide.ps1'), @'
+        [IO.File]::WriteAllText((Join-Path $directory 'zoxide.ps1'), @'
 $global:fixtureZoxideCalls++
 if (($args -join ' ') -cne 'init powershell') { throw 'Unexpected zoxide arguments.' }
 if ($env:PATH -ceq 'fixture-overlay-bin') { throw 'zoxide resolved before managed PATH restoration.' }
@@ -958,8 +960,8 @@ $global:LASTEXITCODE = 0
     Set-Alias -Scope Global -Name zi -Value Write-Output
 }.ToString()
 '@)
-        [IO.File]::WriteAllText((Join-Path $TestDrive 'fzf.ps1'), "throw 'fzf must start only after a key press.'")
-        [IO.File]::WriteAllText((Join-Path $TestDrive 'profile.local.ps1'), @'
+        [IO.File]::WriteAllText((Join-Path $directory 'fzf.ps1'), "throw 'fzf must start only after a key press.'")
+        [IO.File]::WriteAllText((Join-Path $directory 'profile.local.ps1'), @'
 $fixturePromptBeforeOverlay = prompt
 $fixtureConfigBeforeOverlay = $env:OH_MY_DEVENV_POSH_CONFIG
 function prompt { 'overlay> ' }
@@ -969,7 +971,7 @@ if ($env:PROFILE_FIXTURE_OVERLAY_INIT -eq 'True') {
 }
 $env:PATH = 'fixture-overlay-bin'
 '@)
-        $runner = Join-Path $TestDrive 'run-optional-profile.ps1'
+        $runner = Join-Path $directory 'run-optional-profile.ps1'
         [IO.File]::WriteAllText($runner, @'
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -1013,10 +1015,10 @@ $readLineLoaded = [bool](Get-Module -Name PSReadLine)
     Loaded = $env:OH_MY_DEVENV_PROFILE_LOADED
 } | ConvertTo-Json -Depth 3 -Compress
 '@)
-        $localData = Join-Path $TestDrive ([guid]::NewGuid())
+        $localData = Join-Path $directory ([guid]::NewGuid())
         $targets = @(
             foreach ($load in 1..$Loads) {
-                [IO.Directory]::CreateDirectory((Join-Path $TestDrive "tracking-target-$load")).FullName
+                [IO.Directory]::CreateDirectory((Join-Path $directory "tracking-target-$load")).FullName
             }
         )
         $pwsh = Join-Path $PSHOME $(if ($IsWindows) { 'pwsh.exe' } else { 'pwsh' })
@@ -1045,7 +1047,7 @@ $readLineLoaded = [bool](Get-Module -Name PSReadLine)
             $state.ZiOptions | Should -BeExactly $ZoxideOptions
         }
         $state.PromptBeforeOverlay | Should -BeExactly 'posh> '
-        $state.ConfigBeforeOverlay | Should -BeExactly (Join-Path $TestDrive $theme)
+        $state.ConfigBeforeOverlay | Should -BeExactly (Join-Path $directory $theme)
         $state.PoshCalls | Should -Be $Loads
         $state.ZoxideCalls | Should -Be ([int]$Zoxide + $Loads * [int]$OverlayInit)
         . (Join-Path $source 'init-cache.ps1')
