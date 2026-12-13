@@ -35,17 +35,17 @@ resolve_go_bin_dir() (
   printf '%s\n' "$go_bin_dir"
 )
 
-resolve_go_version() (
-  local go_executable="$1" go_version=""
+resolve_go_env_var() (
+  local go_executable="$1" env_var="$2" value=""
   unset GOFLAGS GOROOT
   cd / || return 1
 
-  if ! go_version="$(GOTOOLCHAIN=local capture_probe "$go_executable" env GOVERSION)" ||
-    [[ "$go_version" != *[![:space:]]* || "$go_version" == *$'\n'* || "$go_version" == *$'\r'* ]]; then
-    log_error "could not resolve the Go toolchain version with 'go env GOVERSION'" "$go_version"
+  if ! value="$(GOTOOLCHAIN=local capture_probe "$go_executable" env "$env_var")" ||
+    [[ "$value" != *[![:space:]]* || "$value" == *$'\n'* || "$value" == *$'\r'* ]]; then
+    log_error "could not resolve a single value with 'go env $env_var'" "$value"
     return 1
   fi
-  printf '%s\n' "$go_version"
+  printf '%s\n' "$value"
 )
 
 # Prepare the hook PATH for callers that run Go-installed tools.

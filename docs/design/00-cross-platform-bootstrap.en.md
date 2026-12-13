@@ -376,7 +376,7 @@ Notes:
 - Call `setup_go_env` from `bootstrap/scripts/common.sh` to keep Go tools on a stable install path
 - Default `GOBIN` to `$HOME/go/bin` when no override is provided
 - Require every entry to pin an exact `module@vX.Y.Z` version and fail before installing anything otherwise
-- Resolve the global Go executable with `mise which go` from `/`. Read its toolchain version once. Keep an executable in the Go install directory when its build information matches the command path, pinned module version, and toolchain version. Build the tool when any of these checks fails.
+- Resolve the global Go executable with `mise which go` from `/`. Read its toolchain version, target OS, and target architecture once per sync. Keep an executable in the Go install directory when its build information matches the command path, pinned module version, toolchain version, and target. Build the tool when any check fails.
 - With the Go stack enabled, a change to the repository's Go pin schedules hook 50. After changing the Go pin only in `config.local.toml`, run the installer manually to sync the tools.
 - Tool ownership follows the manifest that declares the tool: the mise configuration owns binary-distributed tools such as `golangci-lint`, and `go-tools.txt` owns `go install` tools
 

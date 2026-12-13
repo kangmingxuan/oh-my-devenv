@@ -33,9 +33,10 @@ See the [native Windows design](design/02-native-windows.en.md)
 and the [optional stacks design](design/03-optional-stacks.en.md) for platform
 and installer details.
 
-Hook 50 keeps an installed Go tool when its command path, module version, and
-Go toolchain version match. On Windows, the installer also checks the target
-architecture and the required Delve build tag on ARM64.
+Hook 50 checks an installed Go tool's command path, module version, Go
+toolchain version, and target architecture. On Unix, it also checks the
+target OS. On Windows, it checks the required Delve build tag on ARM64.
+The installer keeps the tool when all applicable checks pass.
 
 Hook 60 delegates to `bootstrap/scripts/check.sh` on Unix and
 `bootstrap/windows/check.ps1` on Windows. Both print **`All checks passed.`**
