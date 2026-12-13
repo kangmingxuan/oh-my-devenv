@@ -51,6 +51,10 @@
 
 ## 快速开始
 
+- **全新工作站** → 按下方对应平台的步骤使用 `--branch stable`。
+- **已有 dotfiles** → [放心试用](#放心试用)。用仓库地址运行 `chezmoi init --branch stable`，再通过 `chezmoi diff` 检查改动。
+- **无桌面的虚拟机、SSH 会话或无人值守服务器** → [无人值守初始化](#无人值守初始化)。
+
 ### macOS 和 Linux
 
 **1. 安装 `git`、`curl` 和 `chezmoi`。**
@@ -151,6 +155,21 @@ apply 成功后，打开一个新的 `pwsh` 终端，加载提示符和补全。
 </details>
 
 要在 Windows 上构建 Linux 软件？请改为在 Ubuntu WSL 发行版中执行 macOS 和 Linux 的步骤。怎么选见 [Native Windows and WSL](docs/01-onboarding.md#native-windows-and-wsl)。
+
+### 无人值守初始化
+
+先安装对应平台的前置工具。将 `<name>` 和 `<email>` 换成你的 Git 作者信息。
+在新机器上运行以下命令，关闭标准输入并初始化最小服务器配置：
+
+```bash
+chezmoi init --no-tty --branch stable \
+  --promptString 'Git author name=<name>,Git author email address=<email>' \
+  --promptBool 'Install desktop baseline=false,Install Go toolchain stack=false,Install Node.js toolchain stack=false,Install Python tools stack=false,Install AI agent CLI stack=false' \
+  https://github.com/kangmingxuan/oh-my-devenv.git </dev/null
+```
+
+需要哪个工具栈，就把对应的答案改成 `true`。用 `chezmoi diff` 检查改动，
+再运行 `chezmoi apply` 安装所选配置。
 
 ## 放心试用
 
