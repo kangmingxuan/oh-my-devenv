@@ -9,6 +9,9 @@ versioning and release policy lives in
 
 ### Added
 
+- Print repair commands from the same installer and manifest paths used by the
+  Unix and Windows environment checkers. Unix prints each command once in a
+  numbered summary. Both checkers leave repair execution to the operator.
 - Install GitHub CLI and zoxide on Linux, zoxide on macOS, bat and fd on
   Windows, and nano on Linux. Interactive Unix shells initialize zoxide when
   available. The system manifest changes rerun Hook 20 once on each platform.

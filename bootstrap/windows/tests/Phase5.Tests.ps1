@@ -14,6 +14,8 @@ BeforeAll {
     . (Join-Path $PSScriptRoot 'fixtures/output-expected.ps1')
     $missingRow = Read-OutputGolden | Where-Object { $_.Mode -ceq 'plain' -and $_.Level -ceq 'missing' }
     $missingLabel = ($missingRow.Bytes.TrimStart() -split ' ')[0]
+    $nextRow = Read-OutputGolden | Where-Object { $_.Mode -ceq 'plain' -and $_.Level -ceq 'next' }
+    $nextLabel = ($nextRow.Bytes.TrimStart() -split ' ')[0]
 }
 
 Describe 'PowerShell completion lifecycle' {
@@ -189,7 +191,7 @@ Describe 'PowerShell completion lifecycle' {
         { Invoke-PowerShellCompletion @options -Action check -EnabledStacks @() } | Should -Not -Throw
     }
 
-    Context 'Windows init cache checks and uninstall' -Skip:(-not $IsWindows) {
+    Context 'Windows checker and init cache uninstall' -Skip:(-not $IsWindows) {
         BeforeAll {
             . (Join-Path $helpers 'backup.ps1')
             . (Join-Path $helpers 'local-overlays.ps1')
@@ -220,7 +222,7 @@ Describe 'PowerShell completion lifecycle' {
             [IO.File]::WriteAllText($ownedPath, "$marker`n# owned")
             [IO.File]::WriteAllText($unownedPath, "$marker unexpected-suffix`r`n# local")
             $before = [IO.File]::ReadAllBytes($unownedPath)
-            $config = Join-Path $localData 'chezmoi.json'
+            $config = Join-Path $localData "checker's config.json"
             $stacks = @{}
             foreach ($stack in Get-KnownStack) { $stacks[$stack] = $false }
             $fixtureConfig = @{
@@ -450,6 +452,200 @@ class ChezmoiStub {
             }
         }
 
+        It 'prints the <Action> command with the source, destination and quoted config when <Failure>' -ForEach @(
+            @{ Action = 'apply'; Failure = 'a managed file is missing'; Diagnostic = 'Missing managed file' }
+            @{ Action = 'init'; Failure = 'the saved desktop choice is invalid'; Diagnostic = 'requires a boolean desktopBaseline' }
+        ) {
+            if ($Action -ceq 'init') {
+                $inputConfig = Get-Content -LiteralPath $config -Raw | ConvertFrom-Json -AsHashtable
+                $inputConfig.data.desktopBaseline = 'invalid'
+                $inputConfig | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $config
+            }
+            $check = @('-NoProfile', '-File', (Join-Path $helpers 'check.ps1'), '-Destination', $destination, '-Config', $config)
+            $result = Invoke-NativeCommand @options -Arguments $check -AllowFailure
+            $result.ExitCode | Should -Not -Be 0
+            $result.Stderr | Should -Match ([regex]::Escape($Diagnostic))
+            $root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..'))
+            $quotedConfig = $config.Replace("'", "''")
+            $commandLine = "  $nextLabel chezmoi $Action '--source=$root' '--config=$quotedConfig' '--destination=$destination'"
+            $nextLines = @($result.Stdout -split '\r?\n' | Where-Object { $_.StartsWith("  $nextLabel ") })
+            $nextLines.Count | Should -Be 2
+            $nextLines[0] | Should -BeExactly $commandLine
+            $nextLines[1] | Should -BeExactly "  $nextLabel Re-run the environment check after repairing."
+            (Join-Path $destination '.gitconfig') | Should -Not -Exist
+        }
+
+        It 'prints only the applicable repair for <Failure>' -ForEach @(
+            @{ Failure = 'missing agent'; ExpectedExit = 1 }
+            @{ Failure = 'broken agent'; ExpectedExit = 29 }
+            @{ Failure = 'missing Go launcher with healthy uv'; ExpectedExit = 1 }
+            @{ Failure = 'missing uv launcher with no force setting'; ExpectedExit = 1; PreviousForce = $null }
+            @{ Failure = 'missing uv launcher with a force setting'; ExpectedExit = 1; PreviousForce = 'fixture' }
+            @{ Failure = 'missing uv launcher with healthy Go'; ExpectedExit = 1; PreviousForce = $null }
+        ) {
+            . (Join-Path $helpers 'profile.ps1')
+            $source = [IO.Path]::GetFullPath((Join-Path $helpers '../..'))
+            $probeSource = [IO.Directory]::CreateDirectory((Join-Path $localData "checker's source")).FullName
+            foreach ($directory in 'bootstrap', '.chezmoitemplates', 'dot_config') {
+                Copy-Item -LiteralPath (Join-Path $source $directory) -Destination $probeSource -Recurse
+            }
+            $probeHelpers = [IO.Path]::Combine($probeSource, 'bootstrap', 'windows')
+            $probeManifests = [IO.Path]::Combine($probeSource, 'bootstrap', 'manifests')
+            $missingGo = $Failure -ceq 'missing Go launcher with healthy uv'
+            $missingUv = $Failure.StartsWith('missing uv launcher')
+            $goEnabled = $missingGo -or $Failure -ceq 'missing uv launcher with healthy Go'
+            # Stub runtime selection while retaining the real ecosystem checker.
+            Set-Content -LiteralPath (Join-Path $probeHelpers 'mise.ps1') -Value @'
+function Confirm-MiseToolchain {}
+function Get-MiseProfileCommand { param($ConfigPath, $ShimsDirectory) }
+function Get-MiseToolExecutable { param($Name) Join-Path $env:FIXTURE_UV_BIN "$Name.exe" }
+'@
+            if (-not ($missingGo -or $missingUv)) {
+                Set-Content -LiteralPath (Join-Path $probeHelpers 'ecosystem.ps1') -Value @'
+function Confirm-EcosystemTool {
+    param($UvManifest, $EnabledStacks)
+}
+'@
+            }
+            $agentName = "fixture-agent-$([guid]::NewGuid().ToString('N'))"
+            $agentManifest = [IO.Path]::Combine($probeManifests, 'ecosystem', 'agent-clis.txt')
+            Set-Content -LiteralPath $agentManifest -Value "$agentName`thttps://installer.invalid/sh`thttps://installer.invalid/ps1`talways"
+            $bin = [IO.Directory]::CreateDirectory((Join-Path $localData 'agent bin')).FullName
+            $launcher = Join-Path $bin "$agentName.cmd"
+            if ($Failure -ceq 'broken agent') { [IO.File]::WriteAllText($launcher, "@exit /b 29`r`n") }
+            $uvDirectory = Join-Path $localData 'uv environments'
+            $uvLauncher = Join-Path $bin 'fixture-uv.exe'
+            $goManifest = [IO.Path]::Combine($probeManifests, 'ecosystem', 'go-tools.txt')
+            if ($missingGo -or $missingUv) {
+                $manifest = [IO.Path]::Combine($probeManifests, 'ecosystem', 'uv-tools.txt')
+                [IO.File]::WriteAllText($manifest, 'fixture-uv==1.2.3')
+                $uvPython = Join-Path $uvDirectory 'fixture-uv/Scripts/python.exe'
+                [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($uvPython))
+                [IO.File]::WriteAllText((Join-Path $uvDirectory 'fixture-uv/pyvenv.cfg'), "version_info = 3.13.7.final.0`n")
+                $stubSource = Join-Path $localData 'uv-fixture.cs'
+                [IO.File]::WriteAllText($stubSource, @'
+using System;
+using System.IO;
+
+class Fixture {
+    static int Main(string[] args) {
+        string bin = Environment.GetEnvironmentVariable("FIXTURE_UV_BIN");
+        if (args.Length == 2 && args[0] == "env" && args[1] == "GOBIN") {
+            Console.WriteLine(Environment.GetEnvironmentVariable("GOBIN"));
+            return 0;
+        }
+        if (args.Length == 3 && args[0] == "version" && args[1] == "-m" && args[2] == Path.Combine(bin, "fixture-go.exe")) {
+            Console.WriteLine("\tpath\texample.com/fixture-go\n\tmod\texample.com/fixture-go\tv1.2.3");
+            return 0;
+        }
+        if (args.Length == 2 && args[0] == "-c") {
+            Console.WriteLine("3.13.7");
+            return 0;
+        }
+        if (args.Length < 2 || args[0] != "tool") return 90;
+        switch (args[1]) {
+            case "list":
+                Console.WriteLine("fixture-uv v1.2.3\n- fixture-uv.exe");
+                return 0;
+            case "dir":
+                Console.WriteLine(args.Length == 3 && args[2] == "--bin"
+                    ? bin : Environment.GetEnvironmentVariable("FIXTURE_UV_DIR"));
+                return 0;
+            case "uninstall":
+                return args.Length == 3 && args[2] == "fixture-uv" ? 0 : 91;
+            case "install":
+                if (args.Length != 5 || args[2] != "--python" || args[3] != Path.Combine(bin, "python.exe")
+                    || args[4] != "fixture-uv==1.2.3") return 92;
+                File.Copy(Path.Combine(bin, "uv.exe"), Path.Combine(bin, "fixture-uv.exe"));
+                return 0;
+            default:
+                return 93;
+        }
+    }
+}
+'@)
+                $uv = Join-Path $bin 'uv.exe'
+                $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
+                $null = Invoke-NativeCommand -Executable $compiler -Arguments @('/nologo', "/out:$uv", $stubSource)
+                [IO.File]::Copy($uv, (Join-Path $bin 'python.exe'))
+                [IO.File]::Copy($uv, $uvPython)
+                if (-not $missingUv) { [IO.File]::Copy($uv, $uvLauncher) }
+                if ($goEnabled) {
+                    [IO.File]::WriteAllText($goManifest, 'example.com/fixture-go@v1.2.3')
+                    [IO.File]::Copy($uv, (Join-Path $bin 'go.exe'))
+                    if (-not $missingGo) { [IO.File]::Copy($uv, (Join-Path $bin 'fixture-go.exe')) }
+                }
+            }
+
+            $fixtureConfig.data.stacks.agents = $true
+            $fixtureConfig.data.stacks.go = $goEnabled
+            $fixtureConfig.sourceDir = $probeSource
+            $fixtureConfig | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $config
+            foreach ($managed in Get-ManagedFile -Executable $chezmoi -Config $config -Source $source -Destination $destination) {
+                [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($managed))
+                [IO.File]::WriteAllText($managed, '# fixture')
+            }
+            $profilePath = Join-Path $localData 'profile.ps1'
+            [IO.File]::WriteAllText($profilePath, (Get-ManagedProfileLine -Destination $destination))
+            $entries = @(Get-ManagedProfilePathEntry)
+            if ($goEnabled) { $entries += $bin }
+            Add-ManagedUserPath -Entries $entries -RegistryPath $registry -StatePath $pathRecord -Notify {}
+
+            $check = @('-NoProfile', '-File', (Join-Path $probeHelpers 'check.ps1'), '-Destination', $destination,
+                '-Config', $config, '-ProfilePath', $profilePath, '-RegistryPath', $registry)
+            $environment = @{
+                PATH = "$bin;$env:PATH"
+                GIT_CONFIG_GLOBAL = Join-Path $destination '.gitconfig'
+                GOBIN = $bin
+                MISE_INSTALLS_DIR = Join-Path $localData 'mise installs'
+                FIXTURE_UV_BIN = $bin
+                FIXTURE_UV_DIR = $uvDirectory
+                NO_COLOR = '1'
+            }
+            $result = Invoke-NativeCommand @options -Arguments $check -Environment $environment -AllowFailure
+            $result.ExitCode | Should -Be $ExpectedExit
+            $nextLines = @($result.Stdout -split '\r?\n' | Where-Object { $_.StartsWith("  $nextLabel ") })
+            $nextLines[-1] | Should -BeExactly "  $nextLabel Re-run the environment check after repairing."
+            $result.Stdout | Should -Not -Match '[\\/]\.\.[\\/]manifests[\\/]'
+
+            switch -CaseSensitive ($Failure) {
+                'missing agent' {
+                    $result.Stderr | Should -Match ([regex]::Escape("Agent CLI '$agentName' was not found on Path."))
+                    $installer = (Join-Path $probeHelpers 'install-agent-clis.ps1').Replace("'", "''")
+                    $manifestArgument = $agentManifest.Replace("'", "''")
+                    $nextLines.Count | Should -Be 2
+                    $nextLines[0] | Should -BeExactly "  $nextLabel Run & '$installer' -ManifestPath '$manifestArgument' -IncludeDesktop:`$false to install missing agent CLIs."
+                }
+                'broken agent' {
+                    $result.Stderr | Should -Match ([regex]::Escape("'$launcher --version' failed with exit 29. Repair that copy with its installer."))
+                    $nextLines.Count | Should -Be 1
+                    ($result.Stdout + $result.Stderr) | Should -Not -Match 'install-agent-clis\.ps1'
+                }
+                'missing Go launcher with healthy uv' {
+                    $result.Stderr | Should -Match ([regex]::Escape("Application 'fixture-go.exe' was not found on PATH."))
+                    $result.Stdout | Should -Not -Match 'install-uv-tools\.ps1|DOTFILES_FORCE_REINSTALL'
+                    $nextLines.Count | Should -Be 2
+                    $installer = (Join-Path $probeHelpers 'install-go-tools.ps1').Replace("'", "''")
+                    $manifestArgument = $goManifest.Replace("'", "''")
+                    $nextLines[0] | Should -BeExactly "  $nextLabel & '$installer' -ManifestPath '$manifestArgument'"
+                }
+                default {
+                    $result.Stderr | Should -Match ([regex]::Escape("Application 'fixture-uv.exe' was not found on PATH."))
+                    $result.Stdout | Should -Not -Match 'install-go-tools\.ps1'
+                    $nextLines.Count | Should -Be 2
+                    $nextLines[0] | Should -Match 'install-uv-tools\.ps1.*-ManifestPath'
+                    $nextLines[0] | Should -Match '\$env:DOTFILES_FORCE_REINSTALL = ''1'''
+                    $uvLauncher | Should -Not -Exist
+                    $environment.DOTFILES_FORCE_REINSTALL = $PreviousForce
+                    $repair = $nextLines[0].Substring("  $nextLabel ".Length)
+                    $repairCheck = '$ErrorActionPreference = ''Stop''; $before = $env:DOTFILES_FORCE_REINSTALL; ' +
+                        $repair + '; if ($env:DOTFILES_FORCE_REINSTALL -cne $before) { throw ''Force setting was not restored.'' }'
+                    $null = Invoke-NativeCommand @options -Arguments @('-NoProfile', '-Command', $repairCheck) -Environment $environment
+                    $uvLauncher | Should -Exist
+                }
+            }
+        }
+
         It 'previews and backs up owned cache files and preserves unowned files' {
             $cachePath = Invoke-FixtureToolInit
             $userPath = Join-Path (Get-InitCacheDirectory $cacheRoot) 'local.txt'
@@ -514,6 +710,10 @@ class ChezmoiStub {
                 $result = Invoke-NativeCommand @options -Arguments $invocation -AllowFailure
                 $result.ExitCode | Should -Not -Be 0
                 $result.Stderr | Should -Match ([regex]::Escape($conflict) + '.*Move it aside')
+                if ($invocation[2] -ceq $check[2]) {
+                    $result.Stdout | Should -Match ([regex]::Escape("$nextLabel Move the reported conflicting path aside"))
+                    $result.Stdout | Should -Match ([regex]::Escape("$nextLabel Re-run the environment check after repairing."))
+                }
                 (Join-Path $localData 'backups') | Should -Not -Exist
                 [IO.File]::ReadAllText($profilePath) | Should -BeExactly $profileText
                 [IO.File]::ReadAllText($gitConfig) | Should -BeExactly '# managed'

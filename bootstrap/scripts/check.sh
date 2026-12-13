@@ -33,23 +33,61 @@ source "$scripts_dir/stack-selection.sh"
 source "$scripts_dir/uv-tools.sh"
 install_error_trap "$0"
 
+repair_commands=()
+
+record_repair() {
+  local command="$1" existing=""
+  for existing in ${repair_commands[@]+"${repair_commands[@]}"}; do
+    [[ "$existing" != "$command" ]] || return 0
+  done
+  repair_commands+=("$command")
+}
+
+installer_command() {
+  local installer="$1"
+  shift
+  printf 'bash'
+  printf ' %q' "$scripts_dir/$installer" "$@"
+}
+
+print_repairs() {
+  local command="" number=0
+  if [[ ${repair_commands[0]+set} ]]; then
+    log_next 'Repair commands for failed checks'
+    for command in "${repair_commands[@]}"; do
+      number=$((number + 1))
+      log_next "$number. $command"
+    done
+  fi
+  log_next 'Re-run the environment check after repairing.'
+}
+
 inherited_path="$PATH"
 export_tool_path
 
 # Hooks use the running chezmoi binary; manual and CI callers use PATH.
 chezmoi_bin="${CHEZMOI_EXECUTABLE:-chezmoi}"
-if ! command -v "$chezmoi_bin" >/dev/null 2>&1; then
+if ! chezmoi_bin="$(command -v "$chezmoi_bin")"; then
   log_error "chezmoi is required to check the environment."
+  log_next 'Install chezmoi and put its executable on PATH. Re-run the environment check.'
   exit 1
 fi
+if [[ "$chezmoi_bin" != /* ]]; then chezmoi_bin="$PWD/$chezmoi_bin"; fi
 
 chezmoi_config_args=()
 if [[ -n "$config_file" ]]; then
-  if [[ ! -f "$config_file" ]]; then
-    log_error "chezmoi configuration is missing. Run 'chezmoi init' first."
-    exit 1
-  fi
   chezmoi_config_args=(--config="$config_file")
+fi
+printf -v chezmoi_target_args ' %q' "--source=$repo_root" ${chezmoi_config_args[@]+"${chezmoi_config_args[@]}"}
+printf -v chezmoi_repair_bin '%q' "$chezmoi_bin"
+init_repair="$chezmoi_repair_bin init$chezmoi_target_args"
+apply_repair="$chezmoi_repair_bin apply$chezmoi_target_args"
+
+if [[ -n "$config_file" && ! -f "$config_file" ]]; then
+  log_error "chezmoi configuration is missing. Run 'chezmoi init' first."
+  record_repair "$init_repair"
+  print_repairs
+  exit 1
 fi
 
 if [[ $# -ge 2 ]]; then
@@ -58,6 +96,8 @@ else
   enabled_stacks="$(capture_probe read_configured_stacks "$chezmoi_bin" "$repo_root" "$config_file")" || {
     probe_status=$?
     log_error "Could not read the chezmoi stack configuration." "$enabled_stacks"
+    record_repair "$init_repair"
+    print_repairs
     exit "$probe_status"
   }
 fi
@@ -81,11 +121,14 @@ platform_facts="$(
 )" || {
   probe_status=$?
   log_error "Could not read the chezmoi configuration." "$platform_facts"
+  log_next 'Correct the reported configuration error and re-run the environment check.'
   exit "$probe_status"
 }
 IFS='|' read -r package_manager desktop_platform_supported desktop_baseline platform config_file <<<"$platform_facts"
 if [[ -z "$desktop_baseline" ]]; then
   log_error "chezmoi configuration requires a boolean desktopBaseline. Run 'chezmoi init' first."
+  record_repair "$init_repair"
+  print_repairs
   exit 1
 fi
 include_desktop=false
@@ -94,9 +137,18 @@ go_executable=""
 go_bin_dir=""
 if [[ " $enabled_stacks " == *" go "* ]] &&
   go_executable="$(resolve_mise_go)" && go_bin_dir="$(resolve_go_bin_dir "$go_executable")"; then
-  mkdir -p "$go_bin_dir"
   PATH="$inherited_path"
   export_tool_path "$go_bin_dir"
+fi
+
+# These installers resolve their tools through PATH, as the checker does.
+printf -v repair_path 'PATH=%q' "$PATH"
+printf -v mise_install_hook '%q' "$repo_root/.chezmoiscripts/run_onchange_after_30-install-mise.sh.tmpl"
+mise_repair="(set -o pipefail; $chezmoi_repair_bin$chezmoi_target_args execute-template --file $mise_install_hook | bash)"
+mise_bin="$(command -v mise || true)"
+if [[ -n "$mise_bin" ]]; then
+  if [[ "$mise_bin" != /* ]]; then mise_bin="$PWD/$mise_bin"; fi
+  printf -v mise_tools_repair '(cd / && %q install)' "$mise_bin"
 fi
 
 log_phase "Running environment checks..."
@@ -105,10 +157,11 @@ errors=0
 ghostty_bin=""
 
 check_cmd() {
-  local name="$1" owned_bin_dir="$2" selected_path=""
+  local name="$1" owned_bin_dir="$2" repair="$3" selected_path=""
 
   if ! selected_path="$(command -v "$name")"; then
     log_missing "$name"
+    record_repair "$repair"
     errors=$((errors + 1))
     return 1
   fi
@@ -124,11 +177,13 @@ check_cmd() {
 check_path() {
   local path="$1"
   local name="$2"
+  local repair="${3:-$apply_repair}"
 
   if [[ -e "$path" ]]; then
     log_ok "$name"
   else
     log_missing "$name"
+    record_repair "$repair"
     errors=$((errors + 1))
   fi
 }
@@ -136,6 +191,7 @@ check_path() {
 # Every package declared in an apt manifest must be installed according to dpkg.
 check_apt_packages() {
   local manifest="$1"
+  local repair="$2"
   local entries=""
   local package=""
   local status=""
@@ -154,13 +210,14 @@ check_apt_packages() {
       log_ok "$package"
     else
       log_missing "$package"
+      record_repair "$repair"
       errors=$((errors + 1))
     fi
   done <<<"$entries"
 }
 
 check_pacman_packages() {
-  local manifest="$1" entries="" package=""
+  local manifest="$1" repair="$2" entries="" package=""
   if ! entries="$(manifest_entries "$manifest")"; then
     errors=$((errors + 1))
     return 0
@@ -171,6 +228,7 @@ check_pacman_packages() {
       log_ok "$package"
     else
       log_missing "$package"
+      record_repair "$repair"
       errors=$((errors + 1))
     fi
   done <<<"$entries"
@@ -179,6 +237,7 @@ check_pacman_packages() {
 # Homebrew validates a Brewfile natively; presence is checked, upgrades are not.
 check_brewfile() {
   local brewfile="$1"
+  local repair="$2"
   local brew_bin=""
   local output=""
 
@@ -191,6 +250,7 @@ check_brewfile() {
     log_ok "${brewfile#"$manifests_dir/"}"
   else
     log_missing "${brewfile#"$manifests_dir/"}" "Homebrew bundle is not satisfied."
+    record_repair "$repair"
     log_detail "$output"
     errors=$((errors + 1))
   fi
@@ -202,8 +262,9 @@ check_mise_toolchain() {
   local tool=""
   local version=""
 
-  if ! command -v mise >/dev/null 2>&1; then
+  if [[ -z "$mise_bin" ]]; then
     log_missing "mise"
+    record_repair "$mise_repair"
     errors=$((errors + 1))
     return 0
   fi
@@ -211,7 +272,7 @@ check_mise_toolchain() {
   check_path "$XDG_CONFIG_HOME/mise/config.toml" "mise config"
 
   # Only stdout contains the list of missing tools.
-  if ! missing="$(cd / 2>&1 && capture_probe mise ls --current --missing --no-header)"; then
+  if ! missing="$(cd / 2>&1 && capture_probe "$mise_bin" ls --current --missing --no-header)"; then
     log_warn "mise could not inspect the configured toolchain"
     [[ -z "$missing" ]] || log_detail "$missing"
     errors=$((errors + 1))
@@ -224,6 +285,7 @@ check_mise_toolchain() {
         log_missing "$tool" "$version"
       fi
     done <<<"$missing"
+    record_repair "$mise_tools_repair"
     errors=$((errors + 1))
     return 0
   fi
@@ -256,6 +318,7 @@ check_ghostty_config() {
 
   if [[ -z "$executable" ]]; then
     log_missing "ghostty"
+    record_repair "$desktop_packages_repair"
     errors=$((errors + 1))
     return 0
   fi
@@ -266,6 +329,7 @@ check_ghostty_config() {
     log_ok "ghostty config"
   else
     log_missing "ghostty config" "Could not load the managed configuration."
+    record_repair "$apply_repair"
     [[ -z "$output" ]] || log_detail "$output"
     errors=$((errors + 1))
   fi
@@ -279,6 +343,7 @@ check_desktop_font_fontconfig() {
 
   if ! command -v fc-list >/dev/null 2>&1; then
     log_missing "fontconfig"
+    record_repair "$desktop_packages_repair"
     errors=$((errors + 1))
     return 0
   fi
@@ -287,6 +352,7 @@ check_desktop_font_fontconfig() {
   for postscript_name in $MAPLE_MONO_POSTSCRIPT_NAMES; do
     if ! grep -Fxq "$postscript_name" <<<"$installed_names"; then
       log_missing "$postscript_name"
+      record_repair "$font_repair"
       errors=$((errors + 1))
       return 0
     fi
@@ -303,6 +369,7 @@ check_desktop_font_macos() {
   for postscript_name in $MAPLE_MONO_POSTSCRIPT_NAMES; do
     if [[ ! -f "$font_dir/$postscript_name.ttf" ]]; then
       log_missing "$postscript_name.ttf"
+      record_repair "$desktop_packages_repair"
       errors=$((errors + 1))
       return 0
     fi
@@ -321,7 +388,7 @@ check_go_tools() {
     return 0
   fi
   [[ -n "$entries" ]] || return 0
-  printf -v repair 'bash %q %q' "$scripts_dir/install-go-tools.sh" "$manifest"
+  repair="$repair_path $(installer_command install-go-tools.sh "$manifest")"
 
   while IFS= read -r tool_spec; do
     name="$(go_tool_binary_name "$tool_spec")"
@@ -330,7 +397,7 @@ check_go_tools() {
       errors=$((errors + 1))
       continue
     fi
-    check_cmd "$name" "$go_bin_dir" || continue
+    check_cmd "$name" "$go_bin_dir" "$repair" || continue
     if ! expected_version="$(go_tool_version "$tool_spec")"; then
       errors=$((errors + 1))
       continue
@@ -339,11 +406,13 @@ check_go_tools() {
 
     if ! build_info="$(read_go_tool_build_info "$go_executable" "$go_bin_dir/$name")"; then
       log_error "Go tool $name: could not read build info. Run \`$repair\` to reinstall it." "$build_info"
+      record_repair "$repair"
       errors=$((errors + 1))
       continue
     fi
     if ! metadata="$(go_tool_build_metadata <<<"$build_info")"; then
       log_error "Go tool $name: could not read build info (expected one command path and one module version). Run \`$repair\` to reinstall it." "$build_info"
+      record_repair "$repair"
       errors=$((errors + 1))
       continue
     fi
@@ -357,6 +426,7 @@ check_go_tools() {
     fi
     [[ -n "$problem" ]] || continue
     log_error "Go tool $name: $problem. Run \`$repair\` to reinstall it."
+    record_repair "$repair"
     errors=$((errors + 1))
   done <<<"$entries"
 }
@@ -374,7 +444,7 @@ check_uv_tools() {
 
   while IFS= read -r tool_spec; do
     name="$(uv_tool_binary_name "$tool_spec")"
-    check_cmd "$name" "$uv_bin_dir" || continue
+    check_cmd "$name" "$uv_bin_dir" "$repair" || continue
     (( snapshot_status == 0 )) || continue
 
     # uv lists normalized package names as '<name> v<version>'.
@@ -397,6 +467,7 @@ check_uv_tools() {
     fi
     [[ -n "$problem" ]] || continue
     log_error "uv tool $name: $problem. Run \`$repair\` to rebuild it."
+    record_repair "$repair"
     errors=$((errors + 1))
   done <<<"$entries"
 }
@@ -411,6 +482,7 @@ check_uv_tool_envs() {
 
   [[ -n "$entries" ]] || return 0
   if ! resolve_mise_python; then
+    record_repair "$mise_tools_repair"
     errors=$((errors + 1))
     return 0
   fi
@@ -429,6 +501,7 @@ check_uv_tool_envs() {
     [[ -d "$tool_dir/$name" ]] || continue
     if ! problem="$(uv_tool_env_healthy "$tool_dir" "$name" "$MISE_PYTHON_VERSION")"; then
       log_warn "uv tool $name: $problem. Run \`$repair\` to rebuild it."
+      record_repair "$repair"
       errors=$((errors + 1))
     fi
   done <<<"$entries"
@@ -437,6 +510,7 @@ check_uv_tool_envs() {
 check_oh_my_zsh_plugins() {
   local manifest="$1"
   local zsh_custom_dir="$2"
+  local repair="$3"
   local entries=""
   local plugin_entry=""
   local plugin_repo=""
@@ -460,20 +534,25 @@ check_oh_my_zsh_plugins() {
       continue
     fi
 
-    check_path "$zsh_custom_dir/$plugin_path" "${plugin_path##*/}"
+    check_path "$zsh_custom_dir/$plugin_path" "${plugin_path##*/}" "$repair"
   done <<<"$entries"
 }
 
 # System packages
 case "$package_manager" in
-  pacman) check_pacman_packages "$manifests_dir/system/pacman-packages.txt" ;;
-  apt) check_apt_packages "$manifests_dir/system/apt-packages.txt" ;;
-  brew) check_brewfile "$manifests_dir/system/Brewfile" ;;
+  pacman) check_packages=check_pacman_packages; package_file=pacman-packages.txt; package_installer=install-pacman-packages.sh ;;
+  apt) check_packages=check_apt_packages; package_file=apt-packages.txt; package_installer=install-apt-packages.sh ;;
+  brew) check_packages=check_brewfile; package_file=Brewfile; package_installer=install-brew-packages.sh ;;
   *)
+    check_packages=""
     log_warn "Unsupported system package manager: $package_manager"
     errors=$((errors + 1))
     ;;
 esac
+if [[ -n "$check_packages" ]]; then
+  system_package_manifest="$manifests_dir/system/$package_file"
+  "$check_packages" "$system_package_manifest" "$(installer_command "$package_installer" "$system_package_manifest")"
+fi
 
 # Runtimes and binary-distributed tools
 check_mise_toolchain
@@ -483,11 +562,19 @@ if [[ " $enabled_stacks " == *" go "* ]]; then
   if [[ -n "$go_bin_dir" ]]; then
     check_go_tools "$manifests_dir/ecosystem/go-tools.txt" "$go_executable" "$go_bin_dir"
   else
+    if [[ -z "$go_executable" && -n "$mise_bin" ]]; then
+      record_repair "$mise_tools_repair"
+    fi
     errors=$((errors + 1))
   fi
 fi
 uv_manifest="$manifests_dir/ecosystem/uv-tools.txt"
-if uv_tools="$(read_uv_tool_requirements "$uv_manifest" "$enabled_stacks")" && uv_bin="$(resolve_mise_uv)"; then
+if ! uv_tools="$(read_uv_tool_requirements "$uv_manifest" "$enabled_stacks")"; then
+  errors=$((errors + 1))
+elif ! uv_bin="$(resolve_mise_uv)"; then
+  if [[ -n "$mise_bin" ]]; then record_repair "$mise_tools_repair"; fi
+  errors=$((errors + 1))
+else
   uv_bin_dir=""
   if ! uv_bin_dir="$(capture_probe "$uv_bin" tool dir --bin)"; then
     log_warn "could not resolve the uv tool binary directory"
@@ -495,26 +582,25 @@ if uv_tools="$(read_uv_tool_requirements "$uv_manifest" "$enabled_stacks")" && u
     uv_bin_dir=""
     errors=$((errors + 1))
   fi
-  printf -v uv_repair 'bash %q --config %q %q %q' \
-    "$scripts_dir/install-uv-tools.sh" "$config_file" "$uv_manifest" "$enabled_stacks"
+  uv_repair="$repair_path DOTFILES_FORCE_REINSTALL=1 $(installer_command install-uv-tools.sh \
+    --config "$config_file" "$uv_manifest" "$enabled_stacks")"
   check_uv_tools "$uv_tools" "$uv_bin" "$uv_bin_dir" "$uv_repair"
   check_uv_tool_envs "$uv_tools" "$uv_bin" "$uv_repair"
-else
-  errors=$((errors + 1))
 fi
 
 if [[ " $enabled_stacks " == *" agents "* ]]; then
+  agent_installer=install-agent-clis.sh
   # shellcheck source=bootstrap/scripts/install-agent-clis.sh
-  source "$scripts_dir/install-agent-clis.sh"
+  source "$scripts_dir/$agent_installer"
   agent_manifest="$manifests_dir/ecosystem/agent-clis.txt"
+  agent_repair="$(installer_command "$agent_installer" "$agent_manifest" "$include_desktop")"
   if agent_rows="$(read_agent_manifest "$agent_manifest")"; then
     while IFS=$'\t' read -r agent_name _ _ agent_scope; do
       [[ -n "$agent_name" ]] || continue
       agent_row_selected "$agent_name" "$agent_scope" "$include_desktop" || continue
       if ! agent_path="$(find_agent_cli "$agent_name")"; then
         log_missing "$agent_name"
-        printf -v agent_repair 'bash %q %q %q' "$scripts_dir/install-agent-clis.sh" "$agent_manifest" "$include_desktop"
-        log_next "Run \`$agent_repair\` to install missing agent CLIs."
+        record_repair "$agent_repair"
         errors=$((errors + 1))
       elif agent_version="$(capture_probe "$agent_path" --version </dev/null)"; then
         log_ok "$agent_name" "$agent_version"
@@ -531,26 +617,42 @@ fi
 
 # Shell assets
 oh_my_zsh_dir="$(oh_my_devenv_oh_my_zsh_dir)"
-check_path "$oh_my_zsh_dir/oh-my-zsh.sh" "oh-my-zsh"
-check_oh_my_zsh_plugins "$manifests_dir/shell/oh-my-zsh-plugins.txt" "$oh_my_zsh_dir/custom"
-if ! bash "$scripts_dir/install-shell-completions.sh" check "$platform" "$manifests_dir/shell/completions.txt" "$enabled_stacks"; then
+zsh_manifest="$manifests_dir/shell/oh-my-zsh-plugins.txt"
+zsh_repair="$(installer_command install-oh-my-zsh-assets.sh "$zsh_manifest")"
+zsh_entrypoint="$oh_my_zsh_dir/oh-my-zsh.sh"
+if [[ -e "$zsh_entrypoint" || ( ! -e "$oh_my_zsh_dir" && ! -L "$oh_my_zsh_dir" ) ]]; then
+  check_path "$zsh_entrypoint" "oh-my-zsh" "$zsh_repair"
+  check_oh_my_zsh_plugins "$zsh_manifest" "$oh_my_zsh_dir/custom" "$zsh_repair"
+elif [[ -d "$oh_my_zsh_dir/.git" ]] && git -C "$oh_my_zsh_dir" cat-file -e HEAD:oh-my-zsh.sh 2>/dev/null; then
+  printf -v zsh_restore 'git -C %q checkout HEAD -- oh-my-zsh.sh' "$oh_my_zsh_dir"
+  check_path "$zsh_entrypoint" "oh-my-zsh" "$zsh_restore"
+  check_oh_my_zsh_plugins "$zsh_manifest" "$oh_my_zsh_dir/custom" "$zsh_repair"
+else
+  log_missing oh-my-zsh "$zsh_entrypoint is missing."
+  log_next "Move '$oh_my_zsh_dir' aside, then run \`$zsh_repair\`."
+  errors=$((errors + 1))
+fi
+completion_installer=install-shell-completions.sh
+completion_manifest="$manifests_dir/shell/completions.txt"
+if ! bash "$scripts_dir/$completion_installer" check "$platform" "$completion_manifest" "$enabled_stacks"; then
+  record_repair "$repair_path $(installer_command "$completion_installer" install "$platform" "$completion_manifest" "$enabled_stacks")"
   errors=$((errors + 1))
 fi
 
-if [[ "$include_desktop" == true ]]; then
+if [[ "$include_desktop" == true && -n "$check_packages" ]]; then
   # Desktop baseline
-  desktop_font_manifest_load "$manifests_dir/desktop/maple-mono-nf-cn.env"
-  case "$package_manager" in
-    brew) check_brewfile "$manifests_dir/desktop/Brewfile" ;;
-    pacman) check_pacman_packages "$manifests_dir/desktop/pacman-packages.txt" ;;
-    apt) check_apt_packages "$manifests_dir/desktop/apt-packages.txt" ;;
-  esac
+  font_manifest="$manifests_dir/desktop/maple-mono-nf-cn.env"
+  desktop_font_manifest_load "$font_manifest"
+  desktop_package_manifest="$manifests_dir/desktop/$package_file"
+  desktop_packages_repair="$(installer_command "$package_installer" "$desktop_package_manifest")"
+  "$check_packages" "$desktop_package_manifest" "$desktop_packages_repair"
   check_path "$XDG_CONFIG_HOME/ghostty/config.ghostty" "ghostty config file"
   ghostty_bin="$(resolve_ghostty_bin || true)"
   check_ghostty_config "$ghostty_bin"
   if [[ "$platform" == "darwin" ]]; then
     check_desktop_font_macos
   else
+    font_repair="$(installer_command install-maple-mono-font.sh "$font_manifest")"
     check_desktop_font_fontconfig
   fi
 fi
@@ -575,6 +677,7 @@ print_version_line() {
   else
     log_missing "$name" "Version probe failed."
     [[ -z "$output" ]] || log_detail "$output"
+    if [[ "$name" == ghostty ]]; then record_repair "$desktop_packages_repair"; fi
     errors=$((errors + 1))
   fi
 }
@@ -620,7 +723,7 @@ if (( errors > 0 )); then
     log_summary_failed "Checks failed." "$errors failed checks"
   fi
   log_detail "$(diagnostic_hints)"
-  log_next "Review the failed checks and re-run the environment check."
+  print_repairs
   exit 1
 fi
 log_summary "All checks passed." "$core_tools core tools"
