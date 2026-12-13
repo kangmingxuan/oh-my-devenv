@@ -11,14 +11,9 @@ You still need **SSH or HTTPS access** to the Git host that holds this repositor
 The public baseline does not hard-code private Git rewrites. If your environment needs private-host rewrites, SSH aliases, or host-specific guardrails, keep them in the XDG-based overlays under `$XDG_CONFIG_HOME/oh-my-devenv/` or the other tool-owned slots documented under `docs/local-overlay-examples/`.
 
 The desktop choice is one platform-specific bundle rather than a set of
-component switches. On macOS it installs Ghostty, Maple Mono NF CN, and
-OrbStack together; on supported Ubuntu machines it installs the terminal,
-font, and required Fontconfig rule. Homebrew only installs the OrbStack app:
-launch it once to finish setup. Using OrbStack for freelance, business, or
-professional work requires a paid [OrbStack license](https://docs.orbstack.dev/licensing).
-OrbStack shell and SSH
-initialization remains in the documented
-[local vendor integration overlays](local-overlay-examples/README.md#optional-vendor-integrations).
+component switches. On macOS it installs Ghostty and Maple Mono NF CN; on
+supported Ubuntu machines it installs the terminal, font, and required
+Fontconfig rule.
 
 ## Release channels
 
@@ -258,7 +253,7 @@ After a successful first `chezmoi apply`, you should have:
 - **Tooling** includes `git`, `curl`, `uv`, `shellcheck`, `shfmt`, and `pre-commit`. The default Python tools stack adds `ruff` and `basedpyright`. The default Go stack adds `golangci-lint` and the CLI tools in `bootstrap/manifests/ecosystem/go-tools.txt`.
 - **Agent CLIs** include Codex CLI, Claude Code, Antigravity CLI, and `herdr-core` with the default agent stack. Selecting a supported desktop also adds `herdr-app` on Linux and Apple Silicon Macs.
 - **Dotfiles**: managed copies of `~/.zshrc`, `~/.bashrc`, `~/.gitconfig`, mise config, and related files — one maintainer's deliberate, opinionated defaults.
-- **Optional desktop baseline**: an all-or-nothing platform bundle with Ghostty and Maple Mono NF CN on supported workstations, plus OrbStack on macOS.
+- **Optional desktop baseline**: an all-or-nothing platform bundle with Ghostty and Maple Mono NF CN on supported workstations.
 - **Python workflow**: `uv` as the only documented package / auth / publish path; no pip-era machine-global config in the baseline.
 
 Exact versions move with tagged releases on `stable` or with `main` on the edge branch. The final check prints core tool versions and validates selected tool versions.
@@ -270,7 +265,7 @@ Bootstrap is split into ordered hooks under `.chezmoiscripts/`:
 0. **`run_before_00-*`** — rejects unsupported `XDG_CONFIG_HOME` before file updates, then prints the interactive startup banner with the platform and, when available and space permits, the source revision (hide it with `NO_LOGO=1`).
 1. **`run_once_before_10-*`** — one-time prerequisites and, if needed, **backup** of any pre-existing managed files before they are overwritten.
 2. **`run_onchange_after_20-*`** — shared system packages (`apt` on Debian / Ubuntu, `pacman` on Arch Linux, Homebrew on macOS).
-3. **`run_onchange_after_22-*`** — when selected, installs the platform desktop bundle: Ghostty and Maple Mono NF CN everywhere supported, plus OrbStack on macOS.
+3. **`run_onchange_after_22-*`** — when selected, installs the platform desktop bundle: Ghostty and Maple Mono NF CN everywhere supported.
 4. **`run_onchange_after_25-*`** — shell assets (oh-my-zsh and plugins from the manifest).
 5. **`run_onchange_after_30-*`** — install mise itself.
 6. **`run_onchange_after_40-*`** — install language runtimes via mise.

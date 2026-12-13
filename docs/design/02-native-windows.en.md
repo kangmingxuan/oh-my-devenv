@@ -61,7 +61,7 @@ integration, and the Windows CI checks.
 ### Non-goals
 
 - Bash, Zsh, or oh-my-zsh on Windows, including Git Bash, MSYS2, and Cygwin as run environments for this repository's Bash scripts.
-- Ghostty and OrbStack on Windows.
+- Ghostty on Windows.
 - Setup of WSL itself, Docker, or container runtimes.
 - Windows PowerShell 5.1.
 - Hooks that require administrator elevation. Prefer user-scope installs.

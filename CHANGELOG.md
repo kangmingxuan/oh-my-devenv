@@ -7,6 +7,13 @@ versioning and release policy lives in
 
 ## [Unreleased]
 
+### Removed
+
+- Remove OrbStack from the macOS desktop baseline in
+  `bootstrap/manifests/desktop/Brewfile`. Existing installations remain in place.
+  This Brewfile change reruns Hook 22 once on macOS machines with the desktop
+  baseline selected.
+
 ## [0.14.0] - 2026-12-13
 
 ### Added

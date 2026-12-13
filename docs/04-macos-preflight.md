@@ -6,9 +6,8 @@ runs a full apply with the desktop baseline and the Go, Node.js, and Python
 tools stacks enabled on `macos-latest`. It enables the agents stack on pull
 requests that touch the agent integration, on the weekly schedule, and on
 manual dispatch. It installs and checks the system and desktop Brewfiles,
-mise runtimes, Go/uv tools, Ghostty, Maple Mono NF CN, and the OrbStack cask.
-It leaves OrbStack closed and runs `bootstrap/scripts/check.sh` directly
-after the apply.
+mise runtimes, Go/uv tools, Ghostty, and Maple Mono NF CN. It runs
+`bootstrap/scripts/check.sh` directly after the apply.
 
 Use this manual checklist only for a concrete concern that the hosted runner
 cannot cover. Examples include specific hardware, a different macOS or Xcode CLT
@@ -72,7 +71,7 @@ chezmoi init --prompt --apply --source="$(pwd)"
 ```
 
 Enter the Git author name and email address you use on this machine. Select
-the desktop baseline to exercise Ghostty, Maple Mono NF CN, and OrbStack.
+the desktop baseline to exercise Ghostty and Maple Mono NF CN.
 For full-stack signoff, answer yes to `Install Go toolchain stack`,
 `Install Node.js toolchain stack`, `Install Python tools stack`, and
 `Install AI agent CLI stack`.
@@ -90,7 +89,7 @@ script checks both selected Brewfiles with verbose `brew bundle check` output.
 It also runs `ghostty +validate-config`. If initialization or the check fails,
 capture the failure and hold the signoff and merge. Continue authorized
 diagnosis, source repair, and safe retesting. Do not treat the failure as
-authorization for additional live mutations. The check does not launch OrbStack.
+authorization for additional live mutations.
 
 ## 3. Hand-Validate mise Runtime State
 
@@ -237,8 +236,7 @@ shorter line instead:
 
 The `apply-macos` job covers a clean hosted macOS installation with the complete
 desktop baseline. It validates packages, runtimes, ecosystem tools, Ghostty
-configuration, fonts, and the shared environment check. It installs the OrbStack
-cask but never launches OrbStack.
+configuration, fonts, and the shared environment check.
 
 The hosted job does not cover every hardware model, macOS or Xcode CLT version,
 or existing-machine state. Use this checklist only when one of those boundaries
