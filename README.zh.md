@@ -183,7 +183,8 @@ chezmoi init --no-tty --branch stable \
 
 - **先预览。** 在还没有 chezmoi 源码的机器上，运行不带 `--apply` 的 `chezmoi init --branch stable <仓库地址>`，再用 `chezmoi diff` 查看文件改动。准备好后运行 `chezmoi apply`。如果 chezmoi 源码目录里已经有 Git 仓库，`init` 会沿用它；继续之前先确认这个仓库和它的 remote。diff 不包含安装 hook；hook 的作用见 [hook 列表](docs/01-onboarding.md#what-to-expect-during-apply)。
 - **原有文件会备份。** 首次 apply 会把受管路径上已有文件的内容复制到 `${XDG_STATE_HOME:-$HOME/.local/state}/chezmoi-first-run-backup/<timestamp>/`。它会跟随符号链接，跳过失效的链接。
-- **一个脚本就能移除。** `bash "$(chezmoi source-path)/bootstrap/scripts/uninstall.sh"` 会预览将要移除的文件和目录。检查列表后，加上 `--confirm` 即可归档并移除。已安装的软件包、运行时和 `~/.oh-my-zsh` 会保留。要删除 Oh My Zsh，先备份自定义文件，再运行卸载预览显示的命令。首次 apply 的备份会保留在原位，使用 `--no-backup` 时也会保留。要恢复文件，请在卸载输出所示的路径中检查带时间戳的备份目录，再把需要的文件复制回原来的路径。详见 [disposable environment reset](docs/03-maintenance.md#disposable-environment-reset)。
+- **一个脚本就能移除。** `bash "$(chezmoi source-path)/bootstrap/scripts/uninstall.sh"` 会预览将要移除的文件和目录。检查列表后，加上 `--confirm` 即可归档并移除。已安装的软件包、运行时和 `~/.oh-my-zsh` 会保留。要删除 Oh My Zsh，先备份自定义文件，再运行卸载预览显示的命令。首次 apply 的备份会保留在原位，使用 `--no-backup` 时也会保留。
+- **首次备份可以恢复。** 运行 `omd restore [<timestamp>]` 预览。确认后加上 `--apply` 补回缺失文件。卸载后，使用卸载输出中从保留源码直接执行的恢复命令。详见[首次备份恢复](docs/03-maintenance.md#restore-first-run-backups)。
 - **已经有别的 dotfiles 配置？** apply 之前先读上面链接的重置说明。在受限网络中，从[本地 overlay 示例](docs/local-overlay-examples/README.md)开始。
 
 ## 工作原理
@@ -209,6 +210,7 @@ chezmoi 先渲染 dotfiles，再运行有序 hook。hook 从 `bootstrap/manifest
 | 查看源码、配置、目标目录和首次备份路径 | `omd where` |
 | 查看本地覆盖项及其状态 | `omd overlay list` |
 | 预览卸载 | `omd uninstall` |
+| 预览或恢复首次 apply 保存的文件 | `omd restore [<timestamp>] [--apply]` |
 
 `omd update` 跟踪当前分支的上游。`stable` 接收标签发布，`main` 接收开发更新。参见[命令参考](docs/02-reference.md#day-to-day-commands)和 [CHANGELOG.md](CHANGELOG.md)。
 

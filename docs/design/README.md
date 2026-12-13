@@ -17,6 +17,8 @@ Need the broader docs map first? Start at [`docs/README.md`](../README.md).
 | [`02-native-windows.zh.md`](02-native-windows.zh.md) | Same document in Chinese. Treat the English version as the source of truth when they diverge. |
 | [`03-optional-stacks.en.md`](03-optional-stacks.en.md) | You need the design for optional toolchain stacks: per-machine opt-out of a toolchain or tool set, starting with Go, and the later stack and profile phases. Accepted. Phases 1 and 2 shipped in v0.6.0 and v0.7.0. Phase 3 is deferred. Phase 4 shipped the agents stack in v0.9.0. English. |
 | [`03-optional-stacks.zh.md`](03-optional-stacks.zh.md) | Same document in Chinese. Treat the English version as the source of truth when they diverge. |
+| [`04-omd-cli-and-bootstrap.en.md`](04-omd-cli-and-bootstrap.en.md) | You need the launcher, overlay, restore, and bootstrap decisions for Wave 4. English. |
+| [`04-omd-cli-and-bootstrap.zh.md`](04-omd-cli-and-bootstrap.zh.md) | Same document in Chinese. Treat the English version as the source of truth when they diverge. |
 
 ## When to add a design doc here
 

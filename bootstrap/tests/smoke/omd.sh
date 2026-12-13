@@ -25,6 +25,9 @@ test_omd() (
   git -C "$omd_source" update-ref refs/remotes/origin/omd-fixture HEAD
   git -C "$omd_source" branch --set-upstream-to=origin/omd-fixture >/dev/null
   cp "$repo_root/bootstrap/scripts/omd.sh" "$omd_source/bootstrap/scripts/"
+  # The fixture uses the worktree dispatcher. Test update's dirty check with
+  # changes to other tracked files, without staging the dispatcher.
+  git -C "$omd_source" update-index --assume-unchanged bootstrap/scripts/omd.sh
   mkdir -p "$omd_source/dot_local/bin"
   cp "$repo_root"/dot_local/bin/* "$omd_source/dot_local/bin/"
   {
@@ -78,7 +81,7 @@ STUB
 
   omd_expect 0 --help
   assert_file_contains "$omd_fixture/stdout" 'omd overlay init <id>'
-  assert_file_not_contains "$omd_fixture/stdout" 'restore'
+  assert_file_contains "$omd_fixture/stdout" 'omd restore [<timestamp>] [--apply]'
   omd_expect 0 help update
   assert_file_contains "$omd_fixture/stdout" 'omd update'
   assert_file_not_contains "$omd_fixture/stdout" 'omd check'
@@ -90,7 +93,9 @@ STUB
   omd_expect 2 --help update
   omd_expect 2 where --config="$omd_config"
   omd_expect 2 check --format json
-  omd_expect 2 help restore
+  omd_expect 0 help restore
+  assert_file_contains "$omd_fixture/stdout" 'omd restore [<timestamp>] [--apply]'
+  omd_expect 0 restore --help
   omd_env "$BASH" "$omd_source/bootstrap/scripts/omd.sh" help check >"$omd_fixture/stdout"
   grep -Fxq '  omd check' "$omd_fixture/stdout" || fail_test 'Direct dispatcher invocation did not print help'
 
@@ -290,18 +295,187 @@ STUB
   assert_file_contains "$omd_fixture/stdout" "$launcher"
   [[ -f "$launcher" ]] || fail_test 'preview removed omd'
 
-  omd_hook_state="$omd_fixture/state from scriptEnv"
-  printf '\n[scriptEnv]\nXDG_STATE_HOME = "%s"\n' "$omd_hook_state" >>"$alternate"
+  omd_hook_state="$omd_home/state from scriptEnv"
+  omd_alternate_state="$omd_fixture/alternate state from scriptEnv"
+  printf '\n[scriptEnv]\nXDG_STATE_HOME = "%s"\n' "$omd_alternate_state" >>"$alternate"
   omd_expect 0 --config "$alternate" where
-  assert_file_contains "$omd_fixture/stdout" "backup_root: $omd_hook_state/chezmoi-first-run-backup"
+  assert_file_contains "$omd_fixture/stdout" "backup_root: $omd_alternate_state/chezmoi-first-run-backup"
+  omd_expect 0 --config "$alternate" restore
+  assert_file_contains "$omd_fixture/stdout" "No first-run backups found at $(printf '%q' "$omd_alternate_state/chezmoi-first-run-backup")."
   printf '\n[scriptEnv]\nXDG_STATE_HOME = "%s"\n' "$omd_hook_state" >>"$omd_config"
   mkdir -p "$omd_hook_state/chezmoi-first-run-backup"
   omd_expect 0 uninstall
   assert_file_contains "$omd_fixture/stdout" 'First-run backups stay in'
   assert_file_contains "$omd_fixture/stdout" "$(printf '%q' "$omd_hook_state/chezmoi-first-run-backup")"
 
+  # Capture the backup location from its owner, as Hook 10 does.
+  # shellcheck disable=SC2016
+  restore_root="$(omd_xdg_state="$omd_hook_state" omd_env "$BASH" -c 'source "$1"; first_run_backup_root' _ "$omd_source/bootstrap/scripts/common.sh")"
+  omd_expect 0 restore
+  assert_file_contains "$omd_fixture/stdout" 'No first-run backups found'
+  assert_file_contains "$omd_fixture/stdout" "$(printf '%q' "$restore_root")"
+  omd_expect 1 restore --apply
+  omd_expect 1 restore 20260101T000000Z
+  omd_expect 2 restore ../20260101T000000Z
+  omd_expect 2 restore --apply --apply
+  omd_expect 2 restore 20260101T000000Z 20260102T000000Z
+  omd_expect 2 restore --all
+  for unsupported_xdg in "$omd_fixture/another-config" relative ''; do
+    omd_xdg_config="$unsupported_xdg" omd_expect 1 --config "$omd_config" restore
+    assert_file_contains "$omd_fixture/stderr" 'Unsupported XDG_CONFIG_HOME'
+  done
+  {
+    printf 'destDir = "%s"\n' "$omd_fixture"
+    cat "$omd_config"
+  } >"$omd_fixture/alternate-destination.toml"
+  omd_expect 1 --config "$omd_fixture/alternate-destination.toml" restore --apply
+  assert_file_contains "$omd_fixture/stderr" 'differs from HOME'
+
+  first_stamp=20260101T000000Z
+  second_stamp=20260102T000000Z
+  first_snapshot="$restore_root/$first_stamp"
+  restore_target="$omd_home/restore targets/nested/missing"
+  unchanged_target="$omd_home/restore targets/same"
+  conflict_target="$omd_home/restore targets/different"
+  mkdir -p "$first_snapshot${restore_target%/*}" "${unchanged_target%/*}"
+  printf 'original missing\n' >"$first_snapshot$restore_target"
+  chmod 0640 "$first_snapshot$restore_target"
+  printf 'same\n' >"$unchanged_target"
+  cp "$unchanged_target" "$first_snapshot$unchanged_target"
+  printf 'original different\n' >"$first_snapshot$conflict_target"
+  printf 'current different\n' >"$conflict_target"
+  omd_expect 0 --config "$omd_config" restore
+  assert_file_contains "$omd_fixture/stdout" 'Summary: restore=1 unchanged=1 conflict=1'
+  assert_file_contains "$omd_fixture/stdout" "restore $first_stamp --apply"
+  [[ ! -e "${restore_target%/*}" ]] || fail_test 'restore preview created a target directory'
+  chmod 0600 "$unchanged_target"
+  omd_expect 1 restore --apply
+  assert_file_contains "$omd_fixture/stdout" 'Summary: restored=1 unchanged=1 conflict=1'
+  restore_physical_home="$(cd "$omd_home" && pwd -P)"
+  assert_file_contains "$omd_fixture/stdout" "$(printf '  conflict %q' "$restore_physical_home/${conflict_target#"$omd_home/"}")"
+  assert_file_contains "$omd_fixture/stdout" "$(printf '  restored %q' "$restore_physical_home/${restore_target#"$omd_home/"}")"
+  cmp "$first_snapshot$restore_target" "$restore_target"
+  [[ "$("${omd_stat[@]}" "$restore_target")" == 640 && "$("${omd_stat[@]}" "$unchanged_target")" == 600 ]] ||
+    fail_test 'restore changed the backup permissions or an unchanged file'
+  assert_file_contains "$conflict_target" 'current different'
+  assert_file_contains "$first_snapshot$conflict_target" 'original different'
+
+  second_snapshot="$restore_root/$second_stamp"
+  second_target="$omd_home/restore second/file"
+  mkdir -p "$second_snapshot${second_target%/*}"
+  printf 'second snapshot\n' >"$second_snapshot$second_target"
+  omd_expect 0 restore
+  [[ "$(sed -n '1,2p' "$omd_fixture/stdout")" == "$first_stamp (3 files)"$'\n'"$second_stamp (1 files)" ]] ||
+    fail_test 'restore did not list both snapshots in chronological order'
+  omd_expect 2 restore --apply
+  [[ ! -e "${second_target%/*}" ]] || fail_test 'restore selected a snapshot without a timestamp'
+  omd_expect 0 restore --apply "$second_stamp"
+  cmp "$second_snapshot$second_target" "$second_target"
+  rm -- "$second_target"
+
+  # A directory and a dangling link both occupy their target paths.
+  directory_target="$omd_home/occupied-directory"
+  symlink_target="$omd_home/occupied-symlink"
+  mkdir "$directory_target"
+  ln -s "$omd_fixture/absent" "$symlink_target"
+  printf 'original\n' >"$second_snapshot$directory_target"
+  printf 'original\n' >"$second_snapshot$symlink_target"
+  omd_expect 1 restore "$second_stamp" --apply
+  assert_file_contains "$omd_fixture/stdout" 'Summary: restored=1 unchanged=0 conflict=2'
+  assert_file_contains "$omd_fixture/stdout" "$(printf '  conflict %q' "$restore_physical_home/occupied-directory")"
+  assert_file_contains "$omd_fixture/stdout" "$(printf '  conflict %q' "$restore_physical_home/occupied-symlink")"
+  [[ -d "$directory_target" && -z "$(ls -A "$directory_target")" && -L "$symlink_target" &&
+    ! -e "$omd_fixture/absent" ]] || fail_test 'restore changed an occupied target'
+  rm -- "$second_target" "$second_snapshot$second_target" "$second_snapshot$directory_target" "$second_snapshot$symlink_target"
+
+  omd_expect 1 restore "$second_stamp"
+  assert_file_contains "$omd_fixture/stderr" 'No regular files'
+  [[ ! -e "$second_target" ]] || fail_test 'preview of a directory-only snapshot wrote a target'
+  printf 'second snapshot\n' >"$second_snapshot$second_target"
+
+  # Every unsafe sibling prevents writes to the otherwise valid file.
+  outside_target="$omd_fixture/outside/file"
+  union_target="$omd_home/windows-only"
+  linked_target="$omd_home/restore through link/child"
+  glob_target="$omd_home/overlay-glob/protected.conf"
+  backup_target="$restore_root/unsafe-child"
+  printf '%s\n' $'win_test\twin.example\t$HOME/windows-only\texact\twindows' \
+    $'win_glob\tglob.example\t$HOME/overlay-glob/*.conf\tglob\twindows' >>"$manifest"
+  mkdir -p "$second_snapshot${outside_target%/*}" "$second_snapshot${linked_target%/*}" "$second_snapshot$restore_root"
+  [[ -d "$omd_fixture/link-target" ]] || fail_test 'expected the existing link target directory'
+  ln -s "$omd_fixture/link-target" "${linked_target%/*}"
+  for unsafe in "$second_snapshot/link" "$second_snapshot/fifo" "$second_snapshot$outside_target" \
+    "$second_snapshot$union_target" "$second_snapshot$linked_target" "$second_snapshot$backup_target"; do
+    case "$unsafe" in
+      */link) ln -s "$first_snapshot$restore_target" "$unsafe" ;;
+      */fifo) mkfifo "$unsafe" ;;
+      *) printf 'unsafe\n' >"$unsafe" ;;
+    esac
+    if [[ "$unsafe" == "$second_snapshot$linked_target" ]]; then
+      omd_expect 1 restore "$second_stamp"
+      assert_file_contains "$omd_fixture/stderr" 'Expected a non-linked directory'
+    fi
+    omd_expect 1 restore "$second_stamp" --apply
+    if [[ "$unsafe" == "$second_snapshot$backup_target" ]]; then
+      assert_file_contains "$omd_fixture/stderr" 'overlaps the first-run backup root'
+    fi
+    [[ ! -e "$second_target" && ! -e "$outside_target" && ! -e "$union_target" &&
+      ! -e "$omd_fixture/link-target/child" && ! -e "$backup_target" ]] ||
+      fail_test "restore wrote files with unsafe entry $unsafe"
+    rm -- "$unsafe"
+  done
+  for protected in "$union_target" "$glob_target"; do
+    mkdir -p "$second_snapshot$protected"
+    printf 'unsafe\n' >"$second_snapshot$protected/child"
+    omd_expect 1 restore "$second_stamp"
+    assert_file_contains "$omd_fixture/stderr" 'overlaps a user-owned overlay'
+    omd_expect 1 restore "$second_stamp" --apply
+    [[ ! -e "$protected" && ! -e "$second_target" ]] || fail_test "restore created the protected directory $protected"
+    rm -- "$second_snapshot$protected/child"
+  done
+  mv "$second_snapshot" "$omd_fixture/snapshot"
+  ln -s "$omd_fixture/snapshot" "$second_snapshot"
+  omd_expect 1 restore "$second_stamp" --apply
+  rm -- "$second_snapshot"
+  mv "$restore_root" "$omd_fixture/backup-root"
+  ln -s "$omd_fixture/backup-root" "$restore_root"
+  omd_expect 1 restore
+  rm -- "$restore_root"
+  mkdir -p "$restore_root"
+
+  # Exercise the first-run hook and retained-source command around a real
+  # fixture uninstall. The deployed launcher removes itself.
+  recovery_target="$(omd_env "$real_omd_chezmoi" --config="$omd_config" managed \
+    --include=files --path-style=absolute --format= "$omd_home/.config" | sed -n '1p')"
+  [[ "$recovery_target" == "$omd_home/.config/"* ]] || fail_test 'Expected a managed file for restore'
+  mkdir -p "${recovery_target%/*}" "$omd_fixture/hook-bin" "$omd_fixture/hook-prefixes/opt/homebrew/bin"
+  printf 'pre-existing file\n' >"$recovery_target"
+  map_smoke_brew_prefixes "$xdg_resolver" "$omd_fixture/hook-prefixes" >"$omd_source/dot_local/share/oh-my-devenv/xdg.sh"
+  for prerequisite in "$omd_fixture/hook-bin/git" "$omd_fixture/hook-bin/curl" \
+    "$omd_fixture/hook-prefixes/opt/homebrew/bin/brew"; do
+    printf '#!/bin/sh\nexit 0\n' >"$prerequisite"
+    chmod +x "$prerequisite"
+  done
+  omd_env "$real_omd_chezmoi" --config="$omd_config" execute-template \
+    --file "$omd_source/.chezmoiscripts/run_once_before_10-bootstrap.sh.tmpl" >"$omd_fixture/hook.sh"
+  mv "$launcher" "$omd_fixture/installed-omd"
+  # Running the rendered hook directly needs the environment that chezmoi supplies.
+  PATH="$omd_fixture/hook-bin:/usr/bin:/bin" omd_xdg_state="$omd_hook_state" \
+    omd_env "$BASH" "$omd_fixture/hook.sh" >"$omd_fixture/hook.log" 2>&1
+  mv "$omd_fixture/installed-omd" "$launcher"
+  recovery_copy="$(find "$restore_root" -type f -path "*/${recovery_target#"$omd_home/"}")"
+  cmp "$recovery_target" "$recovery_copy"
+  printf 'managed file\n' >"$recovery_target"
+  cp "$repo_root/bootstrap/scripts/uninstall.sh" "$omd_source/bootstrap/scripts/"
   omd_expect 0 uninstall --no-backup --confirm
   [[ ! -e "$launcher" && -f "$omd_home/.ssh/config.d/fragment.conf" && -x "$omd_bin/chezmoi" ]] ||
     fail_test 'omd uninstall did not remove itself and preserve unowned files'
+  assert_file_contains "$omd_fixture/stdout" "bash $(printf '%q' "$omd_git_root/bootstrap/scripts/omd.sh") restore"
+  omd_env "$BASH" "$dispatcher" restore >"$omd_fixture/stdout"
+  recovery_path="$(cd "${recovery_target%/*}" && pwd -P)/${recovery_target##*/}"
+  assert_file_contains "$omd_fixture/stdout" "$(printf '  restore %q' "$recovery_path")"
+  [[ ! -e "$recovery_target" ]] || fail_test 'retained-source preview recreated the managed file'
+  omd_env "$BASH" "$dispatcher" restore --apply >"$omd_fixture/stdout"
+  cmp "$recovery_copy" "$recovery_target"
 )
 test_omd

@@ -229,10 +229,9 @@ check, and uninstall.
   `~/.oh-my-zsh` stay. To remove Oh My Zsh, back up your custom files first and
   then run the command printed by the uninstall preview.
   First-run backups stay in place, including with `--no-backup`.
-  To restore files saved on the first apply, inspect the timestamped
-  directories at the path printed by uninstall and copy the files you need
-  back to their original paths. See
-  [disposable environment reset](docs/03-maintenance.md#disposable-environment-reset).
+  Preview recovery with `omd restore [<timestamp>]`. Add `--apply` to fill
+  missing files. After uninstall, run the direct command printed by uninstall
+  from the retained source checkout. See [first-run recovery](docs/03-maintenance.md#restore-first-run-backups).
 - **Coming from another dotfiles setup?** Read the reset notes linked above
   before you apply. On a restricted network, start from the
   [local overlay examples](docs/local-overlay-examples/README.md).
@@ -263,6 +262,7 @@ mise configuration. The final check runs on every apply. The
 | Find the source, configuration, destination, and first-run backups | `omd where` |
 | List local overlays and their current state | `omd overlay list` |
 | Preview baseline removal | `omd uninstall` |
+| Preview or restore files saved on first apply | `omd restore [<timestamp>] [--apply]` |
 
 `omd update` follows the upstream of your current branch. Use `stable` for tagged
 releases or `main` for edge changes. See [the command reference](docs/02-reference.md#day-to-day-commands)

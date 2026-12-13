@@ -25,6 +25,9 @@ usage() {
   case "${1:-}" in
     '' | uninstall) printf '  omd uninstall [--confirm] [--no-backup]\n' ;;
   esac
+  case "${1:-}" in
+    '' | restore) printf '  omd restore [<timestamp>] [--apply]\n' ;;
+  esac
 }
 
 usage_error() {
@@ -123,22 +126,30 @@ update_source() {
   exec "$chezmoi_bin" ${config_args[@]+"${config_args[@]}"} --source="$repo_root" update --init
 }
 
-# Walk literal components from HOME. When initializing, mkdir one level at a
+# Walk literal components from HOME. When creating, mkdir one level at a
 # time so an existing symlink can never satisfy a directory check.
-overlay_parent() {
-  local directory="$1" create="$2" current="${HOME%/}" rest component
+omd_home_parent() {
+  local directory="$1" create="$2" operation="$3" protected="${4:-}" current="${HOME%/}" rest component
   [[ -n "$current" && "$directory/" == "$current/"* && -d "$current" && ! -L "$current" ]] ||
     { log_error "Expected a non-linked home directory at '$current'."; return 1; }
+  if [[ -n "$protected" && "$current" -ef "$protected" ]]; then
+    log_error "Restore directory '$current' overlaps the first-run backup root."
+    return 1
+  fi
   [[ "$current" != "$directory" ]] || return 0
   rest="${directory#"$current/"}"
   while [[ -n "$rest" ]]; do
     component="${rest%%/*}"
     case "$component" in
-      '' | . | ..) log_error "Unsafe overlay directory '$directory'."; return 1 ;;
+      '' | . | ..) log_error "Unsafe $operation directory '$directory'."; return 1 ;;
     esac
     current="$current/$component"
     if [[ -L "$current" || ( -e "$current" && ! -d "$current" ) ]]; then
       log_error "Expected a non-linked directory at '$current'."
+      return 1
+    fi
+    if [[ -n "$protected" && "$current" -ef "$protected" ]]; then
+      log_error "Restore directory '$current' overlaps the first-run backup root."
       return 1
     fi
     if [[ ! -d "$current" && "$create" == true ]]; then
@@ -149,7 +160,7 @@ overlay_parent() {
       fi
     fi
     if [[ -d "$current" && ! -x "$current" ]]; then
-      log_error "Cannot access overlay directory '$current'."
+      log_error "Cannot access $operation directory '$current'."
       return 1
     fi
     [[ "$rest" == */* ]] || break
@@ -159,7 +170,7 @@ overlay_parent() {
 
 overlay_state() {
   local target="$1" match="$2" id="$3" candidate parent="${1%/*}" count=0 mode
-  if ! overlay_parent "$parent" false 2>/dev/null; then
+  if ! omd_home_parent "$parent" false overlay 2>/dev/null; then
     printf 'unsafe\n'
   elif [[ "$match" == exact ]]; then
     if [[ -L "$target" || ( -e "$target" && ( ! -f "$target" || ! -r "$target" ) ) ]]; then
@@ -258,16 +269,16 @@ init_overlay() {
   case "${target##*/}" in
     '' | . | ..) fail "Unsafe overlay target '$target'." ;;
   esac
-  overlay_parent "$parent" false || exit 1
+  omd_home_parent "$parent" false overlay || exit 1
   [[ ! -e "$target" && ! -L "$target" ]] || fail "Overlay already exists at '$target'. Move it aside or merge the example manually."
-  overlay_parent "$parent" true || exit 1
-  overlay_parent "$parent" false || exit 1
+  omd_home_parent "$parent" true overlay || exit 1
+  omd_home_parent "$parent" false overlay || exit 1
   [[ -d "$parent" ]] || fail "Overlay directory disappeared: '$parent'."
   [[ ! -e "$target" && ! -L "$target" ]] || fail "Overlay appeared at '$target' during initialization."
   if [[ "$id" == git_hooks ]]; then mask=022; fi
   (umask "$mask"; set -C; cat <"$source_file" >"$target") || fail "Could not create overlay '$target' exclusively."
   if [[ "$id" == git_hooks ]]; then
-    overlay_parent "$parent" false || exit 1
+    omd_home_parent "$parent" false overlay || exit 1
     [[ -f "$target" && ! -L "$target" ]] || fail "Expected a non-linked hook file at '$target'."
     chmod 0755 "$target" || exit 1
   fi
@@ -313,6 +324,206 @@ run_uninstall() {
   exec bash "$omd_script_dir/uninstall.sh" ${flags[@]+"${flags[@]}"}
 }
 
+restore_file() (
+  local backup="$1" target="$2" mode="$3" backup_root="$4" parent="${2%/*}" stage staged
+  omd_home_parent "$parent" true restore "$backup_root" || return 1
+  cd -P -- "$parent" || return 1
+  omd_home_parent "$parent" false restore "$backup_root" || return 1
+  [[ . -ef "$parent" && -f "$backup" && ! -L "$backup" ]] || return 1
+  # Pin the working directory and publish the complete file with one link.
+  # Passing "." makes ln use the staged file's basename even if a directory
+  # appears at the target path.
+  stage="$(mktemp -d .omd-restore.XXXXXXXX)" || return 1
+  staged="$stage/${target##*/}"
+  trap 'rm -f -- "$staged"; rmdir -- "$stage"' EXIT
+  (umask 077; set -C; cat <"$backup" >"$staged") || return 1
+  chmod "$mode" "$staged" || return 1
+  omd_home_parent "$parent" false restore "$backup_root" || return 1
+  [[ . -ef "$parent" ]] || return 1
+  ln -- "$staged" .
+)
+
+check_restore_plan_path() {
+  local target="$1" prefix="$1" previous
+  # Use the same case-folded comparison as the overlay check. A snapshot and
+  # its destination can have different filename case rules.
+  shopt -s nocasematch
+  for previous in ${targets[@]+"${targets[@]}"}; do
+    [[ "$previous" != "$target" ]] || fail "Duplicate snapshot target '$target'."
+  done
+  for previous in ${required_directories[@]+"${required_directories[@]}"}; do
+    [[ "$previous" != "$target" ]] || fail "Snapshot target '$target' is also a required directory."
+  done
+  while [[ "$prefix" != "$HOME" ]]; do
+    if local_overlay_matches_path "$prefix"; then
+      fail "Snapshot target '$target' overlaps a user-owned overlay at '$prefix'."
+    fi
+    prefix="${prefix%/*}"
+    [[ "$prefix" != "$HOME" ]] || break
+    for previous in ${targets[@]+"${targets[@]}"}; do
+      [[ "$previous" != "$prefix" ]] || fail "Snapshot target '$prefix' is also a required directory."
+    done
+    required_directories+=("$prefix")
+  done
+  shopt -u nocasematch
+}
+
+run_restore() {
+  local LC_ALL=C
+  local stamp='' apply=false arg configured home backup_root snapshot candidate file target parent mode
+  local stamp_pattern='^[0-9]{8}T[0-9]{6}Z$'
+  local total=0 count restored=0 unchanged=0 conflict=0 complete=false state comparison
+  local -a snapshots=() sources=() targets=() actions=() modes=() required_directories=() stat_mode
+  export LC_ALL
+  if [[ $# -eq 1 && ( "$1" == -h || "$1" == --help ) ]]; then usage restore; return; fi
+  for arg in "$@"; do
+    if [[ "$arg" == --apply ]]; then
+      [[ "$apply" == false ]] || usage_error "Duplicate flag '$arg'."
+      apply=true
+    elif [[ -z "$stamp" && "$arg" =~ $stamp_pattern ]]; then
+      stamp="$arg"
+    else
+      usage_error "Invalid restore argument '$arg'. Use a timestamp in YYYYMMDDTHHMMSSZ format."
+    fi
+  done
+
+  prepare_overlay_environment
+  home="${HOME%/}"
+  [[ "$home" == /* && -d "$home" && ! -L "$home" ]] || fail "Expected a non-linked home directory at '$home'."
+  resolve_chezmoi
+  if [[ -n "$config" ]]; then
+    configured="$("$chezmoi_bin" "--config=$config" --source="$repo_root" execute-template \
+      '{{ .chezmoi.destDir }}')" || exit 1
+    [[ "$configured" == /* && -d "$configured" && "$configured" -ef "$home" ]] ||
+      fail "Chezmoi destination '$configured' differs from HOME '$home'."
+  fi
+  backup_root="$(
+    load_backup_state_home || exit 1
+    # shellcheck source=common.sh
+    source "$omd_script_dir/common.sh" >&2 || exit 1
+    [[ "$HOME" == "$home" || "$HOME" == "$home/" ]] || fail 'bootstrap.env must not change HOME during restore.'
+    first_run_backup_root
+  )" || exit 1
+  [[ ! -L "$backup_root" ]] || fail "First-run backup root is a link: '$backup_root'."
+  if [[ -e "$backup_root" ]]; then
+    [[ -d "$backup_root" && -r "$backup_root" && -x "$backup_root" ]] ||
+      fail "Expected a readable first-run backup directory at '$backup_root'."
+    backup_root="$(cd -P -- "$backup_root" && pwd -P)" || exit 1
+    if [[ -n "$stamp" ]]; then
+      snapshots=("$backup_root/$stamp")
+    else
+      for candidate in "$backup_root"/*; do
+        [[ "${candidate##*/}" =~ $stamp_pattern ]] || continue
+        snapshots+=("$candidate")
+      done
+    fi
+  fi
+  if [[ ${#snapshots[@]} -eq 0 ]]; then
+    printf 'No first-run backups found at %q.\n' "$backup_root"
+    [[ "$apply" == false && -z "$stamp" ]] || exit 1
+    return
+  fi
+  for candidate in "${snapshots[@]}"; do
+    [[ -d "$candidate" && ! -L "$candidate" && -r "$candidate" && -x "$candidate" ]] ||
+      fail "Expected a readable, non-linked snapshot directory at '$candidate'."
+  done
+  if [[ ${#snapshots[@]} -gt 1 ]]; then
+    for candidate in "${snapshots[@]}"; do
+      count="$(find -P "$candidate" -type f -print0 | tr -cd '\000' | wc -c)" || exit 1
+      printf '%s (%d files)\n' "${candidate##*/}" "$count"
+    done
+    printf 'Pass an explicit timestamp to select a first-run backup.\n'
+    [[ "$apply" == false ]] || exit 2
+    return
+  fi
+
+  snapshot="${snapshots[0]}"
+  # Use the physical HOME for targets and overlay matching. The original
+  # spelling is also accepted when the only aliases are above HOME.
+  HOME="$(cd -P -- "$home" && pwd -P)" || exit 1
+  unset XDG_CONFIG_HOME
+  oh_my_devenv_setup_xdg_config_home
+  local_overlay_load || exit 1
+  case "$(command -p uname -s)" in
+    Darwin) stat_mode=(/usr/bin/stat -f %Lp) ;;
+    *) stat_mode=(stat -c %a) ;;
+  esac
+
+  # Pass 1. A NUL sentinel distinguishes a completed traversal from a find
+  # error. No target is changed until every entry has been checked.
+  while IFS= read -r -d '' file; do
+    if [[ -z "$file" ]]; then complete=true; break; fi
+    [[ ! -L "$file" && -r "$file" ]] || fail "Unsafe or unreadable snapshot entry '$file'."
+    if [[ -d "$file" && -x "$file" ]]; then continue; fi
+    [[ -f "$file" ]] || fail "Expected a regular snapshot file at '$file'."
+    target="${file#"$snapshot"}"
+    if [[ "$target" == "$home/"* ]]; then target="$HOME/${target#"$home/"}"; fi
+    [[ "$target" == "$HOME/"* ]] || fail "Snapshot target is outside HOME: '$target'."
+    [[ "$target" != "$backup_root" && "$target" != "$backup_root/"* &&
+      ( -L "$target" || ! "$target" -ef "$backup_root" ) ]] ||
+      fail "Snapshot target overlaps the first-run backup root: '$target'."
+    parent="${target%/*}"
+    omd_home_parent "$parent" false restore "$backup_root" || exit 1
+    check_restore_plan_path "$target"
+
+    mode=''
+    if [[ -L "$target" || ( -e "$target" && ! -f "$target" ) ]]; then
+      state=conflict
+    elif [[ -f "$target" ]]; then
+      comparison=0
+      cmp -s -- "$file" "$target" || comparison=$?
+      case "$comparison" in
+        0) state=unchanged ;;
+        1) state=conflict ;;
+        *) fail "Could not compare '$target' with the backup." ;;
+      esac
+    else
+      state=restore
+      mode="$("${stat_mode[@]}" "$file")" || exit 1
+      [[ "$mode" =~ ^[0-7]{1,4}$ ]] || fail "Could not determine safe permissions for '$file'."
+      mode="$(printf '%03o' "$((8#$mode & 0777))")"
+    fi
+    sources+=("$file")
+    targets+=("$target")
+    modes+=("$mode")
+    actions+=("$state")
+    total=$((total + 1))
+  done < <(find -P "$snapshot" -mindepth 1 -print0 && printf '\0')
+  [[ "$complete" == true ]] || fail "Could not read all of snapshot '$snapshot'."
+  (( total )) || fail "No regular files in snapshot '$snapshot'."
+
+  # Pass 2. A concurrent creation cannot authorize replacing an existing file.
+  local index restore_count=0
+  printf 'Snapshot %s\n' "${snapshot##*/}"
+  for ((index = 0; index < total; index++)); do
+    target="${targets[index]}"
+    state="${actions[index]}"
+    case "$state" in
+      restore)
+        restore_count=$((restore_count + 1))
+        if [[ "$apply" == true ]]; then
+          restore_file "${sources[index]}" "$target" "${modes[index]}" "$backup_root" ||
+            fail "Could not restore '$target' exclusively. Review the error and preview again."
+          restored=$((restored + 1))
+          state=restored
+        fi
+        ;;
+      unchanged) unchanged=$((unchanged + 1)) ;;
+      conflict) conflict=$((conflict + 1)) ;;
+    esac
+    printf '  %s %q\n' "$state" "$target"
+  done
+  if [[ "$apply" == true ]]; then
+    printf 'Summary: restored=%s unchanged=%s conflict=%s\n' "$restored" "$unchanged" "$conflict"
+    (( conflict == 0 ))
+  else
+    printf 'Summary: restore=%s unchanged=%s conflict=%s\n' "$restore_count" "$unchanged" "$conflict"
+    printf 'After review, run: bash %q' "$omd_script_dir/omd.sh"
+    if [[ -n "$config" ]]; then printf ' --config %q' "$config"; fi
+    printf ' restore %s --apply\n' "${snapshot##*/}"
+  fi
+}
+
 case "${1:-}" in
   -h | --help)
     [[ $# -eq 1 ]] || usage_error 'Unexpected arguments after help.'
@@ -324,7 +535,7 @@ case "${1:-}" in
       usage
     else
       case "$2" in
-        help | where | update | check | overlay | uninstall) usage "$2" ;;
+        help | where | update | check | overlay | uninstall | restore) usage "$2" ;;
         *) usage_error "Unknown help topic '$2'." ;;
       esac
     fi
@@ -369,6 +580,12 @@ case "${1:-}" in
     shift
     invocation_home="${HOME%/}"
     run_uninstall "$@"
+    ;;
+  restore)
+    shift
+    # shellcheck source=local-overlays.sh
+    source "$omd_script_dir/local-overlays.sh"
+    run_restore "$@"
     ;;
   '') usage_error 'A command is required.' ;;
   *) usage_error "Unknown command '$1'." ;;

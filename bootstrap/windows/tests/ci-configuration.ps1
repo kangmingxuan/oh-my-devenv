@@ -907,7 +907,10 @@ function Invoke-FixtureOmd {
     param([Parameter(Mandatory)][ValidateSet('cmd', 'ps1')][string]$Entry, [string[]]$Command)
 
     $bin = Join-Path $destination '.local/bin'
-    $environment = @{ PATH = "$bin;$PSHOME;$env:PATH" }
+    $environment = @{
+        PATH = "$bin;$PSHOME;$env:PATH"
+        OH_MY_DEVENV_WINDOWS_BACKUP_ROOT = $null
+    }
     $arguments = @('--config', $config) + $Command
     if ($Entry -ceq 'cmd') {
         return Invoke-NativeCommand -Executable $env:ComSpec -Arguments (@('/d', '/c', 'omd') + $arguments) `
@@ -940,7 +943,12 @@ function Assert-FixtureOmdUninstall {
         "  $warnLabel User Path entry '$entryPath' is non-empty and was kept on user Path. Pass -RemoveNonEmptyBinPath to remove it."
     })
     $diagnostics = @($result.Stderr.TrimEnd("`r`n") -split '\r?\n' | Where-Object { $_ })
+    $restoreScript = [Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent(
+        (Join-Path $source 'bootstrap/windows/omd.ps1'))
+    $restoreConfig = [Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($config)
+    $recoveryHint = "pwsh -NoProfile -File '$restoreScript' --config '$restoreConfig' restore"
     if ($result.ExitCode -ne 0 -or $result.Stdout -notmatch 'Uninstall finished' -or
+        -not $result.Stdout.Contains($recoveryHint, [StringComparison]::Ordinal) -or
         -not [Linq.Enumerable]::SequenceEqual[string]([string[]]$expectedWarnings, [string[]]$diagnostics) -or
         @($launchers | Where-Object { [IO.File]::Exists($_) }).Count) {
         throw "omd.$Entry did not uninstall both launchers cleanly. Exit $($result.ExitCode).`n$($result.Stderr)`n$($result.Stdout)"
@@ -1978,11 +1986,29 @@ if ($env:OH_MY_DEVENV_PROFILE_LOADED -cne '1' -or $env:OH_MY_DEVENV_POSH_CONFIG 
         -not [IO.Directory]::Exists($backupRoot)) {
         throw 'Uninstall changed the user profile content, overlays, or backups.'
     }
-    [byte[]]$restoredMiseBytes = [Text.Encoding]::UTF8.GetPreamble() +
-        [Text.Encoding]::UTF8.GetBytes("# user restored mise content before reapply`r`n")
-    [IO.File]::WriteAllBytes($miseConfig, $restoredMiseBytes)
+    $beforeRestore = @(Get-ChildItem -LiteralPath $backupRoot -Directory)
+    $miseSnapshot = @($beforeRestore | Where-Object {
+        [IO.File]::Exists((Get-BackupPath -Path $miseConfig -RunDirectory $_.FullName))
+    })
+    if ($miseSnapshot.Count -ne 1) { throw 'Expected one Hook 10 snapshot with the old mise configuration.' }
+    $miseBackup = Get-BackupPath -Path $miseConfig -RunDirectory $miseSnapshot[0].FullName
+    [byte[]]$restoredMiseBytes = [IO.File]::ReadAllBytes($miseBackup)
+    $restoreArgs = @('-NoProfile', '-File', (Join-Path $helpers 'omd.ps1'), '--config', $config, 'restore', $miseSnapshot[0].Name)
+    $restoreEnvironment = @{ OH_MY_DEVENV_WINDOWS_BACKUP_ROOT = $null; NO_COLOR = '1' }
+    $restorePreview = Invoke-NativeCommand -Executable $pwsh -Arguments $restoreArgs -Environment $restoreEnvironment
+    if (-not $restorePreview.Stdout.Contains("restore '$miseConfig'") -or [IO.File]::Exists($miseConfig)) {
+        throw 'Retained-source restore did not preview the pre-existing config without writes.'
+    }
+    $restoration = Invoke-NativeCommand -Executable $pwsh -Arguments ($restoreArgs + '--apply') -Environment $restoreEnvironment
+    if (-not $restoration.Stdout.Contains("restored '$miseConfig'") -or
+        -not [Linq.Enumerable]::SequenceEqual[byte]([IO.File]::ReadAllBytes($miseConfig), $restoredMiseBytes) -or
+        -not [Linq.Enumerable]::SequenceEqual[byte]([IO.File]::ReadAllBytes($miseBackup), $restoredMiseBytes)) {
+        throw 'Retained-source restore did not recover the pre-existing config byte for byte.'
+    }
+    Write-Output 'The retained source previewed and restored the verified Hook 10 backup after uninstall.'
     Invoke-FixtureApply
     $restoredCopies = @(Get-ChildItem -LiteralPath $backupRoot -Directory | ForEach-Object {
+        if ($_.Name -in $beforeRestore.Name) { return }
         $copy = Get-BackupPath -Path $miseConfig -RunDirectory $_.FullName
         if ([IO.File]::Exists($copy) -and
             [Linq.Enumerable]::SequenceEqual[byte]([IO.File]::ReadAllBytes($copy), $restoredMiseBytes)) {

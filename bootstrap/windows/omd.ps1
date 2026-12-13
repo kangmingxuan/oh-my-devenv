@@ -13,6 +13,7 @@ $help.Add('update', '  omd update')
 $help.Add('check', '  omd check')
 $help.Add('overlay', "  omd overlay list`n  omd overlay init <id> [--name <stem>]")
 $help.Add('uninstall', '  omd uninstall [--confirm] [--no-backup]')
+$help.Add('restore', '  omd restore [<timestamp>] [--apply]')
 
 function Get-OmdUsage {
     param([string]$Topic)
@@ -46,17 +47,8 @@ function Get-OmdLocation {
     if ($paths.Count -ne 3 -or '' -in $paths) { throw 'Could not read the source, config, and destination from chezmoi.' }
     $source, $configPath, $destination = $paths
     $configExists = [IO.File]::Exists($configPath).ToString().ToLowerInvariant()
-    $effectiveConfig = Invoke-NativeCommand -Executable $chezmoi.Source -Arguments ($configOption + @('dump-config', '--format=json'))
-    $scriptEnv = (ConvertFrom-Json -InputObject $effectiveConfig.Stdout -AsHashtable).scriptEnv
-    $originalBackupRoot = $env:OH_MY_DEVENV_WINDOWS_BACKUP_ROOT
-    try {
-        if ($null -ne $scriptEnv -and $scriptEnv.Contains('OH_MY_DEVENV_WINDOWS_BACKUP_ROOT')) {
-            $env:OH_MY_DEVENV_WINDOWS_BACKUP_ROOT = $scriptEnv['OH_MY_DEVENV_WINDOWS_BACKUP_ROOT']
-        }
-        $backup = Get-HookBackupRoot -Destination $destination -HomeDirectory $HOME
-    } finally {
-        $env:OH_MY_DEVENV_WINDOWS_BACKUP_ROOT = $originalBackupRoot
-    }
+    . (Join-Path $PSScriptRoot 'backup.ps1')
+    $backup = Get-ConfiguredHookBackupRoot -Executable $chezmoi.Source -Config $config -Destination $destination
     Assert-OmdGitRoot
     $head = Invoke-NativeCommand -Executable $git.Source -Arguments ($gitContext + @('symbolic-ref', '--quiet', '--short', 'HEAD')) -AllowFailure
     $branch = if ($head.ExitCode -eq 0) { $head.Stdout.TrimEnd("`r`n") } else { 'detached' }
@@ -250,6 +242,261 @@ function Invoke-OmdOverlayInit {
     if ($placeholder) { Write-LogNext -Message 'Edit the placeholders in this overlay before running omd check.' }
 }
 
+function Get-OmdConfiguredDestination {
+    $chezmoi = Get-PathApplication -Name chezmoi
+    (Invoke-NativeCommand -Executable $chezmoi.Source -Arguments ($configOption + @(
+        'execute-template', '{{ .chezmoi.destDir }}'))).Stdout.TrimEnd("`r`n")
+}
+
+function Get-OmdMissingDirectory {
+    param([string]$Path)
+
+    $current = [IO.Path]::GetPathRoot($Path)
+    $attributes = Get-FileAttribute -Path $current
+    if (-not ($attributes -band [IO.FileAttributes]::Directory) -or ($attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw "Expected a non-linked directory at '$current'."
+    }
+    $parts = $Path.Substring($current.Length).Split([IO.Path]::DirectorySeparatorChar, [StringSplitOptions]::RemoveEmptyEntries)
+    foreach ($part in $parts) {
+        $parent = $current
+        $current = [IO.Path]::Combine($parent, $part)
+        $attributes = Get-FileAttribute -Path $current
+        if ($null -eq $attributes) {
+            $current
+        } elseif (-not ($attributes -band [IO.FileAttributes]::Directory) -or ($attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw "Expected a non-linked directory at '$current'."
+        } elseif (-not [IO.Directory]::GetFileSystemEntries($parent, $part).Length) {
+            # An NTFS short-name alias can bypass a protected path comparison.
+            throw "Use the actual directory name in '$current'."
+        }
+    }
+}
+
+function Get-OmdSnapshotFile {
+    param([string]$Directory, [string[]]$Parts = @(), [string]$Snapshot = $Directory)
+
+    foreach ($path in [IO.Directory]::EnumerateFileSystemEntries($Directory)) {
+        $name = [IO.Path]::GetFileName($path)
+        $attributes = Get-FileAttribute -Path $path
+        if ($null -eq $attributes -or ($attributes -band ([IO.FileAttributes]::ReparsePoint -bor [IO.FileAttributes]::Device))) {
+            throw "Unsafe snapshot entry '$path'."
+        }
+        $isDirectory = $attributes -band [IO.FileAttributes]::Directory
+        $components = $Parts + $name
+        if ($Parts.Count -lt 2) {
+            $validScaffold = if ($Parts.Count -eq 0) { $name -ceq 'drives' } else { $name -cmatch '\A[A-Za-z]\z' }
+            if (-not ($isDirectory -and $validScaffold)) { throw "Unexpected snapshot entry '$path'." }
+        } else {
+            if ($name -match '[/\\]|\A(CONIN\$|CONOUT\$)(?: |\.|\z)' -or
+                $name -match '\A(CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³]) +\.') {
+                throw "Invalid Windows path component '$name' in '$path'."
+            }
+            $target = $components[1].ToUpperInvariant() + ':\' + ($components[2..($components.Count - 1)] -join '\')
+            # Validate using the same component rules as the backup writer.
+            $null = Get-BackupPath -Path $target -RunDirectory $Snapshot
+        }
+        if ($isDirectory) {
+            Get-OmdSnapshotFile -Directory $path -Parts $components -Snapshot $Snapshot
+        } else {
+            [pscustomobject]@{ Source = $path; Target = $target }
+        }
+    }
+}
+
+function Get-OmdRestorePlan {
+    param([object[]]$Files, [string]$HomePath, [string]$ProfilePath, [string]$BackupRoot, [hashtable[]]$Inventory)
+
+    $comparison = [StringComparison]::OrdinalIgnoreCase
+    $separator = [IO.Path]::DirectorySeparatorChar
+    $homePrefix = $HomePath.TrimEnd($separator) + $separator
+    $backupPrefix = $BackupRoot.TrimEnd($separator) + $separator
+    $targets = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    $requiredDirectories = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($file in $Files) {
+        $target = [IO.Path]::GetFullPath($file.Target)
+        if ($target.StartsWith($homePrefix, $comparison)) {
+            $relative = $target.Substring($homePrefix.Length)
+            for ($prefix = $relative; $prefix; $prefix = [IO.Path]::GetDirectoryName($prefix)) {
+                if (Test-LocalOverlay -RelativePath $prefix -Overlays $Inventory) {
+                    throw "Snapshot target '$target' overlaps a user-owned overlay at '$prefix'."
+                }
+            }
+            $target = [IO.Path]::Combine($HomePath, $relative)
+        } elseif ($target.Equals($ProfilePath, $comparison)) {
+            $target = $ProfilePath
+        } else {
+            throw "Snapshot target is outside HOME and is not the current PowerShell profile: '$target'."
+        }
+        if ($target.Equals($BackupRoot, $comparison) -or $target.StartsWith($backupPrefix, $comparison)) {
+            throw "Snapshot target overlaps the first-run backup root: '$target'."
+        }
+        if (-not $targets.Add($target)) { throw "Duplicate snapshot target '$target'." }
+        if ($requiredDirectories.Contains($target)) {
+            throw "Snapshot target '$target' is also a required directory."
+        }
+        $parent = [IO.Path]::GetDirectoryName($target)
+        for ($directory = $parent; $directory; $directory = [IO.Path]::GetDirectoryName($directory)) {
+            if ($targets.Contains($directory)) {
+                throw "Snapshot target '$directory' is also a required directory."
+            }
+            $null = $requiredDirectories.Add($directory)
+        }
+        $null = @(Get-OmdMissingDirectory -Path $parent)
+        $sourceLength = [IO.FileInfo]::new($file.Source).Length
+        $sourceHash = (Get-FileHash -LiteralPath $file.Source -Algorithm SHA256).Hash
+        $attributes = Get-FileAttribute -Path $target
+        $action = if ($null -eq $attributes) {
+            'restore'
+        } elseif (-not ($attributes -band ([IO.FileAttributes]::Directory -bor [IO.FileAttributes]::ReparsePoint -bor [IO.FileAttributes]::Device)) -and
+            [IO.FileInfo]::new($target).Length -eq $sourceLength -and
+            (Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash -ceq $sourceHash) {
+            'unchanged'
+        } else { 'conflict' }
+        [pscustomobject]@{ Source = $file.Source; Target = $target; Length = $sourceLength; Hash = $sourceHash; Action = $action }
+    }
+}
+
+function Write-OmdRestoredFile {
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '',
+        Justification = 'The dispatcher requires --apply and validates the complete plan before writing.')]
+    param([pscustomobject]$Entry)
+
+    $parent = [IO.Path]::GetDirectoryName($Entry.Target)
+    foreach ($directory in @(Get-OmdMissingDirectory -Path $parent)) {
+        $null = @(Get-OmdMissingDirectory -Path ([IO.Path]::GetDirectoryName($directory)))
+        $null = [IO.Directory]::CreateDirectory($directory)
+        if (@(Get-OmdMissingDirectory -Path $directory).Count) { throw "Directory disappeared: '$directory'." }
+    }
+    if (@(Get-OmdMissingDirectory -Path $parent).Count) { throw "Directory disappeared: '$parent'." }
+    if ($null -ne (Get-FileAttribute -Path $Entry.Target)) { throw "Restore target appeared: '$($Entry.Target)'." }
+    $attributes = Get-FileAttribute -Path $Entry.Source
+    if ($null -eq $attributes -or ($attributes -band ([IO.FileAttributes]::Directory -bor [IO.FileAttributes]::ReparsePoint))) {
+        throw "Backup file changed: '$($Entry.Source)'."
+    }
+    $staged = Join-Path $parent ('.omd-restore-' + [Guid]::NewGuid().ToString('N'))
+    $inputFile = [IO.File]::Open($Entry.Source, 'Open', 'Read', 'Read')
+    try {
+        $outputFile = [IO.File]::Open($staged, 'CreateNew', 'Write', 'None')
+        try {
+            try { $inputFile.CopyTo($outputFile) }
+            finally { $outputFile.Dispose() }
+            if ([IO.FileInfo]::new($staged).Length -ne $Entry.Length -or
+                (Get-FileHash -LiteralPath $staged -Algorithm SHA256).Hash -cne $Entry.Hash) {
+                throw "Restored bytes did not verify for '$($Entry.Target)'."
+            }
+            if (@(Get-OmdMissingDirectory -Path $parent).Count) { throw "Directory disappeared: '$parent'." }
+            # The verified file and target are on the same filesystem. Move
+            # publishes the complete file and fails if the target exists.
+            [IO.File]::Move($staged, $Entry.Target)
+        } finally { [IO.File]::Delete($staged) }
+    } finally { $inputFile.Dispose() }
+}
+
+function Invoke-OmdRestore {
+    param([string[]]$Operand)
+
+    $timestampPattern = '\A[0-9]{8}T[0-9]{9}Z-[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\z'
+    if ($Operand.Count -eq 1 -and [Array]::IndexOf(@('-h', '--help'), $Operand[0]) -ge 0) {
+        Get-OmdUsage -Topic restore
+        exit 0
+    }
+    $stamp = ''
+    $apply = $false
+    foreach ($argument in $Operand) {
+        if ($argument.Equals('--apply', [StringComparison]::Ordinal)) {
+            if ($apply) { Write-OmdUsageError -Message "Duplicate flag '$argument'." }
+            $apply = $true
+        } elseif (-not $stamp -and $argument -cmatch $timestampPattern) {
+            $stamp = $argument
+        } else {
+            Write-OmdUsageError -Message "Invalid restore argument '$argument'. Use a timestamp in YYYYMMDDTHHmmssfffZ-<guid> format."
+        }
+    }
+    $homePath = [IO.Path]::GetFullPath($HOME)
+    if ($config) {
+        $configured = Get-OmdConfiguredDestination
+        if (-not $configured -or (ConvertTo-PathKey ([IO.Path]::GetFullPath($configured))) -cne (ConvertTo-PathKey $homePath)) {
+            throw "Chezmoi destination '$configured' differs from HOME '$homePath'."
+        }
+    }
+    . (Join-Path $PSScriptRoot 'backup.ps1')
+    $chezmoi = Get-PathApplication -Name chezmoi
+    $backupRoot = [IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetFullPath(
+        (Get-ConfiguredHookBackupRoot -Executable $chezmoi.Source -Config $config -Destination $HOME)))
+    $missing = @(Get-OmdMissingDirectory -Path $backupRoot)
+    [string[]]$snapshots = if (-not $missing.Count) {
+        if ($stamp) { $stamp }
+        else {
+            foreach ($entry in [IO.Directory]::EnumerateFileSystemEntries($backupRoot)) {
+                $name = [IO.Path]::GetFileName($entry)
+                if ($name -cmatch $timestampPattern) { $name }
+            }
+        }
+    }
+    if (-not $snapshots) {
+        "No first-run backups found at '$backupRoot'."
+        if ($stamp -or $apply) { exit 1 }
+        exit 0
+    }
+    [Array]::Sort($snapshots, [StringComparer]::Ordinal)
+    $hookProfile = Get-HookProfilePath -Destination $HOME -HomeDirectory $HOME
+    # The backup format stores local drive paths only.
+    $profilePath = if ($hookProfile -cmatch '\A[A-Za-z]:[\\/]') {
+        [IO.Path]::GetFullPath($hookProfile)
+    }
+    foreach ($name in $snapshots) {
+        $snapshot = Join-Path $backupRoot $name
+        if (@(Get-OmdMissingDirectory -Path $snapshot).Count) { throw "Snapshot directory does not exist: '$snapshot'." }
+    }
+    if ($snapshots.Count -gt 1) {
+        foreach ($name in $snapshots) {
+            $entries = @(Get-OmdSnapshotFile -Directory (Join-Path $backupRoot $name))
+            $profileOnly = $entries.Count -gt 0 -and -not @($entries | Where-Object {
+                -not $_.Target.Equals($profilePath, [StringComparison]::OrdinalIgnoreCase)
+            }).Count
+            $description = if ($profileOnly) { ', profile-only' } else { '' }
+            "$name ($($entries.Count) files$description)"
+        }
+        'Pass an explicit timestamp to select a first-run backup.'
+        if ($apply) { exit 2 }
+        exit 0
+    }
+    $snapshot = Join-Path $backupRoot $snapshots[0]
+    $files = @(Get-OmdSnapshotFile -Directory $snapshot)
+    if (-not $files.Count) { throw "No regular files in snapshot '$snapshot'." }
+    . (Join-Path $PSScriptRoot 'local-overlays.ps1')
+    $manifest = Join-Path $root 'bootstrap/manifests/local-overlays.tsv'
+    if ((Get-FileAttribute -Path $manifest) -band ([IO.FileAttributes]::Directory -bor [IO.FileAttributes]::ReparsePoint)) {
+        throw "Expected a regular inventory at '$manifest'."
+    }
+    $inventory = @(Read-LocalOverlay -Manifest $manifest)
+    $plan = @(Get-OmdRestorePlan -Files $files -HomePath $homePath -ProfilePath $profilePath -BackupRoot $backupRoot -Inventory $inventory)
+    $counts = @{ restore = 0; unchanged = 0; conflict = 0 }
+    "Snapshot $($snapshots[0])"
+    foreach ($entry in $plan) {
+        $counts[$entry.Action]++
+        $action = $entry.Action
+        if ($apply -and $action -ceq 'restore') {
+            Write-OmdRestoredFile -Entry $entry
+            $action = 'restored'
+        }
+        "  $action '$($entry.Target)'"
+    }
+    if ($apply) {
+        "Summary: restored=$($counts.restore) unchanged=$($counts.unchanged) conflict=$($counts.conflict)"
+        if ($counts.conflict) { exit 1 }
+    } else {
+        "Summary: restore=$($counts.restore) unchanged=$($counts.unchanged) conflict=$($counts.conflict)"
+        $direct = [Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent(
+            (Join-Path $PSScriptRoot 'omd.ps1'))
+        $previewConfig = if ($config) {
+            " --config '$([Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($config))'"
+        } else { '' }
+        "After review, run: pwsh -NoProfile -File '$direct'$previewConfig restore $($snapshots[0]) --apply"
+    }
+    exit 0
+}
+
 try {
     $arguments = [string[]]$args
     $offset = 0
@@ -335,6 +582,7 @@ try {
             if ($isList) { Get-OmdOverlayList -Inventory $inventory }
             else { Invoke-OmdOverlayInit -Inventory $inventory -Id $operands[1] -Name $name }
         }
+        'restore' { Invoke-OmdRestore -Operand $operands }
         'uninstall' {
             $flags = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
             foreach ($flag in $operands) {
@@ -347,9 +595,7 @@ try {
                 if (-not $flags.Contains('--confirm')) { Write-OmdUsageError -Message '--no-backup requires --confirm.' }
                 Write-OmdUsageError -Message "--no-backup is not supported on Windows because uninstall preserves a verified PowerShell profile backup for safe rollback. Run 'omd uninstall --confirm' instead."
             }
-            $chezmoi = Get-PathApplication -Name chezmoi
-            $configured = (Invoke-NativeCommand -Executable $chezmoi.Source -Arguments ($configOption + @(
-                'execute-template', '{{ .chezmoi.destDir }}'))).Stdout.TrimEnd("`r`n")
+            $configured = Get-OmdConfiguredDestination
             if (-not $configured -or (ConvertTo-PathKey ([IO.Path]::GetFullPath($configured))) -cne
                 (ConvertTo-PathKey ([IO.Path]::GetFullPath($HOME)))) {
                 $direct = Join-Path $PSScriptRoot 'uninstall.ps1'

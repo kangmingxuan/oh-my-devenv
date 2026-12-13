@@ -1,6 +1,23 @@
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
+function Get-ConfiguredHookBackupRoot {
+    param([string]$Executable, [string]$Config, [string]$Destination)
+
+    $arguments = @(if ($Config) { "--config=$Config" }) + @('dump-config', '--format=json')
+    $effectiveConfig = Invoke-NativeCommand -Executable $Executable -Arguments $arguments
+    $scriptEnv = (ConvertFrom-Json -InputObject $effectiveConfig.Stdout -AsHashtable)['scriptEnv']
+    $originalBackupRoot = $env:OH_MY_DEVENV_WINDOWS_BACKUP_ROOT
+    try {
+        if ($null -ne $scriptEnv -and $scriptEnv.Contains('OH_MY_DEVENV_WINDOWS_BACKUP_ROOT')) {
+            $env:OH_MY_DEVENV_WINDOWS_BACKUP_ROOT = $scriptEnv['OH_MY_DEVENV_WINDOWS_BACKUP_ROOT']
+        }
+        Get-HookBackupRoot -Destination $Destination -HomeDirectory $HOME
+    } finally {
+        $env:OH_MY_DEVENV_WINDOWS_BACKUP_ROOT = $originalBackupRoot
+    }
+}
+
 function Get-BackupPath {
     param([string]$Path, [string]$RunDirectory)
 

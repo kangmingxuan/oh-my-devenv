@@ -90,6 +90,20 @@ function Get-UninstallManagedFile {
     }
 }
 
+function Test-UninstallRecoveryAvailable {
+    param([string]$Executable, [string]$Config)
+
+    try {
+        $firstRunBackup = Get-ConfiguredHookBackupRoot -Executable $Executable -Config $Config -Destination $HOME
+        $attributes = Get-FileAttribute -Path $firstRunBackup
+        ($attributes -band [IO.FileAttributes]::Directory) -and -not ($attributes -band [IO.FileAttributes]::ReparsePoint) -and
+            [IO.Directory]::GetDirectories($firstRunBackup).Length -gt 0
+    } catch {
+        Write-LogWarn -Message "Could not check first-run recovery availability. $($_.Exception.Message)"
+        $false
+    }
+}
+
 function Get-UninstallRetainedPathEntry {
     param([string]$Bin, [string[]]$Entries, [string[]]$Removing, [switch]$RemoveNonEmptyBinPath)
 
@@ -298,4 +312,13 @@ $next = if ($inventory.SelectionRecovered) {
     'Re-run chezmoi apply to restore the baseline.'
 }
 Write-LogNext -Message $next
+if ($root -eq [IO.Path]::GetFullPath($HOME) -and (Test-UninstallRecoveryAvailable -Executable $chezmoi.Source -Config $Config)) {
+    $restoreScript = [Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent(
+        (Join-Path $source 'bootstrap/windows/omd.ps1'))
+    $restoreConfig = if ($Config) {
+        " --config '$([Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($Config))'"
+    } else { '' }
+    Write-LogNext -Message "To recover pre-baseline files, preview: pwsh -NoProfile -File '$restoreScript'$restoreConfig restore"
+    Write-LogNext -Message 'Add --apply after reviewing the preview.'
+}
 exit 0

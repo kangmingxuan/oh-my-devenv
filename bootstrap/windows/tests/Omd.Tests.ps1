@@ -21,6 +21,9 @@ Describe 'omd' {
         $null = Invoke-NativeCommand -Executable $git -Arguments @('-C', $checkout, 'branch', '--set-upstream-to=origin/omd-fixture')
         $dispatcher = Join-Path $checkout 'bootstrap/windows/omd.ps1'
         [IO.File]::Copy((Join-Path $source 'bootstrap/windows/omd.ps1'), $dispatcher, $true)
+        # Test update's dirty check on other tracked files while using the worktree dispatcher.
+        $null = Invoke-NativeCommand -Executable $git -Arguments @(
+            '-C', $checkout, 'update-index', '--assume-unchanged', 'bootstrap/windows/omd.ps1')
         $launcherPath = Join-Path $source 'dot_local/bin/omd.ps1'
         $environmentHelper = Join-Path $homeDirectory '.config/oh-my-devenv/powershell/environment.ps1'
         [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($environmentHelper))
@@ -41,6 +44,12 @@ if ($HOME -cne $fixtureHome) { throw "Expected fixture HOME '$fixtureHome', got 
 $command = ConvertFrom-Json -InputObject $env:OMD_TEST_ARGUMENTS -NoEnumerate
 $callerPath = $env:PATH
 $env:OMD_TEST_CALLER_PID = [string]$PID
+if ($env:OMD_TEST_PROFILE) {
+    $PROFILE = [pscustomobject]@{
+        CurrentUserCurrentHost = Join-Path ([IO.Path]::GetDirectoryName($env:OMD_TEST_PROFILE)) 'Microsoft.PowerShell_profile.ps1'
+        CurrentUserAllHosts = $env:OMD_TEST_PROFILE
+    }
+}
 & $env:OMD_TEST_ENTRY @command
 $status = $LASTEXITCODE
 if ($env:OMD_TEST_LAUNCHER -ceq '1' -and $env:PATH -cne $callerPath) {
@@ -52,15 +61,21 @@ exit $status
         $testEnvironment = @{
             HOME = $homeDirectory
             USERPROFILE = $homeDirectory
+            OMD_TEST_PROFILE = $null
             OH_MY_DEVENV_WINDOWS_BACKUP_ROOT = $null
             NO_COLOR = '1'
         }
 
         function Invoke-TestOmd {
-            param([string[]]$Command = @(), [switch]$Launcher, [hashtable]$Environment = $testEnvironment)
+            param(
+                [string[]]$Command = @(),
+                [switch]$Launcher,
+                [hashtable]$Environment = $testEnvironment,
+                [string]$DispatcherPath = $dispatcher
+            )
 
             $invocationEnvironment = $Environment.Clone()
-            $invocationEnvironment.OMD_TEST_ENTRY = if ($Launcher) { $launcherPath } else { $dispatcher }
+            $invocationEnvironment.OMD_TEST_ENTRY = if ($Launcher) { $launcherPath } else { $DispatcherPath }
             $invocationEnvironment.OMD_TEST_LAUNCHER = if ($Launcher) { '1' } else { $null }
             $invocationEnvironment.OMD_TEST_ARGUMENTS = ConvertTo-Json -InputObject $Command -Compress
             Invoke-NativeCommand -Executable $pwsh -Arguments @('-NoProfile', '-File', $runner) `
@@ -124,10 +139,16 @@ exit $status
             $result = Invoke-TestOmd -Launcher:$launcherFlag -Command @('--config', $config, '--help')
             $result.ExitCode | Should -Be 0
             $result.Stdout | Should -Match 'omd overlay init'
-            $result.Stdout | Should -Not -Match 'restore|--format'
+            $result.Stdout | Should -Match 'omd restore'
+            $result.Stdout | Should -Not -Match '--format'
         }
         $topic = Invoke-TestOmd -Command @('help', 'update')
         $topic.Stdout.Trim() | Should -BeExactly 'omd update'
+        foreach ($command in @(@{ Args = @('help', 'restore') }, @{ Args = @('restore', '-h') })) {
+            $result = Invoke-TestOmd -Command $command.Args
+            $result.ExitCode | Should -Be 0
+            $result.Stdout.Trim() | Should -BeExactly 'omd restore [<timestamp>] [--apply]'
+        }
     }
 
     It 'fails closed for a source without a dispatcher' {
@@ -221,13 +242,13 @@ exit 0
 
     It 'returns 2 for invalid argument vector <Label>' -ForEach @(
         @{ Label = 'bare'; Command = @() }
-        @{ Label = 'unknown'; Command = @('restore') }
+        @{ Label = 'unknown'; Command = @('recover') }
         @{ Label = 'wrong case'; Command = @('Check') }
         @{ Label = 'non-ordinal lookalike'; Command = @("ch$([char]0xAD)eck") }
         @{ Label = 'flag abbreviation'; Command = @('--confi', 'file', 'where') }
         @{ Label = 'config without value'; Command = @('--config') }
         @{ Label = 'extra help token'; Command = @('--help', 'check') }
-        @{ Label = 'unknown help topic'; Command = @('help', 'restore') }
+        @{ Label = 'unknown help topic'; Command = @('help', 'recover') }
         @{ Label = 'check formatting'; Command = @('check', '--format', 'json') }
         @{ Label = 'overlay case'; Command = @('overlay', 'Init', 'mise') }
         @{ Label = 'no backup alone'; Command = @('uninstall', '--no-backup') }
@@ -475,4 +496,347 @@ exit 0
             (Invoke-TestOmd -Command @('overlay', 'list')).Stdout | Should -Match '(?m)^powershell_secrets.*present'
         }
     }
+
+    Context 'first-run restore' {
+        BeforeAll {
+            . (Join-Path $source 'bootstrap/windows/backup.ps1')
+            . (Join-Path $source 'bootstrap/windows/local-overlays.ps1')
+            . (Join-Path $source 'bootstrap/windows/stack-selection.ps1')
+            $syntax = [Management.Automation.Language.Parser]::ParseFile($dispatcher, [ref]$null, [ref]$null)
+            foreach ($name in @('Get-OmdRestorePlan', 'Get-OmdMissingDirectory')) {
+                $definition = $syntax.Find({
+                    param($node)
+                    $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -ceq $name
+                }, $false)
+                . ([scriptblock]::Create($definition.Extent.Text))
+            }
+
+            function Write-TestSnapshotFile {
+                param([string]$Stamp, [string]$Target, [string]$Content)
+
+                $path = Get-BackupPath -Path $Target -RunDirectory (Join-Path $restoreBackup $Stamp)
+                $null = [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($path))
+                [IO.File]::WriteAllText($path, $Content)
+                $path
+            }
+
+            function Get-TestRecoveryCommandArgument {
+                param([string]$Output)
+
+                $marker = 'pwsh -NoProfile -File '
+                $line = @($Output -split '\r?\n' | Where-Object { $_.Contains($marker) })
+                $line.Count | Should -Be 1
+                $errors = $null
+                $parsed = [Management.Automation.Language.Parser]::ParseInput(
+                    $line[0].Substring($line[0].IndexOf($marker, [StringComparison]::Ordinal)), [ref]$null, [ref]$errors)
+                $errors | Should -BeNullOrEmpty
+                $parsed.EndBlock.Statements.Count | Should -Be 1
+                $parsed.EndBlock.Statements[0].PipelineElements.Count | Should -Be 1
+                foreach ($element in $parsed.EndBlock.Statements[0].PipelineElements[0].CommandElements) {
+                    if ($element -is [Management.Automation.Language.CommandParameterAst]) { $element.Extent.Text }
+                    else { $element.Value }
+                }
+            }
+        }
+
+        BeforeEach {
+            $restoreFixture = [IO.Directory]::CreateDirectory((Join-Path $TestDrive ([Guid]::NewGuid().ToString('N')))).FullName
+            $restoreHome = [IO.Directory]::CreateDirectory((Join-Path $restoreFixture 'home [restore]')).FullName
+            $restoreBackup = Join-Path $restoreFixture 'backup'
+            $redirectedProfile = Join-Path $restoreFixture 'redirected Documents/PowerShell/profile.ps1'
+            $restoreEnvironment = $testEnvironment.Clone()
+            $restoreEnvironment.HOME = $restoreHome
+            $restoreEnvironment.USERPROFILE = $restoreHome
+            $restoreEnvironment.XDG_CONFIG_HOME = Join-Path $restoreFixture 'xdg config'
+            $restoreEnvironment.APPDATA = Join-Path $restoreFixture 'roaming data'
+            $restoreEnvironment.OMD_TEST_PROFILE = $redirectedProfile
+            $restoreEnvironment.OH_MY_DEVENV_WINDOWS_PROFILE_PATH = $null
+            $restoreEnvironment.OH_MY_DEVENV_WINDOWS_BACKUP_ROOT = $restoreBackup
+            Set-Variable -Name firstStamp -Value '20260101T000000123Z-12345678-abcd-1234-ABCD-123456789abc'
+            Set-Variable -Name secondStamp -Value '20260102T000000123Z-12345678-abcd-1234-abcd-123456789abc'
+        }
+
+        It 'rejects traversal and other invalid restore argument vectors' {
+            foreach ($invalid in @(
+                @{ Args = @('restore', '../20260101T000000Z') }
+                @{ Args = @('restore', $firstStamp, $secondStamp) }
+                @{ Args = @('restore', '--apply', '--apply') }
+                @{ Args = @('restore', '--Apply') }
+                @{ Args = @('restore', "$firstStamp`n") }
+                @{ Args = @('restore', '-h', '--apply') }
+            )) {
+                (Invoke-TestOmd -Command $invalid.Args -Environment $restoreEnvironment).ExitCode | Should -Be 2
+            }
+        }
+
+        It 'reports no backups and rejects an alternate chezmoi destination' {
+            $preview = Invoke-TestOmd -Command @('restore') -Environment $restoreEnvironment
+            $preview.ExitCode | Should -Be 0 -Because $preview.Stderr
+            $preview.Stdout | Should -Match 'No first-run backups'
+            (Invoke-TestOmd -Command @('restore', '--apply') -Environment $restoreEnvironment).ExitCode | Should -Be 1
+            (Invoke-TestOmd -Command @('restore', $firstStamp) -Environment $restoreEnvironment).ExitCode | Should -Be 1
+            $result = Invoke-TestOmd -Command @('--config', $config, 'restore', '--apply') -Environment $restoreEnvironment
+            $result.ExitCode | Should -Be 1
+            $result.Stderr | Should -Match 'differs from HOME'
+            [IO.Directory]::Exists($restoreBackup) | Should -BeFalse
+        }
+
+        It 'reads the backup root from the selected configuration with no shell override' {
+            $restoreConfig = Join-Path $restoreFixture 'config [restore].json'
+            [IO.File]::WriteAllText($restoreConfig, (ConvertTo-Json -Compress -InputObject @{
+                destDir = $restoreHome
+                sourceDir = $checkout
+                scriptEnv = @{ OH_MY_DEVENV_WINDOWS_BACKUP_ROOT = $restoreBackup }
+            }))
+            $restoreEnvironment.OH_MY_DEVENV_WINDOWS_BACKUP_ROOT = $null
+            $result = Invoke-TestOmd -Command @("--config=$restoreConfig", 'restore') -Environment $restoreEnvironment
+            $result.ExitCode | Should -Be 0 -Because $result.Stderr
+            $result.Stdout.TrimEnd() | Should -BeExactly "No first-run backups found at '$restoreBackup'."
+        }
+
+        It 'restores a HOME file when the profile path is on a UNC share' -Skip:(-not $IsWindows) {
+            $restoreEnvironment.OH_MY_DEVENV_WINDOWS_PROFILE_PATH = '\\fixture.invalid\Profiles\profile.ps1'
+            $target = Join-Path $restoreHome 'missing'
+            $null = Write-TestSnapshotFile -Stamp $firstStamp -Target $target -Content 'pre-baseline'
+            $result = Invoke-TestOmd -Command @('restore', $firstStamp, '--apply') -Environment $restoreEnvironment
+            $result.ExitCode | Should -Be 0 -Because $result.Stderr
+            [IO.File]::ReadAllText($target) | Should -BeExactly 'pre-baseline'
+        }
+
+        It 'previews and fills holes while preserving identical files, conflicts, and the backup' -Skip:(-not $IsWindows) {
+            $missing = Join-Path $restoreHome 'nested/missing'
+            $same = Join-Path $restoreHome 'same'
+            $different = Join-Path $restoreHome 'different'
+            $content = "old file, CRLF and a NUL`r`n$([char]0)"
+            $copy = Write-TestSnapshotFile -Stamp $firstStamp -Target $missing -Content $content
+            $null = Write-TestSnapshotFile -Stamp $firstStamp -Target $same -Content 'same'
+            $conflict = Write-TestSnapshotFile -Stamp $firstStamp -Target $different -Content 'old'
+            [IO.File]::WriteAllText($same, 'same')
+            [IO.File]::WriteAllText($different, 'current')
+            $lastWrite = [IO.File]::GetLastWriteTimeUtc($same)
+            $backupHash = (Get-FileHash -LiteralPath $copy).Hash
+            $preview = Invoke-TestOmd -Command @('restore') -Environment $restoreEnvironment
+            $preview.ExitCode | Should -Be 0 -Because $preview.Stderr
+            $preview.Stdout | Should -Match 'restore=1 unchanged=1 conflict=1'
+            $preview.Stdout | Should -Match "restore $firstStamp --apply"
+            [IO.Directory]::Exists([IO.Path]::GetDirectoryName($missing)) | Should -BeFalse
+            $applied = Invoke-TestOmd -Command @('restore', '--apply') -Environment $restoreEnvironment
+            $applied.ExitCode | Should -Be 1
+            $applied.Stderr | Should -BeNullOrEmpty
+            $applied.Stdout | Should -Match 'restored=1 unchanged=1 conflict=1'
+            $applied.Stdout | Should -Match ([regex]::Escape("conflict '$different'"))
+            [IO.File]::ReadAllText($missing) | Should -BeExactly $content
+            (Get-FileHash -LiteralPath $missing).Hash | Should -BeExactly $backupHash
+            (Get-FileHash -LiteralPath $copy).Hash | Should -BeExactly $backupHash
+            [IO.File]::GetLastWriteTimeUtc($same) | Should -Be $lastWrite
+            [IO.File]::ReadAllText($different) | Should -BeExactly 'current'
+            [IO.File]::ReadAllText($conflict) | Should -BeExactly 'old'
+        }
+
+        It 'lists the two snapshot types, requires selection, and restores the redirected all-hosts profile' -Skip:(-not $IsWindows) {
+            $regular = Join-Path $restoreHome 'config'
+            $null = Write-TestSnapshotFile -Stamp $secondStamp -Target $redirectedProfile -Content '# old profile'
+            $null = Write-TestSnapshotFile -Stamp $firstStamp -Target $regular -Content '# old config'
+            $listing = Invoke-TestOmd -Command @('restore') -Environment $restoreEnvironment
+            $listing.ExitCode | Should -Be 0 -Because $listing.Stderr
+            $lines = $listing.Stdout -split '\r?\n'
+            $lines[0] | Should -BeExactly "$firstStamp (1 files)"
+            $lines[1] | Should -BeExactly "$secondStamp (1 files, profile-only)"
+            $refused = Invoke-TestOmd -Command @('restore', '--apply') -Environment $restoreEnvironment
+            $refused.ExitCode | Should -Be 2
+            $refused.Stdout | Should -Match 'explicit timestamp'
+            [IO.File]::Exists($regular) | Should -BeFalse
+            [IO.Directory]::Exists([IO.Path]::GetDirectoryName($redirectedProfile)) | Should -BeFalse
+            $applied = Invoke-TestOmd -Command @('restore', '--apply', $secondStamp) -Environment $restoreEnvironment
+            $applied.ExitCode | Should -Be 0 -Because $applied.Stderr
+            [IO.File]::ReadAllText($redirectedProfile) | Should -BeExactly '# old profile'
+            [IO.File]::Exists($regular) | Should -BeFalse
+        }
+
+        It 'uses the hook override for profile-only listings and outside-HOME restore' -Skip:(-not $IsWindows) {
+            $override = Join-Path $restoreFixture 'custom profile/overridden.ps1'
+            $restoreEnvironment.OH_MY_DEVENV_WINDOWS_PROFILE_PATH = $override
+            $null = Write-TestSnapshotFile -Stamp $firstStamp -Target $redirectedProfile -Content '# unselected default'
+            $null = Write-TestSnapshotFile -Stamp $secondStamp -Target $override -Content '# selected override'
+            $listing = Invoke-TestOmd -Command @('restore') -Environment $restoreEnvironment
+            $listing.ExitCode | Should -Be 0 -Because $listing.Stderr
+            $lines = $listing.Stdout -split '\r?\n'
+            $lines[0] | Should -BeExactly "$firstStamp (1 files)"
+            $lines[1] | Should -BeExactly "$secondStamp (1 files, profile-only)"
+            $refused = Invoke-TestOmd -Command @('restore', $firstStamp, '--apply') -Environment $restoreEnvironment
+            $refused.ExitCode | Should -Be 1
+            $refused.Stderr | Should -Match 'outside HOME'
+            [IO.File]::Exists($redirectedProfile) | Should -BeFalse
+            $applied = Invoke-TestOmd -Command @('restore', $secondStamp, '--apply') -Environment $restoreEnvironment
+            $applied.ExitCode | Should -Be 0 -Because $applied.Stderr
+            [IO.File]::ReadAllText($override) | Should -BeExactly '# selected override'
+        }
+
+        It 'rejects a planned file that is also a required directory in <Order> order' -Skip:(-not $IsWindows) -ForEach @(
+            @{ Order = 'file-first'; Targets = @('A', 'a/child') }
+            @{ Order = 'directory-first'; Targets = @('a/child', 'A') }
+        ) {
+            $backupFile = Join-Path $restoreFixture 'safe backup'
+            [IO.File]::WriteAllText($backupFile, 'old')
+            $files = @(foreach ($relative in $Targets) {
+                @{ Source = $backupFile; Target = Join-Path $restoreHome $relative }
+            })
+            $parameters = @{ Files = $files; HomePath = $restoreHome; ProfilePath = $redirectedProfile
+                BackupRoot = $restoreBackup; Inventory = @() }
+            { $null = @(Get-OmdRestorePlan @parameters) } | Should -Throw '*is also a required directory*'
+            [IO.Directory]::GetFileSystemEntries($restoreHome).Length | Should -Be 0
+        }
+
+        It 'completes uninstall when first-run backup enumeration is <Access>' -Skip:(-not $IsWindows) -ForEach @(
+            @{ Access = 'allowed'; Denied = $false }
+            @{ Access = 'denied'; Denied = $true }
+        ) {
+            $quotedSource = Join-Path $restoreFixture "source $([char]0x2019)$([char]0x201c) checkout"
+            $null = Invoke-NativeCommand -Executable $git -Arguments @('clone', '--quiet', '--shared', $source, $quotedSource)
+            $quotedHelpers = Join-Path $quotedSource 'bootstrap/windows'
+            foreach ($name in @('omd.ps1', 'uninstall.ps1')) {
+                [IO.File]::Copy((Join-Path $source "bootstrap/windows/$name"), (Join-Path $quotedHelpers $name), $true)
+            }
+            # The same-HOME path normally uses the real LocalAppData known folder.
+            # Redirect that lookup in the disposable checkout.
+            [IO.File]::AppendAllText((Join-Path $quotedHelpers 'completions.ps1'), @'
+
+function Get-CompletionLocalData {
+    param([string]$Destination)
+    Join-Path $Destination 'AppData/Local'
+}
+'@)
+            $quotedDispatcher = Join-Path $quotedHelpers 'omd.ps1'
+            $quotedConfig = Join-Path $restoreFixture "config $([char]0x2019)$([char]0x201c) file.json"
+            $stacks = @{}
+            foreach ($stack in Get-KnownStack) { $stacks[$stack] = $false }
+            [IO.File]::WriteAllText($quotedConfig, (ConvertTo-Json -Depth 4 -InputObject @{
+                destDir = $restoreHome; sourceDir = $quotedSource
+                persistentState = Join-Path $restoreFixture 'chezmoi-state.boltdb'
+                data = @{ name = 'Fixture'; email = 'fixture@example.invalid'; desktopBaseline = $false; stacks = $stacks }
+                scriptEnv = @{ OH_MY_DEVENV_WINDOWS_BACKUP_ROOT = $restoreBackup }
+            }))
+            $managed = @(Get-ManagedFile -Executable (Get-PathApplication -Name chezmoi).Source -Config $quotedConfig -Source $quotedSource -Destination $restoreHome)[0]
+            $null = Write-TestSnapshotFile -Stamp $firstStamp -Target $managed -Content 'pre-baseline'
+            $restoreEnvironment.OH_MY_DEVENV_WINDOWS_BACKUP_ROOT = $null
+            $preview = Invoke-TestOmd -Command @('--config', $quotedConfig, 'restore') -Environment $restoreEnvironment `
+                -DispatcherPath $quotedDispatcher
+            $preview.ExitCode | Should -Be 0 -Because $preview.Stderr
+            $previewArgs = @('pwsh', '-NoProfile', '-File', $quotedDispatcher, '--config', $quotedConfig, 'restore', $firstStamp, '--apply')
+            (Get-TestRecoveryCommandArgument -Output $preview.Stdout) -join '|' | Should -BeExactly ($previewArgs -join '|')
+
+            $null = [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($managed))
+            [IO.File]::WriteAllText($managed, 'managed file')
+            $rollback = Join-Path $restoreFixture 'uninstall backup'
+            $registry = "Software\oh-my-devenv-restore-tests-$([Guid]::NewGuid())"
+            $wrapper = Join-Path $restoreFixture 'run-uninstall.ps1'
+            [IO.File]::WriteAllText($wrapper, @'
+param([string]$Script, [string]$Config, [string]$Rollback, [string]$Registry)
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+$options = @{
+    Config = $Config; Destination = $HOME; BackupRoot = $Rollback; RegistryPath = $Registry
+    StatePath = Join-Path $HOME 'user-path-fixture.json'
+    ProfilePath = $env:OMD_TEST_PROFILE
+}
+& $Script @options -Apply -Confirm:$false
+exit $LASTEXITCODE
+'@)
+            $argument = @('-NoProfile', '-File', $wrapper, (Join-Path $quotedHelpers 'uninstall.ps1'), $quotedConfig, $rollback, $registry)
+            $originalAcl = Get-Acl -LiteralPath $restoreBackup
+            try {
+                if ($Denied) {
+                    $restrictedAcl = Get-Acl -LiteralPath $restoreBackup
+                    $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User
+                    $restrictedAcl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($sid, 'ListDirectory', 'Deny'))
+                    Set-Acl -LiteralPath $restoreBackup -AclObject $restrictedAcl
+                    (((Get-FileAttribute -Path $restoreBackup) -band [IO.FileAttributes]::Directory) -ne 0) | Should -BeTrue
+                    { [IO.Directory]::GetDirectories($restoreBackup) } | Should -Throw
+                }
+                $result = Invoke-NativeCommand -Executable $pwsh -Arguments $argument -Environment $restoreEnvironment -AllowFailure
+                $result.ExitCode | Should -Be 0 -Because $result.Stderr
+                $result.Stdout | Should -Match 'Uninstall finished'
+                (Test-Path -LiteralPath $managed) | Should -BeFalse
+                $backedUp = @([IO.Directory]::GetDirectories($rollback))
+                $backedUp.Count | Should -Be 1
+                [IO.File]::ReadAllText((Get-BackupPath -Path $managed -RunDirectory $backedUp[0])) | Should -BeExactly 'managed file'
+                if ($Denied) {
+                    $result.Stderr | Should -Match 'Could not check first-run recovery availability'
+                    $result.Stdout | Should -Not -Match 'pwsh -NoProfile -File'
+                } else {
+                    $hintArgs = @('pwsh', '-NoProfile', '-File', $quotedDispatcher, '--config', $quotedConfig, 'restore')
+                    (Get-TestRecoveryCommandArgument -Output $result.Stdout) -join '|' | Should -BeExactly ($hintArgs -join '|')
+                }
+            } finally {
+                if ($Denied) { Set-Acl -LiteralPath $restoreBackup -AclObject $originalAcl }
+                [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree($registry, $false)
+            }
+        }
+
+        It 'rejects a snapshot containing <Label> before writing any target' -Skip:(-not $IsWindows) -ForEach @(
+            @{ Label = 'a non-profile outside HOME'; Kind = 'outside'; Diagnostic = 'outside HOME' }
+            @{ Label = 'the unselected current-host profile'; Kind = 'profile-sibling'; Diagnostic = 'outside HOME' }
+            @{ Label = 'an overlay for Unix'; Kind = 'overlay'; Diagnostic = 'user-owned overlay' }
+            @{ Label = 'a child below a Unix overlay'; Kind = 'overlay-parent'; Diagnostic = 'user-owned overlay' }
+            @{ Label = 'a child below a matching overlay glob'; Kind = 'overlay-glob'; Diagnostic = 'user-owned overlay' }
+            @{ Label = 'a snapshot junction'; Kind = 'snapshot'; Diagnostic = 'Unsafe snapshot entry' }
+            @{ Label = 'a target ancestor junction'; Kind = 'ancestor'; Diagnostic = 'non-linked directory' }
+            @{ Label = 'a backup-root junction'; Kind = 'root'; Diagnostic = 'non-linked directory' }
+            @{ Label = 'an unexpected snapshot layout'; Kind = 'layout'; Diagnostic = 'Unexpected snapshot entry' }
+        ) {
+            $valid = Join-Path $restoreHome 'valid/missing'
+            $null = Write-TestSnapshotFile -Stamp $firstStamp -Target $valid -Content 'valid'
+            $outside = Join-Path $restoreFixture 'outside'
+            $null = [IO.Directory]::CreateDirectory($outside)
+            $snapshot = Join-Path $restoreBackup $firstStamp
+            $sibling = Join-Path ([IO.Path]::GetDirectoryName($redirectedProfile)) 'Microsoft.PowerShell_profile.ps1'
+            $protected = switch ($Kind) {
+                { $_ -cin @('overlay', 'overlay-parent') } { Join-Path $restoreHome '.foreign' }
+                'overlay-glob' { Join-Path $restoreHome '.omd-fixture/ssh/protected.conf' }
+            }
+            $exercise = {
+                switch ($Kind) {
+                    outside {
+                        $null = Write-TestSnapshotFile -Stamp $firstStamp -Target (Join-Path $outside 'profile.ps1') -Content 'unsafe'
+                    }
+                    'profile-sibling' {
+                        $null = Write-TestSnapshotFile -Stamp $firstStamp -Target $sibling -Content 'unsafe'
+                    }
+                    { $_.StartsWith('overlay', [StringComparison]::Ordinal) } {
+                        $target = if ($Kind -ceq 'overlay') { $protected } else { Join-Path $protected 'child' }
+                        $null = Write-TestSnapshotFile -Stamp $firstStamp -Target $target -Content 'unsafe'
+                        $preview = Invoke-TestOmd -Command @('restore', $firstStamp) -Environment $restoreEnvironment
+                        $preview.ExitCode | Should -Be 1
+                        $preview.Stderr | Should -Match $Diagnostic
+                    }
+                    snapshot {
+                        $null = New-Item -ItemType Junction -Path (Join-Path $snapshot 'junction') -Target $outside
+                    }
+                    ancestor {
+                        $link = Join-Path $restoreHome 'link'
+                        $null = New-Item -ItemType Junction -Path $link -Target $outside
+                        $null = Write-TestSnapshotFile -Stamp $firstStamp -Target (Join-Path $link 'missing') -Content 'unsafe'
+                    }
+                    root {
+                        $saved = Join-Path $restoreFixture 'saved backup'
+                        [IO.Directory]::Move($restoreBackup, $saved)
+                        $null = New-Item -ItemType Junction -Path $restoreBackup -Target $saved
+                    }
+                    layout {
+                        [IO.File]::WriteAllText((Join-Path $snapshot 'unexpected'), 'unsafe')
+                    }
+                }
+                $result = Invoke-TestOmd -Command @('restore', $firstStamp, '--apply') -Environment $restoreEnvironment
+                $result.ExitCode | Should -Be 1
+                $result.Stderr | Should -Match $Diagnostic
+                [IO.Directory]::Exists([IO.Path]::GetDirectoryName($valid)) | Should -BeFalse
+                [IO.Directory]::GetFileSystemEntries($outside).Length | Should -Be 0
+                [IO.Directory]::Exists([IO.Path]::GetDirectoryName($sibling)) | Should -BeFalse
+                if ($protected) { (Test-Path -LiteralPath $protected) | Should -BeFalse }
+            }
+            if ($protected) { Invoke-TestOverlayFixture -Exercise $exercise }
+            else { & $exercise }
+        }
+    }
+
 }

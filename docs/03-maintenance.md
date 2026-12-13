@@ -606,9 +606,7 @@ sources `bootstrap/scripts/common.sh`, so it resolves the XDG directories and
 loads `bootstrap.env` before it computes any path.
 
 The Unix uninstaller keeps `chezmoi-first-run-backup` in place, including when
-`bootstrap.env` moves `XDG_STATE_HOME` and when you pass `--no-backup`. To restore
-a file saved on the first apply, inspect the timestamped directories at the
-path printed by uninstall and copy the file back to its original path.
+`bootstrap.env` moves `XDG_STATE_HOME` and when you pass `--no-backup`.
 
 Uninstall preserves the Oh My Zsh directory because bootstrap can reuse it and
 it can contain custom plugins and themes. To remove Oh My Zsh, back up your custom
@@ -621,6 +619,38 @@ directory after the removal. Uninstall removes one exact occurrence when the
 directory is empty or absent. Pass `-RemoveNonEmptyBinPath` to the direct
 Windows uninstaller to remove the recorded entry even when the directory is
 non-empty.
+
+### Restore first-run backups
+
+Run `omd restore [<timestamp>]` to preview the first-run backup. With several
+snapshots, the command lists their timestamps and file counts. Pass the
+timestamp you want to preview. Add `--apply` after reviewing the per-file
+actions. Apply fills missing files. It leaves identical files and conflicts
+in place. Review conflicting contents before merging them manually.
+
+After confirmed uninstall, use the recovery command it prints. Replace
+the example path with the retained source checkout.
+
+```bash
+bash "/path/to/source/bootstrap/scripts/omd.sh" restore
+```
+
+```powershell
+pwsh -NoProfile -File "C:\path\to\source\bootstrap\windows\omd.ps1" restore
+```
+
+Use the same backup root as the first apply. Restore reads `XDG_STATE_HOME`
+on Unix or `OH_MY_DEVENV_WINDOWS_BACKUP_ROOT` on Windows from the selected
+chezmoi configuration's `scriptEnv`. Pass `--config <path>` before `restore`
+if the first apply used a nondefault configuration. On Unix, the shared
+bootstrap setup also reads settings from `bootstrap.env`.
+
+Restore checks the entire selected snapshot before it writes. A link,
+unsafe ancestor, overlay at a target or parent path, or file required as a
+directory stops recovery. Windows allows the exact local profile path
+selected by Hook 15 outside HOME. The default is the current user's
+all-hosts profile. If Hook 15 used `OH_MY_DEVENV_WINDOWS_PROFILE_PATH`,
+set the same value in the shell that runs restore.
 
 ### Defaults and flags
 
