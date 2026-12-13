@@ -512,6 +512,9 @@ the pull request cannot merge.
     `apply-arch` uses an `archlinux:base` container, and `apply-macos` uses
     `macos-latest`. These three enable the desktop baseline. The macOS job
     installs the OrbStack cask without launching OrbStack.
+- `apply-linux-minimal` uses `ubuntu-latest`. It starts with the public
+  unattended init options and sets the desktop baseline and every stack to
+  `false`. It runs the same round trip without a Go build cache.
 - `smoke-tests-windows` lints the PowerShell helpers, profile, and rendered
   hooks, runs Pester, and applies the configuration to a temporary destination
   with fixture profile and backup paths.
@@ -528,8 +531,9 @@ the pull request cannot merge.
 
 `ci-apply.sh` runs the following round trip on macOS and Linux.
 
-1. Seed pre-existing user files and render the chezmoi config at its default
-   location.
+1. Seed pre-existing user files. The minimal job creates the configuration
+   with `chezmoi init --no-tty` and closed stdin. The other jobs render the
+   chezmoi config at its default location.
 2. Apply, then require `All checks passed.` from the final hook and a passing
    `bootstrap/scripts/check.sh`. When the job selects the desktop baseline,
    require evidence that hook 22 entered the desktop installation branch

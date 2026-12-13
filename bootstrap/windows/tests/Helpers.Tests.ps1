@@ -9,10 +9,50 @@ BeforeAll {
     $helpers = Join-Path $PSScriptRoot '..'
     . (Join-Path $helpers 'common.ps1')
     . (Join-Path $helpers 'git-version.ps1')
+    . (Join-Path $helpers 'preflight.ps1')
     . (Join-Path $helpers 'backup.ps1')
     . (Join-Path $helpers 'profile.ps1')
     . (Join-Path $helpers 'local-overlays.ps1')
     . (Join-Path $PSScriptRoot 'fixtures/go-profile-path.ps1')
+}
+
+Describe 'Windows prerequisites' {
+    It 'rejects missing ssh and names the Windows optional feature' {
+        Mock Get-PathApplication { $null }
+        { Confirm-WindowsPrerequisite -SystemDirectory $TestDrive } |
+            Should -Throw '*ssh is missing from PATH*Windows OpenSSH Client optional feature*'
+        Should -Invoke Get-PathApplication -Times 1 -Exactly -ParameterFilter { $Name -eq 'ssh' -and $Optional }
+    }
+
+    It 'rejects a missing machine-wide Visual C++ redistributable' {
+        Mock Get-PathApplication { @{ Source = 'fixture-ssh.exe' } }
+        $architecture = [Runtime.InteropServices.RuntimeInformation]::OSArchitecture
+        { Confirm-WindowsPrerequisite -SystemDirectory $TestDrive } |
+            Should -Throw "*Missing '*vcruntime140.dll*Microsoft Visual C++ 2015+ Redistributable for $architecture at machine scope*"
+    }
+
+    It 'rejects PowerShell running under emulation' {
+        Mock Get-PathApplication { @{ Source = 'fixture-ssh.exe' } }
+        { Confirm-WindowsPrerequisite -SystemDirectory $TestDrive -OSArchitecture Arm64 -ProcessArchitecture X64 } |
+            Should -Throw '*Use native Arm64 PowerShell (pwsh)*'
+    }
+
+    It 'rejects a Visual C++ runtime file that cannot be loaded' {
+        Mock Get-PathApplication { @{ Source = 'fixture-ssh.exe' } }
+        $architecture = [Runtime.InteropServices.RuntimeInformation]::OSArchitecture
+        $tempSystem = [IO.Directory]::CreateDirectory((Join-Path $TestDrive 'corrupt-system')).FullName
+        [IO.File]::WriteAllText((Join-Path $tempSystem 'vcruntime140.dll'), 'fixture')
+        { Confirm-WindowsPrerequisite -SystemDirectory $tempSystem } |
+            Should -Throw "*Could not load '*vcruntime140.dll*repair or install*Redistributable for $architecture at machine scope*"
+    }
+
+    It 'loads the native Visual C++ runtime from the supplied system directory' -Skip:(-not $IsWindows) {
+        Mock Get-PathApplication { @{ Source = 'fixture-ssh.exe' } }
+        $tempSystem = [IO.Directory]::CreateDirectory((Join-Path $TestDrive 'native-system')).FullName
+        $runtimePath = Join-Path ([Environment]::SystemDirectory) 'vcruntime140.dll'
+        Copy-Item -LiteralPath $runtimePath -Destination $tempSystem
+        { Confirm-WindowsPrerequisite -SystemDirectory $tempSystem } | Should -Not -Throw
+    }
 }
 
 Describe 'Banner version' {

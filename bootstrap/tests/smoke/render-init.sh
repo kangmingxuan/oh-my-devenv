@@ -61,6 +61,48 @@ render_fresh_init() {
 }
 
 stack_inventory="$(read_stack_inventory)"
+
+smoke_phase "Verifying unattended init from both READMEs..."
+init_template="$repo_root/.chezmoi.toml.tmpl"
+expected_string_keys="$(sed -n 's/.*promptStringOnce \. "[^"]*" "\([^"]*\)".*/\1/p' "$init_template" | LC_ALL=C sort)"
+expected_bool_keys="$(
+  {
+    sed -n 's/.*[$]desktopPrompt := "\([^"]*\)".*/\1/p' "$init_template"
+    printf '%s\n' "$stack_inventory" | cut -f2
+  } | LC_ALL=C sort
+)"
+for init_doc in README.md README.zh.md; do
+  init_example="$(awk '
+    /^chezmoi init --no-tty / { count++; active = 1 }
+    /^```$/ { active = 0 }
+    active { print }
+    END { if (count != 1) exit 1 }
+  ' "$repo_root/$init_doc")" || fail_test "$init_doc must document one unattended init command"
+  string_answers="$(printf '%s\n' "$init_example" | sed -n "s/^  --promptString '\([^']*\)' \\\\$/\1/p")"
+  bool_answers="$(printf '%s\n' "$init_example" | sed -n "s/^  --promptBool '\([^']*\)' \\\\$/\1/p")"
+  documented_string_keys="$(printf '%s\n' "$string_answers" | tr ',' '\n' | sed 's/=.*//' | LC_ALL=C sort)"
+  documented_bool_keys="$(printf '%s\n' "$bool_answers" | tr ',' '\n' | sed 's/=false$//' | LC_ALL=C sort)"
+  [[ "$documented_string_keys" == "$expected_string_keys" ]] ||
+    fail_test "$init_doc unattended --promptString keys differ from $init_template"
+  [[ "$documented_bool_keys" == "$expected_bool_keys" ]] ||
+    fail_test "$init_doc must answer false for the desktop and each stack prompt"
+
+  init_home="$tmp_dir/unattended-$init_doc"
+  init_config="$init_home/.config/chezmoi/chezmoi.toml"
+  mkdir -p "$init_home"
+  # Use the current source checkout and replace the author placeholders.
+  string_answers="${string_answers//<name>/Smoke Tests}"
+  string_answers="${string_answers//<email>/smoke@example.com}"
+  HOME="$init_home" XDG_CONFIG_HOME="$init_home/.config" XDG_DATA_HOME="$init_home/.local/share" \
+    XDG_STATE_HOME="$init_home/.local/state" XDG_CACHE_HOME="$init_home/.cache" \
+    chezmoi --source="$repo_root" --destination="$init_home" init --no-tty \
+      --promptString "$string_answers" --promptBool "$bool_answers" </dev/null ||
+    fail_test "Could not initialize from $init_doc with stdin closed"
+  assert_toml_section_contains "$init_config" "data" 'name = "Smoke Tests"'
+  assert_toml_section_contains "$init_config" "data" 'email = "smoke@example.com"'
+  assert_init_choices "$init_config" false false
+done
+
 init_answers() {
   local desktop="$1" default_value="$2" answers name prompt answer override
   shift 2

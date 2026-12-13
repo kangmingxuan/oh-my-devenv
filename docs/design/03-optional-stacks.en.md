@@ -250,7 +250,9 @@ Assert effects, not words. Hash comments may still name Go inputs.
 
 ## 9. Open Questions
 
-- Should CI add one Linux apply job with `stacks.go = false`? The transition tests planned in section 7 cover the hook behavior with stubs. The Go build cache step checks only the event type today, so an off job would also need a stack-aware cache condition.
+- Resolved by `apply-linux-minimal`. It runs the Ubuntu round trip with all
+  stacks and the desktop baseline disabled. It initializes through the public
+  prompt options and omits the Go build cache step.
 
 ## 10. Phase 2 Design
 

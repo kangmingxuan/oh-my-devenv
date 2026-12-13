@@ -197,6 +197,23 @@ jobs:
       - name: Run the clean-machine round trip
         run: bash bootstrap/scripts/ci-apply.sh "${{ matrix.desktop }}" "${{ needs.changes.outputs.agents }}"
 
+  apply-linux-minimal:
+    needs: changes
+    if: needs.changes.outputs.needs-checks == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Install chezmoi
+        run: |
+          mkdir -p "$HOME/.local/bin"
+          sh -c "$(curl -fsLS get.chezmoi.io)" -- -b "$HOME/.local/bin"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Run the minimal-server round trip
+        run: bash bootstrap/scripts/ci-apply.sh --minimal
+
   windows:
     name: ${{ matrix.name }}-windows
     needs: changes
@@ -293,7 +310,7 @@ jobs:
   # protection cannot require the platform jobs directly. always() keeps this
   # job from being skipped, because a skipped required check counts as passing.
   ci-gate:
-    needs: [changes, secret-scan, smoke, apply, windows]
+    needs: [changes, secret-scan, smoke, apply, apply-linux-minimal, windows]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -302,16 +319,17 @@ jobs:
       SECRET_SCAN: ${{ needs.secret-scan.result }}
       SMOKE: ${{ needs.smoke.result }}
       APPLY: ${{ needs.apply.result }}
+      APPLY_LINUX_MINIMAL: ${{ needs.apply-linux-minimal.result }}
       WINDOWS: ${{ needs.windows.result }}
       NEEDS_CHECKS: ${{ needs.changes.outputs.needs-checks }}
     steps:
       - name: Require every job that had to run
         shell: bash
         run: |
-          echo "changes=$CHANGES secret-scan=$SECRET_SCAN smoke=$SMOKE apply=$APPLY windows=$WINDOWS needs-checks=$NEEDS_CHECKS"
+          echo "changes=$CHANGES secret-scan=$SECRET_SCAN smoke=$SMOKE apply=$APPLY apply-linux-minimal=$APPLY_LINUX_MINIMAL windows=$WINDOWS needs-checks=$NEEDS_CHECKS"
           [[ "$CHANGES" == success && "$SECRET_SCAN" == success ]]
           case "$NEEDS_CHECKS" in
-            true) [[ "$SMOKE" == success && "$APPLY" == success && "$WINDOWS" == success ]] ;;
-            false) [[ "$SMOKE" == skipped && "$APPLY" == skipped && "$WINDOWS" == skipped ]] ;;
+            true) [[ "$SMOKE" == success && "$APPLY" == success && "$APPLY_LINUX_MINIMAL" == success && "$WINDOWS" == success ]] ;;
+            false) [[ "$SMOKE" == skipped && "$APPLY" == skipped && "$APPLY_LINUX_MINIMAL" == skipped && "$WINDOWS" == skipped ]] ;;
             *) exit 1 ;;
           esac
