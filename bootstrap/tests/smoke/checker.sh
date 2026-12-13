@@ -7,7 +7,9 @@ smoke_phase "Testing the standalone environment check with stubbed tools..."
 # These stubs are called by the extracted function, outside static analysis.
 # shellcheck disable=SC2317,SC2329
 (
-  eval "$(sed -n '/^check_desktop_font_fontconfig() {$/,/^}$/p' "$script_dir/check.sh")"
+  eval "$(sed -n '/^record_repair() {$/,/^}$/p; /^check_desktop_font_fontconfig() {$/,/^}$/p' "$script_dir/check.sh")"
+  repair_commands=()
+  font_repair='fixture font installer'
   fc-list() {
     local face
     [[ "$#" == 3 && "$1" == -f && "$2" == '%{postscriptname}\n' && "$3" == ":family=$MAPLE_MONO_FAMILY" ]] \
@@ -20,17 +22,22 @@ smoke_phase "Testing the standalone environment check with stubbed tools..."
   fc-list() { :; }
   check_desktop_font_fontconfig >/dev/null
   [[ "$errors" == 1 ]] || fail_test "missing desktop fonts must still fail validation"
+  [[ "${repair_commands[0]:-}" == "$font_repair" ]] || fail_test 'Missing font did not record its installer'
 )
 
 # The shared check helpers count every missing command and path.
 (
-  eval "$(sed -n '/^check_cmd() {$/,/^}$/p; /^check_path() {$/,/^}$/p' "$script_dir/check.sh")"
+  eval "$(sed -n '/^record_repair() {$/,/^}$/p; /^check_cmd() {$/,/^}$/p; /^check_path() {$/,/^}$/p' "$script_dir/check.sh")"
+  repair_commands=()
+  apply_repair='chezmoi apply'
   errors=0
-  if check_cmd smoke-missing-command '' 2>/dev/null; then
+  if check_cmd smoke-missing-command '' 'fixture command installer' 2>/dev/null; then
     fail_test 'check_cmd accepted a missing command'
   fi
   check_path "$tmp_dir/smoke-missing-path" "smoke missing path" 2>/dev/null
   [[ "$errors" == 2 ]] || fail_test "check helpers must count each missing command and path; counted $errors"
+  [[ "${repair_commands[0]:-}" == 'fixture command installer' && "${repair_commands[1]:-}" == "$apply_repair" ]] \
+    || fail_test 'Missing command and path did not record their repairs'
 )
 
 write_checker_config() {
@@ -42,7 +49,7 @@ write_checker_config() {
   } >"$check_config"
 }
 
-check_root="$tmp_dir/check-fixture"
+check_root="$tmp_dir/checker's fixture"
 check_stub_bin="$check_root/bin"
 check_go_bin_dir="$check_root/installed go tools"
 check_config="$check_root/home/.config/chezmoi/chezmoi.toml"
@@ -138,7 +145,7 @@ case "$name" in
     [[ "$#" == 5 && "$1 $2" == 'bundle check' && "$4" == --no-upgrade && "$5" == --verbose ]]
     case "$3" in
       --file="$CHECK_ROOT/bootstrap/manifests/system/Brewfile" | --file="$CHECK_ROOT/bootstrap/manifests/desktop/Brewfile")
-        [[ -f "${3#--file=}" ]]
+        [[ -f "${3#--file=}" && "${FAIL_CHECK:-}" != packages ]]
         ;;
       *) exit 1 ;;
     esac
@@ -146,9 +153,10 @@ case "$name" in
   dpkg-query)
     [[ "$#" == 3 && "$1" == -W && "$2" == '-f=${Status}' && -n "$3" ]]
     grep -Fxq -- "$3" <(sed 's/#.*//' "$CHECK_ROOT/bootstrap/manifests/"{system,desktop}/apt-packages.txt)
+    [[ "${FAIL_CHECK:-}" != packages || "$3" != fixture-package-* ]] || exit 1
     printf 'install ok installed\n'
     ;;
-  pacman) [[ "$1" == -Q ]] ;;
+  pacman) [[ "$1" == -Q && ( "${FAIL_CHECK:-}" != packages || "$2" != fixture-package-* ) ]] ;;
   selected-go)
     if [[ "$*" == 'env GOBIN' ]]; then
       [[ "$PWD" == / && -z "${GOROOT+x}" && "$GOTOOLCHAIN" == local ]]
@@ -189,7 +197,7 @@ case "$name" in
     ;;
   fc-list)
     [[ "$#" == 3 && "$1" == -f && "$2" == '%{postscriptname}\n' && "$3" == ":family=$CHECK_FONT_FAMILY" ]]
-    cat "$CHECK_ROOT/font-faces"
+    if [[ "${FAIL_CHECK:-}" != assets ]]; then cat "$CHECK_ROOT/font-faces"; fi
     ;;
   ghostty)
     [[ "${FAIL_CHECK:-}" != ghostty ]] || exit 1
@@ -267,9 +275,15 @@ done
 cat >"$check_root/bootstrap/scripts/install-shell-completions.sh" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
-[[ "$1" == check && "$3" == "$CHECK_ROOT/bootstrap/manifests/shell/completions.txt" ]] || exit 1
-printf 'completions %s\n' "$2" >>"$CHECK_ROOT/calls"
-printf 'completion stacks=%s\n' "$4" >>"$CHECK_ROOT/calls"
+[[ "$#" == 4 && "$3" == "$CHECK_ROOT/bootstrap/manifests/shell/completions.txt" ]] || exit 92
+if [[ "$1" == install ]]; then
+  printf '%s\n' "$2" "$3" "$4" >"$CHECK_ROOT/completion-repair-args"
+else
+  [[ "$1" == check ]] || exit 92
+  printf 'completions %s\n' "$2" >>"$CHECK_ROOT/calls"
+  printf 'completion stacks=%s\n' "$4" >>"$CHECK_ROOT/calls"
+  [[ "${FAIL_CHECK:-}" != assets ]]
+fi
 EOF
 run_check_fixture() {
   local platform_data="$1"
@@ -293,6 +307,17 @@ expect_completed_check_failure() {
   assert_file_contains "$log" 'Core tools in this environment:'
   assert_file_contains "$log" "$plain_failed_label Checks failed. ($failed_checks)"
 }
+
+assert_checker_repair() {
+  local log="$1" number="$2" command="$3"
+  [[ "$(grep -Fxc -- "  $plain_next_label $number. $command" "$log")" == 1 ]] \
+    || fail_test "Expected repair $number exactly once: $command"$'\n'"$(cat "$log")"
+}
+
+read_checker_repair() {
+  local log="$1" number="$2"
+  awk -v prefix="  $plain_next_label $number. " 'index($0, prefix) == 1 { print substr($0, length(prefix) + 1) }' "$log"
+}
 # Project-local mise configuration must not affect baseline checks or summaries.
 # The stub reports a missing tool and a different summary outside /, and refuses
 # Python resolution there.
@@ -303,6 +328,7 @@ mkdir -p "$check_root/project"
     "$check_config" >"$check_root/global-toolchain.log" 2>&1
 ) || fail_test "standalone check must inspect the global toolchain from /: $(cat "$check_root/global-toolchain.log")"
 assert_file_contains "$check_root/global-toolchain.log" 'All checks passed.'
+assert_file_not_contains "$check_root/global-toolchain.log" 'Repair commands for failed checks'
 [[ "$(grep -Fxc 'mise which uv' "$check_root/calls")" == 1 ]] \
   || fail_test 'Environment check must resolve the global uv once'
 assert_file_contains "$check_root/calls" 'selected-uv tool dir --bin'
@@ -353,7 +379,7 @@ for go_problem in version path unreadable malformed; do
     pin_failures=$((pin_failures + 1))
   else
     assert_file_contains "$check_root/go-$go_problem.log" "$diagnostic"
-    assert_file_contains "$check_root/go-$go_problem.log" "$go_repair"
+    assert_checker_repair "$check_root/go-$go_problem.log" 1 "$go_repair"
   fi
 done
 mv "$go_build_info.valid" "$go_build_info"
@@ -448,6 +474,75 @@ for check_platform in "${hook_platforms[@]}"; do
       ;;
   esac
 done
+
+# Two missing entries for each Linux layer must yield one command per manifest.
+# Exercise both Brewfiles independently through the same summary.
+for package_manager in apt pacman; do
+  for package_layer in system desktop; do
+    printf '\n%s\n' fixture-package-first fixture-package-second >>"$check_root/bootstrap/manifests/$package_layer/$package_manager-packages.txt"
+  done
+done
+for check_platform in "${hook_platforms[@]}"; do
+  case "${check_platform%%|*}" in
+    macos) package_manager=brew; package_file=Brewfile ;;
+    ubuntu) package_manager=apt; package_file=apt-packages.txt ;;
+    arch) package_manager=pacman; package_file=pacman-packages.txt ;;
+    *) continue ;;
+  esac
+  check_log="$check_root/$package_manager-repairs.log"
+  if FAIL_CHECK=packages run_check_fixture "${check_platform#*|}" bash "$check_root/bootstrap/scripts/check.sh" \
+    "$check_config" >"$check_log" 2>&1; then
+    fail_test "Checker accepted missing $package_manager packages"
+  fi
+  repair_number=0
+  for package_layer in system desktop; do
+    repair_number=$((repair_number + 1))
+    printf -v repair 'bash %q %q' "$check_root/bootstrap/scripts/install-$package_manager-packages.sh" \
+      "$check_root/bootstrap/manifests/$package_layer/$package_file"
+    assert_checker_repair "$check_log" "$repair_number" "$repair"
+  done
+  if [[ "$package_manager" != brew ]]; then
+    assert_file_contains "$check_log" "$plain_missing_label fixture-package-first"
+    assert_file_contains "$check_log" "$plain_missing_label fixture-package-second"
+  fi
+  assert_file_not_contains "$check_log" "$plain_next_label 3."
+  assert_file_contains "$check_log" "$plain_next_label Re-run the environment check after repairing."
+done
+
+# Exercise quoting and order with missing shell assets, managed files and fonts.
+mv "$check_omz_dir" "$check_omz_dir.saved"
+for missing_config in mise/config.toml ghostty/config.ghostty; do
+  mv "$check_root/home/.config/$missing_config" "$check_root/home/.config/$missing_config.saved"
+done
+rm -f "$check_root/completion-repair-args"
+check_log="$check_root/asset-repairs.log"
+if FAIL_CHECK=assets run_check_fixture "$supported_linux_chezmoi_data" bash "$check_root/bootstrap/scripts/check.sh" \
+  "$check_config" "$full_stacks" true >"$check_log" 2>&1; then
+  fail_test 'Checker accepted missing shell and desktop assets'
+fi
+printf -v repair '%q apply %q %q' "$check_stub_bin/chezmoi" "--source=$check_root" "--config=$check_config"
+assert_checker_repair "$check_log" 1 "$repair"
+printf -v repair 'bash %q %q' "$check_root/bootstrap/scripts/install-oh-my-zsh-assets.sh" \
+  "$check_root/bootstrap/manifests/shell/oh-my-zsh-plugins.txt"
+assert_checker_repair "$check_log" 2 "$repair"
+completion_manifest="$check_root/bootstrap/manifests/shell/completions.txt"
+printf -v repair 'bash %q install linux %q %q' "$check_root/bootstrap/scripts/install-shell-completions.sh" \
+  "$completion_manifest" "$full_stacks"
+assert_checker_repair "$check_log" 3 "$repair"
+[[ ! -e "$check_root/completion-repair-args" ]] || fail_test 'Checker ran the completion installer'
+repair_command="$(read_checker_repair "$check_log" 3)"
+run_check_fixture "$supported_linux_chezmoi_data" bash -c "$repair_command"
+[[ "$(cat "$check_root/completion-repair-args")" == "$(printf '%s\n' linux "$completion_manifest" "$full_stacks")" ]] \
+  || fail_test 'Completion repair lost the checker arguments'
+printf -v repair 'bash %q %q' "$check_root/bootstrap/scripts/install-maple-mono-font.sh" \
+  "$check_root/bootstrap/manifests/desktop/maple-mono-nf-cn.env"
+assert_checker_repair "$check_log" 4 "$repair"
+assert_file_not_contains "$check_log" "$plain_next_label 5."
+mv "$check_omz_dir.saved" "$check_omz_dir"
+for missing_config in mise/config.toml ghostty/config.ghostty; do
+  mv "$check_root/home/.config/$missing_config.saved" "$check_root/home/.config/$missing_config"
+done
+
 # The constructed PATH must select installer-owned binaries. Symlinks to the
 # same file pass, but distinct same-name executables must fail for both layers.
 mkdir -p "$check_root/home/.local/bin"
@@ -480,8 +575,24 @@ for tool_manifest_kind in go uv; do
   assert_file_contains "$check_root/missing-tool.log" "$plain_missing_label $command_name"
   assert_file_contains "$check_root/missing-tool.log" "$plain_failed_label Checks failed. (1 failed check)"
   assert_file_not_contains "$check_root/missing-tool.log" 'is shadowed:'
+  case "$tool_manifest_kind" in
+    go) repair="$go_repair" ;;
+    uv) printf -v repair 'bash %q --config %q %q %q' "$check_root/bootstrap/scripts/install-uv-tools.sh" \
+      "$check_config" "$check_uv_manifest" "$full_stacks" ;;
+  esac
+  assert_checker_repair "$check_root/missing-tool.log" 1 "$repair"
   mv "$check_owned_bin/$command_name.saved" "$check_owned_bin/$command_name"
 done
+mv "$check_go_bin_dir" "$check_go_bin_dir.saved"
+if run_check_fixture "$darwin_chezmoi_data" bash "$check_root/bootstrap/scripts/check.sh" \
+  "$check_config" >"$check_root/no-gobin.log" 2>&1; then
+  fail_test 'Checker accepted missing Go tools'
+fi
+[[ ! -e "$check_go_bin_dir" ]] || fail_test 'Checker created the Go install directory'
+assert_checker_repair "$check_root/no-gobin.log" 1 "$go_repair"
+assert_file_not_contains "$check_root/no-gobin.log" "$plain_next_label 2."
+mv "$check_go_bin_dir.saved" "$check_go_bin_dir"
+
 # A consistent uv environment must still match the Python selected by mise.
 uv_check_name="$(uv_tool_binary_name "$(checker_tool_specs uv | sed -n '1p')")"
 mkdir -p "$check_root/uv-tools/$uv_check_name/bin"
@@ -526,13 +637,16 @@ for repair_effective in python-tools ""; do
     printf 'sourceDir = "%s/wrong-source"\n[data]\ndesktopBaseline = true\n' "$check_root"
     stack_fixture_data toml true "python-tools=$repair_saved" agents=false
   } >"$repair_config"
-  expect_failure "$check_root/uv-repair.err" run_check_fixture "$darwin_chezmoi_data" \
-    bash "$check_root/bootstrap/scripts/check.sh" "$repair_config" "$repair_effective"
-  # shellcheck disable=SC2016
-  repair_command="$(sed -n 's/.*Run `\(.*\)` to rebuild it[.].*/\1/p' "$check_root/uv-repair.err" | sort -u)"
+  if run_check_fixture "$darwin_chezmoi_data" bash "$check_root/bootstrap/scripts/check.sh" "$repair_config" \
+    "$repair_effective" >"$check_root/uv-repair.out" 2>"$check_root/uv-repair.err"; then
+    fail_test 'Checker accepted a uv tool that needs repair'
+  fi
+  repair_command="$(read_checker_repair "$check_root/uv-repair.out" 1)"
   [[ -n "$repair_command" ]] || fail_test 'Checker did not print a uv repair command'
+  assert_file_not_contains "$check_root/uv-repair.out" "$plain_next_label 2."
+  assert_file_not_contains "$check_root/uv-repair.err" "$plain_next_label"
   printf -v repair_config_quoted '%q' "$repair_config"
-  assert_file_contains "$check_root/uv-repair.err" "--config $repair_config_quoted"
+  assert_file_contains "$check_root/uv-repair.out" "--config $repair_config_quoted"
   : >"$check_root/uv-installs"
   run_check_fixture "$darwin_chezmoi_data" bash -c "$repair_command"
   [[ "$(<"$check_root/uv-installs")" == "$(read_uv_tool_requirements "$repair_manifest" "$repair_effective")" ]] \
@@ -579,16 +693,24 @@ fi
 # baseline checks. Cover normal config discovery and an explicit config path.
 mv "$check_config" "$check_config.saved"
 assert_direct_check_config_failure() {
-  local case_name="$1" diagnostic="$2" mode="" error_file=""
+  local case_name="$1" diagnostic="$2" mode="" error_file="" output_file="" init_command=""
   local config_args=()
   for mode in default explicit; do
     config_args=()
+    printf -v init_command '%q init %q' "$check_stub_bin/chezmoi" "--source=$check_root"
     if [[ "$mode" == explicit ]]; then
       config_args=("$check_config")
+      printf -v init_command '%s %q' "$init_command" "--config=$check_config"
     fi
     error_file="$check_root/$case_name-$mode.err"
-    expect_failure "$error_file" run_check_fixture "$darwin_chezmoi_data" \
-      bash "$check_root/bootstrap/scripts/check.sh" ${config_args[@]+"${config_args[@]}"}
+    output_file="$check_root/$case_name-$mode.out"
+    if run_check_fixture "$darwin_chezmoi_data" bash "$check_root/bootstrap/scripts/check.sh" \
+      ${config_args[@]+"${config_args[@]}"} >"$output_file" 2>"$error_file"; then
+      fail_test "Checker accepted $case_name in $mode mode"
+    fi
+    assert_checker_repair "$output_file" 1 "$init_command"
+    assert_file_contains "$output_file" "$plain_next_label Re-run the environment check after repairing."
+    assert_file_not_contains "$error_file" "$plain_next_label"
     assert_file_contains "$error_file" "Run 'chezmoi init' first."
     [[ -z "$diagnostic" ]] || assert_file_contains "$error_file" "$diagnostic"
     assert_file_not_contains "$error_file" 'Bootstrap step failed (exit'
@@ -646,6 +768,8 @@ for failed_check in mise ghostty python uv go; do
   fi
   assert_file_contains "$check_root/failure.err" "$plain_failed_label Checks failed."
   assert_file_contains "$check_root/failure.err" 'What to try next:'
+  assert_file_not_contains "$check_root/failure.err" "$plain_next_label"
+  assert_file_contains "$check_root/failure.out" "$plain_next_label Re-run the environment check after repairing."
   assert_file_not_contains "$check_root/failure.out" 'All checks passed.'
   if [[ "$failed_check" == mise ]]; then
     warning_label="$(output_label stderr warn)"
@@ -733,15 +857,18 @@ sed '$d' "$check_agent_manifest" >"$check_agent_manifest.tmp"
 mv "$check_agent_manifest.tmp" "$check_agent_manifest"
 rm "$check_stub_bin/"{uname,sysctl,herdr-app}
 mv "$check_stub_bin/fixture-core" "$check_root/fixture-core"
+mv "$check_stub_bin/fixture-ui" "$check_root/fixture-ui"
 for effective_desktop in true false; do
   if run_check_fixture "$darwin_chezmoi_data" bash "$check_root/bootstrap/scripts/check.sh" "$check_config" "$full_stacks" "$effective_desktop" \
     >"$check_root/agent-missing.err" 2>&1; then
     fail_test 'direct check accepted a missing agent'
   fi
   printf -v repair 'bash %q %q %q' "$check_root/bootstrap/scripts/install-agent-clis.sh" "$check_agent_manifest" "$effective_desktop"
-  assert_file_contains "$check_root/agent-missing.err" "Run \`$repair\` to install missing agent CLIs."
+  assert_checker_repair "$check_root/agent-missing.err" 1 "$repair"
+  assert_file_not_contains "$check_root/agent-missing.err" "$plain_next_label 2."
 done
 mv "$check_root/fixture-core" "$check_stub_bin/fixture-core"
+mv "$check_root/fixture-ui" "$check_stub_bin/fixture-ui"
 mkdir -p "$check_root/.chezmoiscripts"
 cp "$check_root/hook.sh" "$check_root/.chezmoiscripts/run_after_check.sh"
 if FAIL_CHECK=agent run_check_fixture "$darwin_chezmoi_data" "$(command -v chezmoi)" \
@@ -752,6 +879,7 @@ fi
 rm "$check_root/.chezmoiscripts/run_after_check.sh"
 assert_file_contains "$check_root/agent-broken.log" "$check_stub_bin/fixture-core --version' failed with exit 29"
 assert_file_not_contains "$check_root/agent-broken.log" 'to install missing agent CLIs.'
+assert_file_not_contains "$check_root/agent-broken.log" 'Repair commands for failed checks'
 mv "$check_agent_manifest" "$check_agent_manifest.saved"
 
 # Leave the Go choice on in the saved config and remove its commands from PATH.
@@ -776,9 +904,22 @@ if FAIL_CHECK=overlay-go run_check_fixture "$darwin_chezmoi_data" bash "$check_r
   fail_test 'environment check accepted a missing overlay-selected Go'
 fi
 assert_file_contains "$check_root/overlay-go.log" "$plain_missing_label go overlay-version"
+assert_checker_repair "$check_root/overlay-go.log" 1 '(cd / && mise install)'
 mv "$check_agent_manifest.saved" "$check_agent_manifest"
 mv "$check_go_bin_dir.disabled" "$check_go_bin_dir"
 write_checker_config true true
+
+mv "$check_stub_bin/mise" "$check_stub_bin/mise.saved"
+if run_check_fixture "$darwin_chezmoi_data" bash "$check_root/bootstrap/scripts/check.sh" \
+  "$check_config" >"$check_root/no-mise.log" 2>&1; then
+  fail_test 'Checker accepted missing mise'
+fi
+mv "$check_stub_bin/mise.saved" "$check_stub_bin/mise"
+printf -v repair '(set -o pipefail; %q %q %q execute-template --file %q | bash)' \
+  "$check_stub_bin/chezmoi" "--source=$check_root" "--config=$check_config" \
+  "$check_root/.chezmoiscripts/run_onchange_after_30-install-mise.sh.tmpl"
+assert_checker_repair "$check_root/no-mise.log" 1 "$repair"
+assert_file_not_contains "$check_root/no-mise.log" "$plain_next_label 2."
 
 if FAIL_CHECK=mise run_check_fixture "$darwin_chezmoi_data" bash "$check_root/hook.sh" \
   >"$check_root/hook-failure.log" 2>&1; then

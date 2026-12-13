@@ -7,6 +7,12 @@ versioning and release policy lives in
 
 ## [Unreleased]
 
+### Added
+
+- Print repair commands from the same installer and manifest paths used by the
+  Unix and Windows environment checkers. Unix prints each command once in a
+  numbered summary. Both checkers leave repair execution to the operator.
+
 ## [0.14.0] - 2026-12-13
 
 ### Added

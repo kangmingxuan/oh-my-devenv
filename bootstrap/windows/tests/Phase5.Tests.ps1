@@ -14,6 +14,8 @@ BeforeAll {
     . (Join-Path $PSScriptRoot 'fixtures/output-expected.ps1')
     $missingRow = Read-OutputGolden | Where-Object { $_.Mode -ceq 'plain' -and $_.Level -ceq 'missing' }
     $missingLabel = ($missingRow.Bytes.TrimStart() -split ' ')[0]
+    $nextRow = Read-OutputGolden | Where-Object { $_.Mode -ceq 'plain' -and $_.Level -ceq 'next' }
+    $nextLabel = ($nextRow.Bytes.TrimStart() -split ' ')[0]
 }
 
 Describe 'PowerShell completion lifecycle' {
@@ -189,7 +191,7 @@ Describe 'PowerShell completion lifecycle' {
         { Invoke-PowerShellCompletion @options -Action check -EnabledStacks @() } | Should -Not -Throw
     }
 
-    Context 'Windows init cache checks and uninstall' -Skip:(-not $IsWindows) {
+    Context 'Windows checker and init cache uninstall' -Skip:(-not $IsWindows) {
         BeforeAll {
             . (Join-Path $helpers 'backup.ps1')
             . (Join-Path $helpers 'local-overlays.ps1')
@@ -220,7 +222,7 @@ Describe 'PowerShell completion lifecycle' {
             [IO.File]::WriteAllText($ownedPath, "$marker`n# owned")
             [IO.File]::WriteAllText($unownedPath, "$marker unexpected-suffix`r`n# local")
             $before = [IO.File]::ReadAllBytes($unownedPath)
-            $config = Join-Path $localData 'chezmoi.json'
+            $config = Join-Path $localData "checker's config.json"
             $stacks = @{}
             foreach ($stack in Get-KnownStack) { $stacks[$stack] = $false }
             $fixtureConfig = @{
@@ -450,6 +452,109 @@ class ChezmoiStub {
             }
         }
 
+        It 'prints the <Action> command with the source, destination and quoted config when <Failure>' -ForEach @(
+            @{ Action = 'apply'; Failure = 'a managed file is missing'; Diagnostic = 'Missing managed file' }
+            @{ Action = 'init'; Failure = 'the saved desktop choice is invalid'; Diagnostic = 'requires a boolean desktopBaseline' }
+        ) {
+            if ($Action -ceq 'init') {
+                $inputConfig = Get-Content -LiteralPath $config -Raw | ConvertFrom-Json -AsHashtable
+                $inputConfig.data.desktopBaseline = 'invalid'
+                $inputConfig | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $config
+            }
+            $check = @('-NoProfile', '-File', (Join-Path $helpers 'check.ps1'), '-Destination', $destination, '-Config', $config)
+            $result = Invoke-NativeCommand @options -Arguments $check -AllowFailure
+            $result.ExitCode | Should -Not -Be 0
+            $result.Stderr | Should -Match ([regex]::Escape($Diagnostic))
+            $root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..'))
+            $quotedConfig = $config.Replace("'", "''")
+            $commandLine = "  $nextLabel chezmoi $Action '--source=$root' '--config=$quotedConfig' '--destination=$destination'"
+            $nextLines = @($result.Stdout -split '\r?\n' | Where-Object { $_.StartsWith("  $nextLabel ") })
+            $nextLines.Count | Should -Be 2
+            $nextLines[0] | Should -BeExactly $commandLine
+            $nextLines[1] | Should -BeExactly "  $nextLabel Re-run the environment check after repairing."
+            (Join-Path $destination '.gitconfig') | Should -Not -Exist
+        }
+
+        It 'prints only the applicable repair when <Failure> fails' -ForEach @(
+            @{ Failure = 'missing agent'; ExpectedExit = 1 }
+            @{ Failure = 'broken agent'; ExpectedExit = 29 }
+            @{ Failure = 'uv check'; ExpectedExit = 1 }
+        ) {
+            . (Join-Path $helpers 'profile.ps1')
+            $source = [IO.Path]::GetFullPath((Join-Path $helpers '../..'))
+            $probeSource = [IO.Directory]::CreateDirectory((Join-Path $localData "checker's source")).FullName
+            foreach ($directory in 'bootstrap', '.chezmoitemplates', 'dot_config') {
+                Copy-Item -LiteralPath (Join-Path $source $directory) -Destination $probeSource -Recurse
+            }
+            $probeHelpers = [IO.Path]::Combine($probeSource, 'bootstrap', 'windows')
+            $probeManifests = [IO.Path]::Combine($probeSource, 'bootstrap', 'manifests')
+            # Stub runtime probes. Exercise the real checker, renderers, and agent helper.
+            Set-Content -LiteralPath (Join-Path $probeHelpers 'mise.ps1') -Value @'
+function Confirm-MiseToolchain {}
+function Get-MiseProfileCommand { param($ConfigPath, $ShimsDirectory) }
+'@
+            Set-Content -LiteralPath (Join-Path $probeHelpers 'ecosystem.ps1') -Value @'
+function Confirm-EcosystemTool {
+    param($UvManifest, $EnabledStacks)
+    if ($env:OH_MY_DEVENV_TEST_FAIL_UV) { throw 'Fixture uv check failed.' }
+}
+'@
+            $agentName = "fixture-agent-$([guid]::NewGuid().ToString('N'))"
+            $agentManifest = [IO.Path]::Combine($probeManifests, 'ecosystem', 'agent-clis.txt')
+            Set-Content -LiteralPath $agentManifest -Value "$agentName`thttps://installer.invalid/sh`thttps://installer.invalid/ps1`talways"
+            $bin = [IO.Directory]::CreateDirectory((Join-Path $localData 'agent bin')).FullName
+            $launcher = Join-Path $bin "$agentName.cmd"
+            if ($Failure -ceq 'broken agent') { [IO.File]::WriteAllText($launcher, "@exit /b 29`r`n") }
+
+            $fixtureConfig.data.stacks.agents = $true
+            $fixtureConfig.sourceDir = $probeSource
+            $fixtureConfig | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $config
+            foreach ($managed in Get-ManagedFile -Executable $chezmoi -Config $config -Source $source -Destination $destination) {
+                [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($managed))
+                [IO.File]::WriteAllText($managed, '# fixture')
+            }
+            $profilePath = Join-Path $localData 'profile.ps1'
+            [IO.File]::WriteAllText($profilePath, (Get-ManagedProfileLine -Destination $destination))
+            Add-ManagedUserPath -Entries @(Get-ManagedProfilePathEntry) -RegistryPath $registry -StatePath $pathRecord -Notify {}
+
+            $check = @('-NoProfile', '-File', (Join-Path $probeHelpers 'check.ps1'), '-Destination', $destination,
+                '-Config', $config, '-ProfilePath', $profilePath, '-RegistryPath', $registry)
+            $environment = @{
+                PATH = "$bin;$env:PATH"
+                GIT_CONFIG_GLOBAL = Join-Path $destination '.gitconfig'
+                MISE_INSTALLS_DIR = Join-Path $localData 'mise installs'
+                OH_MY_DEVENV_TEST_FAIL_UV = if ($Failure -ceq 'uv check') { '1' } else { $null }
+                NO_COLOR = '1'
+            }
+            $result = Invoke-NativeCommand @options -Arguments $check -Environment $environment -AllowFailure
+            $result.ExitCode | Should -Be $ExpectedExit
+            $nextLines = @($result.Stdout -split '\r?\n' | Where-Object { $_.StartsWith("  $nextLabel ") })
+            $nextLines[-1] | Should -BeExactly "  $nextLabel Re-run the environment check after repairing."
+            $result.Stdout | Should -Not -Match '[\\/]\.\.[\\/]manifests[\\/]'
+
+            switch -CaseSensitive ($Failure) {
+                'missing agent' {
+                    $result.Stderr | Should -Match ([regex]::Escape("Agent CLI '$agentName' was not found on Path."))
+                    $installer = (Join-Path $probeHelpers 'install-agent-clis.ps1').Replace("'", "''")
+                    $manifestArgument = $agentManifest.Replace("'", "''")
+                    $nextLines.Count | Should -Be 2
+                    $nextLines[0] | Should -BeExactly "  $nextLabel Run & '$installer' -ManifestPath '$manifestArgument' -IncludeDesktop:`$false to install missing agent CLIs."
+                }
+                'broken agent' {
+                    $result.Stderr | Should -Match ([regex]::Escape("'$launcher --version' failed with exit 29. Repair that copy with its installer."))
+                    $nextLines.Count | Should -Be 1
+                    ($result.Stdout + $result.Stderr) | Should -Not -Match 'install-agent-clis\.ps1'
+                }
+                'uv check' {
+                    $result.Stderr | Should -Match 'Fixture uv check failed\.'
+                    $installer = (Join-Path $probeHelpers 'install-uv-tools.ps1').Replace("'", "''")
+                    $manifestArgument = [IO.Path]::Combine($probeManifests, 'ecosystem', 'uv-tools.txt').Replace("'", "''")
+                    $nextLines.Count | Should -Be 2
+                    $nextLines[0] | Should -BeExactly "  $nextLabel & '$installer' -ManifestPath '$manifestArgument' -EnabledStacks @('agents')"
+                }
+            }
+        }
+
         It 'previews and backs up owned cache files and preserves unowned files' {
             $cachePath = Invoke-FixtureToolInit
             $userPath = Join-Path (Get-InitCacheDirectory $cacheRoot) 'local.txt'
@@ -514,6 +619,10 @@ class ChezmoiStub {
                 $result = Invoke-NativeCommand @options -Arguments $invocation -AllowFailure
                 $result.ExitCode | Should -Not -Be 0
                 $result.Stderr | Should -Match ([regex]::Escape($conflict) + '.*Move it aside')
+                if ($invocation[2] -ceq $check[2]) {
+                    $result.Stdout | Should -Match ([regex]::Escape("$nextLabel Move the reported conflicting path aside"))
+                    $result.Stdout | Should -Match ([regex]::Escape("$nextLabel Re-run the environment check after repairing."))
+                }
                 (Join-Path $localData 'backups') | Should -Not -Exist
                 [IO.File]::ReadAllText($profilePath) | Should -BeExactly $profileText
                 [IO.File]::ReadAllText($gitConfig) | Should -BeExactly '# managed'
