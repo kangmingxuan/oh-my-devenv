@@ -5,12 +5,18 @@
 # $HOME, so it runs only in disposable environments that set CI=true.
 set -euo pipefail
 
-if [[ $# -ne 2 || ( "$1" != true && "$1" != false ) || ( "$2" != true && "$2" != false ) ]]; then
-  printf '[error] %s <desktop-baseline: true|false> <agents: true|false>\n\n' "$0" >&2
+minimal=false
+if [[ $# -eq 1 && "$1" == --minimal ]]; then
+  minimal=true
+  desktop_baseline=false
+  agents=false
+elif [[ $# -eq 2 && ( "$1" == true || "$1" == false ) && ( "$2" == true || "$2" == false ) ]]; then
+  desktop_baseline="$1"
+  agents="$2"
+else
+  printf '[error] %s --minimal | <desktop-baseline: true|false> <agents: true|false>\n\n' "$0" >&2
   exit 2
 fi
-desktop_baseline="$1"
-agents="$2"
 
 # Require CI=true from the caller before loading the local overlay.
 if [[ "${CI:-}" != true ]]; then
@@ -25,7 +31,6 @@ repo_root="$(cd "$script_dir/../.." && pwd)"
 source "$script_dir/common.sh"
 # shellcheck source=bootstrap/scripts/stack-selection.sh
 source "$script_dir/stack-selection.sh"
-known_stacks="$(read_known_stacks)"
 
 work_dir="$(mktemp -d)"
 default_config_root="$HOME/.config"
@@ -71,21 +76,43 @@ mkdir -p "$HOME" "$default_config_root/mise"
 printf '%s\n' '# pre-existing zshrc' >"$HOME/.zshrc"
 printf '%s\n' 'unmanaged_sentinel = true' >"$default_config_root/mise/config.toml"
 
-step "Render the chezmoi config at its default location"
 config_file="$default_config_root/chezmoi/chezmoi.toml"
-mkdir -p "$(dirname "$config_file")"
-{
-  printf 'name = "CI Runner"\nemail = "ci@example.com"\ndesktopBaseline = %s\n[stacks]\n' "$desktop_baseline"
-  for stack in $known_stacks; do
-    value=true
-    if [[ "$stack" == agents ]]; then value="$agents"; fi
-    printf '%s = %s\n' "$stack" "$value"
-  done
-} >"$work_dir/data.toml"
-chezmoi execute-template --init \
-  --source="$repo_root" \
-  --override-data-file "$work_dir/data.toml" \
-  --file "$repo_root/.chezmoi.toml.tmpl" >"$config_file"
+if [[ "$minimal" == true ]]; then
+  step "Initialize without the desktop baseline or optional stacks"
+  # Use the public prompt keys that render-init.sh checks in the READMEs.
+  bool_answers='Install desktop baseline=false'
+  stack_inventory="$(read_stack_inventory)"
+  while IFS=$'\t' read -r name prompt; do
+    [[ -n "$name" ]] || continue
+    bool_answers="$bool_answers,$prompt=false"
+  done <<<"$stack_inventory"
+  chezmoi --source="$repo_root" init --no-tty \
+    --promptString 'Git author name=CI Runner,Git author email address=ci@example.com' \
+    --promptBool "$bool_answers" </dev/null
+  # shellcheck disable=SC2016
+  configured_desktop="$(chezmoi --source="$repo_root" --config="$config_file" execute-template '{{ includeTemplate "desktop-baseline" . }}')"
+  configured_stacks="$(read_configured_stacks chezmoi "$repo_root" "$config_file")"
+  if [[ "$configured_desktop" != false || -n "$configured_stacks" ]]; then
+    log_error "minimal init must disable the desktop baseline and every stack."
+    exit 1
+  fi
+else
+  step "Render the chezmoi config at its default location"
+  known_stacks="$(read_known_stacks)"
+  mkdir -p "$(dirname "$config_file")"
+  {
+    printf 'name = "CI Runner"\nemail = "ci@example.com"\ndesktopBaseline = %s\n[stacks]\n' "$desktop_baseline"
+    for stack in $known_stacks; do
+      value=true
+      if [[ "$stack" == agents ]]; then value="$agents"; fi
+      printf '%s = %s\n' "$stack" "$value"
+    done
+  } >"$work_dir/data.toml"
+  chezmoi execute-template --init \
+    --source="$repo_root" \
+    --override-data-file "$work_dir/data.toml" \
+    --file "$repo_root/.chezmoi.toml.tmpl" >"$config_file"
+fi
 
 step "First apply"
 apply_baseline "$work_dir/apply-first.log"

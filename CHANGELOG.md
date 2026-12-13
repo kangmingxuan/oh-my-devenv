@@ -12,6 +12,14 @@ versioning and release policy lives in
 - Install GitHub CLI and zoxide on Linux, zoxide on macOS, bat and fd on
   Windows, and nano on Linux. Interactive Unix shells initialize zoxide when
   available. The system manifest changes rerun Hook 20 once on each platform.
+- Document unattended initialization for a minimal server and exercise its
+  public prompt options in smoke tests and an Ubuntu apply round trip.
+- Check for OpenSSH and the architecture-matched Microsoft Visual C++ 2015+
+  Redistributable before Windows apply writes managed files. Enable the Windows
+  OpenSSH Client or put an existing `ssh` on PATH. Ask the device administrator
+  to install or repair the redistributable at machine scope if Hook 00 cannot
+  load it. Ensure the native `pwsh` that matches the Windows architecture is
+  first on PATH when you run chezmoi.
 
 ### Changed
 
