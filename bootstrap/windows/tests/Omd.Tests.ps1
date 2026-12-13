@@ -135,10 +135,11 @@ exit $LASTEXITCODE
         $emptyConfig = Join-Path $TestDrive 'invalid future config.json'
         [IO.File]::WriteAllText($emptyConfig, (@{ sourceDir = $emptySource } | ConvertTo-Json -Compress))
         $originalDispatcher = [IO.File]::ReadAllBytes($dispatcher)
-        [IO.File]::WriteAllText($dispatcher, @'
-$args
+        [IO.File]::WriteAllText($dispatcher, @"
+if (`$PID -eq $PID) { throw 'Expected the dispatcher to run in a separate process.' }
+`$args
 exit 0
-'@)
+"@)
         $originalPath = $env:PATH
         try {
             $expectedPath = "$sentinel$([IO.Path]::PathSeparator)$originalPath"
@@ -157,6 +158,24 @@ exit 0
             $env:PATH | Should -BeExactly $expectedPath
         } finally {
             $env:PATH = $originalPath
+            [IO.File]::WriteAllBytes($dispatcher, $originalDispatcher)
+        }
+    }
+
+    It 'relays dispatcher diagnostics and exit codes after source resolution' {
+        $originalDispatcher = [IO.File]::ReadAllBytes($dispatcher)
+        try {
+            foreach ($failure in @(
+                @{ Code = "throw 'fixture dispatcher exploded'"; ExitCode = 1; Message = 'fixture dispatcher exploded' }
+                @{ Code = "[Console]::Error.WriteLine('fixture dispatcher failed'); exit 17"; ExitCode = 17; Message = 'fixture dispatcher failed' }
+            )) {
+                [IO.File]::WriteAllText($dispatcher, $failure.Code)
+                $result = Invoke-TestOmd -Launcher -Command @("--config=$config", 'fixture-command')
+                $result.ExitCode | Should -Be $failure.ExitCode -Because $result.Stderr
+                $result.Stderr | Should -Match $failure.Message
+                $result.Stderr | Should -Not -Match 'Cannot use oh-my-devenv source'
+            }
+        } finally {
             [IO.File]::WriteAllBytes($dispatcher, $originalDispatcher)
         }
     }

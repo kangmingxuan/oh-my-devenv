@@ -36,52 +36,64 @@ if ($arguments.Count -le $offset -or -not $arguments[$offset]) {
 }
 
 $source = $null
+$dispatcher = $null
 $originalPath = $env:PATH
 try {
-    $environmentHelper = Join-Path $HOME '.config/oh-my-devenv/powershell/environment.ps1'
-    $hasHelper = [IO.File]::Exists($environmentHelper)
-    if ($hasHelper) {
-        . $environmentHelper
-        $managedPath = @(Get-ManagedProfilePathEntry)
-    } else {
-        $managedPath = @(
-            $localData = [Environment]::GetFolderPath('LocalApplicationData')
-            if ($localData) { Join-Path $localData 'mise/shims' }
-            Join-Path $HOME '.local/bin'
-        )
-    }
-    $currentPath = @(
-        $env:PATH
-        [Environment]::GetEnvironmentVariable('Path', 'Machine')
-        [Environment]::GetEnvironmentVariable('Path', 'User')
-    )
-    $env:PATH = (($managedPath + ($currentPath -split [IO.Path]::PathSeparator)) |
-        Where-Object { $_ } | Select-Object -Unique) -join [IO.Path]::PathSeparator
-    $chezmoi = if ($hasHelper) {
-        Get-PathApplication -Name chezmoi -Optional
-    } else {
-        Get-Command -Name chezmoi -CommandType Application -TotalCount 1 -ErrorAction SilentlyContinue
-    }
-    if ($chezmoi) {
-        $source = & $chezmoi.Source @configOption source-path 2>$null
-        if ($LASTEXITCODE -ne 0 -or $source -isnot [string] -or -not $source) {
-            throw 'Could not resolve the chezmoi source.'
+    try {
+        $environmentHelper = Join-Path $HOME '.config/oh-my-devenv/powershell/environment.ps1'
+        $hasHelper = [IO.File]::Exists($environmentHelper)
+        if ($hasHelper) {
+            . $environmentHelper
+            $managedPath = @(Get-ManagedProfilePathEntry)
+        } else {
+            $managedPath = @(
+                $localData = [Environment]::GetFolderPath('LocalApplicationData')
+                if ($localData) { Join-Path $localData 'mise/shims' }
+                Join-Path $HOME '.local/bin'
+            )
         }
-        $source = [IO.Path]::GetFullPath($source)
-        $manifest = Join-Path $source 'bootstrap/manifests/local-overlays.tsv'
-        $dispatcher = Join-Path $source 'bootstrap/windows/omd.ps1'
-        foreach ($path in @($manifest, $dispatcher)) {
-            $attributes = [IO.File]::GetAttributes($path)
-            if ($attributes -band ([IO.FileAttributes]::Directory -bor [IO.FileAttributes]::ReparsePoint)) {
-                throw "Expected a regular file at '$path'."
+        $currentPath = @(
+            $env:PATH
+            [Environment]::GetEnvironmentVariable('Path', 'Machine')
+            [Environment]::GetEnvironmentVariable('Path', 'User')
+        )
+        $env:PATH = (($managedPath + ($currentPath -split [IO.Path]::PathSeparator)) |
+            Where-Object { $_ } | Select-Object -Unique) -join [IO.Path]::PathSeparator
+        $chezmoi = if ($hasHelper) {
+            Get-PathApplication -Name chezmoi -Optional
+        } else {
+            Get-Command -Name chezmoi -CommandType Application -TotalCount 1 -ErrorAction SilentlyContinue
+        }
+        if ($chezmoi) {
+            $source = & $chezmoi.Source @configOption source-path 2>$null
+            if ($LASTEXITCODE -ne 0 -or $source -isnot [string] -or -not $source) {
+                throw 'Could not resolve the chezmoi source.'
+            }
+            $source = [IO.Path]::GetFullPath($source)
+            $manifest = Join-Path $source 'bootstrap/manifests/local-overlays.tsv'
+            $dispatcher = Join-Path $source 'bootstrap/windows/omd.ps1'
+            foreach ($path in @($manifest, $dispatcher)) {
+                $attributes = [IO.File]::GetAttributes($path)
+                if ($attributes -band ([IO.FileAttributes]::Directory -bor [IO.FileAttributes]::ReparsePoint)) {
+                    throw "Expected a regular file at '$path'."
+                }
             }
         }
-        # Keep the original argument vector. The pwsh console host splits options at colons.
-        & $dispatcher @arguments
+    } catch {
+        $dispatcher = $null
+    }
+    if ($dispatcher) {
+        $pwsh = Join-Path $PSHOME $(if ($IsWindows) { 'pwsh.exe' } else { 'pwsh' })
+        # Skip the executable and four host arguments. The console host splits options at colons.
+        $invokeDispatcher = @'
+$ErrorActionPreference = 'Stop'
+$entry, $forward = [Environment]::GetCommandLineArgs() | Select-Object -Skip 5
+& $entry @forward
+exit $LASTEXITCODE
+'@
+        & $pwsh -NoLogo -NoProfile -CommandWithArgs $invokeDispatcher $dispatcher @arguments
         exit $LASTEXITCODE
     }
-} catch {
-    if (-not $source) { $source = 'unresolved' }
 } finally {
     $env:PATH = $originalPath
 }
