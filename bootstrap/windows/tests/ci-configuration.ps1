@@ -1594,9 +1594,10 @@ $env:OH_MY_DEVENV_PROFILE_LOADED = '1'
         if (-not $pythonTools.Count) {
             throw 'The Python tools fixture requires at least one uv tool in the python-tools stack.'
         }
+        $goTools = @(Read-GoToolManifest -Path (Join-Path $manifestDirectory 'go-tools.txt'))
         $expectedCalls = @(
             'mise install'
-            Read-GoToolManifest -Path (Join-Path $manifestDirectory 'go-tools.txt') | ForEach-Object { "go install $($_.Spec)" }
+            $goTools | ForEach-Object { "go install $($_.Spec)" }
             $allUvTools | Where-Object { -not $_.Stack -or $_.Stack -cin $enabledStacks } | ForEach-Object { "uv install $($_.Spec)" }
         )
         if (($phase4Calls -join "`n") -cne ($expectedCalls -join "`n")) {
@@ -1657,8 +1658,8 @@ $env:OH_MY_DEVENV_PROFILE_LOADED = '1'
             throw 'The Go-on fixture did not install all Go completions.'
         }
         $coreCompletions = @($ownedCompletions | Where-Object { $_ -notin $goCompletions })
-        $goBinaries = @(Read-GoToolManifest -Path (Join-Path $manifestDirectory 'go-tools.txt') |
-            ForEach-Object { Join-Path $fixtureGoBin "$($_.Name).exe" })
+        $goBinaries = @($goTools | ForEach-Object { Join-Path $fixtureGoBin "$($_.Name).exe" })
+        $goSkipLabel = Get-FixtureOutputLabel -Level skip
         $phase4Log = Join-Path $fixture 'phase4.log'
         foreach ($enabled in @($false, $false, $true, $false)) {
             $previous = $fixtureConfig.data.stacks.go
@@ -1674,11 +1675,16 @@ $env:OH_MY_DEVENV_PROFILE_LOADED = '1'
                 throw 'The uv sync did not follow the ecosystem hook transition.'
             }
             $calls = @(Get-Content -LiteralPath $phase4Log | Select-Object -Skip $callCount)
-            $expected = @(if ($previous -ne $enabled) {
-                $expectedCalls | Where-Object { $_ -ceq 'mise install' -or ($enabled -and $_ -clike 'go install *') }
-            })
+            $expected = @(if ($previous -ne $enabled) { 'mise install' })
             if (($calls -join "`n") -cne ($expected -join "`n")) {
                 throw "Unexpected stub install calls with Go set to ${enabled}: $calls"
+            }
+            if ($enabled -and $previous -ne $enabled) {
+                foreach ($tool in $goTools) {
+                    if (-not $applyLog.Contains("  $goSkipLabel $($tool.Spec) is already up to date (", [StringComparison]::Ordinal)) {
+                        throw "Re-enabling Go did not log a skip for '$($tool.Spec)'."
+                    }
+                }
             }
             foreach ($file in $goCompletions) {
                 if ([IO.File]::Exists($file) -ne $enabled) { throw "Unexpected Go completion state for '$file'." }

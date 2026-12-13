@@ -21,6 +21,13 @@ versioning and release policy lives in
   load it. Ensure the native `pwsh` that matches the Windows architecture is
   first on PATH when you run chezmoi.
 
+### Removed
+
+- Remove OrbStack from the macOS desktop baseline in
+  `bootstrap/manifests/desktop/Brewfile`. Existing installations remain in place.
+  This Brewfile change reruns Hook 22 once on macOS machines with the desktop
+  baseline selected.
+
 ### Changed
 
 - Use the SSH agent default identity selection. Set `IdentityFile` and
@@ -28,6 +35,11 @@ versioning and release policy lives in
   agent forwarding by default, set a three-probe server keepalive limit, and
   use `~/.ssh/cm-%C` for Unix connection multiplexing. The Zsh `z` command
   now comes from zoxide instead of the oh-my-zsh `z` plugin.
+- Skip installed Go tools whose package path, pinned module version, Go
+  toolchain version, and target architecture match. Unix also checks the
+  target OS. Windows checks the required Delve build tag on ARM64.
+  This update reruns hook 50 once on Windows and on Unix with Go enabled.
+  On Unix, it also reruns hook 51 when both Go and agents are enabled.
 
 ## [0.14.0] - 2026-12-13
 

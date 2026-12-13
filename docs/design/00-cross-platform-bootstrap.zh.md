@@ -59,7 +59,6 @@
 - 构建工具
 - 常用 Unix 工具
 - 受支持桌面平台上的 Ghostty
-- 已选择的 macOS 桌面基线中的 OrbStack
 
 示例：
 
@@ -217,8 +216,7 @@ PowerShell 文件参见 [Windows 目录结构](02-native-windows.zh.md#4-仓库�
 - 系统工具使用 Homebrew
 - 通过 `Brewfile` 管理包清单
 - 使用 `brew bundle` 安装
-- 选择 `desktopBaseline` 后，从独立的桌面 `Brewfile` 一起安装 Ghostty、Maple Mono NF CN 与 OrbStack
-- 安装 OrbStack cask，但不声称首次启动设置、Docker runtime 状态或许可证已经就绪
+- 选择 `desktopBaseline` 后，从独立的桌面 `Brewfile` 一起安装 Ghostty 与 Maple Mono NF CN
 - shell 框架和插件不走 Homebrew，改由独立 shell 资产脚本通过 `git clone` 管理
 
 ### Ubuntu / Debian
@@ -337,7 +335,7 @@ bat
 - 仅在 macOS 中运行
 - 校验 `brew` 存在
 - 从 `bootstrap/manifests/` 中的 source-only `Brewfile` 执行 `brew bundle`
-- baseline CLI 工具保留在系统 `Brewfile`，已选择的 Ghostty/字体/OrbStack 组合保留在桌面 `Brewfile`；无关 GUI 应用不属于本仓库的引导契约
+- baseline CLI 工具保留在系统 `Brewfile`，已选择的 Ghostty/字体组合保留在桌面 `Brewfile`；无关 GUI 应用不属于本仓库的引导契约
 
 ### `install-maple-mono-font`
 
@@ -374,7 +372,8 @@ bat
 - 通过 `bootstrap/scripts/common.sh` 中的 `setup_go_env` 固定 Go 工具安装路径
 - 在未显式覆盖时，将 `GOBIN` 默认设置为 `$HOME/go/bin`
 - 要求每一项都固定为精确的 `module@vX.Y.Z` 版本，否则在安装任何工具之前直接失败
-- 在 `/` 下运行 `mise which go`，解析全局 Go 可执行文件。每次运行时安装全部工具。启用 Go 工具栈时，修改仓库固定的 Go 版本会触发 hook 50 重新构建工具。仅在 `config.local.toml` 中修改 Go 版本不会触发这次构建。未变化的工具可以复用 Go 构建缓存。
+- 在 `/` 下运行 `mise which go`，解析全局 Go 可执行文件。每次同步分别读取一次工具链版本、目标操作系统和目标架构。构建信息中的命令路径、固定模块版本、工具链版本和目标均匹配时，保留 Go 安装目录中的可执行文件。任一检查失败时，重新构建该工具。
+- 启用 Go 工具栈时，修改仓库固定的 Go 版本会触发 hook 50。如果只在 `config.local.toml` 中修改 Go 版本，请手动运行安装器同步工具。
 - 工具归属由声明它的清单决定：mise 配置负责 `golangci-lint` 等二进制分发工具，`go-tools.txt` 负责 `go install` 工具
 
 ### `install-uv-tools`

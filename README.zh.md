@@ -44,7 +44,7 @@
     <td valign="top"><strong>私密信息留在本地</strong><br>凭据、私有主机和机器专属值放在本地 overlay 中，公开基线可以放心克隆。</td>
   </tr>
   <tr>
-    <td valign="top"><strong>可选桌面基线</strong><br>支持桌面基线的平台安装 Maple Mono NF CN。macOS 和受支持的 Linux 安装 Ghostty，macOS 额外安装 OrbStack。Windows 安装 PowerToys 和 Windows Terminal 设置。首次运行时选择一次即可。</td>
+    <td valign="top"><strong>可选桌面基线</strong><br>支持桌面基线的平台安装 Maple Mono NF CN。macOS 和受支持的 Linux 安装 Ghostty。Windows 安装 PowerToys 和 Windows Terminal 设置。首次运行时选择一次即可。</td>
     <td valign="top"><strong>有备份，可移除</strong><br>首次 apply 会备份受管路径上已有文件的内容。卸载脚本先预览它可能移除的文件和目录，确认后再移除。</td>
   </tr>
 </table>

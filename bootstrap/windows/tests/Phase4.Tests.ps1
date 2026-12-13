@@ -236,6 +236,7 @@ Describe 'Windows phase 4 helpers' -Skip:(-not $IsWindows) {
                     'tool list' { "fixture v1.2.3`n- fixture" }
                     'tool dir' { $TestDrive }
                     'env GOARCH' { "amd64`n" }
+                    'env GOVERSION' { "go1.99.0`r`n" }
                     'env GOBIN' { "$expectedGoBin`n" }
                     default { '' }
                 }
@@ -250,18 +251,102 @@ Describe 'Windows phase 4 helpers' -Skip:(-not $IsWindows) {
             $env:DOTFILES_FORCE_REINSTALL = $oldForce
         }
 
-        It 'rebuilds all Go entries on each installer invocation' {
+        It 'installs missing Go binaries and queries the toolchain version once' {
             [IO.File]::WriteAllLines($manifest, @('example.com/first@v1.2.3', 'example.com/second@v2.3.4'))
             Install-GoTool -ManifestPath $manifest
-            Install-GoTool -ManifestPath $manifest
-            Should -Invoke Invoke-NativeCommand -Times 4 -Exactly -ParameterFilter {
+            Should -Invoke Invoke-NativeCommand -Times 2 -Exactly -ParameterFilter {
                 $Executable -eq 'managed-go.exe' -and $Arguments[0] -eq 'install'
             }
-            Should -Invoke Invoke-NativeCommand -Times 2 -Exactly -ParameterFilter {
+            Should -Invoke Invoke-NativeCommand -Times 1 -Exactly -ParameterFilter {
+                $Executable -ceq 'managed-go.exe' -and ($Arguments -join ' ') -ceq 'env GOVERSION' -and
+                $Environment.GOTOOLCHAIN -ceq 'local' -and $WorkingDirectory -ceq "$env:SystemDrive\"
+            }
+            Should -Invoke Invoke-NativeCommand -Times 1 -Exactly -ParameterFilter {
                 $Executable -ceq 'managed-go.exe' -and ($Arguments -join ' ') -ceq 'env GOBIN' -and
                 $Environment.GOTOOLCHAIN -ceq 'local'
             }
+            Should -Invoke Invoke-NativeCommand -Times 0 -Exactly -ParameterFilter { $Arguments[0] -ceq 'version' }
             [IO.Directory]::Exists($expectedGoBin) | Should -BeTrue
+        }
+
+        It 'makes the Go install decision for <Kind> build info' -ForEach @(
+            @{ Kind = 'matching'; GoVersion = 'go1.99.0'; Version = 'v1.2.3'; ExitCode = 0; Installs = 0 }
+            @{ Kind = 'old toolchain'; GoVersion = 'go1.98.0'; Version = 'v1.2.3'; ExitCode = 0; Installs = 1 }
+            @{ Kind = 'old module'; GoVersion = 'go1.99.0'; Version = 'v1.2.2'; ExitCode = 0; Installs = 1 }
+            @{ Kind = 'unreadable'; GoVersion = 'go1.99.0'; Version = 'v1.2.3'; ExitCode = 1; Installs = 1 }
+        ) {
+            [IO.File]::WriteAllText($manifest, 'example.com/module/cmd/fixture@v1.2.3')
+            [void][IO.Directory]::CreateDirectory($expectedGoBin)
+            $binary = Join-Path $expectedGoBin 'fixture.exe'
+            [IO.File]::WriteAllText($binary, '')
+            $buildInfo = @(
+                "${binary}: $GoVersion"
+                "`tpath`texample.com/module/cmd/fixture"
+                "`tmod`texample.com/module`t$Version`th1:fixture"
+                "`tbuild`tGOARCH=amd64"
+            ) -join "`r`n"
+            Mock Write-LogSkip {}
+            Mock Invoke-NativeCommand {
+                @{ ExitCode = $ExitCode; Stdout = $buildInfo }
+            } -ParameterFilter { $Arguments[0] -ceq 'version' }
+
+            Install-GoTool -ManifestPath $manifest
+
+            Should -Invoke Invoke-NativeCommand -Times 1 -Exactly -ParameterFilter {
+                $Executable -ceq 'managed-go.exe' -and $Arguments.Count -eq 3 -and
+                $Arguments[0] -ceq 'version' -and $Arguments[1] -ceq '-m' -and $Arguments[2] -ceq $binary -and
+                $Environment.GOTOOLCHAIN -ceq 'local' -and $AllowFailure
+            }
+            Should -Invoke Invoke-NativeCommand -Times $Installs -Exactly -ParameterFilter { $Arguments[0] -ceq 'install' }
+            Should -Invoke Write-LogSkip -Times (1 - $Installs) -Exactly -ParameterFilter {
+                $Message -ceq 'example.com/module/cmd/fixture@v1.2.3 is already up to date (go1.99.0).'
+            }
+        }
+
+        It 'rejects <Kind> GOVERSION before installing tools' -ForEach @(
+            @{ Kind = 'empty'; Output = "`r`n" }
+            @{ Kind = 'multiline'; Output = "go1.99.0`r`nother`r`n" }
+        ) {
+            [IO.File]::WriteAllText($manifest, 'example.com/fixture@v1.2.3')
+            Mock Invoke-NativeCommand { @{ Stdout = $Output } } -ParameterFilter {
+                ($Arguments -join ' ') -ceq 'env GOVERSION'
+            }
+            { Install-GoTool -ManifestPath $manifest } | Should -Throw '*env GOVERSION*'
+            Should -Invoke Invoke-NativeCommand -Times 0 -Exactly -ParameterFilter { $Arguments[0] -ceq 'install' }
+        }
+
+        It 'makes the ARM64 Delve install decision for <Kind> tags and architecture' -ForEach @(
+            @{ Kind = 'matching'; Tags = 'other,exp.winarm64'; BinaryArch = 'arm64'; Installs = 0 }
+            @{ Kind = 'missing'; Tags = ''; BinaryArch = 'arm64'; Installs = 1 }
+            @{ Kind = 'different'; Tags = 'exp.winarm64.other'; BinaryArch = 'arm64'; Installs = 1 }
+            @{ Kind = 'wrong architecture'; Tags = 'exp.winarm64'; BinaryArch = 'amd64'; Installs = 1 }
+        ) {
+            [IO.File]::WriteAllText($manifest, 'github.com/go-delve/delve/cmd/dlv@v1.2.3')
+            [void][IO.Directory]::CreateDirectory($expectedGoBin)
+            $binary = Join-Path $expectedGoBin 'dlv.exe'
+            [IO.File]::WriteAllText($binary, '')
+            $buildInfo = @(
+                "${binary}: go1.99.0"
+                "`tpath`tgithub.com/go-delve/delve/cmd/dlv"
+                "`tmod`tgithub.com/go-delve/delve`tv1.2.3"
+                if ($Tags) { "`tbuild`t-tags=$Tags" }
+                "`tbuild`tGOARCH=$BinaryArch"
+            ) -join "`r`n"
+            Mock Invoke-NativeCommand { @{ Stdout = "arm64`r`n" } } -ParameterFilter {
+                ($Arguments -join ' ') -ceq 'env GOARCH'
+            }
+            Mock Invoke-NativeCommand {
+                @{ ExitCode = 0; Stdout = $buildInfo }
+            } -ParameterFilter { $Arguments[0] -ceq 'version' }
+
+            Install-GoTool -ManifestPath $manifest
+
+            Should -Invoke Invoke-NativeCommand -Times $Installs -Exactly -ParameterFilter {
+                $Arguments[0] -ceq 'install'
+            }
+            Should -Invoke Invoke-NativeCommand -Times $Installs -Exactly -ParameterFilter {
+                ($Arguments -join ' ') -ceq 'install -tags=exp.winarm64 github.com/go-delve/delve/cmd/dlv@v1.2.3'
+            }
         }
 
         It 'uses the quoted first workspace reported by Go when GOBIN is empty' {
@@ -274,6 +359,9 @@ Describe 'Windows phase 4 helpers' -Skip:(-not $IsWindows) {
                 $Executable -ceq 'managed-go.exe' -and ($Arguments -join ' ') -ceq 'env GOPATH'
             }
             Get-GoToolBin -GoExecutable 'managed-go.exe' | Should -BeExactly (Join-Path $first 'bin')
+            Should -Invoke Invoke-NativeCommand -Times 1 -Exactly -ParameterFilter {
+                ($Arguments -join ' ') -ceq 'env GOPATH' -and $Environment.ContainsKey('GOFLAGS') -and $null -eq $Environment.GOFLAGS
+            }
         }
 
         It 'rejects <Setting> with a semicolon before creating the Go bin or installing tools' -ForEach @(
@@ -315,20 +403,30 @@ Describe 'Windows phase 4 helpers' -Skip:(-not $IsWindows) {
             Should -Invoke Invoke-NativeCommand -Times 0 -Exactly -ParameterFilter { $Arguments[0] -ceq 'install' }
         }
 
-        It 'removes inherited GOROOT from the resolved Go probe and install only' {
+        It 'clears GOROOT for Go and preserves GOFLAGS for the install' {
             [IO.File]::WriteAllText($manifest, 'example.com/fixture@v1.2.3')
             $oldGoRoot = $env:GOROOT
+            $oldGoFlags = $env:GOFLAGS
             $staleGoRoot = Join-Path $TestDrive 'old-go'
             $env:GOROOT = $staleGoRoot
+            $env:GOFLAGS = '-json'
             try {
                 Install-GoTool -ManifestPath $manifest
                 Should -Invoke Invoke-NativeCommand -Times 3 -Exactly -ParameterFilter {
-                    $Executable -eq 'managed-go.exe' -and $Arguments[0] -in 'env', 'install' -and
-                    $Environment -and $Environment.ContainsKey('GOROOT') -and $null -eq $Environment.GOROOT
+                    $Executable -ceq 'managed-go.exe' -and $Arguments[0] -ceq 'env' -and
+                    $Environment.ContainsKey('GOROOT') -and $null -eq $Environment.GOROOT -and
+                    $Environment.ContainsKey('GOFLAGS') -and $null -eq $Environment.GOFLAGS
                 }
+                Should -Invoke Invoke-NativeCommand -Times 1 -Exactly -ParameterFilter {
+                    $Executable -ceq 'managed-go.exe' -and $Arguments[0] -ceq 'install' -and
+                    $Environment.ContainsKey('GOROOT') -and $null -eq $Environment.GOROOT -and
+                    -not $Environment.ContainsKey('GOFLAGS')
+                }
+                $env:GOFLAGS | Should -BeExactly '-json'
                 $env:GOROOT | Should -BeExactly $staleGoRoot
             } finally {
                 $env:GOROOT = $oldGoRoot
+                $env:GOFLAGS = $oldGoFlags
             }
         }
 

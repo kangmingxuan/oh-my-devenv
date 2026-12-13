@@ -1620,19 +1620,36 @@ fi
 printf '%s\n' "$*" >>"$HOME/go.calls"
 case "$*" in
   'env GOBIN')
-    [[ "$PWD" == / && "$GOTOOLCHAIN" == local ]] || exit 1
+    [[ "$PWD" == / && "$GOTOOLCHAIN" == local && ! ${GOFLAGS+x} ]] || exit 1
     case "${GO_QUERY_FIXTURE:-explicit}" in
       explicit) printf '%s\n' "$HOME/install tools" ;;
       failure) printf 'fixture GOBIN query failed\n' >&2; exit 7 ;;
     esac
     ;;
   'env GOPATH')
-    [[ "$PWD" == / && "$GOTOOLCHAIN" == local ]] || exit 1
+    [[ "$PWD" == / && "$GOTOOLCHAIN" == local && ! ${GOFLAGS+x} ]] || exit 1
     if [[ "$GO_QUERY_FIXTURE" == gopath-failure ]]; then
       printf 'fixture GOPATH query failed\n' >&2
       exit 7
     fi
     printf '%s\n' "$HOME/first Go path:$HOME/second Go path"
+    ;;
+  'env GOVERSION')
+    [[ "$PWD" == / && "$GOTOOLCHAIN" == local && ! ${GOFLAGS+x} ]] || exit 1
+    printf '%s\n' "${GOVERSION-go1.99.0}"
+    ;;
+  'env GOOS')
+    [[ "$PWD" == / && "$GOTOOLCHAIN" == local && ! ${GOFLAGS+x} ]] || exit 1
+    printf '%s\n' "${GOOS-darwin}"
+    ;;
+  'env GOARCH')
+    [[ "$PWD" == / && "$GOTOOLCHAIN" == local && ! ${GOFLAGS+x} ]] || exit 1
+    printf '%s\n' "${GOARCH-arm64}"
+    ;;
+  'version -m '*)
+    [[ "$GOTOOLCHAIN" == local && ! ${GOFLAGS+x} && "$3" == "$HOME/install tools/fixture" ]] || exit 1
+    cat "$HOME/go.build-info"
+    exit "${GO_BUILD_INFO_STATUS:-0}"
     ;;
   *)
     printf 'stub go: %s\n' "$*"
@@ -1654,13 +1671,85 @@ for path_go in old-go selected-go; do
     || fail_test 'Go installer did not create the directory from go env GOBIN'
   [[ "$(grep -Fxc 'env GOBIN' "$installer_fixture/home/go.calls")" == 1 ]] \
     || fail_test 'Go installer must query the selected Go for GOBIN once'
+  assert_file_not_contains "$installer_fixture/home/go.calls" 'version -m '
+done
+go_fixture_home="$installer_fixture/home"
+go_fixture_binary="$go_fixture_home/install tools/fixture"
+go_fixture_spec='example.com/fixture@v1.2.3'
+ln -s "$(command -v cat)" "$installer_fixture/bin/cat"
+touch "$go_fixture_binary"
+for go_case in current toolchain version path os arch missing-os missing-arch duplicate-os duplicate-arch \
+  unreadable duplicate-path duplicate-module non-executable; do
+  fixture_toolchain='go1.99.0'
+  fixture_version='v1.2.3'
+  fixture_import='example.com/fixture'
+  fixture_os=darwin
+  fixture_arch=arm64
+  fixture_status=0
+  chmod +x "$go_fixture_binary"
+  case "$go_case" in
+    toolchain) fixture_toolchain='go1.98.0' ;;
+    version) fixture_version='v1.2.2' ;;
+    path) fixture_import='example.com/other' ;;
+    os) fixture_os=linux ;;
+    arch) fixture_arch=amd64 ;;
+    unreadable) fixture_status=1 ;;
+    non-executable) chmod -x "$go_fixture_binary" ;;
+  esac
+  {
+    printf '%s: %s\n\tpath\t%s\n\tmod\texample.com/fixture\t%s\th1:fixture\n' \
+      "$go_fixture_binary" "$fixture_toolchain" "$fixture_import" "$fixture_version"
+    if [[ "$go_case" != missing-os ]]; then
+      printf '\tbuild\tGOOS=%s\n' "$fixture_os"
+    fi
+    if [[ "$go_case" != missing-arch ]]; then
+      printf '\tbuild\tGOARCH=%s\n' "$fixture_arch"
+    fi
+    case "$go_case" in
+      duplicate-os) printf '\tbuild\tGOOS=%s\n' "$fixture_os" ;;
+      duplicate-arch) printf '\tbuild\tGOARCH=%s\n' "$fixture_arch" ;;
+      duplicate-path) printf '\tpath\texample.com/other\n' ;;
+      duplicate-module) printf '\tmod\texample.com/other\tv1.2.2\n' ;;
+    esac
+  } >"$go_fixture_home/go.build-info"
+  : >"$go_fixture_home/go.calls"
+  env -i PATH="$installer_fixture/bin" HOME="$go_fixture_home" NO_COLOR=1 \
+    GOFLAGS=-json GOROOT=/stale-go GOTOOLCHAIN=auto GO_BUILD_INFO_STATUS="$fixture_status" \
+    bash "$script_dir/install-go-tools.sh" "$installer_fixture/go.txt" >"$installer_fixture/go.out" 2>&1 \
+    || fail_test "Go installer failed for $go_case: $(<"$installer_fixture/go.out")"
+  for fixture_go_key in GOVERSION GOOS GOARCH; do
+    [[ "$(grep -Fxc "env $fixture_go_key" "$go_fixture_home/go.calls")" == 1 ]] \
+      || fail_test "Go installer must query the selected Go for $fixture_go_key once"
+  done
+  if [[ "$go_case" == non-executable ]]; then
+    assert_file_not_contains "$go_fixture_home/go.calls" 'version -m '
+  else
+    assert_file_contains "$go_fixture_home/go.calls" "version -m $go_fixture_binary"
+  fi
+  if [[ "$go_case" == current ]]; then
+    assert_file_contains "$installer_fixture/go.out" "$go_fixture_spec is already up to date (go1.99.0)"
+    assert_file_not_contains "$go_fixture_home/go.calls" "install $go_fixture_spec"
+  else
+    assert_file_contains "$go_fixture_home/go.calls" "install $go_fixture_spec"
+    assert_file_not_contains "$installer_fixture/go.out" 'is already up to date'
+  fi
+done
+for fixture_go_key in GOVERSION GOOS GOARCH; do
+  for fixture_go_value in '' $'first\nsecond'; do
+    : >"$go_fixture_home/go.calls"
+    expect_failure "$installer_fixture/go.err" env -i PATH="$installer_fixture/bin" HOME="$go_fixture_home" \
+      NO_COLOR=1 "$fixture_go_key=$fixture_go_value" \
+      bash "$script_dir/install-go-tools.sh" "$installer_fixture/go.txt"
+    assert_file_contains "$installer_fixture/go.err" "could not resolve a single value with 'go env $fixture_go_key'"
+    assert_file_not_contains "$go_fixture_home/go.calls" 'install '
+  done
 done
 expect_failure "$installer_fixture/go.err" env -i PATH="$installer_fixture/bin" \
   HOME="$installer_fixture/home" NO_COLOR=1 GO_EXECUTABLE_FIXTURE="$installer_fixture/selected-go/bin" \
   bash "$script_dir/install-go-tools.sh" "$installer_fixture/go.txt"
 assert_file_contains "$installer_fixture/go.err" "could not resolve the mise-selected Go"
 : >"$installer_fixture/home/go.calls"
-env -i PATH="$installer_fixture/bin" HOME="$installer_fixture/home" NO_COLOR=1 GO_QUERY_FIXTURE=empty \
+env -i PATH="$installer_fixture/bin" HOME="$installer_fixture/home" NO_COLOR=1 GO_QUERY_FIXTURE=empty GOFLAGS=-json \
   bash "$script_dir/install-go-tools.sh" "$installer_fixture/go.txt" >"$installer_fixture/go.out" 2>&1 \
   || fail_test "Go installer failed when GOBIN was empty: $(<"$installer_fixture/go.out")"
 assert_file_contains "$installer_fixture/go.out" 'stub go: install example.com/fixture@v1.2.3'

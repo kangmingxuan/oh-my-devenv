@@ -7,6 +7,14 @@ source "$script_dir/common.sh"
 # shellcheck disable=SC1091
 source "$script_dir/go-tools.sh"
 
+go_tool_build_target_matches() {
+  awk -v go_os="$1" -v go_arch="$2" '
+    /^\tbuild\tGOOS=/ { os_count++; os_matches = ($0 == "\tbuild\tGOOS=" go_os) }
+    /^\tbuild\tGOARCH=/ { arch_count++; arch_matches = ($0 == "\tbuild\tGOARCH=" go_arch) }
+    END { exit !(os_count == 1 && arch_count == 1 && os_matches && arch_matches) }
+  '
+}
+
 MANIFEST="${1:-}"
 
 if [[ -z "$MANIFEST" ]]; then
@@ -21,7 +29,6 @@ fi
 
 go_executable="$(resolve_mise_go)"
 go_bin_dir="$(resolve_go_bin_dir "$go_executable")"
-mkdir -p "$go_bin_dir"
 
 tools=()
 while IFS= read -r tool; do
@@ -38,16 +45,30 @@ for tool in "${tools[@]}"; do
   go_tool_version "$tool" >/dev/null
 done
 
+go_version="$(resolve_go_env_var "$go_executable" GOVERSION)"
+go_os="$(resolve_go_env_var "$go_executable" GOOS)"
+go_arch="$(resolve_go_env_var "$go_executable" GOARCH)"
+mkdir -p "$go_bin_dir"
 log_info "Syncing Go tools from $MANIFEST"
 log_info "Using Go install directory $go_bin_dir"
 
 # Let the resolved executable derive GOROOT from its own toolchain.
 unset GOROOT
 
-# The ecosystem hook runs this script only when its inputs change, so every
-# tool is installed again. A Go upgrade must rebuild the tools, and the Go
-# build cache keeps reinstalling an unchanged tool fast.
+# Reuse a tool only when its build matches the pin, toolchain, and target.
 for tool in "${tools[@]}"; do
+  binary="$go_bin_dir/$(go_tool_binary_name "$tool")"
+  import_path="${tool%@*}"
+  module_version="$(go_tool_version "$tool")"
+  if [[ "$tool" == "$import_path@$module_version" && -f "$binary" && -x "$binary" ]] &&
+    build_info="$(read_go_tool_build_info "$go_executable" "$binary")" &&
+    [[ "${build_info%%$'\n'*}" == *": $go_version" ]] &&
+    metadata="$(go_tool_build_metadata <<<"$build_info")" &&
+    [[ "$metadata" == "$import_path"$'\t'"$module_version" ]] &&
+    go_tool_build_target_matches "$go_os" "$go_arch" <<<"$build_info"; then
+    log_skip "$tool is already up to date ($go_version)"
+    continue
+  fi
   log_info "Installing $tool"
   "$go_executable" install "$tool"
 done
