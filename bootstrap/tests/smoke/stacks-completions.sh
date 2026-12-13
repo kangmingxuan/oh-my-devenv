@@ -159,10 +159,22 @@ cat >"$stack_home/stubs/go" <<'EOF'
 #!/bin/bash
 set -euo pipefail
 [[ ! ${GOBIN+x} && ! ${GOPATH+x} ]]
+if [[ "$1" == env ]]; then
+  [[ "$PWD" == / && "$GOTOOLCHAIN" == local && ! ${GOFLAGS+x} && ! ${GOROOT+x} ]]
+fi
 case "$*" in
   'env GOBIN')
     printf '%s\n' "$*" >>"$HOME/go.env.calls"
     printf '%s\n' "$STACK_GO_BIN_DIR"
+    ;;
+  'env GOVERSION')
+    printf '%s\n' 'go1.99.0'
+    ;;
+  'env GOOS')
+    printf '%s\n' 'linux'
+    ;;
+  'env GOARCH')
+    printf '%s\n' 'amd64'
     ;;
   'install example.invalid/smoke/fixture-tool@v1.2.3')
     printf 'go tools\n' >>"$STACK_CALLS"

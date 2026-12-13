@@ -2,6 +2,7 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
 if (-not $IsWindows) { throw 'The ecosystem helpers require native Windows.' }
+if ($PSVersionTable.PSVersion -lt [version]'7.6') { throw 'PowerShell 7.6 or later is required.' }
 
 . (Join-Path $PSScriptRoot 'stack-selection.ps1')
 
@@ -19,7 +20,7 @@ function Get-GoToolBin {
 
     $options = @{
         Executable = $GoExecutable
-        Environment = @{ GOROOT = $null; GOTOOLCHAIN = 'local' }
+        Environment = @{ GOFLAGS = $null; GOROOT = $null; GOTOOLCHAIN = 'local' }
         WorkingDirectory = "$env:SystemDrive\"
     }
     $directory = (Invoke-NativeCommand @options -Arguments @('env', 'GOBIN')).Stdout.TrimEnd("`r", "`n")
@@ -53,6 +54,29 @@ function Read-GoToolManifest {
         if ($parts.Count -gt 1 -and $name -cmatch '^v([2-9]|[1-9][0-9]+)$') { $name = $parts[-2] }
         @{ Spec = $spec; Name = $name; Version = $version; ImportPath = $importPath }
     }
+}
+
+function Get-GoToolBuildInfo {
+    param([string]$GoExecutable, [string]$Binary, [switch]$AllowFailure)
+
+    # Use the resolved toolchain and the default text build-info format.
+    Invoke-NativeCommand -Executable $GoExecutable -Arguments @('version', '-m', $Binary) `
+        -Environment @{ GOFLAGS = $null; GOROOT = $null; GOTOOLCHAIN = 'local' } -AllowFailure:$AllowFailure
+}
+
+function Get-GoToolBuildInfoProblem {
+    param([hashtable]$Tool, [string[]]$BuildInfo)
+
+    $pathLines = @($BuildInfo | Where-Object { $_ -cmatch '^\tpath\t' })
+    if ($pathLines.Count -ne 1 -or ($pathLines[0] -csplit '\t', 3)[2] -cne $Tool.ImportPath) {
+        return "Go tool '$($Tool.Name)' does not have command path '$($Tool.ImportPath)'."
+    }
+    $moduleLines = @($BuildInfo | Where-Object { $_ -cmatch '^\tmod\t' })
+    if ($moduleLines.Count -eq 1) {
+        $columns = $moduleLines[0] -csplit '\t'
+        if ($columns.Count -ge 4 -and $columns[2] -and $columns[3] -ceq $Tool.Version) { return }
+    }
+    "Go tool '$($Tool.Name)' does not have module version '$($Tool.Version)'."
 }
 
 function Read-UvToolManifest {
@@ -158,17 +182,9 @@ function Confirm-EcosystemTool {
         Update-HookPath -Managed -GoBin $goBin
         foreach ($tool in $goTools) {
             $binary = Confirm-ToolBinary -Name $tool.Name -Directory $goBin
-            $result = Invoke-NativeCommand -Executable $go -Arguments @('version', '-m', $binary) `
-                -Environment @{ GOROOT = $null }
-            $buildInfo = $result.Stdout -split '\r?\n'
-            $pathLines = @($buildInfo | Where-Object { $_ -cmatch '^\tpath\t' })
-            if ($pathLines.Count -ne 1 -or ($pathLines[0] -csplit '\t', 3)[2] -cne $tool.ImportPath) {
-                throw "Go tool '$($tool.Name)' does not have command path '$($tool.ImportPath)'.`n$($result.Stdout)"
-            }
-            $moduleLines = @($buildInfo | Where-Object { $_ -cmatch '^\tmod\t' })
-            if ($moduleLines.Count -ne 1 -or ($moduleLines[0] -csplit '\t')[3] -cne $tool.Version) {
-                throw "Go tool '$($tool.Name)' does not have module version '$($tool.Version)'.`n$($result.Stdout)"
-            }
+            $result = Get-GoToolBuildInfo -GoExecutable $go -Binary $binary
+            $problem = Get-GoToolBuildInfoProblem -Tool $tool -BuildInfo ($result.Stdout -split '\r?\n')
+            if ($problem) { throw "$problem`n$($result.Stdout)" }
             @{ Name = "$($tool.Name).exe"; Path = $binary }
         }
     }
