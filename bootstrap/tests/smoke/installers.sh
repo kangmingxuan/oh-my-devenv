@@ -283,3 +283,176 @@ UV_TEST_MISE_FAIL=1 expect_failure "$tmp_dir/uv-mise.err" run_uv_installer
 assert_file_contains "$tmp_dir/uv-mise.err" 'could not resolve the mise-selected Python'
 UV_TEST_EXECUTABLE="$tmp_dir/missing-uv" expect_failure "$tmp_dir/uv-mise.err" run_uv_installer
 assert_file_contains "$tmp_dir/uv-mise.err" 'could not resolve the mise-selected uv'
+
+smoke_phase "Exercising clean-home bootstrap with a local Git fixture..."
+bootstrap_fixture="$tmp_dir/bootstrap-fixture"
+bootstrap_home="$bootstrap_fixture/home"
+bootstrap_bin="$bootstrap_fixture/bin"
+bootstrap_remote="$bootstrap_fixture/remote.git"
+bootstrap_snapshot="$bootstrap_fixture/snapshot"
+mkdir -p "$bootstrap_home" "$bootstrap_bin" "$bootstrap_snapshot"
+# Snapshot the current source, including untracked files, in an isolated Git fixture.
+# The fixture commit never changes the working repository or its index.
+# The checkout can belong to a different user in a CI container.
+git -c safe.directory="$repo_root" -C "$repo_root" ls-files --cached --others --exclude-standard >"$bootstrap_fixture/files"
+tar -C "$repo_root" -cf "$bootstrap_fixture/source.tar" -T "$bootstrap_fixture/files"
+tar -C "$bootstrap_snapshot" -xf "$bootstrap_fixture/source.tar"
+fixture_preset='fixture-desktop-test'
+while awk -F '\t' -v id="$fixture_preset" '$1 == id { found=1 } END { exit !found }' "$bootstrap_snapshot/bootstrap/manifests/presets.tsv"; do
+  fixture_preset="${fixture_preset}x"
+done
+fixture_preset_row="$(awk -F '\t' -v id="$fixture_preset" '$1 == "preset" { printf "%s\ttrue", id; for (i=3; i<=NF; i++) printf "\tfalse"; printf "\n"; exit }' \
+  "$bootstrap_snapshot/bootstrap/manifests/presets.tsv")"
+printf '%s\n' "$fixture_preset_row" >>"$bootstrap_snapshot/bootstrap/manifests/presets.tsv"
+bootstrap_preset="$(awk -F '\t' '!/^#/ && $1 != "preset" { print $1; exit }' "$bootstrap_dir/manifests/presets.tsv")"
+bootstrap_headless="$(awk -F '\t' '!/^#/ && $2 == "false" { print $1; exit }' "$bootstrap_dir/manifests/presets.tsv")"
+[[ -n "$bootstrap_preset" ]] || fail_test 'Need at least one preset for the bootstrap fixture'
+if [[ -z "$bootstrap_headless" ]]; then
+  bootstrap_headless="${fixture_preset}-headless"
+  fixture_preset_row="$(awk -F '\t' -v id="$bootstrap_headless" '$1 == "preset" { printf "%s", id; for (i=2; i<=NF; i++) printf "\tfalse"; printf "\n"; exit }' \
+    "$bootstrap_snapshot/bootstrap/manifests/presets.tsv")"
+  printf '%s\n' "$fixture_preset_row" >>"$bootstrap_snapshot/bootstrap/manifests/presets.tsv"
+fi
+mkdir -p "$bootstrap_fixture/empty-template"
+env HOME="$bootstrap_home" GIT_CONFIG_NOSYSTEM=1 git -c init.templateDir="$bootstrap_fixture/empty-template" -C "$bootstrap_snapshot" init -q
+git -C "$bootstrap_snapshot" symbolic-ref HEAD refs/heads/stable
+git -C "$bootstrap_snapshot" add -A
+git -C "$bootstrap_snapshot" -c user.name='Smoke Fixture' -c user.email=fixture@example.invalid -c commit.gpgsign=false -c core.hooksPath=/dev/null commit -qm 'test: snapshot fixture'
+git clone --bare --quiet "$bootstrap_snapshot" "$bootstrap_remote"
+cat >"$bootstrap_bin/chezmoi" <<'STUB'
+#!/bin/bash
+set -euo pipefail
+case "$1" in
+  source-path) printf '%s\n' "$HOME/.local/share/chezmoi" ;;
+  execute-template) printf '%s\n' "$HOME/.config/chezmoi/chezmoi.toml" ;;
+  --source=*) [[ "$2" == execute-template ]] || exit 1; printf '%s\n' "${BOOTSTRAP_TEST_DESKTOP:-true}" ;;
+  init) printf '%s\n' "$@" >"$BOOTSTRAP_LOG"; printf 'LC_ALL=%s\n' "${LC_ALL-unset}" >>"$BOOTSTRAP_LOG" ;;
+  *) exit 1 ;;
+esac
+STUB
+chmod +x "$bootstrap_bin/chezmoi"
+ln -s "$(command -v uname)" "$bootstrap_bin/uname"
+printf '#!/bin/sh\nexit 97\n' >"$bootstrap_bin/apt-get"
+chmod +x "$bootstrap_bin/apt-get"
+run_bootstrap_options() {
+  env HOME="$bootstrap_home" XDG_CONFIG_HOME="$bootstrap_home/.config" \
+    PATH="$bootstrap_bin:$PATH" BOOTSTRAP_LOG="$bootstrap_fixture/init.log" \
+    BOOTSTRAP_TEST_DESKTOP="${BOOTSTRAP_TEST_DESKTOP:-true}" OH_MY_DEVENV_TEST_ALLOW_LOCAL_REPO=1 \
+    bash "$bootstrap_dir/install.sh" "$@"
+}
+run_bootstrap_fixture() { run_bootstrap_options --repo "$bootstrap_remote" "$@"; }
+assert_bootstrap_status() {
+  local expected="$1" status=0
+  shift
+  run_bootstrap_options "$@" >"$bootstrap_fixture/command.out" 2>"$bootstrap_fixture/command.err" || status=$?
+  [[ "$status" -eq "$expected" ]] || fail_test "bootstrap exit $status, expected $expected: $*"
+}
+run_bootstrap_fixture --preset "$bootstrap_preset" --dry-run >"$bootstrap_fixture/dry-run.log"
+[[ -z "$(find "$bootstrap_home" -mindepth 1 -print -quit)" ]] || fail_test 'Bootstrap dry run wrote to HOME'
+[[ ! -e "$bootstrap_fixture/init.log" ]] || fail_test 'Bootstrap dry run invoked init'
+mkdir -p "$bootstrap_home/.config/chezmoi"
+printf 'sentinel\n' >"$bootstrap_home/.config/chezmoi/chezmoi.toml"
+expect_failure "$bootstrap_fixture/preclone.err" run_bootstrap_fixture --preset "$bootstrap_headless"
+assert_file_contains "$bootstrap_fixture/preclone.err" 'seeds first-time initialization only'
+expect_failure "$bootstrap_fixture/preinstall.err" env HOME="$bootstrap_home" XDG_CONFIG_HOME="$bootstrap_home/.config" \
+  PATH="$bootstrap_bin" BOOTSTRAP_LOG="$bootstrap_fixture/init.log" OH_MY_DEVENV_TEST_ALLOW_LOCAL_REPO=1 \
+  /bin/bash "$bootstrap_dir/install.sh" --repo "$bootstrap_remote" --preset "$bootstrap_headless"
+assert_file_contains "$bootstrap_fixture/preinstall.err" 'seeds first-time initialization only'
+[[ ! -e "$bootstrap_home/.local/share/chezmoi" ]] || fail_test 'Existing config caused a clone'
+rm "$bootstrap_home/.config/chezmoi/chezmoi.toml"
+run_bootstrap_fixture --preset "$bootstrap_headless" --name 'Fixture 测试' --email fixture@example.invalid </dev/null >"$bootstrap_fixture/run.log"
+assert_file_contains "$bootstrap_fixture/init.log" '--apply'
+assert_file_contains "$bootstrap_fixture/init.log" '--promptBool'
+assert_file_contains "$bootstrap_fixture/init.log" '--no-tty'
+bootstrap_locale="$(printenv LC_ALL || printf unset)"
+assert_file_contains "$bootstrap_fixture/init.log" "LC_ALL=$bootstrap_locale"
+bootstrap_expected_answers="$(
+  log_error() { printf '%s\n' "$*" >&2; }
+  # shellcheck source=stack-selection.sh
+  source "$bootstrap_snapshot/bootstrap/scripts/stack-selection.sh"
+  # shellcheck source=presets.sh
+  source "$bootstrap_snapshot/bootstrap/scripts/presets.sh"
+  preset_answers "$bootstrap_headless"
+)"
+assert_file_contains "$bootstrap_fixture/init.log" "$bootstrap_expected_answers"
+bootstrap_string_keys="$(sed -n 's/.*promptStringOnce \. "[^"]*" "\([^"]*\)".*/\1/p' "$repo_root/.chezmoi.toml.tmpl")"
+while IFS= read -r bootstrap_string_key; do
+  assert_file_contains "$bootstrap_fixture/init.log" "$bootstrap_string_key="
+done <<<"$bootstrap_string_keys"
+bootstrap_checkout="$bootstrap_home/.local/share/chezmoi"
+mkdir -p "$bootstrap_home/.config/oh-my-devenv"
+printf 'touch "%s"\n' "$bootstrap_fixture/overlay-ran" >"$bootstrap_home/.config/oh-my-devenv/bootstrap.env"
+run_bootstrap_fixture --preset "$bootstrap_preset" --dry-run >"$bootstrap_fixture/dry-existing.log"
+[[ ! -e "$bootstrap_fixture/overlay-ran" ]] || fail_test 'Dry run executed bootstrap.env'
+rm "$bootstrap_home/.config/oh-my-devenv/bootstrap.env"
+BOOTSTRAP_TEST_DESKTOP=false expect_failure "$bootstrap_fixture/desktop.err" run_bootstrap_fixture --preset "$fixture_preset"
+assert_file_contains "$bootstrap_fixture/desktop.err" 'supported desktop platform'
+assert_file_contains "$bootstrap_fixture/desktop.err" "$bootstrap_headless"
+BOOTSTRAP_TEST_DESKTOP=true run_bootstrap_fixture --preset "$fixture_preset" </dev/null >"$bootstrap_fixture/desktop-ok.log"
+assert_file_contains "$bootstrap_fixture/init.log" '--promptBool'
+assert_bootstrap_status 2 --repo "$bootstrap_remote" --preset invalid-preset
+assert_file_contains "$bootstrap_fixture/command.err" 'Unknown preset'
+assert_bootstrap_status 2 --help --bogus
+assert_bootstrap_status 2 -h --help
+assert_bootstrap_status 2 --branch bad..branch --dry-run
+assert_bootstrap_status 2 --repo 'git@example.invalid:../evil.git' --dry-run
+assert_bootstrap_status 2 --repo 'git@example.invalid:.hidden/repo.git' --dry-run
+assert_bootstrap_status 2 --repo 'https://user:secret@example.invalid/repo' --dry-run
+assert_file_not_contains "$bootstrap_fixture/command.err" 'secret'
+assert_bootstrap_status 2 '--repo=https://user:secret@example.invalid/repo' --dry-run
+assert_file_not_contains "$bootstrap_fixture/command.err" 'secret'
+assert_bootstrap_status 2 --repo 'https://example.invalid/repo?query=1' --dry-run
+printf 'sentinel\n' >"$bootstrap_home/.config/chezmoi/chezmoi.toml"
+expect_failure "$bootstrap_fixture/refusal.err" run_bootstrap_fixture --preset "$bootstrap_headless"
+assert_file_contains "$bootstrap_fixture/refusal.err" 'seeds first-time initialization only'
+[[ "$(cat "$bootstrap_home/.config/chezmoi/chezmoi.toml")" == sentinel ]] || fail_test 'Bootstrap changed existing config'
+expect_failure "$bootstrap_fixture/origin.err" run_bootstrap_options --repo "$bootstrap_fixture/other.git"
+assert_file_contains "$bootstrap_fixture/origin.err" 'different origin'
+expect_failure "$bootstrap_fixture/xdg.err" env HOME="$bootstrap_home" XDG_CONFIG_HOME='' bash "$bootstrap_dir/install.sh" --dry-run
+assert_file_contains "$bootstrap_fixture/xdg.err" 'Unsupported XDG_CONFIG_HOME'
+expect_failure "$bootstrap_fixture/xdg.err" env HOME="$bootstrap_home" XDG_CONFIG_HOME="$bootstrap_fixture/other" bash "$bootstrap_dir/install.sh" --dry-run
+assert_file_contains "$bootstrap_fixture/xdg.err" 'Unsupported XDG_CONFIG_HOME'
+rm "$bootstrap_home/.config/chezmoi/chezmoi.toml"
+mv "$bootstrap_checkout" "$bootstrap_checkout-real"
+ln -s "$bootstrap_checkout-real" "$bootstrap_checkout"
+expect_failure "$bootstrap_fixture/symlink.err" run_bootstrap_fixture
+assert_file_contains "$bootstrap_fixture/symlink.err" 'symlink'
+rm "$bootstrap_checkout"
+mv "$bootstrap_checkout-real" "$bootstrap_checkout"
+git --git-dir="$bootstrap_remote" tag fixture-tag stable
+mv "$bootstrap_checkout" "$bootstrap_checkout-real"
+expect_failure "$bootstrap_fixture/tag.err" run_bootstrap_fixture --branch fixture-tag
+assert_file_contains "$bootstrap_fixture/tag.err" 'no current branch'
+rm -rf "$bootstrap_checkout"
+mv "$bootstrap_checkout-real" "$bootstrap_checkout"
+bootstrap_brew_order="$(grep -oE '/opt/homebrew/bin/brew|/usr/local/bin/brew' "$bootstrap_dir/install.sh" | head -2)"
+owner_brew_order="$(grep -oE '/opt/homebrew/bin/brew|/usr/local/bin/brew' "$xdg_resolver" | head -2)"
+[[ "$bootstrap_brew_order" == "$owner_brew_order" ]] || fail_test 'Bootstrap Homebrew lookup order differs from the XDG owner'
+brew_fixture="$bootstrap_fixture/brew"
+mkdir -p "$brew_fixture/opt/homebrew/bin" "$brew_fixture/usr/local/bin" "$brew_fixture/path-one" "$brew_fixture/path-two"
+for brew_fixture_file in "$brew_fixture/opt/homebrew/bin/brew" "$brew_fixture/usr/local/bin/brew" "$brew_fixture/path-one/brew" "$brew_fixture/path-two/brew"; do
+  printf '#!/bin/sh\n' >"$brew_fixture_file"
+  chmod +x "$brew_fixture_file"
+done
+awk '/^find_brew\(\)/ { print_it=1 } print_it { print } print_it && /^}/ { exit }' "$bootstrap_dir/install.sh" >"$brew_fixture/installer-function"
+map_smoke_brew_prefixes "$brew_fixture/installer-function" "$brew_fixture" >"$brew_fixture/installer-mapped"
+map_smoke_brew_prefixes "$xdg_resolver" "$brew_fixture" >"$brew_fixture/owner-mapped"
+for brew_scenario in both intel path; do
+  case "$brew_scenario" in
+    intel) chmod -x "$brew_fixture/opt/homebrew/bin/brew" ;;
+    path) chmod -x "$brew_fixture/usr/local/bin/brew" ;;
+  esac
+  installer_brew="$(
+    PATH="$brew_fixture/path-one:$brew_fixture/path-two"
+    # shellcheck source=/dev/null
+    source "$brew_fixture/installer-mapped"
+    find_brew
+  )"
+  owner_brew="$(
+    PATH="$brew_fixture/path-one:$brew_fixture/path-two"
+    # shellcheck source=/dev/null
+    source "$brew_fixture/owner-mapped"
+    oh_my_devenv_brew_command
+  )"
+  [[ "$installer_brew" == "$owner_brew" ]] || fail_test "Homebrew lookup differs for $brew_scenario"
+done

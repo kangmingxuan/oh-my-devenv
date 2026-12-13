@@ -224,6 +224,7 @@ Describe 'PowerShell version floor' {
             'bootstrap/windows/install-agent-clis.ps1'
             'bootstrap/windows/install-shell-completions.ps1'
             'bootstrap/windows/uninstall.ps1'
+            'bootstrap/install.ps1'
         )
         $guard = '\$PSVersionTable\.PSVersion\s+-lt\s+\[version\]\s*[''"](?<floor>\d+(?:\.\d+)+)[''"]'
         $message = '\bPowerShell (?<floor>\d+(?:\.\d+)*) or later\b'

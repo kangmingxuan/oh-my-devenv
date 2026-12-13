@@ -7,6 +7,23 @@ environment variables and flags.
 For the guided first-run story, read [`01-onboarding.md`](01-onboarding.md). For
 copy-paste customization, see [`local-overlay-examples/README.md`](local-overlay-examples/README.md).
 
+## Bootstrap presets
+
+[`presets.tsv`](../bootstrap/manifests/presets.tsv) owns the preset names and
+answers. Presets seed the existing desktop and stack questions on first init;
+they do not create a saved preset or profile setting. Existing chezmoi config
+blocks preset initialization. Use `chezmoi edit-config` and `chezmoi apply` to
+change saved choices.
+
+Run `bash bootstrap/install.sh --help` for the Unix options. Run
+`pwsh -NoProfile -File bootstrap/install.ps1 -Help` for the Windows options.
+Both accept a preset, branch, repository URL, Git author name and email. Use
+`--dry-run` or `-DryRun` to see the selected repository and branch without
+installing packages, cloning, or writing to the home directory. The installer
+checks an existing source checkout's origin, branch, and cleanliness. It
+installs missing bootstrap prerequisites and then delegates to chezmoi hooks.
+On Windows, PowerShell 7.6, WinGet, and OpenSSH must already be available.
+
 ## Bootstrap hooks
 
 `chezmoi apply` runs hooks 00 and 10 before writing managed targets. It then

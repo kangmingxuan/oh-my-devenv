@@ -1240,6 +1240,7 @@ function prompt {{ 'overlay prompt> ' }}
                 }
             }
             Invoke-ScriptAnalyzer -Settings $settings -Path $renderedRoot -Recurse
+            Invoke-ScriptAnalyzer -Settings $settings -Path (Join-Path $source 'bootstrap/install.ps1')
             Invoke-ScriptAnalyzer -Settings $settings -Path (Join-Path $source 'dot_config/oh-my-devenv/powershell') -Recurse
         )
         if ($findings.Count) {

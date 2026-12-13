@@ -17,6 +17,12 @@ versioning and release policy lives in
   Environment checks audit platform-specific overlays for unsafe file types
   and secrets permissions. Unresolved placeholders produce path and line
   warnings.
+- Add Unix and Windows bootstrap entry points and first-init presets. The
+  preset table supplies desktop and stack answers without saving a preset key.
+  Existing chezmoi configurations must be changed with `chezmoi edit-config`.
+  The Windows installer preserves session PATH entries when it adds paths for
+  newly installed prerequisites. Windows presets also support an empty stack
+  inventory.
 
 - Print repair commands from the same installer and manifest paths used by the
   Unix and Windows environment checkers. Unix prints each command once in a

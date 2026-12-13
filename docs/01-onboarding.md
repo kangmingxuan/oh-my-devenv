@@ -21,6 +21,12 @@ Fontconfig rule.
 
 ## Release channels
 
+From a reviewed checkout, use `bootstrap/install.sh` on Unix or
+`bootstrap/install.ps1` with PowerShell 7.6 or later on Windows. Pass a preset
+to seed first-time choices. The installer refuses a preset when a chezmoi config
+already exists. Edit the saved config and apply to change choices later. See
+the [bootstrap reference](02-reference.md#bootstrap-presets) for the options.
+
 Use `stable` for tagged releases or `main` for edge updates. See the
 [release channel guide](02-reference.md#release-channels) to select or switch
 channels.

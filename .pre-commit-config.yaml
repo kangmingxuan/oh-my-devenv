@@ -9,7 +9,7 @@ repos:
     rev: v0.11.0.1
     hooks:
       - id: shellcheck
-        files: ^bootstrap/(scripts|tests)/.*\.sh$
+        files: ^bootstrap/((scripts|tests)/.*\.sh|install\.sh)$
         exclude: ^bootstrap/(scripts/run-smoke-tests\.sh$|tests/smoke/)
         args:
           - -x
