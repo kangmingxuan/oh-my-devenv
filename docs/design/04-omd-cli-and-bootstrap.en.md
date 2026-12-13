@@ -1,6 +1,6 @@
 # omd CLI and bootstrap
 
-Status: accepted. PR 4.3 implements restore. PR 4.4 is pending.
+Status: accepted.
 
 The repository owner approved D1–D6 for Wave 4. PRs 4.1 and 4.2 established the
 overlay and CLI contracts. PR 4.3 adds first-run recovery. PR 4.4 owns the preset

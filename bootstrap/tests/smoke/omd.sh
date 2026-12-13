@@ -295,10 +295,13 @@ STUB
   assert_file_contains "$omd_fixture/stdout" "$launcher"
   [[ -f "$launcher" ]] || fail_test 'preview removed omd'
 
-  omd_hook_state="$omd_fixture/state from scriptEnv"
-  printf '\n[scriptEnv]\nXDG_STATE_HOME = "%s"\n' "$omd_hook_state" >>"$alternate"
+  omd_hook_state="$omd_home/state from scriptEnv"
+  omd_alternate_state="$omd_fixture/alternate state from scriptEnv"
+  printf '\n[scriptEnv]\nXDG_STATE_HOME = "%s"\n' "$omd_alternate_state" >>"$alternate"
   omd_expect 0 --config "$alternate" where
-  assert_file_contains "$omd_fixture/stdout" "backup_root: $omd_hook_state/chezmoi-first-run-backup"
+  assert_file_contains "$omd_fixture/stdout" "backup_root: $omd_alternate_state/chezmoi-first-run-backup"
+  omd_expect 0 --config "$alternate" restore
+  assert_file_contains "$omd_fixture/stdout" "No first-run backups found at $(printf '%q' "$omd_alternate_state/chezmoi-first-run-backup")."
   printf '\n[scriptEnv]\nXDG_STATE_HOME = "%s"\n' "$omd_hook_state" >>"$omd_config"
   mkdir -p "$omd_hook_state/chezmoi-first-run-backup"
   omd_expect 0 uninstall
@@ -341,8 +344,6 @@ STUB
   cp "$unchanged_target" "$first_snapshot$unchanged_target"
   printf 'original different\n' >"$first_snapshot$conflict_target"
   printf 'current different\n' >"$conflict_target"
-  omd_expect 0 --config "$alternate" restore
-  assert_file_contains "$omd_fixture/stdout" 'Summary: restore=1 unchanged=1 conflict=1'
   omd_expect 0 --config "$omd_config" restore
   assert_file_contains "$omd_fixture/stdout" 'Summary: restore=1 unchanged=1 conflict=1'
   assert_file_contains "$omd_fixture/stdout" "restore $first_stamp --apply"
