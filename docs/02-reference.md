@@ -62,7 +62,7 @@ is the source of truth for exact packages and pinned versions.
 | System packages | Homebrew (macOS) | [`bootstrap/manifests/system/Brewfile`](../bootstrap/manifests/system/Brewfile) | the same CLI set plus yq, gnupg, pinentry-mac, and gh |
 | System packages | `pacman` (Arch families) | [`bootstrap/manifests/system/pacman-packages.txt`](../bootstrap/manifests/system/pacman-packages.txt) | Arch names such as base-devel, pkgconf, and fd |
 | System packages | WinGet (native Windows) | [`bootstrap/manifests/system/winget-packages.json`](../bootstrap/manifests/system/winget-packages.json) | Git, GitHub CLI, ripgrep, jq, Oh My Posh, fzf, and zoxide |
-| Desktop assets | Homebrew (macOS) | [`bootstrap/manifests/desktop/Brewfile`](../bootstrap/manifests/desktop/Brewfile) | Ghostty, Maple Mono NF CN, and OrbStack |
+| Desktop assets | Homebrew (macOS) | [`bootstrap/manifests/desktop/Brewfile`](../bootstrap/manifests/desktop/Brewfile) | Ghostty and Maple Mono NF CN |
 | Desktop packages | `pacman` (Arch Linux outside WSL) | [`bootstrap/manifests/desktop/pacman-packages.txt`](../bootstrap/manifests/desktop/pacman-packages.txt) | Ghostty and Fontconfig |
 | Desktop packages | WinGet (native Windows) | [`bootstrap/manifests/desktop/winget-packages.json`](../bootstrap/manifests/desktop/winget-packages.json) | PowerToys |
 | Desktop terminal | `apt` + managed config (Ubuntu 26.04+) | [`bootstrap/manifests/desktop/apt-packages.txt`](../bootstrap/manifests/desktop/apt-packages.txt) | Ghostty, Fontconfig support, and a Ghostty-specific font-discovery workaround |
@@ -91,9 +91,7 @@ The `Install desktop baseline` prompt sets the saved `desktopBaseline` choice.
 It selects the platform bundle installed by hook 22. See the
 [desktop manifests](../bootstrap/manifests/desktop/) for exact contents.
 
-- macOS includes Ghostty, Maple Mono NF CN, and OrbStack. Complete OrbStack's
-  first-launch setup separately. Freelance, business, and professional use
-  requires a paid [OrbStack license](https://docs.orbstack.dev/licensing).
+- macOS includes Ghostty and Maple Mono NF CN.
 - Arch Linux and Ubuntu 26.04+ outside WSL include Ghostty and Maple Mono NF
   CN. A `microsoft` kernel excludes desktop assets, even when WSLg sets `DISPLAY`.
 - Native Windows includes PowerToys, Maple Mono NF CN, and a managed Windows

@@ -207,10 +207,8 @@ unique through `typeset -U`.
 
 ## Optional Vendor Integrations
 
-Vendor-specific shell and SSH integration stays in local overlays. JetBrains
-Toolbox users and macOS desktop-baseline users who want OrbStack's shell or SSH
-integration should create these overlays; the shared templates do not detect or
-initialize either application.
+Vendor-specific shell integration stays in local overlays. The shared templates
+do not detect or initialize JetBrains Toolbox.
 
 To expose JetBrains Toolbox launchers, add the path for your platform to
 `$XDG_CONFIG_HOME/oh-my-devenv/env.sh`:
@@ -227,24 +225,7 @@ fi
 unset toolbox_scripts
 ```
 
-For OrbStack PATH and completion initialization, add this guarded Zsh source to
-the same `env.sh`. It runs before oh-my-zsh initializes completions and remains
-safe when Bash reads the file:
-
-```bash
-if [[ -n "${ZSH_VERSION:-}" && -f "$HOME/.orbstack/shell/init.zsh" ]]; then
-  source "$HOME/.orbstack/shell/init.zsh"
-fi
-```
-
-Keep its SSH integration in a user-owned drop-in such as
-`~/.ssh/config.d/orbstack.conf`:
-
-```sshconfig
-Include ~/.orbstack/ssh/conf*
-```
-
-These files are protected by the canonical overlay inventory and remain outside
+This overlay is protected by the canonical overlay inventory and remains outside
 chezmoi ownership.
 
 ## Automation Tokens

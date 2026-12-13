@@ -12,14 +12,21 @@ versioning and release policy lives in
 - Print repair commands from the same installer and manifest paths used by the
   Unix and Windows environment checkers. Unix prints each command once in a
   numbered summary. Both checkers leave repair execution to the operator.
+- Document unattended initialization for a minimal server and exercise its
+  public prompt options in smoke tests and an Ubuntu apply round trip.
+- Check for OpenSSH and the architecture-matched Microsoft Visual C++ 2015+
+  Redistributable before Windows apply writes managed files. Enable the Windows
+  OpenSSH Client or put an existing `ssh` on PATH. Ask the device administrator
+  to install or repair the redistributable at machine scope if Hook 00 cannot
+  load it. Ensure the native `pwsh` that matches the Windows architecture is
+  first on PATH when you run chezmoi.
 
-### Fixed
+### Removed
 
-- Keep Unix repair commands usable when the caller's PATH omits managed tool
-  directories. Restore a missing `oh-my-zsh.sh` from an existing Git clone while
-  preserving other local changes.
-- Rebuild selected uv tools when running the suggested repair on Unix or Windows,
-  including tools at the expected version with missing launchers.
+- Remove OrbStack from the macOS desktop baseline in
+  `bootstrap/manifests/desktop/Brewfile`. Existing installations remain in place.
+  This Brewfile change reruns Hook 22 once on macOS machines with the desktop
+  baseline selected.
 
 ## [0.14.0] - 2026-12-13
 

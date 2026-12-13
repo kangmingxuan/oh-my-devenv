@@ -247,7 +247,7 @@ mise 只为 `idiomatic_version_file_enable_tools` 中列出的工具读取原生
 
 ## 9. 待定问题
 
-- CI 是否加一个 `stacks.go = false` 的 Linux apply 作业？第 7 节计划用桩测试切换时的 hook 行为。Go 构建缓存步骤现在只检查事件类型，所以关闭状态的作业还需要一个感知栈的缓存条件。
+- 已由 `apply-linux-minimal` 解决。该作业在 Ubuntu 上关闭桌面基线和全部工具栈，执行应用、检查、重新应用、卸载和恢复。它通过公开的 prompt 选项初始化，并跳过 Go 构建缓存步骤。
 
 ## 10. 阶段 2 设计
 

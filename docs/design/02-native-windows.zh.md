@@ -58,7 +58,7 @@ PR #67 合并后，用户于 2026-11-22 批准阶段 5。Claude 在授权范围�
 ### 非目标
 
 - 在 Windows 上使用 Bash、Zsh 或 oh-my-zsh，包括把 Git Bash、MSYS2、Cygwin 作为本仓库 Bash 脚本的运行环境。
-- Windows 上的 Ghostty 和 OrbStack。
+- Windows 上的 Ghostty。
 - WSL 本身、Docker 或容器运行时的安装配置。
 - Windows PowerShell 5.1。
 - 需要管理员提权的 hook。优先使用用户级安装。

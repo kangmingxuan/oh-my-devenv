@@ -44,12 +44,16 @@
     <td valign="top"><strong>Secrets stay local</strong><br>Credentials, private hosts, and machine-only values live in local overlays, so the public baseline is safe to clone.</td>
   </tr>
   <tr>
-    <td valign="top"><strong>Optional desktop baseline</strong><br>Maple Mono NF CN on every desktop-baseline platform. Ghostty on macOS and supported Linux, plus OrbStack on macOS. PowerToys and Windows Terminal settings on Windows. You choose it once at first run.</td>
+    <td valign="top"><strong>Optional desktop baseline</strong><br>Maple Mono NF CN on every desktop-baseline platform. Ghostty on macOS and supported Linux. PowerToys and Windows Terminal settings on Windows. You choose it once at first run.</td>
     <td valign="top"><strong>Backed up and removable</strong><br>The first apply backs up the contents of existing files at managed paths. An uninstall script previews the files and directories it can remove, then removes them on confirmation.</td>
   </tr>
 </table>
 
 ## Quick start
+
+- **Clean workstation** → Follow the platform steps below with `--branch stable`.
+- **Existing dotfiles** → [Safe to try](#safe-to-try). Run `chezmoi init --branch stable` with the repository URL, then inspect `chezmoi diff` before you apply.
+- **Headless VM, SSH session, or unattended server** → [Unattended init](#unattended-init).
 
 ### macOS and Linux
 
@@ -177,6 +181,22 @@ Building Linux software on Windows? Apply the macOS and Linux steps inside an
 Ubuntu WSL distribution instead. See
 [Native Windows and WSL](docs/01-onboarding.md#native-windows-and-wsl) to pick
 the right one.
+
+### Unattended init
+
+Install the prerequisites for your platform. Replace `<name>` and `<email>`
+with your Git author details. On a fresh host, run this command to initialize
+the minimal server configuration with stdin closed:
+
+```bash
+chezmoi init --no-tty --branch stable \
+  --promptString 'Git author name=<name>,Git author email address=<email>' \
+  --promptBool 'Install desktop baseline=false,Install Go toolchain stack=false,Install Node.js toolchain stack=false,Install Python tools stack=false,Install AI agent CLI stack=false' \
+  https://github.com/kangmingxuan/oh-my-devenv.git </dev/null
+```
+
+Change the answer for any stack you need to `true`. Review `chezmoi diff`, then
+run `chezmoi apply` to install the selected baseline.
 
 ## Safe to try
 
