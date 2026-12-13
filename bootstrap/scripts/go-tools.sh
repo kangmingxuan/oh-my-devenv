@@ -14,7 +14,7 @@ resolve_mise_go() {
 
 resolve_go_bin_dir() (
   local go_executable="$1" go_bin_dir="" go_path=""
-  unset GOROOT
+  unset GOFLAGS GOROOT
   export GOTOOLCHAIN=local
   cd / || return 1
 
@@ -33,6 +33,19 @@ resolve_go_bin_dir() (
     go_bin_dir="${go_path%/}/bin"
   fi
   printf '%s\n' "$go_bin_dir"
+)
+
+resolve_go_env_var() (
+  local go_executable="$1" env_var="$2" value=""
+  unset GOFLAGS GOROOT
+  cd / || return 1
+
+  if ! value="$(GOTOOLCHAIN=local capture_probe "$go_executable" env "$env_var")" ||
+    [[ "$value" != *[![:space:]]* || "$value" == *$'\n'* || "$value" == *$'\r'* ]]; then
+    log_error "could not resolve a single value with 'go env $env_var'" "$value"
+    return 1
+  fi
+  printf '%s\n' "$value"
 )
 
 # Prepare the hook PATH for callers that run Go-installed tools.
@@ -78,4 +91,21 @@ go_tool_version() {
   fi
 
   printf '%s\n' "$version"
+}
+
+# Use the resolved toolchain and the default text build-info format.
+read_go_tool_build_info() (
+  unset GOFLAGS GOROOT
+  GOTOOLCHAIN=local capture_probe "$1" version -m "$2"
+)
+
+go_tool_build_metadata() {
+  awk -F '\t' '
+    /^\tpath\t/ { paths++; if (NF == 3) path = $3 }
+    /^\tmod\t/ { modules++; if ($3 != "") version = $4 }
+    END {
+      if (paths != 1 || modules != 1 || path == "" || version == "") exit 1
+      print path "\t" version
+    }
+  '
 }

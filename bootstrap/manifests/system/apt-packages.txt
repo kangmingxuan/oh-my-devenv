@@ -9,10 +9,13 @@ build-essential
 pkg-config
 
 # CLI
+gh
 tmux
 jq
 ripgrep
 fzf
+zoxide
+nano
 direnv
 fd-find
 bat

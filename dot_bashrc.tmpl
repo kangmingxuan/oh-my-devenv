@@ -90,6 +90,11 @@ if command -v fzf >/dev/null 2>&1; then
 fi
 {{- end }}
 
+# Initialize zoxide when it is available.
+if command -v zoxide >/dev/null 2>&1; then
+  eval "$(zoxide init bash)"
+fi
+
 # Set GPG_TTY for GPG agent to work properly in terminal.
 if [[ -t 0 ]]; then
   GPG_TTY="$(tty)"

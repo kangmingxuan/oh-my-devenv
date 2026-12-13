@@ -394,6 +394,51 @@ assert_file_contains "$tmp_dir/dot_bashrc" "[[ -f \"$shared_secrets_literal\" ]]
 assert_file_contains "$tmp_dir/dot_bashrc" "if [[ -f \"$bash_overlay_literal\" ]]; then"
 assert_file_contains "$tmp_dir/dot_bashrc" "source \"$bash_overlay_literal\""
 
+# Exercise guarded zoxide initialization in both interactive shells with a stub.
+zoxide_bin="$tmp_dir/zoxide-bin"
+zoxide_home="$tmp_dir/zoxide-home"
+mkdir -p "$zoxide_bin" "$zoxide_home"
+cat >"$zoxide_bin/zoxide" <<'EOF'
+#!/bin/sh
+printf '%s\n' "$*" >>"$ZOXIDE_FIXTURE_LOG"
+printf 'ZOXIDE_FIXTURE_LOADED=yes\n'
+EOF
+chmod +x "$zoxide_bin/zoxide"
+# Bash can invoke dircolors when /usr/bin/dircolors exists on the host.
+printf '#!/bin/sh\nexit 0\n' >"$zoxide_bin/dircolors"
+chmod +x "$zoxide_bin/dircolors"
+for zoxide_shell in bash zsh; do
+  zoxide_shell_path="$(command -v "$zoxide_shell")"
+  zoxide_log="$tmp_dir/zoxide-$zoxide_shell.log"
+  zoxide_rc="$tmp_dir/dot_${zoxide_shell}rc"
+  if [[ "$zoxide_shell" == zsh ]]; then
+    # shellcheck disable=SC2016
+    zoxide_command='oh_my_devenv_oh_my_zsh_dir() { print -r -- "$HOME/missing"; }; source "$1"; print -r -- "${ZOXIDE_FIXTURE_LOADED:-missing}"'
+    zoxide_result="$(env -i HOME="$zoxide_home" ZDOTDIR="$zoxide_home" PATH="$zoxide_bin" \
+      XDG_CONFIG_HOME="$zoxide_home/.config" XDG_DATA_HOME="$zoxide_home/.local/share" \
+      ZOXIDE_FIXTURE_LOG="$zoxide_log" "$zoxide_shell_path" -f -i -c "$zoxide_command" _ "$zoxide_rc" </dev/null 2>/dev/null)"
+  else
+    # shellcheck disable=SC2016
+    zoxide_command='source "$1"; printf "%s\n" "${ZOXIDE_FIXTURE_LOADED:-missing}"'
+    zoxide_result="$(env -i HOME="$zoxide_home" PATH="$zoxide_bin" TERM=dumb \
+      XDG_CONFIG_HOME="$zoxide_home/.config" ZOXIDE_FIXTURE_LOG="$zoxide_log" \
+      "$zoxide_shell_path" --noprofile --norc -i -c "$zoxide_command" _ "$zoxide_rc" </dev/null 2>/dev/null)"
+  fi
+  [[ "$zoxide_result" == yes && "$(cat "$zoxide_log")" == "init $zoxide_shell" ]] \
+    || fail_test "$zoxide_shell did not initialize zoxide once"
+done
+zoxide_noninteractive_log="$tmp_dir/zoxide-noninteractive.log"
+zoxide_bash_path="$(command -v bash)"
+# shellcheck disable=SC2016
+zoxide_noninteractive_result="$(env -i HOME="$zoxide_home" PATH="$zoxide_bin" \
+  ZOXIDE_FIXTURE_LOG="$zoxide_noninteractive_log" "$zoxide_bash_path" --noprofile --norc -c \
+  'source "$1"; printf "%s\n" "${ZOXIDE_FIXTURE_LOADED:-skipped}"' _ "$tmp_dir/dot_bashrc" </dev/null)"
+[[ "$zoxide_noninteractive_result" == skipped && ! -e "$zoxide_noninteractive_log" ]] \
+  || fail_test 'non-interactive bash initialized zoxide'
+if grep -Eq '^[[:space:]]+z[[:space:]]*$' "$tmp_dir/dot_zshrc"; then
+  fail_test 'oh-my-zsh z plugin conflicts with zoxide'
+fi
+
 assert_file_contains "$tmp_dir/env.bash" "$xdg_source_literal"
 assert_file_contains "$tmp_dir/env.bash" "oh_my_devenv_setup_xdg_dirs"
 assert_file_contains "$tmp_dir/env.bash" "oh_my_devenv_source_env_file"
@@ -1036,6 +1081,24 @@ hook_platforms=(
   "unsupported|$unsupported_chezmoi_data"
 )
 gitconfig_portable_reference=''
+ssh_shared_settings="$tmp_dir/ssh-shared-settings"
+ssh_unix_settings="$tmp_dir/ssh-unix-settings"
+: >"$ssh_shared_settings"
+: >"$ssh_unix_settings"
+awk -v shared="$ssh_shared_settings" -v unix="$ssh_unix_settings" '
+  /^Host \*$/ { host++; in_host = 1; next }
+  !in_host || /^[[:space:]]*(#|$)/ { next }
+  /^\{\{- if ne \.chezmoi\.os "windows" \}\}$/ { blocks++; in_unix = 1; next }
+  /^\{\{- end \}\}$/ { if (!in_unix) exit 1; in_unix = 0; next }
+  /\{\{|^[^[:space:]]/ { exit 1 }
+  {
+    if ($1 !~ /^[[:alnum:]]+$/ || NF < 2) exit 1
+    if (in_unix) { print > unix; unix_count++ }
+    else { print > shared; shared_count++ }
+  }
+  END { if (host != 1 || blocks != 1 || in_unix || !shared_count || !unix_count) exit 1 }
+' "$repo_root/private_dot_ssh/private_config.tmpl" \
+  || fail_test 'SSH config template has an unsupported global policy structure'
 for hook_platform in "${hook_platforms[@]}" "windows|$windows_chezmoi_data"; do
   hook_platform_name="${hook_platform%%|*}"
   platform_data="${hook_platform#*|}"
@@ -1178,6 +1241,26 @@ for hook_platform in "${hook_platforms[@]}" "windows|$windows_chezmoi_data"; do
   grep -Fxq "$ssh_include_literal" "$tmp_dir/$hook_platform_name-private_config" \
     || fail_test "SSH config does not use the inventory include: $ssh_include_literal"
 
+  ssh_render="$tmp_dir/$hook_platform_name-private_config"
+  while IFS= read -r ssh_setting; do
+    grep -Fxq "$ssh_setting" "$ssh_render" \
+      || fail_test "$hook_platform_name SSH config lacks $ssh_setting"
+  done <"$ssh_shared_settings"
+  if grep -Eq '^[[:space:]]*IdentitiesOnly[[:space:]]+' "$ssh_render"; then
+    fail_test "$hook_platform_name SSH config must not set IdentitiesOnly globally"
+  fi
+  while IFS= read -r ssh_setting; do
+    if [[ "$hook_platform_name" == windows ]]; then
+      ssh_option="$(awk '{print $1}' <<<"$ssh_setting")"
+      if grep -Eiq "^[[:space:]]*${ssh_option}[[:space:]]+" "$ssh_render"; then
+        fail_test "$hook_platform_name SSH config must not set $ssh_option"
+      fi
+    else
+      grep -Fxq "$ssh_setting" "$ssh_render" \
+        || fail_test "$hook_platform_name SSH config lacks $ssh_setting"
+    fi
+  done <"$ssh_unix_settings"
+
   managed_platform="$(chezmoi --source="$repo_root" --destination="$HOME" \
     --override-data-file "$tmp_data_file" --override-data "$platform_override" managed --format=)"
   if [[ "$hook_platform_name" == windows ]]; then
@@ -1192,10 +1275,6 @@ for hook_platform in "${hook_platforms[@]}" "windows|$windows_chezmoi_data"; do
     windows_dispatch="$(chezmoi --source="$repo_root" --override-data "$platform_override" \
       execute-template '{{ includeTemplate "system-package-manager" . }} {{ includeTemplate "desktop-platform-supported" . }}')"
     [[ "$windows_dispatch" == 'winget true' ]] || fail_test "unexpected Windows dispatch: $windows_dispatch"
-    assert_file_contains "$tmp_dir/windows-private_config" 'IdentitiesOnly yes'
-    for ssh_option in ControlMaster ControlPath ControlPersist; do
-      assert_file_not_contains "$tmp_dir/windows-private_config" "$ssh_option"
-    done
     grep -Fxq '.config/oh-my-devenv/powershell/profile.ps1' <<<"$managed_platform" \
       || fail_test 'Windows does not manage the PowerShell profile body'
     windows_prompt_themes=("$repo_root"/dot_config/oh-my-devenv/powershell/*.omp.json)
@@ -1541,19 +1620,36 @@ fi
 printf '%s\n' "$*" >>"$HOME/go.calls"
 case "$*" in
   'env GOBIN')
-    [[ "$PWD" == / && "$GOTOOLCHAIN" == local ]] || exit 1
+    [[ "$PWD" == / && "$GOTOOLCHAIN" == local && ! ${GOFLAGS+x} ]] || exit 1
     case "${GO_QUERY_FIXTURE:-explicit}" in
       explicit) printf '%s\n' "$HOME/install tools" ;;
       failure) printf 'fixture GOBIN query failed\n' >&2; exit 7 ;;
     esac
     ;;
   'env GOPATH')
-    [[ "$PWD" == / && "$GOTOOLCHAIN" == local ]] || exit 1
+    [[ "$PWD" == / && "$GOTOOLCHAIN" == local && ! ${GOFLAGS+x} ]] || exit 1
     if [[ "$GO_QUERY_FIXTURE" == gopath-failure ]]; then
       printf 'fixture GOPATH query failed\n' >&2
       exit 7
     fi
     printf '%s\n' "$HOME/first Go path:$HOME/second Go path"
+    ;;
+  'env GOVERSION')
+    [[ "$PWD" == / && "$GOTOOLCHAIN" == local && ! ${GOFLAGS+x} ]] || exit 1
+    printf '%s\n' "${GOVERSION-go1.99.0}"
+    ;;
+  'env GOOS')
+    [[ "$PWD" == / && "$GOTOOLCHAIN" == local && ! ${GOFLAGS+x} ]] || exit 1
+    printf '%s\n' "${GOOS-darwin}"
+    ;;
+  'env GOARCH')
+    [[ "$PWD" == / && "$GOTOOLCHAIN" == local && ! ${GOFLAGS+x} ]] || exit 1
+    printf '%s\n' "${GOARCH-arm64}"
+    ;;
+  'version -m '*)
+    [[ "$GOTOOLCHAIN" == local && ! ${GOFLAGS+x} && "$3" == "$HOME/install tools/fixture" ]] || exit 1
+    cat "$HOME/go.build-info"
+    exit "${GO_BUILD_INFO_STATUS:-0}"
     ;;
   *)
     printf 'stub go: %s\n' "$*"
@@ -1575,13 +1671,85 @@ for path_go in old-go selected-go; do
     || fail_test 'Go installer did not create the directory from go env GOBIN'
   [[ "$(grep -Fxc 'env GOBIN' "$installer_fixture/home/go.calls")" == 1 ]] \
     || fail_test 'Go installer must query the selected Go for GOBIN once'
+  assert_file_not_contains "$installer_fixture/home/go.calls" 'version -m '
+done
+go_fixture_home="$installer_fixture/home"
+go_fixture_binary="$go_fixture_home/install tools/fixture"
+go_fixture_spec='example.com/fixture@v1.2.3'
+ln -s "$(command -v cat)" "$installer_fixture/bin/cat"
+touch "$go_fixture_binary"
+for go_case in current toolchain version path os arch missing-os missing-arch duplicate-os duplicate-arch \
+  unreadable duplicate-path duplicate-module non-executable; do
+  fixture_toolchain='go1.99.0'
+  fixture_version='v1.2.3'
+  fixture_import='example.com/fixture'
+  fixture_os=darwin
+  fixture_arch=arm64
+  fixture_status=0
+  chmod +x "$go_fixture_binary"
+  case "$go_case" in
+    toolchain) fixture_toolchain='go1.98.0' ;;
+    version) fixture_version='v1.2.2' ;;
+    path) fixture_import='example.com/other' ;;
+    os) fixture_os=linux ;;
+    arch) fixture_arch=amd64 ;;
+    unreadable) fixture_status=1 ;;
+    non-executable) chmod -x "$go_fixture_binary" ;;
+  esac
+  {
+    printf '%s: %s\n\tpath\t%s\n\tmod\texample.com/fixture\t%s\th1:fixture\n' \
+      "$go_fixture_binary" "$fixture_toolchain" "$fixture_import" "$fixture_version"
+    if [[ "$go_case" != missing-os ]]; then
+      printf '\tbuild\tGOOS=%s\n' "$fixture_os"
+    fi
+    if [[ "$go_case" != missing-arch ]]; then
+      printf '\tbuild\tGOARCH=%s\n' "$fixture_arch"
+    fi
+    case "$go_case" in
+      duplicate-os) printf '\tbuild\tGOOS=%s\n' "$fixture_os" ;;
+      duplicate-arch) printf '\tbuild\tGOARCH=%s\n' "$fixture_arch" ;;
+      duplicate-path) printf '\tpath\texample.com/other\n' ;;
+      duplicate-module) printf '\tmod\texample.com/other\tv1.2.2\n' ;;
+    esac
+  } >"$go_fixture_home/go.build-info"
+  : >"$go_fixture_home/go.calls"
+  env -i PATH="$installer_fixture/bin" HOME="$go_fixture_home" NO_COLOR=1 \
+    GOFLAGS=-json GOROOT=/stale-go GOTOOLCHAIN=auto GO_BUILD_INFO_STATUS="$fixture_status" \
+    bash "$script_dir/install-go-tools.sh" "$installer_fixture/go.txt" >"$installer_fixture/go.out" 2>&1 \
+    || fail_test "Go installer failed for $go_case: $(<"$installer_fixture/go.out")"
+  for fixture_go_key in GOVERSION GOOS GOARCH; do
+    [[ "$(grep -Fxc "env $fixture_go_key" "$go_fixture_home/go.calls")" == 1 ]] \
+      || fail_test "Go installer must query the selected Go for $fixture_go_key once"
+  done
+  if [[ "$go_case" == non-executable ]]; then
+    assert_file_not_contains "$go_fixture_home/go.calls" 'version -m '
+  else
+    assert_file_contains "$go_fixture_home/go.calls" "version -m $go_fixture_binary"
+  fi
+  if [[ "$go_case" == current ]]; then
+    assert_file_contains "$installer_fixture/go.out" "$go_fixture_spec is already up to date (go1.99.0)"
+    assert_file_not_contains "$go_fixture_home/go.calls" "install $go_fixture_spec"
+  else
+    assert_file_contains "$go_fixture_home/go.calls" "install $go_fixture_spec"
+    assert_file_not_contains "$installer_fixture/go.out" 'is already up to date'
+  fi
+done
+for fixture_go_key in GOVERSION GOOS GOARCH; do
+  for fixture_go_value in '' $'first\nsecond'; do
+    : >"$go_fixture_home/go.calls"
+    expect_failure "$installer_fixture/go.err" env -i PATH="$installer_fixture/bin" HOME="$go_fixture_home" \
+      NO_COLOR=1 "$fixture_go_key=$fixture_go_value" \
+      bash "$script_dir/install-go-tools.sh" "$installer_fixture/go.txt"
+    assert_file_contains "$installer_fixture/go.err" "could not resolve a single value with 'go env $fixture_go_key'"
+    assert_file_not_contains "$go_fixture_home/go.calls" 'install '
+  done
 done
 expect_failure "$installer_fixture/go.err" env -i PATH="$installer_fixture/bin" \
   HOME="$installer_fixture/home" NO_COLOR=1 GO_EXECUTABLE_FIXTURE="$installer_fixture/selected-go/bin" \
   bash "$script_dir/install-go-tools.sh" "$installer_fixture/go.txt"
 assert_file_contains "$installer_fixture/go.err" "could not resolve the mise-selected Go"
 : >"$installer_fixture/home/go.calls"
-env -i PATH="$installer_fixture/bin" HOME="$installer_fixture/home" NO_COLOR=1 GO_QUERY_FIXTURE=empty \
+env -i PATH="$installer_fixture/bin" HOME="$installer_fixture/home" NO_COLOR=1 GO_QUERY_FIXTURE=empty GOFLAGS=-json \
   bash "$script_dir/install-go-tools.sh" "$installer_fixture/go.txt" >"$installer_fixture/go.out" 2>&1 \
   || fail_test "Go installer failed when GOBIN was empty: $(<"$installer_fixture/go.out")"
 assert_file_contains "$installer_fixture/go.out" 'stub go: install example.com/fixture@v1.2.3'

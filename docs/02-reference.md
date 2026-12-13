@@ -33,6 +33,11 @@ See the [native Windows design](design/02-native-windows.en.md)
 and the [optional stacks design](design/03-optional-stacks.en.md) for platform
 and installer details.
 
+Hook 50 checks an installed Go tool's command path, module version, Go
+toolchain version, and target architecture. On Unix, it also checks the
+target OS. On Windows, it checks the required Delve build tag on ARM64.
+The installer keeps the tool when all applicable checks pass.
+
 Hook 60 delegates to `bootstrap/scripts/check.sh` on Unix and
 `bootstrap/windows/check.ps1` on Windows. Both print **`All checks passed.`**
 and core tool versions on success.
@@ -58,10 +63,10 @@ is the source of truth for exact packages and pinned versions.
 
 | Layer | Installed by | Manifest | Includes |
 |-------|--------------|----------|----------|
-| System packages | `apt` (Debian / Ubuntu) | [`bootstrap/manifests/system/apt-packages.txt`](../bootstrap/manifests/system/apt-packages.txt) | git, curl, wget, zsh, tmux, jq, ripgrep, fzf, direnv, fd-find, bat, tree, zip, unzip, shellcheck, shfmt, build-essential, pkg-config |
-| System packages | Homebrew (macOS) | [`bootstrap/manifests/system/Brewfile`](../bootstrap/manifests/system/Brewfile) | the same CLI set plus yq, gnupg, pinentry-mac, and gh |
-| System packages | `pacman` (Arch families) | [`bootstrap/manifests/system/pacman-packages.txt`](../bootstrap/manifests/system/pacman-packages.txt) | Arch names such as base-devel, pkgconf, and fd |
-| System packages | WinGet (native Windows) | [`bootstrap/manifests/system/winget-packages.json`](../bootstrap/manifests/system/winget-packages.json) | Git, GitHub CLI, ripgrep, jq, Oh My Posh, fzf, and zoxide |
+| System packages | `apt` (Debian / Ubuntu) | [`bootstrap/manifests/system/apt-packages.txt`](../bootstrap/manifests/system/apt-packages.txt) | git, curl, wget, zsh, tmux, jq, ripgrep, fzf, zoxide, gh, nano, direnv, fd-find, bat, tree, zip, unzip, shellcheck, shfmt, build-essential, pkg-config |
+| System packages | Homebrew (macOS) | [`bootstrap/manifests/system/Brewfile`](../bootstrap/manifests/system/Brewfile) | CLI tools including gh and zoxide, plus yq, gnupg, and pinentry-mac |
+| System packages | `pacman` (Arch families) | [`bootstrap/manifests/system/pacman-packages.txt`](../bootstrap/manifests/system/pacman-packages.txt) | CLI tools including github-cli, zoxide, and nano; Arch names include base-devel, pkgconf, and fd |
+| System packages | WinGet (native Windows) | [`bootstrap/manifests/system/winget-packages.json`](../bootstrap/manifests/system/winget-packages.json) | Git, GitHub CLI, ripgrep, jq, bat, fd, Oh My Posh, fzf, and zoxide |
 | Desktop assets | Homebrew (macOS) | [`bootstrap/manifests/desktop/Brewfile`](../bootstrap/manifests/desktop/Brewfile) | Ghostty and Maple Mono NF CN |
 | Desktop packages | `pacman` (Arch Linux outside WSL) | [`bootstrap/manifests/desktop/pacman-packages.txt`](../bootstrap/manifests/desktop/pacman-packages.txt) | Ghostty and Fontconfig |
 | Desktop packages | WinGet (native Windows) | [`bootstrap/manifests/desktop/winget-packages.json`](../bootstrap/manifests/desktop/winget-packages.json) | PowerToys |
@@ -73,6 +78,10 @@ is the source of truth for exact packages and pinned versions.
 | Shell assets | git clone | [`bootstrap/manifests/shell/oh-my-zsh-plugins.txt`](../bootstrap/manifests/shell/oh-my-zsh-plugins.txt) | oh-my-zsh + zsh-autosuggestions, zsh-completions, zsh-syntax-highlighting |
 | Agent CLIs and Herdr GUI | Hook 51, official vendor installers | [`bootstrap/manifests/ecosystem/agent-clis.txt`](../bootstrap/manifests/ecosystem/agent-clis.txt) | Codex CLI, Claude Code, Antigravity CLI, and `herdr-core` with agents enabled. The `herdr-app` row also requires a supported desktop selection. See the architecture exceptions below. |
 | Shell completions | native assets or CLI generators | [`bootstrap/manifests/shell/completions.txt`](../bootstrap/manifests/shell/completions.txt) | Bash and Zsh on Linux, Zsh on macOS, and PowerShell on Windows. An optional tab-separated stack column limits a row to that stack. |
+
+Linux installs nano as a terminal editor. The baseline does not set `EDITOR`;
+you can select an editor in your local environment. Unix interactive shells
+initialize zoxide when it is available, providing `z` and `zi`.
 
 All stacks are enabled by default. See the onboarding guide for
 [Go](01-onboarding.md#go-toolchain-stack),
@@ -353,7 +362,7 @@ ignore inherited `ZSH` and `ZSH_CUSTOM` values.
 
 | Variable | Default | Effect |
 |----------|---------|--------|
-| `DOTFILES_FORCE_REINSTALL=1` | off | Skip the idempotency probe and rebuild the installed uv tools. Go tools are always reinstalled when their hook runs. |
+| `DOTFILES_FORCE_REINSTALL=1` | off | Skip the uv tool checks and rebuild the installed uv tools. |
 
 ### mise
 

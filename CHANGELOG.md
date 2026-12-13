@@ -12,6 +12,9 @@ versioning and release policy lives in
 - Print repair commands from the same installer and manifest paths used by the
   Unix and Windows environment checkers. Unix prints each command once in a
   numbered summary. Both checkers leave repair execution to the operator.
+- Install GitHub CLI and zoxide on Linux, zoxide on macOS, bat and fd on
+  Windows, and nano on Linux. Interactive Unix shells initialize zoxide when
+  available. The system manifest changes rerun Hook 20 once on each platform.
 - Document unattended initialization for a minimal server and exercise its
   public prompt options in smoke tests and an Ubuntu apply round trip.
 - Check for OpenSSH and the architecture-matched Microsoft Visual C++ 2015+
@@ -27,6 +30,19 @@ versioning and release policy lives in
   `bootstrap/manifests/desktop/Brewfile`. Existing installations remain in place.
   This Brewfile change reruns Hook 22 once on macOS machines with the desktop
   baseline selected.
+
+### Changed
+
+- Use the SSH agent default identity selection. Set `IdentityFile` and
+  `IdentitiesOnly yes` per host in local SSH drop-ins when needed. Disable
+  agent forwarding by default, set a three-probe server keepalive limit, and
+  use `~/.ssh/cm-%C` for Unix connection multiplexing. The Zsh `z` command
+  now comes from zoxide instead of the oh-my-zsh `z` plugin.
+- Skip installed Go tools whose package path, pinned module version, Go
+  toolchain version, and target architecture match. Unix also checks the
+  target OS. Windows checks the required Delve build tag on ARM64.
+  This update reruns hook 50 once on Windows and on Unix with Go enabled.
+  On Unix, it also reruns hook 51 when both Go and agents are enabled.
 
 ## [0.14.0] - 2026-12-13
 
