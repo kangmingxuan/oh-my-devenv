@@ -577,7 +577,21 @@ review description.
 
 ## Disposable environment reset
 
-Use `bootstrap/scripts/uninstall.sh` when you need to tear down **only** what
+Run `omd uninstall` to preview baseline removal on Unix or native Windows.
+Review the candidate paths, then run `omd uninstall --confirm` to remove them.
+A successful removal deletes the deployed `omd` launcher files. To run another
+preview after removal, use the uninstaller directly from the retained checkout.
+
+On Unix, use the default configuration selected by chezmoi for your home
+directory. On Windows, put `--config <path>` before the subcommand to select a
+specific config that targets your home directory. For another destination, run
+`bootstrap/windows/uninstall.ps1` with `-Destination` and `-ProfilePath`.
+With `-Apply`, also pass the apply configuration with `-Config` and a backup
+directory with `-BackupRoot`. Reuse the fixture's registry and state file with
+`-RegistryPath` and `-StatePath`. Windows requires a verified profile backup and
+rejects `--no-backup`.
+
+Run `bootstrap/scripts/uninstall.sh` directly on Unix when you need to tear down only what
 this baseline's `chezmoi apply` put on disk — for example a throwaway Linux
 container, a CI scratch image, or a VM you are about to re-image. The script is
 intentionally narrow: it does **not** remove apt/Homebrew packages, mise shims,
@@ -602,10 +616,11 @@ files and use the removal command from the uninstall preview.
 
 On Windows, uninstall keeps agent binaries and vendor-specific `Path` entries.
 If the baseline added and recorded `%USERPROFILE%\.local\bin`, uninstall
-keeps the user `Path` entry and its ownership record while the directory is
-non-empty. Uninstall removes one exact occurrence when the directory is empty
-or absent. Pass `-RemoveNonEmptyBinPath` to remove the recorded entry even when
-the directory is non-empty.
+keeps the user `Path` entry and its ownership record when files remain in the
+directory after the removal. Uninstall removes one exact occurrence when the
+directory is empty or absent. Pass `-RemoveNonEmptyBinPath` to the direct
+Windows uninstaller to remove the recorded entry even when the directory is
+non-empty.
 
 ### Defaults and flags
 

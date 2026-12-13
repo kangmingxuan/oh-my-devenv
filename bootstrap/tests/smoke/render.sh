@@ -1294,9 +1294,11 @@ for hook_platform in "${hook_platforms[@]}" "windows|$windows_chezmoi_data"; do
         fail_test "Windows manages Unix startup file $unix_startup"
       fi
     done
-    if grep -Eq '^([.]chezmoiscripts/.*[.]sh$|[.](bash|zsh|local)(/|$)|[.]config/(fontconfig|ghostty)(/|$))' <<<"$managed_platform"; then
+    if grep -Eq '^([.]chezmoiscripts/.*[.]sh$|[.](bash|zsh)(/|$)|[.]local/share(/|$)|[.]config/(fontconfig|ghostty)(/|$))' <<<"$managed_platform"; then
       fail_test 'Windows manages a Unix-only target'
     fi
+    [[ "$(grep -E '^\.local/bin/' <<<"$managed_platform" | LC_ALL=C sort)" == $'.local/bin/omd.cmd\n.local/bin/omd.ps1' ]] \
+      || fail_test 'Windows must manage only the two Windows omd launchers under .local/bin'
     terminal_fragment_dir='AppData/Local/Microsoft/Windows Terminal/Fragments/oh-my-devenv'
     terminal_fragment="$terminal_fragment_dir/desktop.json"
     grep -Fxq "$terminal_fragment" <<<"$managed_platform" \
@@ -1386,6 +1388,8 @@ for hook_platform in "${hook_platforms[@]}" "windows|$windows_chezmoi_data"; do
   if grep -Eq '^([.]chezmoiscripts/.*[.]ps1|[.]config/oh-my-devenv(/|$)|AppData(/|$))' <<<"$managed_platform"; then
     fail_test "$hook_platform_name manages a Windows-only target, including the PowerShell profile and theme"
   fi
+  [[ "$(grep -E '^\.local/bin/' <<<"$managed_platform")" == '.local/bin/omd' ]] \
+    || fail_test "$hook_platform_name must manage only the Unix omd launcher under .local/bin"
   for hook_template in "$repo_root"/.chezmoiscripts/*.sh.tmpl; do
     rendered_hook="$tmp_dir/hook-$hook_platform_name-$(basename "$hook_template" .tmpl)"
     chezmoi --source="$smoke_source" \

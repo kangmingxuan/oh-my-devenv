@@ -903,8 +903,57 @@ function Assert-FixturePathUnchanged {
     }
 }
 
+function Invoke-FixtureOmd {
+    param([Parameter(Mandatory)][ValidateSet('cmd', 'ps1')][string]$Entry, [string[]]$Command)
+
+    $bin = Join-Path $destination '.local/bin'
+    $environment = @{ PATH = "$bin;$PSHOME;$env:PATH" }
+    $arguments = @('--config', $config) + $Command
+    if ($Entry -ceq 'cmd') {
+        return Invoke-NativeCommand -Executable $env:ComSpec -Arguments (@('/d', '/c', 'omd') + $arguments) `
+            -Environment $environment -AllowFailure
+    }
+    Invoke-NativeCommand -Executable $pwsh -Arguments (@('-NoProfile', '-File', (Join-Path $bin 'omd.ps1')) + $arguments) `
+        -Environment $environment -AllowFailure
+}
+
+function Assert-FixtureOmdUninstall {
+    param([Parameter(Mandatory)][ValidateSet('cmd', 'ps1')][string]$Entry, [string[]]$RetainedBinEntries)
+
+    $help = Invoke-FixtureOmd -Entry $Entry -Command @('--help')
+    $invalid = Invoke-FixtureOmd -Entry $Entry -Command @('uninstall', '--confirm', '--no-backup')
+    $stateBefore = (Invoke-FixtureChezmoi -Arguments @('state', 'dump')).Stdout
+    $preview = Invoke-FixtureOmd -Entry $Entry -Command @('uninstall')
+    $launchers = @('omd.cmd', 'omd.ps1' | ForEach-Object { Join-Path $destination ".local/bin/$_" })
+    if ($help.ExitCode -ne 0 -or $help.Stderr -or $help.Stdout -cnotmatch 'omd overlay init' -or
+        $invalid.ExitCode -ne 2 -or $invalid.Stderr -cnotmatch 'not supported on Windows' -or
+        $preview.ExitCode -ne 0 -or $preview.Stderr -or $preview.Stdout -cnotmatch 'Uninstall preview' -or
+        @($launchers | Where-Object { -not [IO.File]::Exists($_) }).Count) {
+        throw "omd.$Entry did not pass help, flag rejection, and preview checks.`n$($help.Stderr)`n$($invalid.Stderr)`n$($preview.Stderr)"
+    }
+    if ((Invoke-FixtureChezmoi -Arguments @('state', 'dump')).Stdout -cne $stateBefore) {
+        throw "omd.$Entry preview changed the chezmoi state."
+    }
+    $result = Invoke-FixtureOmd -Entry $Entry -Command @('uninstall', '--confirm')
+    $warnLabel = Get-FixtureOutputLabel -Level warn
+    $expectedWarnings = @(foreach ($entryPath in $RetainedBinEntries) {
+        "  $warnLabel User Path entry '$entryPath' is non-empty and was kept on user Path. Pass -RemoveNonEmptyBinPath to remove it."
+    })
+    $diagnostics = @($result.Stderr.TrimEnd("`r`n") -split '\r?\n' | Where-Object { $_ })
+    if ($result.ExitCode -ne 0 -or $result.Stdout -notmatch 'Uninstall finished' -or
+        -not [Linq.Enumerable]::SequenceEqual[string]([string[]]$expectedWarnings, [string[]]$diagnostics) -or
+        @($launchers | Where-Object { [IO.File]::Exists($_) }).Count) {
+        throw "omd.$Entry did not uninstall both launchers cleanly. Exit $($result.ExitCode).`n$($result.Stderr)`n$($result.Stdout)"
+    }
+    $state = (Invoke-FixtureChezmoi -Arguments @('state', 'dump')).Stdout | ConvertFrom-Json -AsHashtable
+    if ($state.scriptState.Count -or $state.entryState.Count) {
+        throw "omd.$Entry uninstall did not reset the chezmoi script and entry state."
+    }
+    Write-Host "omd.$Entry propagated exit codes and uninstalled both launchers."
+}
+
 function Assert-FixturePathUninstall {
-    param([hashtable]$Options)
+    param([hashtable]$Options, [switch]$Omd)
 
     Assert-FixturePathUnchanged
     $before = Read-UserPath -RegistryPath $pathTarget.RegistryPath
@@ -922,7 +971,8 @@ function Assert-FixturePathUninstall {
     $bin = Join-Path $destination '.local\bin'
     $binKey = ConvertTo-PathKey $bin
     $retained = @()
-    if ([IO.Directory]::Exists($bin) -and (Get-ChildItem -LiteralPath $bin -Force | Select-Object -First 1)) {
+    if ([IO.Directory]::Exists($bin) -and
+        (Get-ChildItem -LiteralPath $bin -Force | Where-Object Name -NotIn @('omd.ps1', 'omd.cmd') | Select-Object -First 1)) {
         $retained = @($recordedPath | Where-Object { (ConvertTo-PathKey $_) -ceq $binKey })
     }
     if ($Mode -eq 'apply' -and $retained.Count -ne 1) {
@@ -948,8 +998,12 @@ function Assert-FixturePathUninstall {
         }
     }
     Assert-FixturePathUnchanged -Expected $beforePreview
-    & $uninstall @Options
-    if ($LASTEXITCODE -ne 0) { throw "Uninstall failed with exit $LASTEXITCODE." }
+    if ($Omd) {
+        Assert-FixtureOmdUninstall -Entry cmd -RetainedBinEntries $retained
+    } else {
+        & $uninstall @Options
+        if ($LASTEXITCODE -ne 0) { throw "Uninstall failed with exit $LASTEXITCODE." }
+    }
     $after = Read-UserPath -RegistryPath $pathTarget.RegistryPath
     $afterRecord = @(Read-UserPathRecord -StatePath $pathTarget.StatePath)
     if ($after.Value -cne $expected -or $after.Kind -ne $before.Kind) {
@@ -1015,7 +1069,7 @@ $git = Get-PathApplication -Name git
 $fixture = [IO.Directory]::CreateTempSubdirectory('oh-my-devenv-windows-').FullName
 $backupRoot = Join-Path $fixture 'backups'
 $uninstallBackupRoot = Join-Path $fixture 'uninstall-backups'
-$config = Join-Path $fixture 'chezmoi.json'
+$config = Join-Path $fixture 'chezmoi configuration.json'
 $packageManifestPath = Join-Path $source 'bootstrap/manifests/system/winget-packages.json'
 $fontManifestPath = Join-Path $source 'bootstrap/manifests/desktop/maple-mono-nf-cn.env'
 $agentManifest = Join-Path $source 'bootstrap/manifests/ecosystem/agent-clis.txt'
@@ -1027,6 +1081,7 @@ foreach ($stack in Get-KnownStack) { $allStacks[$stack] = $true }
 $fixtureStacks = $allStacks.Clone()
 if ($fixtureStacks.ContainsKey('agents')) { $fixtureStacks.agents = ($Mode -eq 'apply' -and $Agents) }
 $fixtureConfig = @{
+    sourceDir = $source
     data = @{ name = 'Windows CI'; email = 'smoke@example.invalid'; desktopBaseline = $false; stacks = $fixtureStacks }
     persistentState = Join-Path $fixture 'state.boltdb'
     scriptEnv = @{ OH_MY_DEVENV_WINDOWS_BACKUP_ROOT = $backupRoot }
@@ -1242,6 +1297,7 @@ function prompt {{ 'overlay prompt> ' }}
             Invoke-ScriptAnalyzer -Settings $settings -Path $renderedRoot -Recurse
             Invoke-ScriptAnalyzer -Settings $settings -Path (Join-Path $source 'bootstrap/install.ps1')
             Invoke-ScriptAnalyzer -Settings $settings -Path (Join-Path $source 'dot_config/oh-my-devenv/powershell') -Recurse
+            Invoke-ScriptAnalyzer -Settings $settings -Path (Join-Path $source 'dot_local/bin/omd.ps1')
         )
         if ($findings.Count) {
             $findings | Format-List
@@ -1903,12 +1959,8 @@ if ($env:OH_MY_DEVENV_PROFILE_LOADED -cne '1' -or $env:OH_MY_DEVENV_POSH_CONFIG 
     }
     $managedFiles = @(Get-ManagedFile -Executable $chezmoi.Source -Config $config -Source $source -Destination $destination)
     if (-not $managedFiles.Count) { throw 'Expected managed files before uninstall.' }
-    Assert-FixturePathUninstall -Options @{ Apply = $true; Config = $config; BackupRoot = $uninstallBackupRoot }
+    Assert-FixturePathUninstall -Options @{ Apply = $true; Config = $config; BackupRoot = $uninstallBackupRoot } -Omd
     Assert-FixtureCompletionUninstall -Owned $ownedCompletions -UserFile $unownedCompletion -UserBytes $unownedCompletionBytes
-    $state = (Invoke-FixtureChezmoi -Arguments @('state', 'dump')).Stdout | ConvertFrom-Json -AsHashtable
-    if ($state.scriptState.Count -or $state.entryState.Count) {
-        throw 'Uninstall did not reset the chezmoi script and entry state.'
-    }
     foreach ($target in $managedFiles) {
         if ($null -ne (Get-FileAttribute -Path $target)) {
             throw "Uninstall kept managed target '$target'."
@@ -1943,6 +1995,14 @@ if ($env:OH_MY_DEVENV_PROFILE_LOADED -cne '1' -or $env:OH_MY_DEVENV_POSH_CONFIG 
     $status = Invoke-FixtureChezmoi -Arguments @('status', '--exclude=scripts')
     if ($status.Stdout.Trim()) {
         throw "Restored destination has drift.`n$($status.Stdout)"
+    }
+    $binKey = ConvertTo-PathKey (Join-Path $destination '.local/bin')
+    $retained = @(Read-UserPathRecord -StatePath $pathTarget.StatePath | Where-Object { (ConvertTo-PathKey $_) -ceq $binKey })
+    if ($retained.Count -ne 1) { throw 'Reapply did not preserve ownership of the fixture bin Path entry.' }
+    Assert-FixtureOmdUninstall -Entry ps1 -RetainedBinEntries $retained
+    $finalRecord = @(Read-UserPathRecord -StatePath $pathTarget.StatePath)
+    if (-not [Linq.Enumerable]::SequenceEqual[string]([string[]]$retained, [string[]]$finalRecord)) {
+        throw 'omd.ps1 uninstall did not preserve the retained user Path ownership record.'
     }
 } finally {
     try {

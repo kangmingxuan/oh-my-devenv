@@ -104,9 +104,7 @@ check_overlay_file() {
     secrets_overlay_state=present
   fi
   # Capture line numbers only. Discard diagnostics from the file reader.
-  if ! lines="$(LC_ALL=C awk '
-    !/^[[:space:]]*[#;]/ && /<[a-z][a-z0-9-][a-z0-9-][a-z0-9-]*>/ { print NR }
-  ' "$path" 2>/dev/null)"; then
+  if ! lines="$(local_overlay_placeholder_line_numbers "$path" 2>/dev/null)"; then
     log_error "overlay $id: could not read '$path'."
     errors=$((errors + 1))
     return 0
@@ -652,6 +650,14 @@ if [[ -n "$check_packages" ]]; then
 fi
 
 # Runtimes and binary-distributed tools
+omd_path="$HOME/.local/bin/omd"
+if [[ ! -f "$omd_path" || -L "$omd_path" || ! -x "$omd_path" ]]; then
+  log_error "Expected an executable omd launcher at '$omd_path'."
+  record_repair "$apply_repair"
+  errors=$((errors + 1))
+else
+  check_cmd omd "${omd_path%/*}" "$apply_repair" || true
+fi
 check_mise_toolchain
 
 # Ecosystem tools

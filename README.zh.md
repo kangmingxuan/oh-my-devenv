@@ -196,20 +196,21 @@ flowchart LR
     D --> E["All checks passed."]
 ```
 
-chezmoi 先渲染 dotfiles，再运行有序 hook。hook 从 `bootstrap/manifests/` 读取软件包和工具清单，从受管的 mise 配置读取运行时。每次 apply 都会运行最后的检查。在 macOS 和 Linux 上，也可以随时运行下面的检查命令。[onboarding 指南](docs/01-onboarding.md)逐个介绍每个 hook。
+chezmoi 先渲染 dotfiles，再运行有序 hook。hook 从 `bootstrap/manifests/` 读取软件包和工具清单，从受管的 mise 配置读取运行时。每次 apply 都会运行最后的检查。[onboarding 指南](docs/01-onboarding.md)逐个介绍每个 hook。
 
 ## 常用命令
 
 | 任务 | 命令 |
 | --- | --- |
-| 拉取最新源码并重新应用 | `chezmoi update` |
-| 升级现有配置并补齐必填选项 | `chezmoi update --init`。当前工具栈键或 `desktopBaseline` 缺失或类型不是布尔值时，apply 和 `chezmoi managed` 会停止。先运行 `chezmoi init`，再运行 `chezmoi apply` 恢复。如果已保存的选项未通过验证，两个卸载脚本都可以按当前仓库清单枚举受管路径。[升级说明](docs/03-maintenance.md#release--rollout) |
+| 拉取最新源码，刷新已保存的选项并重新应用 | `omd update` |
+| 升级现有安装以获取 `omd` | `chezmoi update --init`。[升级说明](docs/03-maintenance.md#release--rollout) |
 | 编辑本地源码后重新应用 | `chezmoi apply` |
-| 检查环境，不应用配置也不安装工具（macOS 和 Linux） | `bash "$(chezmoi source-path)/bootstrap/scripts/check.sh"` |
+| 检查环境，不应用配置也不安装工具 | `omd check` |
+| 查看源码、配置、目标目录和首次备份路径 | `omd where` |
+| 查看本地覆盖项及其状态 | `omd overlay list` |
+| 预览卸载 | `omd uninstall` |
 
-`chezmoi update` 跟踪初始化时选择的分支：`stable` 接收标签发布，`main` 接收开发更新。升级说明见 [CHANGELOG.md](CHANGELOG.md)。
-
-原生 Windows 使用 [Native Windows](docs/01-onboarding.md#native-windows) 里的 PowerShell 检查。
+`omd update` 跟踪当前分支的上游。`stable` 接收标签发布，`main` 接收开发更新。参见[命令参考](docs/02-reference.md#day-to-day-commands)和 [CHANGELOG.md](CHANGELOG.md)。
 
 要升级 0.3.0 之前的安装？先按 [0.3.0 迁移步骤](CHANGELOG.md#030---2026-11-23)操作，再运行 `chezmoi update`。
 

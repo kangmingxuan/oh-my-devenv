@@ -200,6 +200,8 @@ function Confirm-ManagedProfile {
     $successMarker = "oh-my-devenv-profile-probe-$(New-Guid)"
     $arguments += @('-File', (Join-Path $PSScriptRoot 'profile-probe.ps1'), '-SuccessMarker', $successMarker)
     $arguments += '-Go:$' + ([bool]$Go).ToString().ToLowerInvariant()
+    $omdBin = Join-Path $Destination '.local/bin'
+    if ($IsWindows) { $arguments += @('-ExpectedOmdBin', $omdBin) }
     $themeDirectory = Join-Path $Destination '.config/oh-my-devenv/powershell'
     $arguments += @('-ExpectedPoshConfig', (Join-Path $themeDirectory (Get-ManagedPoshThemeName)))
     if ($fixtureProfile) {
@@ -216,6 +218,10 @@ function Confirm-ManagedProfile {
         OH_MY_DEVENV_POSH_CONFIG = $null
         POSH_CONFIG = $null
         POSH_SESSION_ID = $null
+    }
+    if ($IsWindows -and $fixtureProfile -and
+        (ConvertTo-PathKey $Destination) -cne (ConvertTo-PathKey $HOME)) {
+        $probeEnvironment.PATH = $omdBin + [IO.Path]::PathSeparator + $probeEnvironment.PATH
     }
     $pwsh = Join-Path $PSHOME $(if ($IsWindows) { 'pwsh.exe' } else { 'pwsh' })
     $root = if ($IsWindows) { "$env:SystemDrive\" }

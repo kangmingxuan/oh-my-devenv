@@ -89,6 +89,8 @@ for bootstrap_path in bootstrap/install.sh bootstrap/install.ps1 bootstrap/manif
   assert_ci_needs_checks true "$bootstrap_path"$'\n'
 done
 assert_ci_needs_checks true $'LICENSE\n'
+assert_ci_needs_checks true $'dot_local/bin/executable_omd\n'
+assert_ci_needs_checks true $'bootstrap/scripts/omd.sh\n'
 assert_ci_needs_checks true ''
 [[ "$(printf '%s\n' README.md bootstrap/manifests/ecosystem/go-tools.txt | bash "$script_dir/ci-needs-agents.sh")" == false ]] \
   || fail_test 'Unrelated pull request paths enabled real agent installs'
@@ -105,6 +107,8 @@ for agent_ci_path in bootstrap/manifests/ecosystem/agent-clis.txt bootstrap/wind
   bootstrap/scripts/local-overlays.sh bootstrap/windows/local-overlays.ps1 bootstrap/manifests/local-overlays.tsv \
   bootstrap/scripts/install-apt-packages.sh bootstrap/scripts/install-pacman-packages.sh bootstrap/scripts/install-brew-packages.sh \
   .chezmoiscripts/run_after_60-check.sh.tmpl bootstrap/scripts/check.sh \
+  dot_local/bin/executable_omd dot_local/bin/omd.ps1 dot_local/bin/omd.cmd \
+  bootstrap/scripts/omd.sh bootstrap/windows/omd.ps1 bootstrap/windows/profile-probe.ps1 \
   bootstrap/manifests/stacks.txt dot_bash/env.bash.tmpl bootstrap/windows/tests/ci-configuration.ps1 .github/workflows/ci.yml; do
   [[ "$(printf '%s\n' "$agent_ci_path" | bash "$script_dir/ci-needs-agents.sh")" == true ]] \
     || fail_test "Pull request path did not enable real agent installs: $agent_ci_path"
@@ -140,6 +144,9 @@ allow_raw_output "bootstrap/scripts/check.sh" "printf '[error] %s"
 allow_raw_output "bootstrap/scripts/ci-apply.sh" "[error] %s --minimal | <desktop-baseline: true|false> <agents: true|false>"
 # Pre-source CI=true guard before common.sh is loaded.
 allow_raw_output "bootstrap/scripts/ci-apply.sh" "applies to and uninstalls from the home directory."
+# Overlay initialization skips common.sh to keep bootstrap.env from executing.
+allow_raw_output "bootstrap/scripts/omd.sh" "Review the hook and register it"
+allow_raw_output "bootstrap/scripts/omd.sh" "Edit the placeholders in this overlay"
 
 # Derive the renderer's plain bracketed status labels from the golden fixture
 # so the lint stays in sync with common.sh and does not flag TOML/INI section
@@ -229,7 +236,7 @@ if [[ "$output_lint_continued_match" != 2:* ]]; then
 fi
 
 output_lint_violations=()
-for output_lint_file in "$repo_root"/.chezmoiscripts/*.sh.tmpl "$repo_root"/bootstrap/scripts/*.sh; do
+for output_lint_file in "$repo_root"/.chezmoiscripts/*.sh.tmpl "$repo_root"/bootstrap/scripts/*.sh "$repo_root"/dot_local/bin/executable_omd; do
   output_lint_rel="${output_lint_file#"$repo_root"/}"
   case "$output_lint_rel" in
     bootstrap/scripts/common.sh|bootstrap/scripts/run-smoke-tests.sh) continue ;;
@@ -277,7 +284,7 @@ if [[ "${#output_lint_stale[@]}" -gt 0 ]]; then
 fi
 
 smoke_phase "Running shellcheck on bootstrap scripts..."
-standalone_sources=()
+standalone_sources=("$repo_root/dot_local/bin/executable_omd")
 while IFS= read -r standalone_source; do
   standalone_sources+=("$standalone_source")
 done < <(find "$bootstrap_dir/scripts" "$bootstrap_dir/tests" \

@@ -1,6 +1,12 @@
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
+function Test-LocalOverlayPlaceholderLine {
+    param([string]$Line)
+
+    $Line -cnotmatch '^\s*[#;]' -and $Line -cmatch '<[a-z][a-z0-9-]{2,}>'
+}
+
 function Read-LocalOverlay {
     param([string]$Manifest)
 

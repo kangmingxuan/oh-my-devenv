@@ -226,19 +226,30 @@ Describe 'PowerShell version floor' {
             'bootstrap/windows/uninstall.ps1'
             'bootstrap/install.ps1'
         )
+        $directiveSites = @('dot_local/bin/omd.ps1', 'bootstrap/windows/omd.ps1', 'bootstrap/windows/tests/Omd.Tests.ps1')
         $guard = '\$PSVersionTable\.PSVersion\s+-lt\s+\[version\]\s*[''"](?<floor>\d+(?:\.\d+)+)[''"]'
         $message = '\bPowerShell (?<floor>\d+(?:\.\d+)*) or later\b'
+        $directive = '(?im)^[ \t]*#Requires[ \t]+-Version[ \t]+(?<floor>\d+(?:\.\d+)+)[ \t]*(?:\r?$|#)'
         $owner = [regex]::Match([IO.File]::ReadAllText((Join-Path $root $sites[0])), $guard)
         if (-not $owner.Success) { throw "Missing PowerShell version guard in '$($sites[0])'." }
         $floor = $owner.Groups['floor'].Value
 
         function Assert-FixturePowerShellFloor {
-            param([string]$Content, [string]$Site, [switch]$RequirePair)
+            param([string]$Content, [string]$Site, [switch]$RequirePair, [switch]$RequireDirective)
 
             $guards = [regex]::Matches($Content, $guard)
             $diagnostics = [regex]::Matches($Content, $message)
+            $directives = [regex]::Matches($Content, $directive)
             if ($RequirePair -and ($guards.Count -ne 1 -or $diagnostics.Count -ne 1)) {
                 throw "Expected one recognizable PowerShell guard and diagnostic in '$Site'."
+            }
+            if ($RequireDirective -and $directives.Count -ne 1) {
+                throw "Expected one recognizable #Requires -Version directive in '$Site'."
+            }
+            foreach ($copy in $directives) {
+                if ($copy.Groups['floor'].Value -cne $floor) {
+                    throw "The #Requires -Version directive in '$Site' must require $floor."
+                }
             }
             foreach ($copy in $guards) {
                 if ($copy.Groups['floor'].Value -cne $floor) {
@@ -257,15 +268,26 @@ Describe 'PowerShell version floor' {
         foreach ($site in $sites) {
             Assert-FixturePowerShellFloor -Content ([IO.File]::ReadAllText((Join-Path $root $site))) -Site $site -RequirePair
         }
+        foreach ($site in $directiveSites) {
+            Assert-FixturePowerShellFloor -Content ([IO.File]::ReadAllText((Join-Path $root $site))) -Site $site -RequireDirective
+        }
         $directories = '.chezmoiscripts', 'bootstrap/windows', '.github/workflows', 'dot_config/oh-my-devenv/powershell'
         $paths = $directories | ForEach-Object { Join-Path $root $_ }
         foreach ($file in Get-ChildItem -LiteralPath $paths -Recurse -File -Include '*.ps1', '*.ps1.tmpl', '*.yml', '*.yaml') {
             $site = [IO.Path]::GetRelativePath($root, $file.FullName).Replace('\', '/')
-            if ($site.StartsWith('bootstrap/windows/tests/', [StringComparison]::OrdinalIgnoreCase) -or $site -cin $sites) {
+            if ($site.StartsWith('bootstrap/windows/tests/', [StringComparison]::OrdinalIgnoreCase) -or
+                $site -cin ($sites + $directiveSites)) {
                 continue
             }
             Assert-FixturePowerShellFloor -Content ([IO.File]::ReadAllText($file.FullName)) -Site $site
         }
+    }
+
+    It 'rejects a missing required version directive' {
+        $site = $directiveSites[0]
+        $content = [IO.File]::ReadAllText((Join-Path $root $site))
+        $mutant = [regex]::Replace($content, $directive, '')
+        { Assert-FixturePowerShellFloor -Content $mutant -Site $site -RequireDirective } | Should -Throw '*#Requires -Version directive*'
     }
 
     It 'rejects a whole-number diagnostic that disagrees with an unchanged guard' {

@@ -9,6 +9,10 @@ versioning and release policy lives in
 
 ### Added
 
+- Deploy the `omd` command on macOS, Linux, and native Windows. Use it to
+  inspect the active checkout and backups, update, check the environment,
+  create local overlays, or preview and confirm baseline removal. Run
+  `chezmoi update --init` to get the command on an existing installation.
 - Provide native GitHub CLI completions and enable native Codex completions
   with the agent stack. Check agent launcher versions and report optional
   secrets overlay presence. Sign in from the agent's first launch.
@@ -38,6 +42,14 @@ versioning and release policy lives in
   to install or repair the redistributable at machine scope if Hook 00 cannot
   load it. Ensure the native `pwsh` that matches the Windows architecture is
   first on PATH when you run chezmoi.
+
+### Fixed
+
+- Make `omd where` report the first-run backup root from the selected
+  chezmoi configuration on Unix and Windows. Unix `omd uninstall` also
+  uses the configured state directory. If a launcher cannot find its
+  managed environment helper, it prints the path and asks you to run
+  `chezmoi apply`.
 
 ### Removed
 

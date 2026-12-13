@@ -41,10 +41,9 @@ bootstrap/**
 .zshenv
 .zprofile
 .zshrc
-.local
+.local/bin/omd
 .local/share
-.local/share/oh-my-devenv
-.local/share/oh-my-devenv/xdg.sh
+.local/share/**
 .config/fontconfig
 .config/fontconfig/**
 .config/ghostty
@@ -54,6 +53,8 @@ bootstrap/**
 {{ end -}}
 {{ else -}}
 .chezmoiscripts/*.ps1
+.local/bin/omd.ps1
+.local/bin/omd.cmd
 # Includes the managed PowerShell profile and Oh My Posh theme.
 .config/oh-my-devenv
 .config/oh-my-devenv/powershell

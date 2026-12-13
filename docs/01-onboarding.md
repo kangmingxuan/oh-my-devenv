@@ -243,6 +243,10 @@ template renders empty and chezmoi removes a previously deployed file.
 The main source deploys configuration from `dot_config/` to `$HOME/.config`.
 Local overlays under the config root use this same root.
 
+After apply, open a new shell and run `omd where` to confirm the source,
+configuration, and destination. Run `omd check` to repeat the environment
+check. Use `omd overlay list` to find the overlay examples for this platform.
+
 The generated chezmoi config excludes scripts from `chezmoi status`, so routine hook runs do not make a clean setup look locally modified.
 
 The managed `mise` config turns GitHub attestation verification off, because fresh machines behind a shared egress IP can otherwise hit GitHub API rate limits while fetching `uv`, `golangci-lint`, or Python. To enable attestation verification, set the `MISE_GITHUB_ATTESTATIONS` and `MISE_AQUA_GITHUB_ATTESTATIONS` environment variables to `true` before you run `chezmoi apply` again.

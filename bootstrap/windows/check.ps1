@@ -70,7 +70,7 @@ function Read-LocalOverlayPlaceholderLine {
         $lineNumber = 0
         foreach ($line in [IO.File]::ReadLines($Path)) {
             $lineNumber++
-            if ($line -cnotmatch '^\s*[#;]' -and $line -cmatch '<[a-z][a-z0-9-]{2,}>') { $lineNumber }
+            if (Test-LocalOverlayPlaceholderLine -Line $line) { $lineNumber }
         }
     } catch {
         throw "Could not read '$Path'."
@@ -150,7 +150,8 @@ try {
 
     $checkName = 'Managed files'
     $checkRepair = $applyRepair
-    foreach ($relativePath in @('.gitconfig', '.config/mise/config.toml', '.config/oh-my-devenv/powershell/profile.ps1',
+    foreach ($relativePath in @('.gitconfig', '.config/mise/config.toml', '.local/bin/omd.ps1', '.local/bin/omd.cmd',
+        '.config/oh-my-devenv/powershell/profile.ps1',
         '.config/oh-my-devenv/powershell/environment.ps1', '.config/oh-my-devenv/powershell/completions.ps1',
         '.config/oh-my-devenv/powershell/init-cache.ps1', '.config/oh-my-devenv/powershell/overlay-audit.ps1')) {
         $target = Join-Path $Destination $relativePath
