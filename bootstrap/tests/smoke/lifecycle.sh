@@ -22,17 +22,22 @@ if local_overlay_inventory "$tmp_dir/missing-local-overlays.tsv" >/dev/null 2>&1
   fail_test "missing local overlay inventory must fail validation"
 fi
 invalid_overlay_manifest="$tmp_dir/invalid-local-overlays.tsv"
-printf '%s\n' $'broken\tbroken.example\t$HOME/.broken\tinvalid' >"$invalid_overlay_manifest"
-if local_overlay_inventory "$invalid_overlay_manifest" >/dev/null 2>&1; then
-  fail_test "invalid local overlay inventory must fail validation"
-fi
+for invalid_overlay_row in \
+  $'broken\tbroken.example\t$HOME/.broken\texact' \
+  $'broken\tbroken.example\t$HOME/.broken\tinvalid\tboth' \
+  $'broken\tbroken.example\t$HOME/.broken\texact\tWindows'; do
+  printf '%s\n' "$invalid_overlay_row" >"$invalid_overlay_manifest"
+  if local_overlay_inventory "$invalid_overlay_manifest" >/dev/null 2>&1; then
+    fail_test "invalid local overlay inventory must fail validation"
+  fi
+done
 
 duplicate_overlay_manifest="$tmp_dir/duplicate-local-overlays.tsv"
 duplicate_overlay_errors="$tmp_dir/duplicate-local-overlays.err"
 printf '%s\n' \
-  $'first\tfirst.example\t$HOME/.first\texact' \
-  $'second\tfirst.example\t$HOME/.second\texact' \
-  $'third\tthird.example\t$HOME/.second\texact' \
+  $'first\tfirst.example\t$HOME/.first\texact\tunix' \
+  $'second\tfirst.example\t$HOME/.second\texact\twindows' \
+  $'third\tthird.example\t$HOME/.second\texact\tboth' \
   >"$duplicate_overlay_manifest"
 if local_overlay_inventory "$duplicate_overlay_manifest" >/dev/null 2>"$duplicate_overlay_errors"; then
   fail_test "duplicate local overlay inventory must fail validation"
@@ -45,12 +50,14 @@ assert_file_contains "$duplicate_overlay_errors" "duplicate local overlay locati
   mkdir -p "$overlay_fixture"/{scripts,manifests}
   cp "$script_dir/local-overlays.sh" "$overlay_fixture/scripts/"
   printf '%s\n' \
-    $'fixture_exact\tfixture-exact.example\t$XDG_CONFIG_HOME/fixture.env\texact' \
-    $'fixture_glob\tfixture-glob.example\t$HOME/fixture/*.conf\tglob' \
+    $'fixture_exact\tfixture-exact.example\t$XDG_CONFIG_HOME/fixture.env\texact\tunix' \
+    $'fixture_glob\tfixture-glob.example\t$HOME/fixture/*.conf\tglob\twindows' \
     >"$overlay_fixture/manifests/local-overlays.tsv"
   # The resolver locates the synthetic manifest relative to the copied script.
   # shellcheck source=/dev/null
   source "$overlay_fixture/scripts/local-overlays.sh"
+  [[ "$(local_overlay_example fixture_exact)" == fixture-exact.example ]] \
+    || fail_test 'overlay example lookup did not return the inventory name'
 
   trailing_xdg="$tmp_dir/xdg[smoke]/"
   exact_overlay="${trailing_xdg%/}/fixture.env"

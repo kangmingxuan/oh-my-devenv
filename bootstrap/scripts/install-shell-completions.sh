@@ -319,7 +319,14 @@ generate_completion() {
     ruff)
       ruff generate-shell-completion "$shell_name"
       ;;
-    mise | golangci-lint | dlv | chezmoi)
+    gh)
+      (
+        gh_config="$(mktemp -d "${TMPDIR:-/tmp}/oh-my-devenv-gh.XXXXXX")" || exit
+        trap 'rm -rf -- "$gh_config"' EXIT
+        GH_CONFIG_DIR="$gh_config" gh completion -s "$shell_name"
+      )
+      ;;
+    mise | golangci-lint | dlv | chezmoi | codex)
       "$command_name" completion "$shell_name"
       ;;
     *)

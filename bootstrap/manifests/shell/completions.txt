@@ -19,3 +19,5 @@ ruff	python-tools
 chezmoi
 mise
 bat
+gh
+codex	agents

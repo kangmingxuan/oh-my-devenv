@@ -564,6 +564,75 @@ Describe 'Go binary directory' {
 }
 
 Describe 'Fresh profile probe' {
+    It 'checks secrets startup with test load <Load>, probe <Probe>, and broad write grant <Unsafe>' -ForEach @(
+        @{ Load = '1'; Probe = $null; Unsafe = $false; Expected = 'loaded' }
+        @{ Load = '1'; Probe = '1'; Unsafe = $false; Expected = 'skipped' }
+        @{ Load = $null; Probe = $null; Unsafe = $false; Expected = 'skipped' }
+        if ($IsWindows) { @{ Load = '1'; Probe = $null; Unsafe = $true; Expected = 'skipped' } }
+    ) {
+        $source = Join-Path $PSScriptRoot '../../../dot_config/oh-my-devenv/powershell'
+        foreach ($file in 'profile.ps1', 'completions.ps1', 'overlay-audit.ps1') {
+            [IO.File]::Copy((Join-Path $source $file), (Join-Path $TestDrive $file), $true)
+        }
+        [IO.File]::WriteAllText((Join-Path $TestDrive 'environment.ps1'), @'
+function Read-ManagedGoStack { param([string]$Path) $false }
+function Get-ManagedProfilePathEntry { param([switch]$Go) }
+function ConvertTo-PathKey { param([string]$Path) $Path.ToUpperInvariant() }
+function Get-PathApplication { param([string]$Name, [switch]$Optional) }
+'@)
+        $secretsPath = Join-Path $TestDrive 'secrets.local.ps1'
+        [IO.File]::WriteAllText($secretsPath, '$env:FIXTURE_SECRETS = ''loaded''')
+        [IO.File]::WriteAllText((Join-Path $TestDrive 'profile.local.ps1'), '[Console]::Write(($env:FIXTURE_SECRETS ?? ''skipped''))')
+        $runner = Join-Path $TestDrive 'check-secrets-startup.ps1'
+        [IO.File]::WriteAllText($runner, @'
+$ErrorActionPreference = 'Stop'
+if (-not $IsWindows) {
+    # Only the ACL provider is stubbed. Windows runs the native permission cases.
+    function Get-Acl {
+        param([string]$LiteralPath)
+        $acl = [pscustomobject]@{}
+        Add-Member -InputObject $acl -MemberType ScriptMethod -Name GetAccessRules -Value { @() }
+        $acl
+    }
+}
+. (Join-Path $PSScriptRoot 'profile.ps1') 3>&1 | ForEach-Object {
+    if ($_ -is [Management.Automation.WarningRecord]) { [Console]::Error.WriteLine($_.Message) }
+}
+'@)
+        $pwsh = Join-Path $PSHOME $(if ($IsWindows) { 'pwsh.exe' } else { 'pwsh' })
+        $originalAcl = $null
+        try {
+            if ($IsWindows) {
+                $originalAcl = Get-Acl -LiteralPath $secretsPath
+                $acl = Get-Acl -LiteralPath $secretsPath
+                $acl.SetAccessRuleProtection($true, $false)
+                $userSid = [Security.Principal.WindowsIdentity]::GetCurrent().User
+                $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($userSid, 'FullControl', 'Allow'))
+                if ($Unsafe) {
+                    $usersSid = [Security.Principal.SecurityIdentifier]::new('S-1-5-32-545')
+                    $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($usersSid, 'Write', 'Allow'))
+                }
+                Set-Acl -LiteralPath $secretsPath -AclObject $acl
+            }
+            $result = Invoke-NativeCommand -Executable $pwsh -Arguments @('-NoProfile', '-File', $runner) -CloseStandardInput -Environment @{
+                FIXTURE_SECRETS = $null
+                OH_MY_DEVENV_TEST_LOAD_SECRETS = $Load
+                OH_MY_DEVENV_PROBE_PROMPT = $Probe
+                OH_MY_DEVENV_PROBE_COMPLETION_LOCAL_DATA = $TestDrive
+            }
+            $result.Stdout | Should -BeExactly $Expected
+            if ($Unsafe) {
+                $result.Stderr.TrimEnd() | Should -BeExactly "Skipped unsafe secrets overlay '$secretsPath'."
+            } else {
+                $result.Stderr | Should -BeNullOrEmpty
+            }
+        } finally {
+            if ($null -ne $originalAcl) {
+                Set-Acl -LiteralPath $secretsPath -AclObject $originalAcl
+            }
+        }
+    }
+
     It 'skips a Go directory with a semicolon from <Setting> and warns once' -ForEach @(
         @{ Setting = 'quoted GOPATH'; SetByOverlay = $false }
         @{ Setting = 'overlay GOBIN'; SetByOverlay = $true }
@@ -1635,13 +1704,15 @@ Describe 'Shared local overlay manifest' {
         $overlays.Count | Should -BeGreaterThan 0
         foreach ($overlay in $overlays) {
             $overlay.Id | Should -Not -BeNullOrEmpty
+            $overlay.Example | Should -Match '\.example$'
+            $overlay.Platform | Should -BeIn @('unix', 'windows', 'both')
             $fixturePath = (Expand-LocalOverlayLocation -Location $overlay.Location).Replace('*', 'smoke')
             Test-LocalOverlay -RelativePath $fixturePath -Overlays $overlays | Should -BeTrue
         }
     }
 
     It 'rejects a managed file and a near miss for an exact overlay' {
-        $row = 'fixture', 'fixture.example', '$HOME/.config/fixture/local.ps1', 'exact'
+        $row = 'fixture', 'fixture.example', '$HOME/.config/fixture/local.ps1', 'exact', 'windows'
         [IO.File]::WriteAllText($manifest, ($row -join [char]9))
         $overlays = @(Read-LocalOverlay -Manifest $manifest)
         Test-LocalOverlay -RelativePath '.config/fixture/profile.ps1' -Overlays $overlays | Should -BeFalse
@@ -1652,7 +1723,7 @@ Describe 'Shared local overlay manifest' {
         @{ Location = '$HOME/.fixture/profile.ps1'; RelativePath = '.fixture/profile.ps1' }
         @{ Location = '$XDG_CONFIG_HOME/fixture/local.ps1'; RelativePath = '.config/fixture/local.ps1' }
     ) {
-        $row = 'fixture', 'fixture.example', $Location, 'exact'
+        $row = 'fixture', 'fixture.example', $Location, 'exact', 'unix'
         [IO.File]::WriteAllText($manifest, ($row -join [char]9))
         $overlays = @(Read-LocalOverlay -Manifest $manifest)
         Expand-LocalOverlayLocation -Location $overlays[0].Location | Should -BeExactly $RelativePath
@@ -1663,23 +1734,28 @@ Describe 'Shared local overlay manifest' {
         { Read-LocalOverlay -Manifest (Join-Path $TestDrive 'missing.tsv') } | Should -Throw
     }
 
-    It 'rejects an invalid match type' {
-        [IO.File]::WriteAllText($manifest, ('broken', 'broken.example', '$HOME/.broken', 'invalid' -join "`t"))
-        { Read-LocalOverlay -Manifest $manifest } | Should -Throw '*Invalid overlay*'
+    It 'rejects <Fields>' -ForEach @(
+        @{ Fields = @('exact'); Expected = '*Expected five overlay fields*' }
+        @{ Fields = @('invalid', 'both'); Expected = '*Invalid overlay*' }
+        @{ Fields = @('exact', 'Windows'); Expected = '*Invalid overlay*' }
+    ) {
+        $row = @('broken', 'broken.example', '$HOME/.broken') + $Fields
+        [IO.File]::WriteAllText($manifest, ($row -join [char]9))
+        { Read-LocalOverlay -Manifest $manifest } | Should -Throw $Expected
     }
 
     It 'rejects duplicate IDs, examples, and locations' -ForEach @(
-        @{ Row = @('first', 'second.example', '$HOME/.second', 'exact') }
-        @{ Row = @('second', 'first.example', '$HOME/.second', 'exact') }
-        @{ Row = @('second', 'second.example', '$HOME/.first', 'exact') }
+        @{ Row = @('first', 'second.example', '$HOME/.second', 'exact', 'both') }
+        @{ Row = @('second', 'first.example', '$HOME/.second', 'exact', 'both') }
+        @{ Row = @('second', 'second.example', '$HOME/.first', 'exact', 'both') }
     ) {
-        $first = 'first', 'first.example', '$HOME/.first', 'exact' -join "`t"
+        $first = 'first', 'first.example', '$HOME/.first', 'exact', 'unix' -join [char]9
         [IO.File]::WriteAllLines($manifest, @($first, ($row -join "`t")))
         { Read-LocalOverlay -Manifest $manifest } | Should -Throw '*Duplicate overlay*'
     }
 
     It 'releases the manifest for immediate rewrite after successful and failed parsing' {
-        $row = 'first', 'first.example', '$HOME/.first', 'exact' -join "`t"
+        $row = 'first', 'first.example', '$HOME/.first', 'exact', 'windows' -join [char]9
         [IO.File]::WriteAllLines($manifest, @($row))
         @(Read-LocalOverlay -Manifest $manifest).Count | Should -Be 1
         [IO.File]::WriteAllLines($manifest, @($row, $row))

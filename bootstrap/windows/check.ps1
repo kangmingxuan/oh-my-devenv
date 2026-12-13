@@ -35,14 +35,50 @@ $misePath = Join-Path $PSScriptRoot 'mise.ps1'
 . (Join-Path $PSScriptRoot 'check-user-path.ps1')
 . (Join-Path $PSScriptRoot 'ecosystem.ps1')
 . (Join-Path $PSScriptRoot 'completions.ps1')
+. (Join-Path $PSScriptRoot 'local-overlays.ps1')
 . (Join-Path $PSScriptRoot '../../dot_config/oh-my-devenv/powershell/init-cache.ps1')
+. (Join-Path $PSScriptRoot '../../dot_config/oh-my-devenv/powershell/overlay-audit.ps1')
 
 function Format-RepairArgument {
     param([string]$Value)
     "'$([Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($Value))'"
 }
 
+function Get-LocalOverlayAuditPath {
+    param([string]$Destination, [hashtable]$Overlay)
+
+    $path = Join-Path $Destination (Expand-LocalOverlayLocation -Location $Overlay.Location)
+    if ($Overlay.Match -ceq 'exact') { return $path }
+
+    $directory = [IO.Path]::GetDirectoryName($path)
+    $attributes = Get-FileAttribute -Path $directory
+    if ($null -eq $attributes) { return }
+    if (-not ($attributes -band [IO.FileAttributes]::Directory) -or
+        (($attributes -band [IO.FileAttributes]::ReparsePoint) -and
+            $null -ne [IO.Directory]::ResolveLinkTarget($directory, $false))) {
+        throw "Expected a regular directory at '$directory'. Move it aside before retrying."
+    }
+    $pattern = [IO.Path]::GetFileName($path)
+    Get-ChildItem -LiteralPath $directory -Force |
+        Where-Object { $_.Name -like $pattern } | Sort-Object Name | ForEach-Object FullName
+}
+
+function Read-LocalOverlayPlaceholderLine {
+    param([string]$Path)
+
+    try {
+        $lineNumber = 0
+        foreach ($line in [IO.File]::ReadLines($Path)) {
+            $lineNumber++
+            if ($line -cnotmatch '^\s*[#;]' -and $line -cmatch '<[a-z][a-z0-9-]{2,}>') { $lineNumber }
+        }
+    } catch {
+        throw "Could not read '$Path'."
+    }
+}
+
 $sourceRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+$manifestRoot = [IO.Path]::GetFullPath((Join-Path $sourceRoot 'bootstrap/manifests'))
 $chezmoiTargetArgs = ' ' + (Format-RepairArgument "--source=$sourceRoot")
 if ($Config) { $chezmoiTargetArgs += ' ' + (Format-RepairArgument "--config=$Config") }
 if ($PSBoundParameters.ContainsKey('Destination')) {
@@ -57,9 +93,33 @@ $miseRepair = "& { . $commonScript; . $packageScript; . $miseScript; Update-Hook
 $runtimeRepair = 'Push-Location "$env:SystemDrive\"; try { mise.exe install } finally { Pop-Location }'
 
 Write-LogPhase -Message 'Running environment checks...'
-$checkName = 'PowerShell init cache'
-$checkRepair = 'Move the reported conflicting path aside and open a new PowerShell session to rebuild the cache.'
+$checkName = 'Local overlay inventory'
+$checkRepair = $null
 try {
+    $secretsOverlayState = 'absent'
+    $overlays = @(Read-LocalOverlay -Manifest (Join-Path $manifestRoot 'local-overlays.tsv'))
+    foreach ($overlay in $overlays) {
+        if ($overlay.Platform -cnotin 'windows', 'both') { continue }
+        $checkName = "overlay $($overlay.Id)"
+        $isSecrets = $overlay.Id -ceq 'powershell_secrets'
+        foreach ($path in Get-LocalOverlayAuditPath -Destination $Destination -Overlay $overlay) {
+            $audit = Get-OverlayFileAudit -Path $path -Secrets:$isSecrets
+            if ($null -eq $audit) { continue }
+            if ($audit.BroadGrant) {
+                $userSid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+                $removeGrants = (Get-SecretsOverlayBroadSid | ForEach-Object { "'*$_'" }) -join ' '
+                $checkRepair = "icacls $(Format-RepairArgument $path) /inheritance:r /grant:r '*S-1-5-18:(F)' '*S-1-5-32-544:(F)' '*${userSid}:(M)' /remove:g $removeGrants"
+                throw "Unsafe ACL on '$path'. An Allow ACE grants access to $($audit.BroadGrant)."
+            }
+            if ($isSecrets) { $secretsOverlayState = 'present' }
+            foreach ($lineNumber in Read-LocalOverlayPlaceholderLine -Path $path) {
+                Write-LogWarn -Message "${checkName}: unresolved placeholder in '$path' on line $lineNumber."
+            }
+        }
+    }
+
+    $checkName = 'PowerShell init cache'
+    $checkRepair = 'Move the reported conflicting path aside and open a new PowerShell session to rebuild the cache.'
     $completionLocalData = Get-CompletionLocalData -Destination $Destination
     $null = @(Get-OwnedInitCacheFile -LocalData $completionLocalData)
 
@@ -92,7 +152,7 @@ try {
     $checkRepair = $applyRepair
     foreach ($relativePath in @('.gitconfig', '.config/mise/config.toml', '.config/oh-my-devenv/powershell/profile.ps1',
         '.config/oh-my-devenv/powershell/environment.ps1', '.config/oh-my-devenv/powershell/completions.ps1',
-        '.config/oh-my-devenv/powershell/init-cache.ps1')) {
+        '.config/oh-my-devenv/powershell/init-cache.ps1', '.config/oh-my-devenv/powershell/overlay-audit.ps1')) {
         $target = Join-Path $Destination $relativePath
         if ($null -eq (Resolve-RegularFile -Path $target)) {
             throw "Missing managed file '$target'. Run chezmoi apply."
@@ -121,7 +181,6 @@ try {
 
     $checkName = 'mise toolchain'
     $checkRepair = $miseRepair
-    $manifestRoot = [IO.Path]::GetFullPath((Join-Path $sourceRoot 'bootstrap/manifests'))
     if (Get-PathApplication -Name mise.exe -Optional) { $checkRepair = $runtimeRepair }
     Confirm-MiseToolchain
     $configPath = Join-Path $Destination '.config/mise/config.toml'
@@ -160,6 +219,7 @@ try {
         . (Join-Path $PSScriptRoot 'install-agent-clis.ps1')
         Update-AgentPath -Go:$Go -RegistryPath $RegistryPath
         Confirm-AgentCli -ManifestPath $agentManifest -IncludeDesktop:$DesktopBaseline
+        Write-LogInfo -Message "Agent launchers verified (sign-in untested). Optional secrets overlay: $secretsOverlayState."
     }
     $checkName = 'PowerShell completions'
     $completionManifest = Join-Path $manifestRoot 'shell/completions.txt'

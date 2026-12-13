@@ -19,6 +19,19 @@ repo_root="$(cd "$script_dir/../.." && pwd)"
 scripts_dir="$script_dir"
 manifests_dir="$repo_root/bootstrap/manifests"
 
+# common.sh sources bootstrap.env on import. Inspect that target first.
+(
+  log_error() { printf '[error] %s\n' "$@" >&2; }
+  # shellcheck disable=SC1091
+  source "$scripts_dir/local-overlays.sh"
+  bootstrap_location="$(local_overlay_location bootstrap_env exact)" || exit 1
+  bootstrap_path="$(XDG_CONFIG_HOME="$HOME/.config" local_overlay_expand "$bootstrap_location" exact)" || exit 1
+  if [[ -L "$bootstrap_path" || ( -e "$bootstrap_path" && ! -f "$bootstrap_path" ) ]]; then
+    log_error "overlay bootstrap_env: expected a regular file at '$bootstrap_path'. Move it aside before retrying."
+    exit 1
+  fi
+)
+
 # shellcheck disable=SC1091
 source "$scripts_dir/common.sh"
 # shellcheck disable=SC1091
@@ -61,6 +74,93 @@ print_repairs() {
   fi
   log_next 'Re-run the environment check after repairing.'
 }
+
+check_overlay_file() {
+  local id="$1" path="$2" mode="" lines="" line_number="" repair=""
+
+  [[ -L "$path" || -e "$path" ]] || return 0
+  if [[ -L "$path" || ! -f "$path" ]]; then
+    log_error "overlay $id: expected a regular file at '$path'. Move it aside before retrying."
+    errors=$((errors + 1))
+    return 0
+  fi
+  if [[ "$id" == secrets ]]; then
+    case "$(command -p uname -s)" in
+      Darwin) mode="$(/usr/bin/stat -f '%Lp' "$path" 2>/dev/null)" || mode="" ;;
+      *) mode="$(stat -c '%a' "$path" 2>/dev/null)" || mode="" ;;
+    esac
+    if [[ -z "$mode" ]]; then
+      log_error "overlay $id: could not read file mode for '$path'."
+      errors=$((errors + 1))
+      return 0
+    fi
+    if [[ "$mode" != 600 ]]; then
+      log_error "overlay $id: '$path' has mode $mode. Expected 600."
+      printf -v repair 'chmod 600 %q' "$path"
+      record_repair "$repair"
+      errors=$((errors + 1))
+      return 0
+    fi
+    secrets_overlay_state=present
+  fi
+  # Capture line numbers only. Discard diagnostics from the file reader.
+  if ! lines="$(LC_ALL=C awk '
+    !/^[[:space:]]*[#;]/ && /<[a-z][a-z0-9-][a-z0-9-][a-z0-9-]*>/ { print NR }
+  ' "$path" 2>/dev/null)"; then
+    log_error "overlay $id: could not read '$path'."
+    errors=$((errors + 1))
+    return 0
+  fi
+  while IFS= read -r line_number; do
+    [[ -n "$line_number" ]] || continue
+    log_warn "overlay $id: unresolved placeholder in '$path' on line $line_number."
+  done <<<"$lines"
+}
+
+check_local_overlays() {
+  local row="" id="" location="" match="" platform="" path="" directory="" candidate=""
+
+  for row in "${OH_MY_DEVENV_LOCAL_OVERLAY_ROWS[@]}"; do
+    IFS=$'\t' read -r id _ location match platform <<<"$row"
+    local_overlay_platform_matches "$platform" unix || continue
+    # Treat the directory literally. Only the last path component is a glob.
+    path="$(local_overlay_expand "$location" exact)"
+    if [[ "$match" == exact ]]; then
+      check_overlay_file "$id" "$path"
+      continue
+    fi
+    directory="${path%/*}"
+    if [[ -L "$directory" || ( -e "$directory" && ! -d "$directory" ) ]]; then
+      log_error "overlay $id: expected a directory at '$directory'. Move it aside before retrying."
+      errors=$((errors + 1))
+    elif [[ -d "$directory" ]]; then
+      if [[ ! -r "$directory" || ! -x "$directory" ]]; then
+        log_error "overlay $id: could not list '$directory'."
+        errors=$((errors + 1))
+        continue
+      fi
+      for candidate in "$directory"/* "$directory"/.[!.]* "$directory"/..?*; do
+        # shellcheck disable=SC2053
+        [[ "${candidate##*/}" == ${path##*/} ]] || continue
+        check_overlay_file "$id" "$candidate"
+      done
+    fi
+  done
+}
+
+errors=0
+secrets_overlay_state=absent
+log_phase "Running environment checks..."
+check_local_overlays
+if (( errors > 0 )); then
+  if (( errors == 1 )); then
+    log_summary_failed "Checks failed." "1 failed overlay check"
+  else
+    log_summary_failed "Checks failed." "$errors failed overlay checks"
+  fi
+  print_repairs
+  exit 1
+fi
 
 inherited_path="$PATH"
 export_tool_path
@@ -151,9 +251,6 @@ if [[ -n "$mise_bin" ]]; then
   printf -v mise_tools_repair '(cd / && %q install)' "$mise_bin"
 fi
 
-log_phase "Running environment checks..."
-
-errors=0
 ghostty_bin=""
 
 check_cmd() {
@@ -589,6 +686,7 @@ else
 fi
 
 if [[ " $enabled_stacks " == *" agents "* ]]; then
+  errors_before_agents="$errors"
   agent_installer=install-agent-clis.sh
   # shellcheck source=bootstrap/scripts/install-agent-clis.sh
   source "$scripts_dir/$agent_installer"
@@ -612,6 +710,9 @@ if [[ " $enabled_stacks " == *" agents "* ]]; then
     done <<<"$agent_rows"
   else
     errors=$((errors + 1))
+  fi
+  if (( errors == errors_before_agents )); then
+    log_info "Agent launchers verified (sign-in untested). Optional secrets overlay: $secrets_overlay_state."
   fi
 fi
 

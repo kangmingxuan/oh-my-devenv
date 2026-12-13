@@ -25,6 +25,11 @@ if ($PSBoundParameters.ContainsKey('EnabledStacks')) {
     $options.EnabledStacks = $EnabledStacks
     if ($Action -ne 'list') {
         Update-HookPath -Managed
+        if ('agents' -cin $EnabledStacks) {
+            . (Join-Path $PSScriptRoot 'user-path.ps1')
+            . (Join-Path $PSScriptRoot 'install-agent-clis.ps1')
+            Update-AgentPath -Go:('go' -cin $EnabledStacks)
+        }
         if ('go' -cin $EnabledStacks) {
             . (Join-Path $PSScriptRoot 'mise.ps1')
             . (Join-Path $PSScriptRoot 'ecosystem.ps1')

@@ -10,6 +10,7 @@ BeforeAll {
     $profileSource = Join-Path $helpers '../../dot_config/oh-my-devenv/powershell'
     . (Join-Path $helpers 'common.ps1')
     . (Join-Path $helpers 'completions.ps1')
+    . (Join-Path $helpers 'local-overlays.ps1')
     . (Join-Path $profileSource 'init-cache.ps1')
     . (Join-Path $PSScriptRoot 'fixtures/output-expected.ps1')
     $missingRow = Read-OutputGolden | Where-Object { $_.Mode -ceq 'plain' -and $_.Level -ceq 'missing' }
@@ -475,9 +476,58 @@ class ChezmoiStub {
             (Join-Path $destination '.gitconfig') | Should -Not -Exist
         }
 
+        It 'rejects a secrets overlay with an Allow grant to <GroupSid>' -ForEach @(
+            @{ GroupSid = 'S-1-1-0' }
+            @{ GroupSid = 'S-1-5-32-545' }
+        ) {
+            $manifest = Join-Path $helpers '../manifests/local-overlays.tsv'
+            $overlay = Read-LocalOverlay -Manifest $manifest | Where-Object Id -CEQ 'powershell_secrets'
+            $path = Join-Path $destination (Expand-LocalOverlayLocation -Location $overlay.Location)
+            [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($path))
+            [IO.File]::WriteAllText($path, '# fixture secrets')
+            $original = Get-Acl -LiteralPath $path
+            $unsafe = Get-Acl -LiteralPath $path
+            $userSid = [Security.Principal.WindowsIdentity]::GetCurrent().User
+            try {
+                $unsafe.SetAccessRuleProtection($true, $false)
+                $unsafe.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($userSid, 'FullControl', 'Allow'))
+                $sid = [Security.Principal.SecurityIdentifier]::new($GroupSid)
+                $unsafe.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($sid, 'Read', 'Allow'))
+                Set-Acl -LiteralPath $path -AclObject $unsafe
+                $before = (Get-Acl -LiteralPath $path).Sddl
+                $check = @('-NoProfile', '-File', (Join-Path $helpers 'check.ps1'), '-Destination', $destination, '-Config', $config)
+                $result = Invoke-NativeCommand @options -Arguments $check -Environment @{ NO_COLOR = '1' } -AllowFailure
+                $result.ExitCode | Should -Be 1
+                $result.Stderr | Should -Match ([regex]::Escape("Unsafe ACL on '$path'. An Allow ACE grants access to $GroupSid."))
+                $result.Stdout | Should -Match ([regex]::Escape("icacls '$path' /inheritance:r /grant:r"))
+                $result.Stdout | Should -Match ([regex]::Escape("'*$($userSid.Value):(M)' /remove:g"))
+                $result.Stdout | Should -Match ([regex]::Escape("'*$GroupSid'"))
+                (Get-Acl -LiteralPath $path).Sddl | Should -BeExactly $before
+            } finally {
+                Set-Acl -LiteralPath $path -AclObject $original
+            }
+        }
+
+        It 'reports only the active placeholder line and continues to the managed file check' {
+            $manifest = Join-Path $helpers '../manifests/local-overlays.tsv'
+            $overlays = @(Read-LocalOverlay -Manifest $manifest)
+            $overlay = $overlays | Where-Object Id -CEQ 'powershell_profile'
+            $path = Join-Path $destination (Expand-LocalOverlayLocation -Location $overlay.Location)
+            [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($path))
+            [IO.File]::WriteAllLines($path, @(' # <comment-canary>', ' ; <ini-canary>', '$env:FIXTURE = ''canary-secret <your-token>'''))
+            $foreign = $overlays | Where-Object Id -CEQ 'secrets'
+            [void][IO.Directory]::CreateDirectory((Join-Path $destination (Expand-LocalOverlayLocation -Location $foreign.Location)))
+            $check = @('-NoProfile', '-File', (Join-Path $helpers 'check.ps1'), '-Destination', $destination, '-Config', $config)
+            $result = Invoke-NativeCommand @options -Arguments $check -Environment @{ NO_COLOR = '1' } -AllowFailure
+            $result.Stderr | Should -Match ([regex]::Escape("[warn] overlay powershell_profile: unresolved placeholder in '$path' on line 3."))
+            ($result.Stderr + $result.Stdout) | Should -Not -Match 'canary-secret|<your-token>|<comment-canary>|<ini-canary>|on line [12]\.'
+            $result.Stderr | Should -Match 'Missing managed file'
+        }
+
         It 'prints only the applicable repair for <Failure>' -ForEach @(
             @{ Failure = 'missing agent'; ExpectedExit = 1 }
             @{ Failure = 'broken agent'; ExpectedExit = 29 }
+            @{ Failure = 'completion after agent readiness'; ExpectedExit = 1 }
             @{ Failure = 'missing Go launcher with healthy uv'; ExpectedExit = 1 }
             @{ Failure = 'missing uv launcher with no force setting'; ExpectedExit = 1; PreviousForce = $null }
             @{ Failure = 'missing uv launcher with a force setting'; ExpectedExit = 1; PreviousForce = 'fixture' }
@@ -513,6 +563,12 @@ function Confirm-EcosystemTool {
             $bin = [IO.Directory]::CreateDirectory((Join-Path $localData 'agent bin')).FullName
             $launcher = Join-Path $bin "$agentName.cmd"
             if ($Failure -ceq 'broken agent') { [IO.File]::WriteAllText($launcher, "@exit /b 29`r`n") }
+            if ($Failure -ceq 'completion after agent readiness') {
+                [IO.File]::WriteAllLines($launcher, @('@if "%~1" neq "--version" exit /b 92', '@echo fixture agent version'))
+                Add-Content -LiteralPath (Join-Path $probeHelpers 'completions.ps1') -Value @'
+function Invoke-PowerShellCompletion { throw 'Completion fixture reached.' }
+'@
+            }
             $uvDirectory = Join-Path $localData 'uv environments'
             $uvLauncher = Join-Path $bin 'fixture-uv.exe'
             $goManifest = [IO.Path]::Combine($probeManifests, 'ecosystem', 'go-tools.txt')
@@ -620,6 +676,11 @@ class Fixture {
                     $result.Stderr | Should -Match ([regex]::Escape("'$launcher --version' failed with exit 29. Repair that copy with its installer."))
                     $nextLines.Count | Should -Be 1
                     ($result.Stdout + $result.Stderr) | Should -Not -Match 'install-agent-clis\.ps1'
+                    $result.Stdout | Should -Not -Match 'Agent launchers verified'
+                }
+                'completion after agent readiness' {
+                    $result.Stdout | Should -Match 'Agent launchers verified \(sign-in untested\)\. Optional secrets overlay: absent\.'
+                    $result.Stderr | Should -Match 'Completion fixture reached'
                 }
                 'missing Go launcher with healthy uv' {
                     $result.Stderr | Should -Match ([regex]::Escape("Application 'fixture-go.exe' was not found on PATH."))

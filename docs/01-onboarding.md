@@ -162,6 +162,10 @@ desktop baseline also enabled on a supported platform, it installs `herdr-app`
 after the core. Windows ARM64 skips both Herdr tools. Intel Macs get the core
 and skip the GUI. Existing launchers on PATH keep their update mechanism. The
 environment check runs `--version` for each selected, supported launcher.
+It reports that sign-in was untested and whether the
+[optional secrets overlay](local-overlay-examples/README.md#automation-tokens)
+is present. Hook 55 provides native completions for Codex with the agent stack
+enabled and for GitHub CLI as a core tool.
 See the [agent CLI manifest](../bootstrap/manifests/ecosystem/agent-clis.txt).
 
 When upgrading from v0.8.0 or earlier to v0.9.0 or later, run

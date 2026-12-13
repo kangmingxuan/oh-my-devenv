@@ -148,8 +148,6 @@ static class Phase4Stub
 
     public static bool TryCompletion(string program, string[] args)
     {
-        if (args.Length != 2)
-            return false;
         string expected;
         switch (program)
         {
@@ -159,8 +157,11 @@ static class Phase4Stub
             case "uvx":
                 expected = "--generate-shell-completion powershell";
                 break;
-            case "chezmoi": case "golangci-lint": case "dlv": case "mise":
+            case "chezmoi": case "golangci-lint": case "dlv": case "mise": case "codex":
                 expected = "completion powershell";
+                break;
+            case "gh":
+                expected = "completion -s powershell";
                 break;
             case "bat":
                 expected = "--completion ps1";
@@ -168,7 +169,7 @@ static class Phase4Stub
             default:
                 return false;
         }
-        if (String.Join(" ", args) != expected)
+        if (args.Length != expected.Split(' ').Length || String.Join(" ", args) != expected)
             return false;
         File.AppendAllText(Path.Combine(Root, "completion-generators.log"), program + "\n");
         string suggestion = program == "uv" ? "tool" : "fixture-result";

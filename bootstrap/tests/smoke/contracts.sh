@@ -71,11 +71,14 @@ assert_ci_needs_checks true ''
 for agent_ci_path in bootstrap/manifests/ecosystem/agent-clis.txt bootstrap/windows/install-agent-clis.ps1 \
   bootstrap/scripts/install-agent-clis.sh .chezmoiscripts/run_onchange_after_51-install-agent-clis.sh.tmpl \
   .chezmoiscripts/run_onchange_after_51-install-agent-clis.ps1.tmpl \
+  .chezmoiscripts/run_after_55-install-shell-completions.sh.tmpl .chezmoiscripts/run_after_55-install-shell-completions.ps1.tmpl \
+  bootstrap/manifests/shell/completions.txt bootstrap/scripts/install-shell-completions.sh \
+  bootstrap/windows/completions.ps1 bootstrap/windows/install-shell-completions.ps1 \
   .chezmoiscripts/run_onchange_after_22-install-desktop-assets.sh.tmpl bootstrap/manifests/desktop/Brewfile \
   .chezmoiscripts/run_onchange_after_22-install-desktop-assets.ps1.tmpl .chezmoitemplates/desktop-baseline \
   bootstrap/scripts/go-tools.sh bootstrap/windows/desktop.ps1 bootstrap/windows/system-packages.ps1 \
   bootstrap/scripts/install-maple-mono-font.sh bootstrap/scripts/desktop-font.sh \
-  bootstrap/scripts/local-overlays.sh bootstrap/manifests/local-overlays.tsv \
+  bootstrap/scripts/local-overlays.sh bootstrap/windows/local-overlays.ps1 bootstrap/manifests/local-overlays.tsv \
   bootstrap/scripts/install-apt-packages.sh bootstrap/scripts/install-pacman-packages.sh bootstrap/scripts/install-brew-packages.sh \
   .chezmoiscripts/run_after_60-check.sh.tmpl bootstrap/scripts/check.sh \
   bootstrap/manifests/stacks.txt dot_bash/env.bash.tmpl bootstrap/windows/tests/ci-configuration.ps1 .github/workflows/ci.yml; do
@@ -107,6 +110,8 @@ allow_raw_output ".chezmoiscripts/run_onchange_after_20-install-system-packages.
 allow_raw_output "bootstrap/scripts/check.sh" "[error] %s [chezmoi-config-file]"
 # Pre-source XDG_CONFIG_HOME guard before common.sh is loaded.
 allow_raw_output "bootstrap/scripts/check.sh" "unsupported XDG_CONFIG_HOME="
+# Overlay preflight must run before common.sh can load bootstrap.env.
+allow_raw_output "bootstrap/scripts/check.sh" "printf '[error] %s"
 # Pre-source argument guard before common.sh is loaded.
 allow_raw_output "bootstrap/scripts/ci-apply.sh" "[error] %s --minimal | <desktop-baseline: true|false> <agents: true|false>"
 # Pre-source CI=true guard before common.sh is loaded.

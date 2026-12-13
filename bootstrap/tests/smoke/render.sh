@@ -76,6 +76,7 @@ ghostty_config_dir="$XDG_CONFIG_HOME/ghostty"
 powershell_profile_source=dot_config/oh-my-devenv/powershell/profile.ps1
 powershell_overlay_literal="$(local_overlay_location powershell_profile)"
 powershell_overlay_path="$(local_overlay_expand "$powershell_overlay_literal" exact)"
+powershell_secrets_path="$(local_overlay_expand "$(local_overlay_location powershell_secrets exact)" exact)"
 powershell_loader_dir="$HOME/.${powershell_profile_source#dot_}"
 powershell_loader_dir="${powershell_loader_dir%/*}"
 # shellcheck disable=SC2016
@@ -450,6 +451,11 @@ fi
 powershell_loader_line='$ohMyDevenvLocalProfile = Join-Path $PSScriptRoot'
 grep -Fxq "$powershell_loader_line '${powershell_overlay_path#"$powershell_loader_dir/"}'" "$repo_root/$powershell_profile_source" \
   || fail_test "PowerShell profile loader does not use the inventory path: $powershell_overlay_path"
+if [[ "${powershell_secrets_path%/*}" != "$powershell_loader_dir" ]]; then
+  fail_test "PowerShell secrets loader directory does not match the overlay inventory: $powershell_secrets_path"
+fi
+assert_file_contains "$repo_root/$powershell_profile_source" \
+  "\$ohMyDevenvLocalSecrets = Join-Path \$PSScriptRoot '${powershell_secrets_path##*/}'"
 assert_file_not_contains "$tmp_dir/env.bash" "$bootstrap_overlay_literal"
 assert_file_not_contains "$tmp_dir/env.bash" "$shared_secrets_literal"
 assert_file_not_contains "$tmp_dir/env.bash" "$bash_overlay_literal"
@@ -488,7 +494,7 @@ mkdir -p "$shared_choice_scripts" "$shared_choice_manifests" "${shared_choice_xd
 map_smoke_brew_prefixes "$script_dir/common.sh" "$shared_choice_root" >"$shared_choice_scripts/common.sh"
 cp "$script_dir/local-overlays.sh" "$shared_choice_scripts/"
 # shellcheck disable=SC2016
-printf '%s\t%s\t%s\t%s\n' bootstrap_env bootstrap.env.example '$XDG_CONFIG_HOME/fixture.env' exact \
+printf '%s\t%s\t%s\t%s\t%s\n' bootstrap_env bootstrap.env.example '$XDG_CONFIG_HOME/fixture.env' exact unix \
   >"$shared_choice_manifests/local-overlays.tsv"
 printf 'export BOOTSTRAP_FIXTURE=loaded\n' >"$shared_choice_home/.config/fixture.env"
 map_smoke_brew_prefixes "$xdg_resolver" "$shared_choice_root" >"$shared_choice_xdg"
@@ -646,7 +652,7 @@ bootstrap_fixture_manifest="$shared_choice_manifests/local-overlays.tsv"
 cp "$bootstrap_fixture_manifest" "$bootstrap_fixture_manifest.exact"
 # shellcheck disable=SC2016
 bootstrap_fixture_glob='$XDG_CONFIG_HOME/fixture*.env'
-printf '%s\t%s\t%s\t%s\n' bootstrap_env bootstrap.env.example "$bootstrap_fixture_glob" glob \
+printf '%s\t%s\t%s\t%s\t%s\n' bootstrap_env bootstrap.env.example "$bootstrap_fixture_glob" glob unix \
   >"$bootstrap_fixture_manifest"
 expect_failure "$tmp_dir/bootstrap-glob.err" run_shared_choice_bootstrap ':'
 assert_file_contains "$tmp_dir/bootstrap-glob.err" "bootstrap_env"
@@ -1360,6 +1366,8 @@ for hook_platform in "${hook_platforms[@]}" "windows|$windows_chezmoi_data"; do
       || fail_test 'Windows does not manage the PowerShell completion loader'
     grep -Fxq '.config/oh-my-devenv/powershell/init-cache.ps1' <<<"$managed_platform" \
       || fail_test 'Windows does not manage the PowerShell init cache helper'
+    grep -Fxq '.config/oh-my-devenv/powershell/overlay-audit.ps1' <<<"$managed_platform" \
+      || fail_test 'Windows does not manage the PowerShell overlay audit helper'
     for hook_template in "$repo_root"/.chezmoiscripts/*.ps1.tmpl; do
       rendered_hook="$tmp_dir/hook-windows-$(basename "$hook_template" .tmpl)"
       chezmoi --source="$repo_root" --destination="$HOME" --override-data "$platform_override" \
@@ -1484,10 +1492,22 @@ for quoted_command in brew curl git go mise; do
   ln -s "$quoted_executable" "$quoted_bin/$quoted_command"
 done
 for quoted_child in check install-{apt,pacman,brew}-packages install-maple-mono-font \
-  install-oh-my-zsh-assets install-go-tools install-uv-tools install-agent-clis install-shell-completions; do
+  install-oh-my-zsh-assets install-go-tools install-uv-tools install-shell-completions; do
   rm "$quoted_scripts/$quoted_child.sh"
   ln -s "$quoted_executable" "$quoted_scripts/$quoted_child.sh"
 done
+# Hook 51 runs the installer. Hook 60 sources its real manifest helpers.
+mv "$quoted_scripts/install-agent-clis.sh" "$quoted_scripts/agent-library.sh"
+cat >"$quoted_scripts/install-agent-clis.sh" <<'STUB'
+#!/bin/bash
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+  source "$HOOK_RECORD"
+  record_quoted_invocation "$0" "$@" >>"$HOOK_ARGV"
+else
+  source "${BASH_SOURCE[0]%/*}/agent-library.sh"
+fi
+STUB
+chmod +x "$quoted_scripts/install-agent-clis.sh"
 cat >"$quoted_scripts/startup-banner.sh" <<'STUB'
 source "$HOOK_RECORD"
 print_startup_banner() {
@@ -1887,6 +1907,10 @@ for selection in false true; do
 done
 expect_failure "$ci_probe/missing-install.err" run_ci_agent_probe missing-install true "$ci_probe/agents-false.log"
 assert_file_contains "$ci_probe/missing-install.err" 'Hook 60 did not confirm fixture-ui.'
+sed 's/fixture-core version/fixture-core shell completion: fixture-path/' \
+  "$ci_probe/agents-false.log" >"$ci_probe/completion-only.log"
+expect_failure "$ci_probe/completion-only.err" run_ci_agent_probe completion-only false "$ci_probe/completion-only.log"
+assert_file_contains "$ci_probe/completion-only.err" 'Hook 60 did not confirm fixture-core.'
 expect_failure "$ci_probe/unexpected-agent.err" run_ci_agent_probe unexpected-agent false "$ci_probe/agents-true.log"
 assert_file_contains "$ci_probe/unexpected-agent.err" 'Unexpected desktop exclusion or activity for fixture-ui.'
 sed '/fixture-ui: skipped installer/d' "$ci_probe/agents-true.log" >"$ci_probe/no-install.log"

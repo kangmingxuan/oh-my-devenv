@@ -13,6 +13,7 @@ the baseline leaves to each user's home directory or user-owned tool config:
 | `zshrc.zsh.example` | `$XDG_CONFIG_HOME/oh-my-devenv/zshrc.zsh` | Zsh | interactive shell |
 | `bashrc.bash.example` | `$XDG_CONFIG_HOME/oh-my-devenv/bashrc.bash` | Bash | interactive shell |
 | `profile.local.ps1.example` | `$HOME/.config/oh-my-devenv/powershell/profile.local.ps1` | PowerShell 7 | interactive shell |
+| `secrets.local.ps1.example` | `$HOME/.config/oh-my-devenv/powershell/secrets.local.ps1` | interactive PowerShell 7 | interactive secrets |
 | `git-config.example` | `$XDG_CONFIG_HOME/oh-my-devenv/git/config` | Git include | tool-native configuration |
 | `git-pre-push.example` | `$XDG_CONFIG_HOME/oh-my-devenv/git/hooks/*` | Git configured hooks (2.54+) | tool-native guardrails |
 | `ssh-config.d.corp.conf.example` | `$HOME/.ssh/config.d/*.conf` | OpenSSH Include | tool-native configuration |
@@ -21,7 +22,10 @@ the baseline leaves to each user's home directory or user-owned tool config:
 | `ghostty-config.local.ghostty.example` | `$XDG_CONFIG_HOME/ghostty/config.local.ghostty` | Ghostty | tool-native configuration |
 
 [`bootstrap/manifests/local-overlays.tsv`](../../bootstrap/manifests/local-overlays.tsv)
-is the authority for overlay locations; uninstall protection reads it directly.
+owns five required tab-separated fields in order: `id`, `example`, `location`,
+`match` (`exact` or `glob`), and `platform` (`unix`, `windows`, or `both`).
+The environment check uses the rows for its platform. Both uninstallers
+protect all rows.
 
 ## Why `.example`?
 
@@ -53,10 +57,10 @@ For cache settings, see [Dev Drive caches](../05-windows-dev-setup.md#dev-drive-
 2. Copy it to the real overlay location shown in the table above, **dropping the
    `.example` suffix**. For `~/.ssh/config.d/*.conf`, also rename it to something
    meaningful for you (e.g. `~/.ssh/config.d/work.conf`).
-3. Fill in the `<placeholder>` tokens. Every placeholder is wrapped in angle
-   brackets so a grep like
-   `grep -RE '<[a-z-]+>' "$XDG_CONFIG_HOME/oh-my-devenv"` will catch anything
-   you forgot.
+3. Fill in the `<placeholder>` tokens. The environment check warns about
+   unresolved tokens in active lines. Each warning includes the overlay ID,
+   path, and line number. The check fails on symlinks, directories, and unsafe
+   permissions on secrets files.
 4. For SSH config, the baseline-managed `~/.ssh/config` already includes
    `~/.ssh/config.d/*.conf` before its `Host *` catch-all. If you adapt these
    examples outside this baseline or keep a hand-managed top-level config, add
@@ -230,18 +234,26 @@ chezmoi ownership.
 
 ## Automation Tokens
 
-Some local automation needs tokens, including coding agents such as Codex or
-Claude Code. Keep those tokens in `secrets.sh`, not `env.sh`, and inject them
-deliberately by starting the tool from an environment that sourced the file:
+On Unix, keep local automation tokens in `secrets.sh`. Set its file mode to
+`0600` before adding tokens. Interactive shells source it automatically. To
+start a tool with tokens in a non-interactive shell, source the file first.
 
 ```bash
 source "$XDG_CONFIG_HOME/oh-my-devenv/secrets.sh"
 codex
 ```
 
-Use the tool's own secret or environment configuration when that is a better
-fit. The baseline intentionally does not make non-interactive shell commands
-source `secrets.sh`.
+On Windows, keep tokens in `secrets.local.ps1`. Follow the SID-based NTFS
+permission steps in [the PowerShell example](secrets.local.ps1.example) before
+adding tokens. PowerShell loads the file before `profile.local.ps1` when the
+console input and output are both unredirected. Startup warns and skips
+secrets files that fail the file type or NTFS permission check. To use tokens
+in a non-interactive session, dot-source the file before starting the tool.
+
+```powershell
+. "$HOME/.config/oh-my-devenv/powershell/secrets.local.ps1"
+codex
+```
 
 ## What Belongs Here vs. Upstream
 

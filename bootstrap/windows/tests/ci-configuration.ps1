@@ -511,6 +511,19 @@ function Assert-FixtureAgentDesktopChoice {
         "fixture-core`thttps://fixture.invalid/sh`thttps://fixture.invalid/ps1`talways"
         "fixture-ui`thttps://fixture.invalid/sh`thttps://fixture.invalid/ps1`tdesktop"
     ) -join "`n")
+    # The smoke apply did not install agent completions. A launcher on Path
+    # must not change the completion expectations for this desktop-only probe.
+    $probeCompletionManifest = Join-Path $probeSource 'bootstrap/manifests/shell/completions.txt'
+    $retainedRows = foreach ($entry in @(Read-CompletionManifest -Path $probeCompletionManifest)) {
+        if ($entry.Stack -ceq 'agents') {
+            Set-FixtureText -Path (Join-Path $probeBin "$($entry.Name).cmd") -Content '@exit /b 97'
+        } elseif ($entry.Stack) {
+            "$($entry.Name)`t$($entry.Stack)"
+        } else {
+            $entry.Name
+        }
+    }
+    Set-FixtureText -Path $probeCompletionManifest -Content ($retainedRows -join "`n")
     $probeConfig = Join-Path $fixture 'agent-check.json'
     $data = $fixtureConfig.data.Clone()
     $data.stacks = $data.stacks.Clone()
@@ -525,9 +538,11 @@ function Assert-FixtureAgentDesktopChoice {
             $effective = if ($explicit) { -not $saved } else { $saved }
             $argsForCheck = $arguments + @(if ($explicit) { "-DesktopBaseline:`$$effective" })
             $result = Invoke-NativeCommand -Executable $pwsh -Arguments $argsForCheck -AllowFailure -Environment @{ PATH = "$probeBin;$env:PATH" }
+            $readiness = 'Agent launchers verified (sign-in untested). Optional secrets overlay: absent.'
             if (-not $result.Stdout.Contains("$okLabel fixture-core fixture core version") -or
-                ($effective -and ($result.ExitCode -ne 29 -or $result.Stderr -notmatch 'fixture-ui\.cmd --version.*exit 29')) -or
-                (-not $effective -and $result.ExitCode -ne 0)) {
+                ($effective -and ($result.ExitCode -ne 29 -or $result.Stderr -notmatch 'fixture-ui\.cmd --version.*exit 29' -or
+                    $result.Stdout.Contains($readiness))) -or
+                (-not $effective -and ($result.ExitCode -ne 0 -or -not $result.Stdout.Contains($readiness)))) {
                 throw "Unexpected agent check for saved desktop $saved, explicit override $explicit.`n$($result.Stdout)`n$($result.Stderr)"
             }
         }
@@ -603,7 +618,7 @@ class Stub
     $null = Invoke-NativeCommand -Executable $compiler -Arguments @(
         '/nologo', "/out:$shim", $stubSource, (Join-Path $PSScriptRoot 'Phase4Stub.cs')
     )
-    foreach ($tool in @('ssh', 'winget', 'oh-my-posh', 'mise')) {
+    foreach ($tool in @('ssh', 'winget', 'oh-my-posh', 'mise', 'gh')) {
         Copy-Item -LiteralPath $shim -Destination (Join-Path $shimDirectory "$tool.exe")
     }
     # The fresh profile probe uses persistent PATH plus these fixture entries.
@@ -1422,7 +1437,7 @@ function prompt {{ 'overlay prompt> ' }}
         foreach ($agent in $agentRows) {
             $name = $agent.Name
             $decision = Get-AgentRowDecision -Row $agent -IncludeDesktop:$desktop
-            $checked = $checkPhase -cmatch ('(?m)^  ' + [regex]::Escape("$okLabel $name") + '(?: |\r?$)')
+            $checked = $checkPhase -cmatch ('(?m)^  ' + [regex]::Escape("$okLabel $name") + '(?! PowerShell completion: )(?: |\r?$)')
             $probed = $probe.Stdout -cmatch ('(?m)^' + [regex]::Escape("Agent CLI ${name}: ") + '\S')
             if ($decision -cne 'eligible') {
                 $activity = $installPhase -csplit '\r?\n' | Where-Object { $_.Contains("Agent CLI ${name}:") }

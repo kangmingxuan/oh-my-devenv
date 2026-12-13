@@ -9,6 +9,15 @@ versioning and release policy lives in
 
 ### Added
 
+- Provide native GitHub CLI completions and enable native Codex completions
+  with the agent stack. Check agent launcher versions and report optional
+  secrets overlay presence. Sign in from the agent's first launch.
+- Add the Windows `secrets.local.ps1` overlay for interactive PowerShell.
+  Startup checks the overlay type and NTFS permissions before loading it.
+  Environment checks audit platform-specific overlays for unsafe file types
+  and secrets permissions. Unresolved placeholders produce path and line
+  warnings.
+
 - Print repair commands from the same installer and manifest paths used by the
   Unix and Windows environment checkers. Unix prints each command once in a
   numbered summary. Both checkers leave repair execution to the operator.
@@ -32,6 +41,11 @@ versioning and release policy lives in
   baseline selected.
 
 ### Changed
+
+- Add a required platform column to the local overlay inventory. Updating
+  `local-overlays.tsv` and `local-overlays.sh` changes the shared bootstrap
+  hashes. The affected Unix change-triggered hooks rerun once on the next
+  apply when their selections apply.
 
 - Use the SSH agent default identity selection. Set `IdentityFile` and
   `IdentitiesOnly yes` per host in local SSH drop-ins when needed. Disable

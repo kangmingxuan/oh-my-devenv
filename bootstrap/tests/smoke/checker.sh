@@ -961,6 +961,77 @@ assert_file_contains "$check_root/hook.log" 'All checks passed.'
 assert_file_contains "$check_root/hook.log" "$plain_next_label Reload your shell"
 
 assert_file_contains "$check_root/hook.log" 'fixture agent version'
+assert_file_contains "$check_root/hook.log" 'Agent launchers verified (sign-in untested). Optional secrets overlay: absent.'
+
+smoke_phase "Auditing local overlays through the checker..."
+checker_overlay_path() {
+  local location=""
+  location="$(local_overlay_location "$1")"
+  HOME="$check_root/home" XDG_CONFIG_HOME="$check_root/home/.config" local_overlay_expand "$location" exact
+}
+run_overlay_check() {
+  run_check_fixture "$darwin_chezmoi_data" bash "$check_root/bootstrap/scripts/check.sh" \
+    "$check_config" "$full_stacks" true
+}
+expect_overlay_check_failure() {
+  local status=0
+  run_overlay_check >"$check_root/overlay.log" 2>&1 || status=$?
+  [[ "$status" == 1 ]] || fail_test "Expected overlay check exit 1, got $status"
+}
+
+checker_bootstrap_path="$(checker_overlay_path bootstrap_env)"
+mkdir -p "${checker_bootstrap_path%/*}"
+# The target would leave a marker if the checker sourced the link.
+# shellcheck disable=SC2016
+printf 'touch "$CHECK_ROOT/linked-bootstrap-ran"\n' >"$check_root/bootstrap-target"
+ln -s "$check_root/bootstrap-target" "$checker_bootstrap_path"
+expect_overlay_check_failure
+assert_file_contains "$check_root/overlay.log" "overlay bootstrap_env: expected a regular file at '$checker_bootstrap_path'"
+[[ ! -e "$check_root/linked-bootstrap-ran" ]] || fail_test 'Checker sourced a linked bootstrap overlay'
+rm "$checker_bootstrap_path"
+
+checker_secrets_path="$(checker_overlay_path secrets)"
+checker_glob="$(checker_overlay_path ssh_config)"
+checker_glob_directory="${checker_glob%/*}"
+checker_glob_directory_match="${checker_glob/\*/directory}"
+mkdir -p "${checker_secrets_path%/*}" "$checker_glob_directory_match"
+ln -s "$check_root/missing-secret" "$checker_secrets_path"
+expect_overlay_check_failure
+assert_file_contains "$check_root/overlay.log" "overlay secrets: expected a regular file at '$checker_secrets_path'"
+assert_file_contains "$check_root/overlay.log" "overlay ssh_config: expected a regular file at '$checker_glob_directory_match'"
+assert_file_contains "$check_root/overlay.log" "$plain_failed_label Checks failed. (2 failed overlay checks)"
+rm "$checker_secrets_path"
+rmdir "$checker_glob_directory_match"
+
+printf '%s\n' '  # <comment-canary>' ' ; <ini-canary>' 'export FIXTURE="canary-secret <your-token>"' >"$checker_secrets_path"
+chmod 644 "$checker_secrets_path"
+expect_overlay_check_failure
+assert_file_contains "$check_root/overlay.log" "'$checker_secrets_path' has mode 644. Expected 600."
+assert_file_contains "$check_root/overlay.log" "$plain_failed_label Checks failed. (1 failed overlay check)"
+assert_checker_repair "$check_root/overlay.log" 1 "chmod 600 $(printf '%q' "$checker_secrets_path")"
+[[ "$(file_mode "$checker_secrets_path")" == 644 ]] || fail_test 'Checker changed the secrets file mode'
+
+chmod 600 "$checker_secrets_path"
+checker_foreign_path="$(checker_overlay_path powershell_secrets)"
+mkdir -p "$checker_foreign_path"
+checker_glob_match="$checker_glob_directory/${checker_glob##*/}"
+checker_glob_match="${checker_glob_match/\*/.hidden}"
+printf '%s\n' 'Host <your-host>' >"$checker_glob_match"
+run_overlay_check >"$check_root/overlay.stdout" 2>"$check_root/overlay.stderr"
+assert_file_contains "$check_root/overlay.stdout" 'All checks passed.'
+assert_file_contains "$check_root/overlay.stdout" 'Agent launchers verified (sign-in untested). Optional secrets overlay: present.'
+assert_file_contains "$check_root/overlay.stderr" "overlay secrets: unresolved placeholder in '$checker_secrets_path' on line 3."
+assert_file_contains "$check_root/overlay.stderr" "overlay ssh_config: unresolved placeholder in '$checker_glob_match' on line 1."
+for checker_stream in "$check_root/overlay.stdout" "$check_root/overlay.stderr"; do
+  for checker_hidden_text in canary-secret '<your-token>' '<comment-canary>' '<ini-canary>' 'on line 2.' powershell_secrets; do
+    assert_file_not_contains "$checker_stream" "$checker_hidden_text"
+  done
+done
+[[ "$(grep -Fc 'overlay secrets:' "$check_root/overlay.stderr")" == 1 ]] \
+  || fail_test 'Checker warned about a secrets comment'
+rm "$checker_secrets_path" "$checker_glob_match"
+rmdir "$checker_foreign_path"
+
 # Use the vendor command in an adapter-specific fixture. Even an executable
 # GUI must not be probed on Intel; unrelated rows still reach --version.
 printf 'herdr-app\thttps://fixture.invalid/unix\thttps://fixture.invalid/windows\tdesktop\n' >>"$check_agent_manifest"
@@ -1003,6 +1074,7 @@ fi
 rm "$check_root/.chezmoiscripts/run_after_check.sh"
 assert_file_contains "$check_root/agent-broken.log" "$check_stub_bin/fixture-core --version' failed with exit 29"
 assert_file_not_contains "$check_root/agent-broken.log" 'to install missing agent CLIs.'
+assert_file_not_contains "$check_root/agent-broken.log" 'Agent launchers verified'
 assert_file_not_contains "$check_root/agent-broken.log" 'Repair commands for failed checks'
 mv "$check_agent_manifest" "$check_agent_manifest.saved"
 
