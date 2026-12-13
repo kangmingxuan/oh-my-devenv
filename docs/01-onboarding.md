@@ -6,6 +6,10 @@ This page provides more detail around the first install in the [Quick Start](../
 
 The exact prerequisite install commands and real bootstrap URLs live in the [Quick Start](../README.md#quick-start) section of the root README. This page explains what happens around that first run and what to do if it fails.
 
+For a fresh headless VM or server, use the [unattended init command](../README.md#unattended-init).
+It supplies every prompt answer explicitly and saves a minimal configuration.
+Set the answer for each stack you need to `true` before you run the command.
+
 You still need **SSH or HTTPS access** to the Git host that holds this repository before the bootstrap can work. You do **not** need Go, Node, or Python installed beforehand; the bootstrap scripts install them.
 
 The public baseline does not hard-code private Git rewrites. If your environment needs private-host rewrites, SSH aliases, or host-specific guardrails, keep them in the XDG-based overlays under `$XDG_CONFIG_HOME/oh-my-devenv/` or the other tool-owned slots documented under `docs/local-overlay-examples/`.
@@ -334,10 +338,12 @@ printed by uninstall to its original path.
 
 The WinGet mise package requires the Microsoft Visual C++ 2015+ Redistributable
 that matches its architecture (x64 or ARM64). The redistributable installs at
-machine scope. If your device lacks it, an administrator must install it before
-you apply; the hooks do not request elevation.
+machine scope. If your device lacks it, ask an administrator to install it
+before you apply. Hook 00 checks for the native runtime and for `ssh` on PATH
+before chezmoi writes managed files. If `ssh` is missing, enable the Windows
+OpenSSH Client optional feature or add an existing OpenSSH client to PATH.
 
-PowerShell must be 7.6 or later. Check the effective execution policy with
+Use native PowerShell 7.6 or later. Check the effective execution policy with
 `Get-ExecutionPolicy` inside `pwsh`. If policy blocks the hooks, the source,
 or an installer, stop and contact the device administrator.
 
