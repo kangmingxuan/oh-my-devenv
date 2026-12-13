@@ -169,9 +169,17 @@ case "$name" in
       exit 0
     fi
     if [[ "$*" == 'env GOBIN' ]]; then
-      [[ "$PWD" == / && -z "${GOROOT+x}" && "$GOTOOLCHAIN" == local ]]
+      [[ "$PWD" == / && -z "${GOFLAGS+x}" && -z "${GOROOT+x}" && "$GOTOOLCHAIN" == local ]]
       printf '%s\n' "$CHECK_GO_BIN_DIR"
       exit 0
+    fi
+    if [[ "$#" == 2 && "$1" == env ]]; then
+      [[ "$PWD" == / && -z "${GOFLAGS+x}" && -z "${GOROOT+x}" && "$GOTOOLCHAIN" == local ]]
+      case "$2" in
+        GOVERSION) printf 'go1-fixture\n'; exit 0 ;;
+        GOOS) printf 'linux\n'; exit 0 ;;
+        GOARCH) printf 'amd64\n'; exit 0 ;;
+      esac
     fi
     [[ "$#" == 3 && "$1 $2" == 'version -m' && "$3" == "$CHECK_GO_BIN_DIR/"* && -x "$3" && -z "${GOROOT+x}" && "$GOTOOLCHAIN" == local ]]
     if [[ "${FAIL_CHECK:-}" == "go-build-info-${3##*/}" ]]; then
