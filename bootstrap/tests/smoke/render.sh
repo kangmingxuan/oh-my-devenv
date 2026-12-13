@@ -1081,6 +1081,24 @@ hook_platforms=(
   "unsupported|$unsupported_chezmoi_data"
 )
 gitconfig_portable_reference=''
+ssh_shared_settings="$tmp_dir/ssh-shared-settings"
+ssh_unix_settings="$tmp_dir/ssh-unix-settings"
+: >"$ssh_shared_settings"
+: >"$ssh_unix_settings"
+awk -v shared="$ssh_shared_settings" -v unix="$ssh_unix_settings" '
+  /^Host \*$/ { host++; in_host = 1; next }
+  !in_host || /^[[:space:]]*(#|$)/ { next }
+  /^\{\{- if ne \.chezmoi\.os "windows" \}\}$/ { blocks++; in_unix = 1; next }
+  /^\{\{- end \}\}$/ { if (!in_unix) exit 1; in_unix = 0; next }
+  /\{\{|^[^[:space:]]/ { exit 1 }
+  {
+    if ($1 !~ /^[[:alnum:]]+$/ || NF < 2) exit 1
+    if (in_unix) { print > unix; unix_count++ }
+    else { print > shared; shared_count++ }
+  }
+  END { if (host != 1 || blocks != 1 || in_unix || !shared_count || !unix_count) exit 1 }
+' "$repo_root/private_dot_ssh/private_config.tmpl" \
+  || fail_test 'SSH config template has an unsupported global policy structure'
 for hook_platform in "${hook_platforms[@]}" "windows|$windows_chezmoi_data"; do
   hook_platform_name="${hook_platform%%|*}"
   platform_data="${hook_platform#*|}"
@@ -1224,21 +1242,24 @@ for hook_platform in "${hook_platforms[@]}" "windows|$windows_chezmoi_data"; do
     || fail_test "SSH config does not use the inventory include: $ssh_include_literal"
 
   ssh_render="$tmp_dir/$hook_platform_name-private_config"
-  for ssh_setting in 'ForwardAgent no' 'ServerAliveCountMax 3'; do
-    grep -Eq "^[[:space:]]*$ssh_setting([[:space:]]|$)" "$ssh_render" \
+  while IFS= read -r ssh_setting; do
+    grep -Fxq "$ssh_setting" "$ssh_render" \
       || fail_test "$hook_platform_name SSH config lacks $ssh_setting"
-  done
+  done <"$ssh_shared_settings"
   if grep -Eq '^[[:space:]]*IdentitiesOnly[[:space:]]+' "$ssh_render"; then
     fail_test "$hook_platform_name SSH config must not set IdentitiesOnly globally"
   fi
-  if [[ "$hook_platform_name" != windows ]]; then
-    grep -Eq '^[[:space:]]*ControlPath[[:space:]]+~/.ssh/cm-%C([[:space:]]|$)' "$ssh_render" \
-      || fail_test "$hook_platform_name SSH config has the wrong ControlPath"
-    for ssh_option in ControlMaster ControlPersist; do
-      grep -Eq "^[[:space:]]*${ssh_option}[[:space:]]+" "$ssh_render" \
-        || fail_test "$hook_platform_name SSH config lacks $ssh_option"
-    done
-  fi
+  while IFS= read -r ssh_setting; do
+    if [[ "$hook_platform_name" == windows ]]; then
+      ssh_option="$(awk '{print $1}' <<<"$ssh_setting")"
+      if grep -Eiq "^[[:space:]]*${ssh_option}[[:space:]]+" "$ssh_render"; then
+        fail_test "$hook_platform_name SSH config must not set $ssh_option"
+      fi
+    else
+      grep -Fxq "$ssh_setting" "$ssh_render" \
+        || fail_test "$hook_platform_name SSH config lacks $ssh_setting"
+    fi
+  done <"$ssh_unix_settings"
 
   managed_platform="$(chezmoi --source="$repo_root" --destination="$HOME" \
     --override-data-file "$tmp_data_file" --override-data "$platform_override" managed --format=)"
@@ -1254,9 +1275,6 @@ for hook_platform in "${hook_platforms[@]}" "windows|$windows_chezmoi_data"; do
     windows_dispatch="$(chezmoi --source="$repo_root" --override-data "$platform_override" \
       execute-template '{{ includeTemplate "system-package-manager" . }} {{ includeTemplate "desktop-platform-supported" . }}')"
     [[ "$windows_dispatch" == 'winget true' ]] || fail_test "unexpected Windows dispatch: $windows_dispatch"
-    for ssh_option in ControlMaster ControlPath ControlPersist; do
-      assert_file_not_contains "$tmp_dir/windows-private_config" "$ssh_option"
-    done
     grep -Fxq '.config/oh-my-devenv/powershell/profile.ps1' <<<"$managed_platform" \
       || fail_test 'Windows does not manage the PowerShell profile body'
     windows_prompt_themes=("$repo_root"/dot_config/oh-my-devenv/powershell/*.omp.json)
