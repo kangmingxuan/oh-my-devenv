@@ -58,10 +58,10 @@ is the source of truth for exact packages and pinned versions.
 
 | Layer | Installed by | Manifest | Includes |
 |-------|--------------|----------|----------|
-| System packages | `apt` (Debian / Ubuntu) | [`bootstrap/manifests/system/apt-packages.txt`](../bootstrap/manifests/system/apt-packages.txt) | git, curl, wget, zsh, tmux, jq, ripgrep, fzf, direnv, fd-find, bat, tree, zip, unzip, shellcheck, shfmt, build-essential, pkg-config |
-| System packages | Homebrew (macOS) | [`bootstrap/manifests/system/Brewfile`](../bootstrap/manifests/system/Brewfile) | the same CLI set plus yq, gnupg, pinentry-mac, and gh |
-| System packages | `pacman` (Arch families) | [`bootstrap/manifests/system/pacman-packages.txt`](../bootstrap/manifests/system/pacman-packages.txt) | Arch names such as base-devel, pkgconf, and fd |
-| System packages | WinGet (native Windows) | [`bootstrap/manifests/system/winget-packages.json`](../bootstrap/manifests/system/winget-packages.json) | Git, GitHub CLI, ripgrep, jq, Oh My Posh, fzf, and zoxide |
+| System packages | `apt` (Debian / Ubuntu) | [`bootstrap/manifests/system/apt-packages.txt`](../bootstrap/manifests/system/apt-packages.txt) | git, curl, wget, zsh, tmux, jq, ripgrep, fzf, zoxide, gh, nano, direnv, fd-find, bat, tree, zip, unzip, shellcheck, shfmt, build-essential, pkg-config |
+| System packages | Homebrew (macOS) | [`bootstrap/manifests/system/Brewfile`](../bootstrap/manifests/system/Brewfile) | CLI tools including gh and zoxide, plus yq, gnupg, and pinentry-mac |
+| System packages | `pacman` (Arch families) | [`bootstrap/manifests/system/pacman-packages.txt`](../bootstrap/manifests/system/pacman-packages.txt) | CLI tools including github-cli, zoxide, and nano; Arch names include base-devel, pkgconf, and fd |
+| System packages | WinGet (native Windows) | [`bootstrap/manifests/system/winget-packages.json`](../bootstrap/manifests/system/winget-packages.json) | Git, GitHub CLI, ripgrep, jq, bat, fd, Oh My Posh, fzf, and zoxide |
 | Desktop assets | Homebrew (macOS) | [`bootstrap/manifests/desktop/Brewfile`](../bootstrap/manifests/desktop/Brewfile) | Ghostty, Maple Mono NF CN, and OrbStack |
 | Desktop packages | `pacman` (Arch Linux outside WSL) | [`bootstrap/manifests/desktop/pacman-packages.txt`](../bootstrap/manifests/desktop/pacman-packages.txt) | Ghostty and Fontconfig |
 | Desktop packages | WinGet (native Windows) | [`bootstrap/manifests/desktop/winget-packages.json`](../bootstrap/manifests/desktop/winget-packages.json) | PowerToys |
@@ -73,6 +73,10 @@ is the source of truth for exact packages and pinned versions.
 | Shell assets | git clone | [`bootstrap/manifests/shell/oh-my-zsh-plugins.txt`](../bootstrap/manifests/shell/oh-my-zsh-plugins.txt) | oh-my-zsh + zsh-autosuggestions, zsh-completions, zsh-syntax-highlighting |
 | Agent CLIs and Herdr GUI | Hook 51, official vendor installers | [`bootstrap/manifests/ecosystem/agent-clis.txt`](../bootstrap/manifests/ecosystem/agent-clis.txt) | Codex CLI, Claude Code, Antigravity CLI, and `herdr-core` with agents enabled. The `herdr-app` row also requires a supported desktop selection. See the architecture exceptions below. |
 | Shell completions | native assets or CLI generators | [`bootstrap/manifests/shell/completions.txt`](../bootstrap/manifests/shell/completions.txt) | Bash and Zsh on Linux, Zsh on macOS, and PowerShell on Windows. An optional tab-separated stack column limits a row to that stack. |
+
+Linux installs nano as a terminal editor. The baseline does not set `EDITOR`;
+you can select an editor in your local environment. Unix interactive shells
+initialize zoxide when it is available, providing `z` and `zi`.
 
 All stacks are enabled by default. See the onboarding guide for
 [Go](01-onboarding.md#go-toolchain-stack),

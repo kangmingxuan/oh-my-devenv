@@ -7,6 +7,20 @@ versioning and release policy lives in
 
 ## [Unreleased]
 
+### Added
+
+- Install GitHub CLI and zoxide on Linux, zoxide on macOS, bat and fd on
+  Windows, and nano on Linux. Interactive Unix shells initialize zoxide when
+  available. The system manifest changes rerun Hook 20 once on each platform.
+
+### Changed
+
+- Use the SSH agent default identity selection. Set `IdentityFile` and
+  `IdentitiesOnly yes` per host in local SSH drop-ins when needed. Disable
+  agent forwarding by default, set a three-probe server keepalive limit, and
+  use `~/.ssh/cm-%C` for Unix connection multiplexing. The Zsh `z` command
+  now comes from zoxide instead of the oh-my-zsh `z` plugin.
+
 ## [0.14.0] - 2026-12-13
 
 ### Added

@@ -50,8 +50,8 @@ outside the baseline. If you use that agent, run `Get-Service ssh-agent` and
 `& (Join-Path $env:SystemRoot 'System32/OpenSSH/ssh-add.exe') -l` to check the service and list its
 loaded keys. Use that same `ssh-add.exe` with your private key path to load
 a key. The Windows and Git for Windows clients can use different agents.
-The managed SSH config sets `IdentitiesOnly yes`. For a key with a custom
-filename, set `IdentityFile` in the host's local SSH config drop-in.
+For a host that needs a specific key, set `IdentityFile` and
+`IdentitiesOnly yes` in a host-specific `~/.ssh/config.d/*.conf` drop-in.
 Rerun the Git trace and confirm that `git ls-remote` succeeds against your
 SSH remote.
 [Windows OpenSSH key management](https://learn.microsoft.com/en-us/windows-server/administration/openssh/openssh_keymanagement),

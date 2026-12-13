@@ -1,24 +1,22 @@
 # ============================================================================
 # Local (per-machine) SSH drop-ins - not managed by chezmoi
-# The managed top-level config loads ~/.ssh/config.d/*.conf in lexical order.
-# Put local-only hosts in those fragments, not in this managed file.
+# OpenSSH uses first-match-wins, so ~/.ssh/config.d/*.conf overrides Host *.
+# Put host-specific IdentityFile + IdentitiesOnly yes, ProxyJump, or trusted
+# ForwardAgent rules in drop-ins rather than editing this managed file.
 # ============================================================================
 Include ~/.ssh/config.d/*.conf
 
 # ============================================================================
-# Global Settings - Applied to all connections
+# Global Defaults - Safe transport & session settings across all platforms
 # ============================================================================
 Host *
-  IdentitiesOnly yes
+  ForwardAgent no
 {{- if ne .chezmoi.os "windows" }}
-  ControlMaster auto           # Reuse SSH connections
-{{- if eq .chezmoi.os "darwin" }}
+  ControlMaster auto
   ControlPath ~/.ssh/cm-%C
-{{- else }}
-  ControlPath ~/.ssh/%r@%h:%p.sock
+  ControlPersist 30m
 {{- end }}
-  ControlPersist 30m           # Keep connections alive for 30 minutes
-{{- end }}
-  TCPKeepAlive yes             # Enable TCP keepalive
-  ServerAliveInterval 60       # Send keepalive every 60 seconds
-  SendEnv LANG LC_*            # Forward locale settings
+  TCPKeepAlive yes
+  ServerAliveInterval 60
+  ServerAliveCountMax 3
+  SendEnv LANG LC_*

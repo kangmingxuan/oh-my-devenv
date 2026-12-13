@@ -394,6 +394,51 @@ assert_file_contains "$tmp_dir/dot_bashrc" "[[ -f \"$shared_secrets_literal\" ]]
 assert_file_contains "$tmp_dir/dot_bashrc" "if [[ -f \"$bash_overlay_literal\" ]]; then"
 assert_file_contains "$tmp_dir/dot_bashrc" "source \"$bash_overlay_literal\""
 
+# Exercise guarded zoxide initialization in both interactive shells with a stub.
+zoxide_bin="$tmp_dir/zoxide-bin"
+zoxide_home="$tmp_dir/zoxide-home"
+mkdir -p "$zoxide_bin" "$zoxide_home"
+cat >"$zoxide_bin/zoxide" <<'EOF'
+#!/bin/sh
+printf '%s\n' "$*" >>"$ZOXIDE_FIXTURE_LOG"
+printf 'ZOXIDE_FIXTURE_LOADED=yes\n'
+EOF
+chmod +x "$zoxide_bin/zoxide"
+# Bash can invoke dircolors when /usr/bin/dircolors exists on the host.
+printf '#!/bin/sh\nexit 0\n' >"$zoxide_bin/dircolors"
+chmod +x "$zoxide_bin/dircolors"
+for zoxide_shell in bash zsh; do
+  zoxide_shell_path="$(command -v "$zoxide_shell")"
+  zoxide_log="$tmp_dir/zoxide-$zoxide_shell.log"
+  zoxide_rc="$tmp_dir/dot_${zoxide_shell}rc"
+  if [[ "$zoxide_shell" == zsh ]]; then
+    # shellcheck disable=SC2016
+    zoxide_command='oh_my_devenv_oh_my_zsh_dir() { print -r -- "$HOME/missing"; }; source "$1"; print -r -- "${ZOXIDE_FIXTURE_LOADED:-missing}"'
+    zoxide_result="$(env -i HOME="$zoxide_home" ZDOTDIR="$zoxide_home" PATH="$zoxide_bin" \
+      XDG_CONFIG_HOME="$zoxide_home/.config" XDG_DATA_HOME="$zoxide_home/.local/share" \
+      ZOXIDE_FIXTURE_LOG="$zoxide_log" "$zoxide_shell_path" -f -i -c "$zoxide_command" _ "$zoxide_rc" </dev/null 2>/dev/null)"
+  else
+    # shellcheck disable=SC2016
+    zoxide_command='source "$1"; printf "%s\n" "${ZOXIDE_FIXTURE_LOADED:-missing}"'
+    zoxide_result="$(env -i HOME="$zoxide_home" PATH="$zoxide_bin" TERM=dumb \
+      XDG_CONFIG_HOME="$zoxide_home/.config" ZOXIDE_FIXTURE_LOG="$zoxide_log" \
+      "$zoxide_shell_path" --noprofile --norc -i -c "$zoxide_command" _ "$zoxide_rc" </dev/null 2>/dev/null)"
+  fi
+  [[ "$zoxide_result" == yes && "$(cat "$zoxide_log")" == "init $zoxide_shell" ]] \
+    || fail_test "$zoxide_shell did not initialize zoxide once"
+done
+zoxide_noninteractive_log="$tmp_dir/zoxide-noninteractive.log"
+zoxide_bash_path="$(command -v bash)"
+# shellcheck disable=SC2016
+zoxide_noninteractive_result="$(env -i HOME="$zoxide_home" PATH="$zoxide_bin" \
+  ZOXIDE_FIXTURE_LOG="$zoxide_noninteractive_log" "$zoxide_bash_path" --noprofile --norc -c \
+  'source "$1"; printf "%s\n" "${ZOXIDE_FIXTURE_LOADED:-skipped}"' _ "$tmp_dir/dot_bashrc" </dev/null)"
+[[ "$zoxide_noninteractive_result" == skipped && ! -e "$zoxide_noninteractive_log" ]] \
+  || fail_test 'non-interactive bash initialized zoxide'
+if grep -Eq '^[[:space:]]+z[[:space:]]*$' "$tmp_dir/dot_zshrc"; then
+  fail_test 'oh-my-zsh z plugin conflicts with zoxide'
+fi
+
 assert_file_contains "$tmp_dir/env.bash" "$xdg_source_literal"
 assert_file_contains "$tmp_dir/env.bash" "oh_my_devenv_setup_xdg_dirs"
 assert_file_contains "$tmp_dir/env.bash" "oh_my_devenv_source_env_file"
@@ -1178,6 +1223,23 @@ for hook_platform in "${hook_platforms[@]}" "windows|$windows_chezmoi_data"; do
   grep -Fxq "$ssh_include_literal" "$tmp_dir/$hook_platform_name-private_config" \
     || fail_test "SSH config does not use the inventory include: $ssh_include_literal"
 
+  ssh_render="$tmp_dir/$hook_platform_name-private_config"
+  for ssh_setting in 'ForwardAgent no' 'ServerAliveCountMax 3'; do
+    grep -Eq "^[[:space:]]*$ssh_setting([[:space:]]|$)" "$ssh_render" \
+      || fail_test "$hook_platform_name SSH config lacks $ssh_setting"
+  done
+  if grep -Eq '^[[:space:]]*IdentitiesOnly[[:space:]]+' "$ssh_render"; then
+    fail_test "$hook_platform_name SSH config must not set IdentitiesOnly globally"
+  fi
+  if [[ "$hook_platform_name" != windows ]]; then
+    grep -Eq '^[[:space:]]*ControlPath[[:space:]]+~/.ssh/cm-%C([[:space:]]|$)' "$ssh_render" \
+      || fail_test "$hook_platform_name SSH config has the wrong ControlPath"
+    for ssh_option in ControlMaster ControlPersist; do
+      grep -Eq "^[[:space:]]*${ssh_option}[[:space:]]+" "$ssh_render" \
+        || fail_test "$hook_platform_name SSH config lacks $ssh_option"
+    done
+  fi
+
   managed_platform="$(chezmoi --source="$repo_root" --destination="$HOME" \
     --override-data-file "$tmp_data_file" --override-data "$platform_override" managed --format=)"
   if [[ "$hook_platform_name" == windows ]]; then
@@ -1192,7 +1254,6 @@ for hook_platform in "${hook_platforms[@]}" "windows|$windows_chezmoi_data"; do
     windows_dispatch="$(chezmoi --source="$repo_root" --override-data "$platform_override" \
       execute-template '{{ includeTemplate "system-package-manager" . }} {{ includeTemplate "desktop-platform-supported" . }}')"
     [[ "$windows_dispatch" == 'winget true' ]] || fail_test "unexpected Windows dispatch: $windows_dispatch"
-    assert_file_contains "$tmp_dir/windows-private_config" 'IdentitiesOnly yes'
     for ssh_option in ControlMaster ControlPath ControlPersist; do
       assert_file_not_contains "$tmp_dir/windows-private_config" "$ssh_option"
     done
