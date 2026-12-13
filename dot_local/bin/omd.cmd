@@ -1,1 +1,1 @@
-@echo off & pwsh.exe -NoLogo -NoProfile -File "%~dp0omd.ps1" %* & call exit /b %%ERRORLEVEL%%
+@echo off & (goto) 2>nul & pwsh.exe -NoLogo -NoProfile -CommandWithArgs "$ErrorActionPreference = 'Stop'; $entry, $forward = [Environment]::GetCommandLineArgs() | Select-Object -Skip 5; & $entry @forward; exit $LASTEXITCODE" "%~dp0omd.ps1" %*

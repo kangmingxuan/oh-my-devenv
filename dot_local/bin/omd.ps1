@@ -67,6 +67,7 @@ try {
         if ($LASTEXITCODE -ne 0 -or $source -isnot [string] -or -not $source) {
             throw 'Could not resolve the chezmoi source.'
         }
+        $source = [IO.Path]::GetFullPath($source)
         $manifest = Join-Path $source 'bootstrap/manifests/local-overlays.tsv'
         $dispatcher = Join-Path $source 'bootstrap/windows/omd.ps1'
         foreach ($path in @($manifest, $dispatcher)) {
@@ -75,8 +76,8 @@ try {
                 throw "Expected a regular file at '$path'."
             }
         }
-        $pwsh = Join-Path $PSHOME $(if ($IsWindows) { 'pwsh.exe' } else { 'pwsh' })
-        & $pwsh -NoLogo -NoProfile -File $dispatcher @arguments
+        # Keep the original argument vector. The pwsh console host splits options at colons.
+        & $dispatcher @arguments
         exit $LASTEXITCODE
     }
 } catch {

@@ -17,15 +17,18 @@ Describe 'omd' {
         $dispatcher = Join-Path $checkout 'bootstrap/windows/omd.ps1'
         [IO.File]::Copy((Join-Path $source 'bootstrap/windows/omd.ps1'), $dispatcher, $true)
         $launcherPath = Join-Path $source 'dot_local/bin/omd.ps1'
-        $config = Join-Path $TestDrive 'chezmoi config.json'
+        $config = Join-Path $TestDrive 'chezmoi [omd] config.json'
         $backup = Join-Path $TestDrive 'first-run backups'
         $configData = @{ sourceDir = $checkout; destDir = $homeDirectory }
         [IO.File]::WriteAllText($config, (ConvertTo-Json -InputObject $configData -Compress))
         $runner = Join-Path $TestDrive 'run-core.ps1'
         [IO.File]::WriteAllText($runner, @'
 Set-StrictMode -Version Latest
-Set-Variable -Name HOME -Value $env:OMD_TEST_HOME -Force
-& $env:OMD_TEST_DISPATCHER @args
+$command = ConvertFrom-Json -InputObject $env:OMD_TEST_ARGUMENTS -NoEnumerate
+if ($env:OMD_TEST_ENTRY -ceq $env:OMD_TEST_DISPATCHER) {
+    Set-Variable -Name HOME -Value $env:OMD_TEST_HOME -Force
+}
+& $env:OMD_TEST_ENTRY @command
 exit $LASTEXITCODE
 '@)
         $testEnvironment = @{
@@ -38,9 +41,11 @@ exit $LASTEXITCODE
         function Invoke-TestOmd {
             param([string[]]$Command = @(), [switch]$Launcher, [hashtable]$Environment = $testEnvironment)
 
-            $entry = if ($Launcher) { $launcherPath } else { $runner }
-            Invoke-NativeCommand -Executable $pwsh -Arguments (@('-NoProfile', '-File', $entry) + $Command) `
-                -Environment $Environment -AllowFailure
+            $invocationEnvironment = $Environment.Clone()
+            $invocationEnvironment.OMD_TEST_ENTRY = if ($Launcher) { $launcherPath } else { $dispatcher }
+            $invocationEnvironment.OMD_TEST_ARGUMENTS = ConvertTo-Json -InputObject $Command -Compress
+            Invoke-NativeCommand -Executable $pwsh -Arguments @('-NoProfile', '-File', $runner) `
+                -Environment $invocationEnvironment -AllowFailure
         }
 
         function Invoke-TestOmdGit {
@@ -111,6 +116,19 @@ exit $LASTEXITCODE
         (Invoke-TestOmd -Launcher -Command @("--config=$emptyConfig", '-h')).ExitCode | Should -Be 0
     }
 
+    It 'preserves a joined config path when called through cmd.exe' -Skip:(-not $IsWindows) {
+        $bin = [IO.Directory]::CreateDirectory((Join-Path $TestDrive 'launcher [omd] bin')).FullName
+        [IO.File]::Copy($launcherPath, (Join-Path $bin 'omd.ps1'))
+        [IO.File]::Copy((Join-Path $source 'dot_local/bin/omd.cmd'), (Join-Path $bin 'omd.cmd'))
+        $environment = $testEnvironment.Clone()
+        $environment.PATH = "$bin;$PSHOME;$env:PATH"
+        $result = Invoke-NativeCommand -Executable $env:ComSpec -Arguments @('/d', '/c', 'omd', "--config=$config", 'where') `
+            -Environment $environment -AllowFailure
+        $result.ExitCode | Should -Be 0 -Because $result.Stderr
+        $result.Stderr | Should -BeNullOrEmpty
+        $result.Stdout.Replace('\', '/') | Should -Match ('(?m)^config: ' + [regex]::Escape($config.Replace('\', '/')) + '\r?$')
+    }
+
     It 'forwards a dispatcher-only verb and preserves the caller Path on success and failure' {
         $sentinel = [IO.Directory]::CreateDirectory((Join-Path $TestDrive 'sentinel path')).FullName
         $emptySource = [IO.Directory]::CreateDirectory((Join-Path $TestDrive 'invalid future checkout')).FullName
@@ -128,6 +146,11 @@ exit 0
             $forwarded = @(& $launcherPath --config $config fixture-command 'two words')
             $LASTEXITCODE | Should -Be 0
             $forwarded -join "`n" | Should -BeExactly "--config`n$config`nfixture-command`ntwo words"
+            $env:PATH | Should -BeExactly $expectedPath
+            $operand = '--literal=C:\fixture [omd]\two words'
+            $forwarded = @(& $launcherPath "--config=$config" fixture-command $operand)
+            $LASTEXITCODE | Should -Be 0
+            $forwarded -join "`n" | Should -BeExactly "--config=$config`nfixture-command`n$operand"
             $env:PATH | Should -BeExactly $expectedPath
             $null = & $launcherPath --config $emptyConfig where
             $LASTEXITCODE | Should -Be 1
@@ -289,7 +312,7 @@ exit 0
             (($list.Stdout.TrimEnd() -split '\r?\n') | ForEach-Object { ($_ -split "`t")[0] }) -join ',' |
                 Should -BeExactly 'id,fixture,ssh_config,git_hooks,foreign,link_parent,link_leaf,powershell_secrets'
             $list.Stdout | Should -Match 'unavailable \(unix\)'
-            (Join-Path $homeDirectory '.omd-fixture') | Should -Not -Exist
+            (Test-Path -LiteralPath (Join-Path $homeDirectory '.omd-fixture')) | Should -BeFalse
             $unknown = Invoke-TestOmd -Command @('overlay', 'init', 'unknown')
             $unknown.ExitCode | Should -Be 2
             $unknown.Stderr | Should -Match 'Windows IDs: fixture, ssh_config, git_hooks'
@@ -315,12 +338,12 @@ exit 0
                 $ssh = Invoke-TestOmd -Command @('overlay', 'init', 'ssh_config', '--name', $stem)
                 $ssh.ExitCode | Should -Be 0 -Because $ssh.Stderr
             }
-            (Join-Path $homeDirectory '.omd-fixture/ssh/first.conf') | Should -Exist
-            (Join-Path $homeDirectory '.omd-fixture/ssh/second.conf') | Should -Exist
+            (Test-Path -LiteralPath (Join-Path $homeDirectory '.omd-fixture/ssh/first.conf') -PathType Leaf) | Should -BeTrue
+            (Test-Path -LiteralPath (Join-Path $homeDirectory '.omd-fixture/ssh/second.conf') -PathType Leaf) | Should -BeTrue
             $hook = Invoke-TestOmd -Command @('overlay', 'init', 'git_hooks', '--name', 'pre-push')
             $hook.ExitCode | Should -Be 0 -Because $hook.Stderr
             $hook.Stdout | Should -Match '\[next\].*register'
-            (Join-Path $homeDirectory '.omd-fixture/hooks/pre-push') | Should -Exist
+            (Test-Path -LiteralPath (Join-Path $homeDirectory '.omd-fixture/hooks/pre-push') -PathType Leaf) | Should -BeTrue
             (Invoke-TestOmd -Command @('overlay', 'list')).Stdout | Should -Match '2 active'
         }
     }
