@@ -17,7 +17,7 @@ usage() {
     '' | update) printf '  omd update\n' ;;
   esac
   case "${1:-}" in
-    '' | check) printf '  omd check\n' ;;
+    '' | check) printf '  omd check [--format json]\n' ;;
   esac
   case "${1:-}" in
     '' | overlay)
@@ -69,15 +69,30 @@ resolve_chezmoi() {
   if [[ "$chezmoi_bin" != /* ]]; then chezmoi_bin="$PWD/$chezmoi_bin"; fi
 }
 
-load_backup_state_home() {
-  local script_state
-  # The trailing dot distinguishes an explicit empty value from an absent key.
-  script_state="$(
+read_script_environment() {
+  local entry
+  script_env=()
+  # NUL framing preserves whitespace, quotes, empty values and embedded newlines.
+  while IFS= read -r -d '' entry; do
+    [[ -n "$entry" ]] || return 0
+    script_env+=("$entry")
+  done < <(
+    # shellcheck disable=SC2016
     "$chezmoi_bin" ${config_args[@]+"${config_args[@]}"} dump-config --format=json |
       "$chezmoi_bin" ${config_args[@]+"${config_args[@]}"} execute-template --with-stdin \
-        '{{ with (mustFromJson .chezmoi.stdin).scriptEnv }}{{ if hasKey . "XDG_STATE_HOME" }}{{ index . "XDG_STATE_HOME" }}.{{ end }}{{ end }}'
-  )" || return 1
-  if [[ -n "$script_state" ]]; then export XDG_STATE_HOME="${script_state%.}"; fi
+        '{{ range $key, $value := (mustFromJson .chezmoi.stdin).scriptEnv }}{{ if contains "\x00" (printf "%s=%s" $key $value) }}{{ fail "NUL in scriptEnv" }}{{ end }}{{ printf "%s=%s%c" $key $value 0 }}{{ end }}' &&
+      printf '\0'
+  )
+  return 1
+}
+
+load_backup_state_home() {
+  local entry
+  local -a script_env
+  read_script_environment || return 1
+  for entry in ${script_env[@]+"${script_env[@]}"}; do
+    if [[ "$entry" == XDG_STATE_HOME=* ]]; then export XDG_STATE_HOME="${entry#*=}"; fi
+  done
 }
 
 git_source() {
@@ -559,9 +574,34 @@ case "${1:-}" in
     update_source
     ;;
   check)
-    [[ $# -eq 1 ]] || usage_error 'check takes no arguments.'
-    if [[ -n "$config" ]]; then exec bash "$omd_script_dir/check.sh" "$config"; fi
-    exec bash "$omd_script_dir/check.sh"
+    shift
+    if [[ $# -ne 0 && ( $# -ne 2 || "$1" != --format || "$2" != json ) ]]; then
+      usage_error 'Expected check [--format json].'
+    fi
+    # Use the checker's tool lookup without changing its inherited PATH.
+    chezmoi_bin="$(
+      # shellcheck source=../../dot_local/share/oh-my-devenv/xdg.sh
+      source "$repo_root/dot_local/share/oh-my-devenv/xdg.sh" || exit 1
+      oh_my_devenv_setup_xdg_data_home
+      # Keep the lookup Path local to this command.
+      # shellcheck disable=SC2031
+      PATH="$(oh_my_devenv_managed_tool_path):$PATH" resolve_chezmoi
+      printf '%s\n' "$chezmoi_bin"
+    )" || exit 1
+    read_script_environment || fail 'Could not read the chezmoi script environment.'
+    config_path="$("$chezmoi_bin" ${config_args[@]+"${config_args[@]}"} execute-template '{{ .chezmoi.configFile }}')" ||
+      fail 'Could not resolve the chezmoi configuration.'
+    checker="$omd_script_dir/check.sh"
+    if [[ $# -eq 0 ]]; then
+      exec env -- "CHEZMOI_EXECUTABLE=$chezmoi_bin" ${script_env[@]+"${script_env[@]}"} "$BASH" "$checker" "$config_path"
+    fi
+    check_exit=0
+    env -- "CHEZMOI_EXECUTABLE=$chezmoi_bin" ${script_env[@]+"${script_env[@]}"} \
+      "$BASH" "$checker" "$@" "$config_path" || check_exit=$?
+    case "$check_exit" in
+      126 | 127) fail 'Could not launch the environment checker.' ;;
+      *) exit "$check_exit" ;;
+    esac
     ;;
   overlay)
     # Keep the inventory array in script scope on Bash 3.2.

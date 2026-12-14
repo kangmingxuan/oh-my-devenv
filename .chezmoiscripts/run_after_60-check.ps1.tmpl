@@ -1,4 +1,4 @@
-{{- $enabled := includeTemplate "enabled-stacks" . -}}
+{{- $selection := includeTemplate "check-selection" . -}}
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
@@ -13,16 +13,9 @@ if (-not $IsWindows) {
     throw 'This hook requires native Windows.'
 }
 
-. {{ includeTemplate "powershell-literal" (joinPath .chezmoi.sourceDir "bootstrap/windows/user-path.ps1") }}
-
-$destination = {{ includeTemplate "powershell-literal" .chezmoi.destDir }}
-$homeDirectory = {{ includeTemplate "powershell-literal" .chezmoi.homeDir }}
-$profilePath = Get-HookProfilePath -Destination $destination -HomeDirectory $homeDirectory
-$pathTarget = Get-HookUserPathTarget -Destination $destination -HomeDirectory $homeDirectory
 & {{ includeTemplate "powershell-literal" (joinPath .chezmoi.sourceDir "bootstrap/windows/check.ps1") }} `
-    -Destination $destination -ProfilePath $profilePath -RegistryPath $pathTarget.RegistryPath `
-    -ProbeFixtureBin $env:OH_MY_DEVENV_WINDOWS_PROBE_BIN `
-    -Config {{ includeTemplate "powershell-literal" .chezmoi.configFile }} -EnabledStacks @('{{ $enabled }}'.Split(' ', [StringSplitOptions]::RemoveEmptyEntries)) -DesktopBaseline:${{ includeTemplate "desktop-baseline" . }}
+    -Destination {{ includeTemplate "powershell-literal" .chezmoi.destDir }} `
+    -Config {{ includeTemplate "powershell-literal" .chezmoi.configFile }} -EffectiveSelection {{ includeTemplate "powershell-literal" $selection }}
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 Write-LogNext -Message 'Open a new PowerShell session to load the managed profile and Path.'

@@ -40,12 +40,16 @@ function Get-AgentRowDecision {
 }
 
 function Test-AgentRowSelected {
-    param([hashtable]$Row, [switch]$IncludeDesktop)
+    param([hashtable]$Row, [switch]$IncludeDesktop, [scriptblock]$OnFinding)
 
     $decision = Get-AgentRowDecision -Row $Row -IncludeDesktop:$IncludeDesktop
     if ($decision -ceq 'eligible') { return $true }
     if ($decision -cne 'desktop-off') {
         Write-LogSkip -Message "Agent CLI $($Row.Name): skipped (unsupported architecture: $decision)."
+    }
+    if ($OnFinding) {
+        $reason = if ($decision -ceq 'desktop-off') { 'desktop baseline is disabled' } else { "unsupported architecture ($decision)" }
+        & $OnFinding 'skip' "Agent CLI $($Row.Name): $reason."
     }
     $false
 }
@@ -164,21 +168,28 @@ function Get-AgentCliVersion {
 
 function Confirm-AgentCli {
     [CmdletBinding(PositionalBinding = $false)]
-    param([Parameter(Mandatory)][string]$ManifestPath, [switch]$IncludeDesktop)
+    param([Parameter(Mandatory)][string]$ManifestPath, [switch]$IncludeDesktop, [scriptblock]$OnFinding)
 
     if (-not $PSBoundParameters.ContainsKey('IncludeDesktop')) { throw 'Specify -IncludeDesktop:$true or -IncludeDesktop:$false.' }
     $rows = @(Read-AgentManifest -Path $ManifestPath)
     foreach ($row in $rows) {
-        if (-not (Test-AgentRowSelected -Row $row -IncludeDesktop:$IncludeDesktop)) { continue }
+        if (-not (Test-AgentRowSelected -Row $row -IncludeDesktop:$IncludeDesktop -OnFinding $OnFinding)) { continue }
         $launcher = Find-AgentCli -Name $row.Name
         if (-not $launcher) {
             $helper = [Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent([IO.Path]::GetFullPath($PSCommandPath))
             $manifestArgument = [Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent([IO.Path]::GetFullPath($ManifestPath, $PWD.ProviderPath))
             $flag = $IncludeDesktop.IsPresent.ToString().ToLowerInvariant()
             Write-LogNext -Message "Run & '$helper' -ManifestPath '$manifestArgument' -IncludeDesktop:`$$flag to install missing agent CLIs."
+            if ($OnFinding) { & $OnFinding 'error' "Agent CLI $($row.Name): launcher is missing." }
             throw "Agent CLI '$($row.Name)' was not found on Path."
         }
-        Write-LogOk -Name $row.Name -Detail (Get-AgentCliVersion -Launcher $launcher)
+        try {
+            Write-LogOk -Name $row.Name -Detail (Get-AgentCliVersion -Launcher $launcher)
+        } catch {
+            if ($OnFinding) { & $OnFinding 'error' "Agent CLI $($row.Name): version probe failed. Repair the selected launcher." }
+            throw
+        }
+        if ($OnFinding) { & $OnFinding 'ok' "Agent CLI $($row.Name): version probe passed." }
     }
 }
 

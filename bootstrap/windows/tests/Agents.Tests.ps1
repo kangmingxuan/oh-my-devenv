@@ -368,7 +368,12 @@ node = "1.2.3"
         foreach ($desktop in $false, $true, $true, $false) {
             $flag = '$' + $desktop.ToString().ToLowerInvariant()
             (Get-FixtureHookRender -Hook '51' -Stacks $stacks -Desktop $desktop).Contains("-IncludeDesktop:$flag") | Should -BeTrue
-            (Get-FixtureHookRender -Hook '60' -Stacks $stacks -Desktop $desktop).Contains("-DesktopBaseline:$flag") | Should -BeTrue
+            $hook = Get-FixtureHookRender -Hook '60' -Stacks $stacks -Desktop $desktop
+            $argument = [regex]::Match($hook, "-EffectiveSelection '([^']+)'")
+            $argument.Success | Should -BeTrue
+            $selection = ConvertFrom-Json -InputObject $argument.Groups[1].Value -NoEnumerate
+            $selection.Count | Should -Be 2
+            $selection[1] | Should -BeExactly $desktop.ToString().ToLowerInvariant()
         }
         $stacks.agents = $false
         Get-FixtureHookRender -Hook '51' -Stacks $stacks -Desktop $true | Should -BeNullOrEmpty

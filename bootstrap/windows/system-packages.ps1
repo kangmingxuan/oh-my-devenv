@@ -66,9 +66,11 @@ function Install-WinGetPackage {
 }
 
 function Confirm-WinGetPackage {
-    param([Parameter(Mandatory)][string[]]$ManifestPath)
+    param([Parameter(Mandatory)][string[]]$ManifestPath, [scriptblock]$OnMissing)
 
-    $ids = @(foreach ($path in $ManifestPath) { Read-WinGetPackageManifest -Path $path })
+    $manifests = @(foreach ($path in $ManifestPath) {
+        @{ Path = $path; Ids = @(Read-WinGetPackageManifest -Path $path) }
+    })
     $winget = Get-WinGetApplication
     # WinGet 1.11 can enumerate an installed package that its exact-ID list filter misses.
     # Export enumerates installed registrations and supplies the catalog IDs as JSON.
@@ -101,10 +103,16 @@ function Confirm-WinGetPackage {
         $temp.Delete($true)
     }
 
-    $missing = @($ids | Where-Object { $_ -cnotin $installedIds })
+    $packageCount = 0
+    $missing = @(foreach ($manifest in $manifests) {
+        $packageCount += $manifest.Ids.Count
+        $missingIds = @($manifest.Ids | Where-Object { $_ -cnotin $installedIds })
+        if ($missingIds.Count -and $OnMissing) { & $OnMissing $manifest.Path $missingIds }
+        $missingIds
+    })
     if ($missing) {
         foreach ($id in $missing) { Write-LogMissing -Name $id -Detail "WinGet user package" }
         throw "Missing WinGet packages: $($missing -join ', '). Install them from the winget source using user scope."
     }
-    Write-LogOk -Name WinGet -Detail "Reported all $($ids.Count) packages from the enabled layers."
+    Write-LogOk -Name WinGet -Detail "Reported all $packageCount packages from the enabled layers."
 }

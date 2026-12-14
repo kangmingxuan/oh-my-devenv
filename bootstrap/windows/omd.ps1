@@ -10,7 +10,7 @@ $help = [Collections.Specialized.OrderedDictionary]::new([StringComparer]::Ordin
 $help.Add('help', '  omd --help | help [<command>]')
 $help.Add('where', '  omd where')
 $help.Add('update', '  omd update')
-$help.Add('check', '  omd check')
+$help.Add('check', '  omd check [--format json]')
 $help.Add('overlay', "  omd overlay list`n  omd overlay init <id> [--name <stem>]`n  omd overlay import <dir|https-git-url> [--apply] [--commit <full-sha>]")
 $help.Add('uninstall', '  omd uninstall [--confirm] [--no-backup]')
 $help.Add('restore', '  omd restore [<timestamp>] [--apply]')
@@ -553,9 +553,40 @@ try {
             exit $LASTEXITCODE
         }
         'check' {
-            if ($operands.Count) { Write-OmdUsageError -Message 'check takes no arguments.' }
-            & $pwsh -NoProfile -File (Join-Path $PSScriptRoot 'check.ps1') @childConfig -Destination $HOME
-            exit $LASTEXITCODE
+            if ($operands.Count -and ($operands.Count -ne 2 -or $operands[0] -cne '--format' -or $operands[1] -cne 'json')) {
+                Write-OmdUsageError -Message 'Expected check [--format json].'
+            }
+            . (Join-Path $PSScriptRoot 'backup.ps1')
+            $callerPath = $env:PATH
+            try {
+                Update-HookPath -Managed
+                $chezmoi = Get-PathApplication -Name chezmoi
+            } finally {
+                $env:PATH = $callerPath
+            }
+            $scriptEnv = Get-ConfiguredScriptEnvironment -Executable $chezmoi.Source -Config $config
+            try {
+                $context = (Invoke-NativeCommand -Executable $chezmoi.Source -Arguments ($configOption + @(
+                    "--source=$root", 'execute-template',
+                    '{{ list .chezmoi.destDir .chezmoi.configFile (includeTemplate "check-selection" .) | mustToJson }}'
+                ))).Stdout
+            } catch {
+                if ($operands.Count) { throw }
+                Write-BootstrapFailure -Failure $_
+                Write-LogSummaryFailed -Message 'Checks failed.' -Counts '1 failed check'
+                $initOptions = @("--source=$root") + $configOption | ForEach-Object {
+                    "'$([Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($_))'"
+                }
+                Write-LogNext -Message "chezmoi init $($initOptions -join ' ')"
+                Write-LogNext -Message 'Re-run the environment check after repairing.'
+                exit 1
+            }
+            $destination, $configPath, $selection = ConvertFrom-Json -InputObject $context
+            $checkArguments = @('-NoProfile', '-File', (Join-Path $PSScriptRoot 'check.ps1'),
+                '-Destination', $destination, '-Config', $configPath, '-EffectiveSelection', $selection)
+            if ($operands.Count) { $checkArguments += @('-Format', 'Json') }
+            $result = Invoke-NativeCommand -Executable $pwsh -Arguments $checkArguments -Environment $scriptEnv -Live -AllowFailure
+            exit $result.ExitCode
         }
         'overlay' {
             if (-not $operands.Count -or [Array]::IndexOf(@('list', 'init', 'import'), $operands[0]) -lt 0) {

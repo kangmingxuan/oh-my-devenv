@@ -1,3 +1,5 @@
+[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingWriteHost', '',
+    Justification = 'Fixture diagnostics are written to the hosted CI log.')]
 param(
     [Parameter(Mandatory)][ValidateSet('smoke', 'apply')][string]$Mode,
     [switch]$Agents
@@ -14,6 +16,7 @@ $helpers = Split-Path -Parent $PSScriptRoot
 . (Join-Path $helpers 'common.ps1')
 . (Join-Path $helpers 'preflight.ps1')
 . (Join-Path $helpers 'backup.ps1')
+. (Join-Path $helpers 'check-report.ps1')
 . (Join-Path $helpers 'profile.ps1')
 . (Join-Path $helpers 'local-overlays.ps1')
 . (Join-Path $helpers 'system-packages.ps1')
@@ -49,6 +52,7 @@ function Invoke-FixtureChezmoi {
 function Invoke-FixtureApply {
     param([switch]$Reapply)
 
+    if ($Mode -ceq 'smoke') { $exportsBeforeApply = Get-FixtureWinGetExportCount }
     $result = Invoke-FixtureChezmoi -Arguments @('apply', '--force') -AllowFailure -TimeoutSeconds 900
     Write-Host $result.Stdout
     Write-Host $result.Stderr
@@ -60,16 +64,36 @@ function Invoke-FixtureApply {
     if ($Reapply -and ($result.Stdout + $result.Stderr) -match '(?:Syncing mise-managed|Syncing Go tools|Syncing uv tools|Syncing ecosystem tools|Installing agent CLIs|Installing jdx.mise)') {
         throw 'Reapply ran an unchanged runtime or tool installer.'
     }
-    if ($result.Stdout -notmatch 'All checks passed\.') {
-        throw 'The Windows check did not run or did not pass.'
+    if (-not $result.Stdout.Contains("  $nextLabel Open a new PowerShell session")) {
+        throw 'The Windows check hook omitted its next steps.'
     }
-    if (-not $result.Stdout.Contains('and generated completions.', [StringComparison]::Ordinal)) {
-        throw 'The Windows profile check did not probe any PowerShell completions.'
+    if ($Mode -ceq 'smoke') {
+        $exportsAfterApply = Get-FixtureWinGetExportCount
+        Assert-FixtureWinGetExport -Before $exportsBeforeApply -After $exportsAfterApply -Phase 'apply'
     }
-    if (-not $result.Stdout.Contains("  $okLabel chezmoi ") -or
-        -not $result.Stdout.Contains("  $nextLabel Open a new PowerShell session")) {
-        throw 'The Windows check omitted the core tool versions or next steps.'
+    $check = Invoke-NativeCommand -Executable $pwsh -Arguments @(
+        '-NoProfile', '-NonInteractive', '-File', (Join-Path $helpers 'omd.ps1'), '--config', $config, 'check', '--format', 'json'
+    ) -AllowFailure -TimeoutSeconds 300
+    if ($check.ExitCode -ne 0) {
+        Write-Host $check.Stderr
+        throw "The standalone Windows check exited with code $($check.ExitCode)."
     }
+    if ($Mode -ceq 'smoke') {
+        Assert-FixtureWinGetExport -Before $exportsAfterApply -After (Get-FixtureWinGetExportCount) -Phase 'standalone check'
+    }
+    $required = @('config.selection', 'managed.files', 'runtime.mise', 'shell.path', 'shell.profile',
+        'shell.completions', 'shell.completion-probe', 'system.git-config', 'system.packages', 'system.ssh', 'system.version')
+    if ($fixtureConfig.data.desktopBaseline) { $required += @('desktop.packages', 'desktop.assets') }
+    $enabledStacks = @(Get-KnownStack | Where-Object { $fixtureConfig.data.stacks[$_] })
+    $uvTools = @(Read-UvToolManifest -Path (Join-Path $source 'bootstrap/manifests/ecosystem/uv-tools.txt') -EnabledStacks $enabledStacks)
+    if ('go' -cin $enabledStacks -or $uvTools.Count) { $required += 'ecosystem.tools' }
+    $catalog = Read-CheckCatalog -Path (Join-Path $source 'bootstrap/manifests/checks.tsv')
+    $subject = @{
+        'system.version' = @('chezmoi:', 'git:', 'mise:', 'ssh:')
+        'runtime.mise' = @('mise ls --missing:', 'mise profile commands:')
+    }
+    $script:fixtureCheckReport = Read-CheckReport -Document $check.Stdout -ExitCode $check.ExitCode -Catalog $catalog `
+        -Required $required -RequiredSubject $subject
 }
 
 function Get-FixtureApplyPhase {
@@ -634,13 +658,24 @@ class Stub
     $env:PATH = "$shimDirectory;$(Join-Path $fixture 'runtime-bin');$($env:UV_TOOL_BIN_DIR);$env:PATH"
 }
 
-function Assert-FixtureWinGet {
+function Get-FixtureWinGetExportCount {
+    $path = $env:OH_MY_DEVENV_TEST_WINGET_LOG
+    if (-not [IO.File]::Exists($path)) { return 0 }
+    @([IO.File]::ReadAllLines($path) -ceq 'export').Count
+}
+
+function Assert-FixtureWinGetExport {
+    param([int]$Before, [int]$After, [string]$Phase)
+
+    if ($After - $Before -ne 1) {
+        throw "Expected one WinGet inventory export during $Phase."
+    }
+}
+
+function Assert-FixtureWinGetImport {
     $calls = Get-Content -LiteralPath $env:OH_MY_DEVENV_TEST_WINGET_LOG
     if (@($calls -ceq 'import').Count -ne 1) {
         throw 'Expected one WinGet import across the first apply and reapply.'
-    }
-    if (@($calls -ceq 'export').Count -ne 2) {
-        throw 'Expected one WinGet inventory export during each apply.'
     }
 }
 
@@ -1174,6 +1209,7 @@ try {
     Copy-Item -LiteralPath $runtimePath -Destination $tempSystem
     Confirm-WindowsPrerequisite -SystemDirectory $tempSystem
     Write-Host 'Loaded the native Visual C++ runtime from the fixture directory.'
+    $fixtureConfig.destDir = $destination
     $chezmoiArgs = @(
         "--source=$source", "--config=$config", "--destination=$destination"
     )
@@ -1487,7 +1523,6 @@ function prompt {{ 'overlay prompt> ' }}
         Write-Host "Agent acceptance user Path after install: $($userPath.Value)"
         Update-AgentPath -Go
         $installPhase = Get-FixtureApplyPhase -Log $fixtureInstallLog -Heading 'Installing agent CLIs...'
-        $checkPhase = Get-FixtureApplyPhase -Log $fixtureInstallLog -Heading 'Running environment checks...'
         $skipLabel = Get-FixtureOutputLabel -Level skip
         $desktop = $fixtureConfig.data.desktopBaseline
         $agentRows = @(Read-AgentManifest -Path $agentManifest)
@@ -1502,7 +1537,11 @@ function prompt {{ 'overlay prompt> ' }}
         foreach ($agent in $agentRows) {
             $name = $agent.Name
             $decision = Get-AgentRowDecision -Row $agent -IncludeDesktop:$desktop
-            $checked = $checkPhase -cmatch ('(?m)^  ' + [regex]::Escape("$okLabel $name") + '(?! PowerShell completion: )(?: |\r?$)')
+            $findings = @($fixtureCheckReport.checks | Where-Object {
+                $_.id -ceq 'agents.cli' -and $_.detail.StartsWith("Agent CLI ${name}:", [StringComparison]::Ordinal)
+            })
+            if ($findings.Count -ne 1) { throw "Expected one checker record for '$name'." }
+            $status = $findings[0].status
             $probed = $probe.Stdout -cmatch ('(?m)^' + [regex]::Escape("Agent CLI ${name}: ") + '\S')
             if ($decision -cne 'eligible') {
                 $activity = $installPhase -csplit '\r?\n' | Where-Object { $_.Contains("Agent CLI ${name}:") }
@@ -1511,14 +1550,14 @@ function prompt {{ 'overlay prompt> ' }}
                 } else {
                     $notice = "  $skipLabel Agent CLI ${name}: skipped (unsupported architecture: Windows ARM64)."
                     if ($env:RUNNER_ARCH -cne 'ARM64' -or $decision -cne 'Windows ARM64' -or
-                        @($activity).Count -ne 1 -or $activity -cne $notice -or $notice -cnotin ($checkPhase -csplit '\r?\n')) {
+                        @($activity).Count -ne 1 -or $activity -cne $notice -or $status -cne 'skip') {
                         throw "Unexpected or unconfirmed architecture exclusion for '$name' on $env:RUNNER_ARCH."
                     }
                 }
-                if ($checked -or $probed) { throw "An excluded '$name' passed a version probe." }
+                if ($status -cne 'skip' -or $probed) { throw "An excluded '$name' was not skipped." }
                 continue
             }
-            if (-not $checked -or -not $probed) { throw "Missing checker or fresh-profile evidence for '$name'." }
+            if ($status -cne 'ok' -or -not $probed) { throw "Missing checker or fresh-profile evidence for '$name'." }
             $launcher = Find-AgentCli -Name $name
             if (-not $launcher) { throw "Hook 51 did not leave an agent launcher for '$name'." }
             $installedAgents += $launcher
@@ -1663,7 +1702,7 @@ $env:OH_MY_DEVENV_PROFILE_LOADED = '1'
                 throw "An unchanged apply rewrote '$($file.Path)'."
             }
         }
-        Assert-FixtureWinGet
+        Assert-FixtureWinGetImport
         Assert-FixturePathUnchanged
         $phase4Calls = @(Get-Content -LiteralPath (Join-Path $fixture 'phase4.log'))
         $manifestDirectory = Join-Path $source 'bootstrap/manifests/ecosystem'

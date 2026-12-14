@@ -189,7 +189,7 @@ allow_raw_output ".chezmoiscripts/run_once_before_10-bootstrap.sh.tmpl" "support
 # Unsupported package-manager branch exits without sourcing common.sh.
 allow_raw_output ".chezmoiscripts/run_onchange_after_20-install-system-packages.sh.tmpl" "unsupported system package manager"
 # Pre-source argument-count guard before common.sh is loaded.
-allow_raw_output "bootstrap/scripts/check.sh" "[error] %s [chezmoi-config-file]"
+allow_raw_output "bootstrap/scripts/check.sh" "[error] %s [--format json]"
 # Pre-source XDG_CONFIG_HOME guard before common.sh is loaded.
 allow_raw_output "bootstrap/scripts/check.sh" "unsupported XDG_CONFIG_HOME="
 # Pre-source argument guard before common.sh is loaded.

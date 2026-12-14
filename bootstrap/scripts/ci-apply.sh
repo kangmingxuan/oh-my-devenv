@@ -31,6 +31,10 @@ repo_root="$(cd "$script_dir/../.." && pwd)"
 source "$script_dir/common.sh"
 # shellcheck source=bootstrap/scripts/stack-selection.sh
 source "$script_dir/stack-selection.sh"
+# shellcheck source=bootstrap/scripts/check-report.sh
+source "$script_dir/check-report.sh"
+# shellcheck source=bootstrap/scripts/uv-tools.sh
+source "$script_dir/uv-tools.sh"
 
 work_dir="$(mktemp -d)"
 default_config_root="$HOME/.config"
@@ -50,9 +54,48 @@ assert_hooks_ran() {
     log_error "the completion hook did not run in $1."
     exit 1
   fi
-  if ! grep -Fq "All checks passed." "$1"; then
-    log_error "the final hook did not report success in $1."
-    exit 1
+}
+
+assert_healthy_check() {
+  local required='config.selection system.packages managed.omd runtime.mise shell.assets shell.completions system.version'
+  local versions='chezmoi: git: mise:'
+  if ! bash "$script_dir/omd.sh" --config "$config_file" check --format json >"$work_dir/check.json"; then
+    log_error 'The standalone environment check failed after apply.'
+    return 1
+  fi
+  if ! check_report_rows "$config_file" <"$work_dir/check.json" >"$work_dir/check.tsv"; then
+    log_error 'The standalone environment check did not return a valid report.'
+    return 1
+  fi
+  if [[ "$desktop_baseline" == true ]]; then
+    required+=' desktop.packages desktop.assets'
+    versions+=' ghostty:'
+  fi
+  if [[ " $configured_stacks " == *' go '* ]]; then required+=' ecosystem.go'; fi
+  if [[ -n "$selected_uv_tools" ]]; then required+=' ecosystem.uv'; fi
+  if ! awk -F '\t' -v required="$required" -v versions="$versions" '
+      BEGIN {
+        count = split(required, ids, " ")
+        for (i = 1; i <= count; i++) required_id[ids[i]] = 1
+        version_count = split(versions, version_subjects, " ")
+      }
+      NR == FNR {
+        if ($4 == "unix" || $4 == "both") metadata[$1] = $2 FS $3
+        next
+      }
+      !($1 in metadata) || metadata[$1] != $2 FS $3 || $4 !~ /^(ok|warn|skip)$/ { exit 1 }
+      $4 == "skip" && ($1 in required_id) { exit 1 }
+      $1 ~ /^(system.version|runtime.mise)$/ && !$5 { exit 1 }
+      $5 && seen[$1, $5]++ { exit 1 }
+      $4 == "ok" { verified[$1] = 1; verified_subject[$1, $5] = 1 }
+      END {
+        for (i = 1; i <= count; i++) if (!verified[ids[i]]) exit 1
+        for (i = 1; i <= version_count; i++) if (!verified_subject["system.version", version_subjects[i]]) exit 1
+        if (!verified_subject["runtime.mise", "mise toolchain:"] || !verified_subject["runtime.mise", "mise current:"]) exit 1
+      }
+    ' "$work_dir/check-catalog.tsv" "$work_dir/check.tsv"; then
+    log_error 'The standalone environment check omitted required evidence or returned an invalid finding.'
+    return 1
   fi
 }
 
@@ -99,12 +142,14 @@ if [[ "$minimal" == true ]]; then
 else
   step "Render the chezmoi config at its default location"
   known_stacks="$(read_known_stacks)"
+  configured_stacks=''
   mkdir -p "$(dirname "$config_file")"
   {
     printf 'name = "CI Runner"\nemail = "ci@example.com"\ndesktopBaseline = %s\n[stacks]\n' "$desktop_baseline"
     for stack in $known_stacks; do
       value=true
       if [[ "$stack" == agents ]]; then value="$agents"; fi
+      if [[ "$value" == true ]]; then configured_stacks="${configured_stacks:+$configured_stacks }$stack"; fi
       printf '%s = %s\n' "$stack" "$value"
     done
   } >"$work_dir/data.toml"
@@ -113,12 +158,15 @@ else
     --override-data-file "$work_dir/data.toml" \
     --file "$repo_root/.chezmoi.toml.tmpl" >"$config_file"
 fi
+selected_uv_tools="$(read_uv_tool_requirements "$repo_root/bootstrap/manifests/ecosystem/uv-tools.txt" "$configured_stacks")"
+
+read_check_catalog "$repo_root/bootstrap/manifests/checks.tsv" >"$work_dir/check-catalog.tsv"
 
 step "First apply"
 apply_baseline "$work_dir/apply-first.log"
 assert_hooks_ran "$work_dir/apply-first.log"
 assert_desktop_hook_ran "$work_dir/apply-first.log"
-bash "$script_dir/check.sh"
+assert_healthy_check
 
 if [[ "$agents" == true ]]; then
   step "Verify agent CLIs in a fresh managed Bash session"
@@ -148,45 +196,39 @@ if [[ "$agents" == true ]]; then
   done
 
   read_apply_phase "$work_dir/apply-first.log" 'Installing agent CLIs...' >"$work_dir/agent-install.log"
-  read_apply_phase "$work_dir/apply-first.log" 'Running environment checks...' >"$work_dir/agent-check.log"
   runner_os="$(uname -s)"
   runner_arch="$(uname -m)"
   rows="$(read_agent_manifest "$repo_root/bootstrap/manifests/ecosystem/agent-clis.txt")"
   while IFS=$'\t' read -r name _ _ scope; do
     [[ -n "$name" ]] || continue
     decision="$(agent_row_decision "$name" "$scope" "$desktop_baseline")"
-    check_label="$(log_ok "$name")"
-    checked=false
-    if awk -v label="$check_label" '
-      index($0, label " shell completion: ") == 1 { next }
-      $0 == label || index($0, label " ") == 1 { found = 1; exit }
-      END { exit !found }
-    ' \
-      "$work_dir/agent-check.log"; then checked=true; fi
+    checked="$(awk -F '\t' -v subject="Agent CLI $name:" '
+      $1 == "agents.cli" && $5 == subject { print $4 }
+    ' "$work_dir/check.tsv")"
     if [[ "$decision" != eligible ]]; then
       if [[ "$decision" == desktop-off ]]; then
         if [[ "$desktop_baseline" == true || "$scope" != desktop ]] ||
-          grep -Fq "Agent CLI $name:" "$work_dir/agent-install.log" "$work_dir/agent-check.log"; then
+          grep -Fq "Agent CLI $name:" "$work_dir/agent-install.log"; then
           log_error "Unexpected desktop exclusion or activity for $name."
           exit 1
         fi
       else
         notice="$(log_skip "Agent CLI $name: skipped (unsupported architecture: $decision).")"
         if [[ "$runner_os" == Linux || ( "$runner_os" == Darwin && "$runner_arch" == arm64 ) ]] ||
-          ! grep -Fxq "$notice" "$work_dir/agent-install.log" || ! grep -Fxq "$notice" "$work_dir/agent-check.log"; then
+          ! grep -Fxq "$notice" "$work_dir/agent-install.log" || [[ "$checked" != skip ]]; then
           log_error "Unexpected or unconfirmed architecture exclusion for $name on $runner_os $runner_arch."
           exit 1
         fi
       fi
       if grep -F "Agent CLI $name:" "$work_dir/agent-install.log" | grep -Fv 'skipped (unsupported architecture:' >/dev/null ||
-        [[ "$checked" == true ]]; then
-        log_error "Hook 51 or 60 processed the excluded agent $name."
+        [[ "$checked" != skip ]]; then
+        log_error "The installer or standalone check processed the excluded agent $name."
         exit 1
       fi
       continue
     fi
-    if [[ "$checked" == false ]]; then
-      log_error "Hook 60 did not confirm $name."
+    if [[ "$checked" != ok ]]; then
+      log_error "The standalone check did not confirm $name."
       exit 1
     fi
     if grep -Fq "Agent CLI $name: skipped installer; launcher " "$work_dir/agent-install.log"; then
@@ -227,7 +269,7 @@ if grep -Eq "Syncing ecosystem tools\.\.\.|Installing agent CLIs\.\.\." "$work_d
   log_error "an unchanged reapply reran hook 50 or 51."
   exit 1
 fi
-bash "$script_dir/check.sh"
+assert_healthy_check
 
 step "Uninstall"
 bash "$script_dir/uninstall.sh" --confirm --no-backup
@@ -249,7 +291,7 @@ step "Restore with apply"
 apply_baseline "$work_dir/apply-restore.log"
 assert_hooks_ran "$work_dir/apply-restore.log"
 assert_desktop_hook_ran "$work_dir/apply-restore.log"
-bash "$script_dir/check.sh"
+assert_healthy_check
 
 log_phase_done
 log_summary "Round trip passed."

@@ -1,11 +1,20 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-if [[ $# -gt 3 ]]; then
-  printf '[error] %s [chezmoi-config-file] [enabled-stacks] [desktop-baseline: true|false]\n\n' "$0" >&2
+check_usage() {
+  printf '[error] %s [--format json] [chezmoi-config-file] [enabled-stacks] [desktop-baseline: true|false]\n\n' "$0" >&2
   exit 2
+}
+
+check_format=text
+if [[ "${1:-}" == --format ]]; then
+  [[ $# -ge 2 && "$2" == json ]] || check_usage
+  check_format=json
+  shift 2
 fi
+[[ $# -le 3 && "${1:-}" != --* ]] || check_usage
 config_file="${1:-}"
+if [[ "$check_format" == json && $# -eq 3 && "$3" != true && "$3" != false ]]; then check_usage; fi
 
 # Check the inherited value before common.sh resolves XDG paths or reads bootstrap.env.
 if [[ "${XDG_CONFIG_HOME+x}" == x && "${XDG_CONFIG_HOME-}" != "$HOME/.config" ]]; then
@@ -18,6 +27,20 @@ script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo_root="$(cd "$script_dir/../.." && pwd)"
 scripts_dir="$script_dir"
 manifests_dir="$repo_root/bootstrap/manifests"
+
+# shellcheck source=bootstrap/scripts/check-report.sh
+source "$scripts_dir/check-report.sh"
+if [[ "$check_format" == json ]]; then
+  exec 3>&1 1>&2
+  check_complete=false
+  check_has_error=false
+  check_records=()
+  trap 'finish_check_report "$?"' EXIT
+  check_catalog="$(read_check_catalog "$manifests_dir/checks.tsv")" || {
+    printf 'Invalid check catalog: %s\n' "$manifests_dir/checks.tsv" >&2
+    exit 1
+  }
+fi
 
 # shellcheck disable=SC1091
 source "$scripts_dir/common.sh"
@@ -62,11 +85,37 @@ print_repairs() {
   log_next 'Re-run the environment check after repairing.'
 }
 
+report_result() {
+  local id="$1" before="$2" subject="$3" repair="${4:-}"
+  if (( errors == before )); then
+    report_check "$id" ok "$subject: verified."
+  else
+    report_check "$id" error "$subject: check failed. See diagnostics." "$repair"
+  fi
+}
+
+overlay_leaf_subject() {
+  local LC_ALL=C leaf="$1" character index byte
+  for (( index=0; index<${#leaf}; index++ )); do
+    character="${leaf:index:1}"
+    case "$character" in
+      [A-Za-z0-9._~-]) printf '%s' "$character" ;;
+      *)
+        # Bash 3.2 sign-extends bytes above 0x7F; keep one octet.
+        printf -v byte '%d' "'$character"
+        printf '%%%02X' "$(( byte & 255 ))"
+        ;;
+    esac
+  done
+}
+
 check_overlay_file() {
-  local id="$1" path="$2" sensitivity="$3" mode="" lines="" line_number="" repair=""
+  local id="$1" path="$2" sensitivity="$3" subject="$4" mode="" lines="" line_number="" repair=""
 
   [[ -L "$path" || -e "$path" ]] || return 0
+  overlay_probe_ran=true
   if [[ -L "$path" || ! -f "$path" ]]; then
+    report_check overlay.audit error "$subject: move the entry aside. Expected a regular file."
     log_error "overlay $id: expected a regular file at '$path'. Move it aside before retrying."
     errors=$((errors + 1))
     return 0
@@ -77,6 +126,7 @@ check_overlay_file() {
       *) mode="$(stat -c '%a' "$path" 2>/dev/null)" || mode="" ;;
     esac
     if [[ -z "$mode" ]]; then
+      report_check overlay.audit error "$subject: could not read file mode."
       log_error "overlay $id: could not read file mode for '$path'."
       errors=$((errors + 1))
       return 0
@@ -84,6 +134,7 @@ check_overlay_file() {
     if [[ "$mode" != 600 ]]; then
       log_error "overlay $id: '$path' has mode $mode. Expected 600."
       printf -v repair 'chmod 600 %q' "$path"
+      report_check overlay.audit error "$subject: expected file mode 600." "$repair"
       record_repair "$repair"
       errors=$((errors + 1))
       return 0
@@ -92,6 +143,7 @@ check_overlay_file() {
   fi
   # Capture line numbers only. Discard diagnostics from the file reader.
   if ! lines="$(local_overlay_placeholder_line_numbers "$path" 2>/dev/null)"; then
+    report_check overlay.audit error "$subject: could not read the file."
     log_error "overlay $id: could not read '$path'."
     errors=$((errors + 1))
     return 0
@@ -99,7 +151,9 @@ check_overlay_file() {
   while IFS= read -r line_number; do
     [[ -n "$line_number" ]] || continue
     log_warn "overlay $id: unresolved placeholder in '$path' on line $line_number."
+    report_check overlay.audit warn "$subject: unresolved placeholder on line $line_number."
   done <<<"$lines"
+  if [[ -z "$lines" ]]; then report_check overlay.audit ok "$subject: verified."; fi
 }
 
 check_local_overlays() {
@@ -111,15 +165,19 @@ check_local_overlays() {
     # Treat the directory literally. Only the last path component is a glob.
     path="$(local_overlay_expand "$location" exact)"
     if [[ "$match" == exact ]]; then
-      check_overlay_file "$id" "$path" "$sensitivity"
+      check_overlay_file "$id" "$path" "$sensitivity" "Overlay $id"
       continue
     fi
     directory="${path%/*}"
     if [[ -L "$directory" || ( -e "$directory" && ! -d "$directory" ) ]]; then
+      report_check overlay.audit error "Overlay $id: expected a regular directory."
+      overlay_probe_ran=true
       log_error "overlay $id: expected a directory at '$directory'. Move it aside before retrying."
       errors=$((errors + 1))
     elif [[ -d "$directory" ]]; then
       if [[ ! -r "$directory" || ! -x "$directory" ]]; then
+        report_check overlay.audit error "Overlay $id: could not list the directory."
+        overlay_probe_ran=true
         log_error "overlay $id: could not list '$directory'."
         errors=$((errors + 1))
         continue
@@ -127,17 +185,21 @@ check_local_overlays() {
       for candidate in "$directory"/* "$directory"/.[!.]* "$directory"/..?*; do
         # shellcheck disable=SC2053
         [[ "${candidate##*/}" == ${path##*/} ]] || continue
-        check_overlay_file "$id" "$candidate" "$sensitivity"
+        [[ -e "$candidate" || -L "$candidate" ]] || continue
+        check_overlay_file "$id" "$candidate" "$sensitivity" "Overlay $id/$(overlay_leaf_subject "${candidate##*/}")"
       done
     fi
   done
 }
 
 errors=0
+overlay_probe_ran=false
 secrets_overlay_state=absent
 log_phase "Running environment checks..."
 check_local_overlays
+if [[ "$overlay_probe_ran" == false ]]; then report_check overlay.audit skip 'No local overlay files to audit.'; fi
 if (( errors > 0 )); then
+  check_complete=true
   if (( errors == 1 )); then
     log_summary_failed "Checks failed." "1 failed overlay check"
   else
@@ -168,6 +230,12 @@ printf -v chezmoi_repair_bin '%q' "$chezmoi_bin"
 init_repair="$chezmoi_repair_bin init$chezmoi_target_args"
 apply_repair="$chezmoi_repair_bin apply$chezmoi_target_args"
 
+if [[ "$check_format" == json && -z "$config_file" ]]; then
+  config_file="$(capture_probe "$chezmoi_bin" execute-template '{{ .chezmoi.configFile }}')" || {
+    log_error 'Could not resolve the chezmoi configuration.'
+    exit 1
+  }
+fi
 if [[ -n "$config_file" && ! -f "$config_file" ]]; then
   log_error "chezmoi configuration is missing. Run 'chezmoi init' first."
   record_repair "$init_repair"
@@ -218,6 +286,7 @@ if [[ -z "$desktop_baseline" ]]; then
 fi
 include_desktop=false
 if [[ "$desktop_baseline" == true && "$desktop_platform_supported" == true ]]; then include_desktop=true; fi
+report_check config.selection ok 'Enabled stacks and desktop selection verified.'
 go_executable=""
 go_bin_dir=""
 if [[ " $enabled_stacks " == *" go "* ]] &&
@@ -343,20 +412,27 @@ check_mise_toolchain() {
   local missing=""
   local tool=""
   local version=""
+  local before="$errors"
 
   if [[ -z "$mise_bin" ]]; then
     log_missing "mise"
     record_repair "$mise_repair"
+    report_check runtime.mise error 'mise toolchain: mise is unavailable.' "$mise_repair"
     errors=$((errors + 1))
     return 0
   fi
   log_ok "mise"
   check_path "$XDG_CONFIG_HOME/mise/config.toml" "mise config"
+  if (( errors != before )); then
+    report_check runtime.mise error 'mise toolchain: managed mise config is missing.' "$apply_repair"
+    return 0
+  fi
 
   # Only stdout contains the list of missing tools.
   if ! missing="$(cd / 2>&1 && capture_probe "$mise_bin" ls --current --missing --no-header)"; then
     log_warn "mise could not inspect the configured toolchain"
     [[ -z "$missing" ]] || log_detail "$missing"
+    report_check runtime.mise error 'mise toolchain: could not inspect the configured toolchain.'
     errors=$((errors + 1))
     return 0
   fi
@@ -368,11 +444,13 @@ check_mise_toolchain() {
       fi
     done <<<"$missing"
     record_repair "$mise_tools_repair"
+    report_check runtime.mise error 'mise toolchain: configured tools are missing.' "$mise_tools_repair"
     errors=$((errors + 1))
     return 0
   fi
 
   log_ok "mise toolchain"
+  report_check runtime.mise ok 'mise toolchain: verified.'
 }
 
 resolve_ghostty_bin() {
@@ -621,6 +699,7 @@ check_oh_my_zsh_plugins() {
 }
 
 # System packages
+before="$errors"
 case "$package_manager" in
   pacman) check_packages=check_pacman_packages; package_file=pacman-packages.txt; package_installer=install-pacman-packages.sh ;;
   apt) check_packages=check_apt_packages; package_file=apt-packages.txt; package_installer=install-apt-packages.sh ;;
@@ -633,10 +712,15 @@ case "$package_manager" in
 esac
 if [[ -n "$check_packages" ]]; then
   system_package_manifest="$manifests_dir/system/$package_file"
-  "$check_packages" "$system_package_manifest" "$(installer_command "$package_installer" "$system_package_manifest")"
+  system_package_repair="$(installer_command "$package_installer" "$system_package_manifest")"
+  "$check_packages" "$system_package_manifest" "$system_package_repair"
+  report_result system.packages "$before" 'System package manifest' "$system_package_repair"
+else
+  report_result system.packages "$before" 'System package manager'
 fi
 
 # Runtimes and binary-distributed tools
+before="$errors"
 omd_path="$HOME/.local/bin/omd"
 if [[ ! -f "$omd_path" || -L "$omd_path" || ! -x "$omd_path" ]]; then
   log_error "Expected an executable omd launcher at '$omd_path'."
@@ -645,9 +729,11 @@ if [[ ! -f "$omd_path" || -L "$omd_path" || ! -x "$omd_path" ]]; then
 else
   check_cmd omd "${omd_path%/*}" "$apply_repair" || true
 fi
+report_result managed.omd "$before" 'Managed omd launcher' "$apply_repair"
 check_mise_toolchain
 
 # Ecosystem tools
+before="$errors"
 if [[ " $enabled_stacks " == *" go "* ]]; then
   if [[ -n "$go_bin_dir" ]]; then
     check_go_tools "$manifests_dir/ecosystem/go-tools.txt" "$go_executable" "$go_bin_dir"
@@ -657,7 +743,11 @@ if [[ " $enabled_stacks " == *" go "* ]]; then
     fi
     errors=$((errors + 1))
   fi
+  report_result ecosystem.go "$before" 'Configured Go tools'
+else
+  report_check ecosystem.go skip 'The Go stack is disabled.'
 fi
+before="$errors"
 uv_manifest="$manifests_dir/ecosystem/uv-tools.txt"
 if ! uv_tools="$(read_uv_tool_requirements "$uv_manifest" "$enabled_stacks")"; then
   errors=$((errors + 1))
@@ -677,6 +767,11 @@ else
   check_uv_tools "$uv_tools" "$uv_bin" "$uv_bin_dir" "$uv_repair"
   check_uv_tool_envs "$uv_tools" "$uv_bin" "$uv_repair"
 fi
+if [[ -z "${uv_tools:-}" && "$errors" == "$before" ]]; then
+  report_check ecosystem.uv skip 'No uv tools are selected.'
+else
+  report_result ecosystem.uv "$before" 'Configured uv tools'
+fi
 
 if [[ " $enabled_stacks " == *" agents "* ]]; then
   errors_before_agents="$errors"
@@ -688,28 +783,43 @@ if [[ " $enabled_stacks " == *" agents "* ]]; then
   if agent_rows="$(read_agent_manifest "$agent_manifest")"; then
     while IFS=$'\t' read -r agent_name _ _ agent_scope; do
       [[ -n "$agent_name" ]] || continue
-      agent_row_selected "$agent_name" "$agent_scope" "$include_desktop" || continue
+      if ! agent_row_selected "$agent_name" "$agent_scope" "$include_desktop"; then
+        agent_decision="$(agent_row_decision "$agent_name" "$agent_scope" "$include_desktop")"
+        if [[ "$agent_decision" == desktop-off ]]; then
+          report_check agents.cli skip "Agent CLI $agent_name: desktop baseline is disabled."
+        else
+          report_check agents.cli skip "Agent CLI $agent_name: unsupported architecture ($agent_decision)."
+        fi
+        continue
+      fi
       if ! agent_path="$(find_agent_cli "$agent_name")"; then
         log_missing "$agent_name"
+        report_check agents.cli error "Agent CLI $agent_name: launcher is missing." "$agent_repair"
         record_repair "$agent_repair"
         errors=$((errors + 1))
       elif agent_version="$(capture_probe "$agent_path" --version </dev/null)"; then
         log_ok "$agent_name" "$agent_version"
+        report_check agents.cli ok "Agent CLI $agent_name: version probe passed."
       else
         agent_status=$?
         log_error "'$agent_path --version' failed with exit $agent_status. Repair that copy with its installer." "$agent_version"
+        report_check agents.cli error "Agent CLI $agent_name: version probe failed. Repair the selected launcher."
         errors=$((errors + 1))
       fi
     done <<<"$agent_rows"
   else
+    report_check agents.cli error 'Agent CLI inventory could not be read.'
     errors=$((errors + 1))
   fi
   if (( errors == errors_before_agents )); then
     log_info "Agent launchers verified (sign-in untested). Optional secrets overlay: $secrets_overlay_state."
   fi
+else
+  report_check agents.cli skip 'The agents stack is disabled.'
 fi
 
 # Shell assets
+before="$errors"
 oh_my_zsh_dir="$(oh_my_devenv_oh_my_zsh_dir)"
 zsh_manifest="$manifests_dir/shell/oh-my-zsh-plugins.txt"
 zsh_repair="$(installer_command install-oh-my-zsh-assets.sh "$zsh_manifest")"
@@ -717,21 +827,26 @@ zsh_entrypoint="$oh_my_zsh_dir/oh-my-zsh.sh"
 if [[ -e "$zsh_entrypoint" || ( ! -e "$oh_my_zsh_dir" && ! -L "$oh_my_zsh_dir" ) ]]; then
   check_path "$zsh_entrypoint" "oh-my-zsh" "$zsh_repair"
   check_oh_my_zsh_plugins "$zsh_manifest" "$oh_my_zsh_dir/custom" "$zsh_repair"
+  report_result shell.assets "$before" 'Oh My Zsh assets'
 elif [[ -d "$oh_my_zsh_dir/.git" ]] && git -C "$oh_my_zsh_dir" cat-file -e HEAD:oh-my-zsh.sh 2>/dev/null; then
   printf -v zsh_restore 'git -C %q checkout HEAD -- oh-my-zsh.sh' "$oh_my_zsh_dir"
   check_path "$zsh_entrypoint" "oh-my-zsh" "$zsh_restore"
   check_oh_my_zsh_plugins "$zsh_manifest" "$oh_my_zsh_dir/custom" "$zsh_repair"
+  report_result shell.assets "$before" 'Oh My Zsh assets'
 else
   log_missing oh-my-zsh "$zsh_entrypoint is missing."
   log_next "Move '$oh_my_zsh_dir' aside, then run \`$zsh_repair\`."
   errors=$((errors + 1))
+  report_check shell.assets error 'Oh My Zsh assets: move the conflicting directory aside, then rerun chezmoi apply to reinstall the managed assets.'
 fi
+before="$errors"
 completion_installer=install-shell-completions.sh
 completion_manifest="$manifests_dir/shell/completions.txt"
 if ! bash "$scripts_dir/$completion_installer" check "$platform" "$completion_manifest" "$enabled_stacks"; then
   record_repair "$repair_path $(installer_command "$completion_installer" install "$platform" "$completion_manifest" "$enabled_stacks")"
   errors=$((errors + 1))
 fi
+report_result shell.completions "$before" 'Managed shell completions'
 
 if [[ "$include_desktop" == true && -n "$check_packages" ]]; then
   # Desktop baseline
@@ -739,7 +854,10 @@ if [[ "$include_desktop" == true && -n "$check_packages" ]]; then
   desktop_font_manifest_load "$font_manifest"
   desktop_package_manifest="$manifests_dir/desktop/$package_file"
   desktop_packages_repair="$(installer_command "$package_installer" "$desktop_package_manifest")"
+  before="$errors"
   "$check_packages" "$desktop_package_manifest" "$desktop_packages_repair"
+  report_result desktop.packages "$before" 'Desktop package manifest' "$desktop_packages_repair"
+  before="$errors"
   check_path "$XDG_CONFIG_HOME/ghostty/config.ghostty" "ghostty config file"
   ghostty_bin="$(resolve_ghostty_bin || true)"
   check_ghostty_config "$ghostty_bin"
@@ -749,6 +867,10 @@ if [[ "$include_desktop" == true && -n "$check_packages" ]]; then
     font_repair="$(installer_command install-maple-mono-font.sh "$font_manifest")"
     check_desktop_font_fontconfig
   fi
+  report_result desktop.assets "$before" 'Ghostty configuration and desktop font'
+else
+  report_check desktop.packages skip 'Desktop package checks are disabled or unavailable.'
+  report_check desktop.assets skip 'Desktop asset checks are disabled or unavailable.'
 fi
 
 core_tools=0
@@ -758,7 +880,10 @@ print_version_line() {
     chezmoi) executable="$chezmoi_bin" ;;
     ghostty) executable="$ghostty_bin" ;;
   esac
-  [[ -n "$executable" ]] && command -v "$executable" >/dev/null 2>&1 || return 0
+  if [[ -z "$executable" ]] || ! command -v "$executable" >/dev/null 2>&1; then
+    report_check system.version skip "$name: executable is unavailable."
+    return 0
+  fi
 
   if output="$(capture_probe "$executable" --version)"; then
     case "$name" in
@@ -767,9 +892,11 @@ print_version_line() {
       ghostty) version="$(awk 'NR==1 {print $2}' <<<"$output")" ;;
     esac
     log_ok "$name" "${version:-installed}"
+    report_check system.version ok "$name: version probe passed."
     core_tools=$((core_tools + 1))
   else
     log_missing "$name" "Version probe failed."
+    report_check system.version error "$name: version probe failed."
     [[ -z "$output" ]] || log_detail "$output"
     if [[ "$name" == ghostty ]]; then record_repair "$desktop_packages_repair"; fi
     errors=$((errors + 1))
@@ -779,10 +906,14 @@ print_version_line() {
 # mise prints one `<tool> <version>` line per tool in its current configuration.
 print_mise_toolchain() {
   local listing="" tool="" version=""
-  command -v mise >/dev/null 2>&1 || return 0
+  if ! command -v mise >/dev/null 2>&1; then
+    report_check runtime.mise skip 'mise current: executable is unavailable.'
+    return 0
+  fi
 
   if ! listing="$(cd / 2>&1 && capture_probe mise current)"; then
     log_missing "mise toolchain" "Version probe failed."
+    report_check runtime.mise error 'mise current: version probe failed.'
     [[ -z "$listing" ]] || log_detail "$listing"
     errors=$((errors + 1))
     return 0
@@ -793,14 +924,17 @@ print_mise_toolchain() {
       core_tools=$((core_tools + 1))
     fi
   done <<<"$listing"
+  report_check runtime.mise ok 'mise current: version probe passed.'
 }
 
 log_info "Core tools in this environment:"
 print_version_line chezmoi
 if git_version="$(confirm_git_version)"; then
   log_ok git "$git_version"
+  report_check system.version ok 'git: version requirement verified.'
   core_tools=$((core_tools + 1))
 else
+  report_check system.version error 'git: version requirement failed. Install the required Git version.'
   errors=$((errors + 1))
 fi
 print_version_line mise
@@ -810,6 +944,7 @@ if [[ "$include_desktop" == true ]]; then
 fi
 
 log_phase_done
+check_complete=true
 if (( errors > 0 )); then
   if (( errors == 1 )); then
     log_summary_failed "Checks failed." "1 failed check"
