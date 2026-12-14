@@ -1856,6 +1856,7 @@ if [[ "${3:-}" == restore ]]; then
         mkdir -p "${RUNNER_WORKSPACE%/*}/_temp"
         printf 'step output\n' >"${RUNNER_WORKSPACE%/*}/_temp/output"
         ln -s output "${RUNNER_WORKSPACE%/*}/_temp/link"
+        printf 'worker log\n' >>"$HOME/actions-runner/_diag/Worker.log"
         ;;
       writes) : >"$HOME/.config/mise/config.toml" ;;
       new-directory) mkdir "$HOME/.unexpected" ;;
@@ -1964,7 +1965,7 @@ EOF
 chmod +x "$ci_probe_bin"/{chezmoi,env}
 run_ci_recovery_probe() {
   local probe_home="$ci_probe/recovery-$1"
-  mkdir -p "$probe_home/work/repo"
+  mkdir -p "$probe_home/work/repo" "$probe_home/actions-runner/_diag"
   printf 'seeded\n' >"$probe_home/unmanaged file"
   env -i CI=true HOME="$probe_home" TMPDIR="$ci_probe" PATH="$ci_probe_bin:/usr/bin:/bin" \
     RUNNER_WORKSPACE="$probe_home/work/repo" \
@@ -1974,6 +1975,7 @@ run_ci_recovery_probe() {
 run_ci_recovery_probe valid >"$ci_probe/recovery.log" 2>&1 ||
   fail_test "Synthetic recovery failed: $(<"$ci_probe/recovery.log")"
 assert_file_contains "$ci_probe/recovery-valid/work/_temp/output" 'step output'
+assert_file_contains "$ci_probe/recovery-valid/actions-runner/_diag/Worker.log" 'worker log'
 recovery_phases="$(cut -d= -f1 "$ci_probe/valid.evidence" | paste -sd ' ' -)"
 [[ "$recovery_phases" == 'healthy uninstall diagnosis preview restore reapply final' ]] ||
   fail_test "Incomplete recovery phases: $recovery_phases"

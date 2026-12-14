@@ -70,6 +70,9 @@ function Get-PreviewInventory {
 function Invoke-CheckedPreview {
     param([string[]]$Arguments, [hashtable]$Environment, [string[]]$Path)
 
+    # Let PowerShell create its startup cache directories before the baseline inventory.
+    $null = Invoke-NativeCommand -Executable $pwsh -Arguments @('-NoProfile', '-NonInteractive', '-Command', 'exit 0') `
+        -Environment $Environment
     [string[]]$before = @(Get-PreviewInventory -Path $Path)
     $result = Invoke-NativeCommand -Executable $pwsh -Arguments $Arguments -Environment $Environment
     [string[]]$after = @(Get-PreviewInventory -Path $Path)

@@ -124,16 +124,16 @@ assert_uninstalled_check() {
 }
 
 destination_inventory() {
-  local path work_root
-  local -a walk=(find "$HOME")
+  local path home_pattern
+  local -a walk
   local -a hash=(sha256sum)
   if ! command -v sha256sum >/dev/null 2>&1; then hash=(shasum -a 256); fi
 
-  # The runner writes step files beside the workspace during the preview.
-  if [[ -n "${RUNNER_WORKSPACE:-}" ]]; then
-    work_root="$(printf '%s' "${RUNNER_WORKSPACE%/*}" | sed 's/[][\\*?]/\\&/g')"
-    walk+=(-path "$work_root" -prune -o)
-  fi
+  # The baseline deploys only dot entries in HOME. Runner-owned trees such as
+  # the work root and the runner installation change during any step, so record
+  # every top-level entry but descend only into dot entries.
+  home_pattern="$(printf '%s' "$HOME" | sed 's/[][\\*?]/\\&/g')"
+  walk=(find "$HOME" -path "$home_pattern/[!.]*/*" -prune -o)
 
   # Keep empty directories and link targets. Never traverse links.
   "${walk[@]}" -type d -print0 | LC_ALL=C sort -z
