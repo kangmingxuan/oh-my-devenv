@@ -425,8 +425,8 @@ To validate the consumer boundary:
    bash -lc 'source "$HOME/.bash/env.bash"; printf "%s\n" "${GOPRIVATE:-<unset>}"'
    ```
 
-4. Create `bootstrap.env` from its example, add a test export such as
-   `export GOPROXY='https://goproxy.internal.example'`, and confirm bootstrap
+4. Create `bootstrap.env` from its example, add a test entry such as
+   `GOPROXY=https://goproxy.example.invalid`, and confirm bootstrap
    sees it:
 
    ```bash
@@ -605,8 +605,9 @@ still fails. Like the bootstrap hooks, the script
 sources `bootstrap/scripts/common.sh`, so it resolves the XDG directories and
 loads `bootstrap.env` before it computes any path.
 
-The Unix uninstaller keeps `chezmoi-first-run-backup` in place, including when
-`bootstrap.env` moves `XDG_STATE_HOME` and when you pass `--no-backup`.
+The Unix uninstaller keeps `chezmoi-first-run-backup` in place. Set the same
+`XDG_STATE_HOME` as the original apply when invoking the uninstaller. First-run
+backups also stay in place when you pass `--no-backup`.
 
 Uninstall preserves the Oh My Zsh directory because bootstrap can reuse it and
 it can contain custom plugins and themes. To remove Oh My Zsh, back up your custom

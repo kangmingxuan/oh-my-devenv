@@ -1,0 +1,4 @@
+# bootstrap-env.ps1: {{ include "bootstrap/windows/bootstrap-env.ps1" | sha256sum }}
+# local-overlays.ps1: {{ include "bootstrap/windows/local-overlays.ps1" | sha256sum }}
+# bootstrap-env.tsv: {{ include "bootstrap/manifests/bootstrap-env.tsv" | sha256sum }}
+# local-overlays.tsv: {{ include "bootstrap/manifests/local-overlays.tsv" | sha256sum }}

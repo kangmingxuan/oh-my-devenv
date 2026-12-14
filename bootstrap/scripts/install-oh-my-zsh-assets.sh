@@ -30,9 +30,7 @@ fi
 ZSH_DIR="$(oh_my_devenv_oh_my_zsh_dir)"
 ZSH_CUSTOM_DIR="$ZSH_DIR/custom"
 
-# bootstrap.env may point the oh-my-zsh clone elsewhere; plugin repositories
-# are cloned from github.com.
-OH_MY_ZSH_REPO="${DOTFILES_OH_MY_ZSH_GIT_URL:-https://github.com/ohmyzsh/ohmyzsh.git}"
+OH_MY_ZSH_REPO="${DOTFILES_OH_MY_ZSH_GIT_URL:-$(github_asset_url https://github.com/ohmyzsh/ohmyzsh.git)}"
 
 clone_or_update_repo() {
   local repo_url="$1"
@@ -82,7 +80,7 @@ for plugin in "${plugins[@]}"; do
   fi
 
   log_info "Syncing $repo"
-  clone_or_update_repo "https://github.com/$repo.git" "$ZSH_CUSTOM_DIR/$path"
+  clone_or_update_repo "$(github_asset_url "https://github.com/$repo.git")" "$ZSH_CUSTOM_DIR/$path"
 done
 
 log_ok oh-my-zsh "Assets ready."

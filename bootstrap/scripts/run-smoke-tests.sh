@@ -88,6 +88,8 @@ tmp_data_file="$tmp_dir/chezmoi-data.toml"
 } >"$tmp_data_file"
 
 # Source each part in phase order. Later phases reuse earlier fixtures.
+# shellcheck source=../tests/smoke/bootstrap-env.sh
+source "$bootstrap_dir/tests/smoke/bootstrap-env.sh"
 # shellcheck source=../tests/smoke/render.sh
 source "$bootstrap_dir/tests/smoke/render.sh"
 # shellcheck source=../tests/smoke/stacks-completions.sh

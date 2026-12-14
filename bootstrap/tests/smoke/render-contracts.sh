@@ -285,14 +285,14 @@ cp "$repo_root/$shared_hash_hook" "$shared_hash_source/$shared_hash_hook"
 cp "$repo_root"/.chezmoitemplates/{common-bootstrap-hashes,shell-literal} \
   "$shared_hash_source/.chezmoitemplates/"
 cp "$repo_root"/bootstrap/scripts/{common,local-overlays}.sh "$shared_hash_source/bootstrap/scripts/"
-cp "$repo_root/bootstrap/manifests/local-overlays.tsv" "$shared_hash_source/bootstrap/manifests/"
+cp "$repo_root"/bootstrap/manifests/{local-overlays,bootstrap-env}.tsv "$shared_hash_source/bootstrap/manifests/"
 cp "$repo_root/dot_local/share/oh-my-devenv/xdg.sh" \
   "$shared_hash_source/dot_local/share/oh-my-devenv/xdg.sh"
 shared_hash_before="$tmp_dir/shared-hash.before"
 chezmoi --source="$shared_hash_source" execute-template \
   --file "$shared_hash_source/$shared_hash_hook" >"$shared_hash_before"
 for shared_hash_input in bootstrap/scripts/common.sh bootstrap/scripts/local-overlays.sh \
-  bootstrap/manifests/local-overlays.tsv dot_local/share/oh-my-devenv/xdg.sh; do
+  bootstrap/manifests/{local-overlays,bootstrap-env}.tsv dot_local/share/oh-my-devenv/xdg.sh; do
   printf '\n# smoke hash change\n' >>"$shared_hash_source/$shared_hash_input"
   shared_hash_after="$tmp_dir/shared-hash.$(basename "$shared_hash_input").after"
   chezmoi --source="$shared_hash_source" execute-template \
@@ -301,6 +301,33 @@ for shared_hash_input in bootstrap/scripts/common.sh bootstrap/scripts/local-ove
     fail_test "changing $shared_hash_input did not change the rendered hook"
   fi
   shared_hash_before="$shared_hash_after"
+done
+
+# Verify the Windows consuming hook renders change for each loader dependency.
+windows_env_hash_hooks=()
+for hook_template in "$repo_root"/.chezmoiscripts/run_onchange_*.ps1.tmpl; do
+  if grep -Fq '"bootstrap/windows/bootstrap-env.ps1"' "$hook_template"; then
+    windows_env_hash_hooks+=("${hook_template##*/}")
+  fi
+done
+[[ "${#windows_env_hash_hooks[@]}" == 2 ]] || fail_test 'Expected the Windows desktop and ecosystem hooks to load bootstrap.env'
+render_windows_env_hash_hook() {
+  chezmoi --source="$smoke_source" --override-data "$(desktop_override_data "$windows_chezmoi_data")" \
+    execute-template --file "$smoke_source/.chezmoiscripts/$1"
+}
+for hash_input in bootstrap/windows/{bootstrap-env,local-overlays}.ps1 bootstrap/manifests/{bootstrap-env,local-overlays}.tsv; do
+  for hash_hook in "${windows_env_hash_hooks[@]}"; do
+    render_windows_env_hash_hook "$hash_hook" >"$tmp_dir/$hash_hook.before"
+  done
+  cp "$smoke_source/$hash_input" "$tmp_dir/windows-hash-original"
+  printf '\n# smoke hash change\n' >>"$smoke_source/$hash_input"
+  for hash_hook in "${windows_env_hash_hooks[@]}"; do
+    render_windows_env_hash_hook "$hash_hook" >"$tmp_dir/$hash_hook.after"
+    if cmp -s "$tmp_dir/$hash_hook.before" "$tmp_dir/$hash_hook.after"; then
+      fail_test "$hash_hook did not change when $hash_input changed"
+    fi
+  done
+  cp "$tmp_dir/windows-hash-original" "$smoke_source/$hash_input"
 done
 
 # The template parser must read the manifest rather than a duplicate default.

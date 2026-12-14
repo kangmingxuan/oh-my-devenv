@@ -21,7 +21,9 @@ Both accept a preset, branch, repository URL, Git author name and email. Use
 `--dry-run` or `-DryRun` to see the selected repository and branch without
 installing packages, cloning, or writing to the home directory. The installer
 checks an existing source checkout's origin, branch, and cleanliness. It
-installs missing bootstrap prerequisites and then delegates to chezmoi hooks.
+installs missing bootstrap prerequisites. First install uses `chezmoi init --apply`.
+With an existing config, the installer uses `chezmoi apply`. A manual `chezmoi init`
+regenerates the config and drops hand-added `[scriptEnv]` entries.
 On Windows, PowerShell 7.6, WinGet, and OpenSSH must already be available.
 
 ## Bootstrap hooks
@@ -397,16 +399,20 @@ contains a direct mise tool installation entry.
 
 ### Restricted networks
 
-Export each tool's native variable in
-`$XDG_CONFIG_HOME/oh-my-devenv/bootstrap.env`. Unix hooks and scripts that source
-`bootstrap/scripts/common.sh` read it. Shells never read it automatically. Examples are
-`GOPROXY`, `UV_INDEX_URL`, `HOMEBREW_API_DOMAIN`, and `HOMEBREW_BOTTLE_DOMAIN`.
-Two downloads have no native variable, so the baseline reads its own:
+Set supported endpoint overrides as literal `KEY=VALUE` entries in the
+[bootstrap settings overlay](local-overlay-examples/README.md#bootstrap-settings).
+The inventory lists which keys apply to Unix and Windows. Bootstrap supports
+native tool settings such as `GOPROXY` and `UV_INDEX_URL` and these asset URLs.
 
 | Variable | Default | Effect |
 |----------|---------|--------|
 | `DOTFILES_MISE_INSTALL_URL` | `https://mise.run` | Linux mise installer URL. |
-| `DOTFILES_OH_MY_ZSH_GIT_URL` | `https://github.com/ohmyzsh/ohmyzsh.git` | oh-my-zsh clone URL. Plugin repositories always clone from github.com. |
+| `DOTFILES_GITHUB_BASE_URL` | `https://github.com` | Base for new Oh My Zsh core and plugin clones and Maple Mono release downloads. The mirror must serve the original GitHub paths under this base. |
+| `DOTFILES_OH_MY_ZSH_GIT_URL` | Oh My Zsh core URL under the GitHub base | Exact core clone URL. It takes precedence over the GitHub base. |
+
+The GitHub asset base applies after checkout. Use `--repo` on Unix or `-Repo`
+on Windows to choose a source checkout. Package managers and other tool
+installers use their own endpoints.
 
 oh-my-zsh always lives in `~/.oh-my-zsh`, with plugins in its `custom/`
 directory. The installer, the managed `~/.zshrc`, and the environment check
@@ -416,7 +422,7 @@ ignore inherited `ZSH` and `ZSH_CUSTOM` values.
 
 | Variable | Default | Effect |
 |----------|---------|--------|
-| `DOTFILES_MAPLE_MONO_URL` | release URL derived from the font manifest | Alternate URL on supported Linux desktops for the exact Maple Mono archive named in the manifest. The fixed SHA-256 digest still has to match. |
+| `DOTFILES_MAPLE_MONO_URL` | release URL derived from the font manifest and GitHub base | Exact archive URL on supported Linux and Windows desktops. It takes precedence over the GitHub base. The SHA-256 digest must match the manifest. |
 
 ### Tool installation
 
@@ -440,8 +446,7 @@ shims. Each shim call resolves the version for its current project.
 
 On Unix, the managed shells and hooks resolve the shim directory with mise's own precedence:
 `MISE_SHIMS_DIR`, then `MISE_DATA_DIR`, then `XDG_DATA_HOME`. Export these
-variables before starting the shell or running `chezmoi`, or put them in
-`bootstrap.env` for the hooks. The shell `env.sh` overlay loads after the
+variables before starting the shell or running `chezmoi`. The shell `env.sh` overlay loads after the
 baseline builds `PATH`, so a value set only there does not move the shim
 directory on `PATH`. On Windows, the managed profile and the hooks that add
 managed tool paths use `mise\shims` under the effective LocalApplicationData

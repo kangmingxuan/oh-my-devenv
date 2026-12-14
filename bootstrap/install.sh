@@ -101,6 +101,8 @@ printf 'Repository: %s\nBranch: %s\n' "$repo" "$branch"
 if [[ "$dry_run" == true ]]; then
   if command -v chezmoi >/dev/null 2>&1; then
     source_dir="$(chezmoi source-path)"
+    config_file="$(chezmoi execute-template '{{ .chezmoi.configFile }}')"
+    reject_existing_config || exit 1
     printf 'Source directory: %s\n' "$source_dir"
     if [[ -e "$source_dir" || -L "$source_dir" ]]; then
       command -v git >/dev/null 2>&1 || { error 'Git is required to verify the existing checkout.'; exit 1; }
@@ -111,7 +113,12 @@ if [[ "$dry_run" == true ]]; then
     printf '%s\n' 'Source directory: resolved by chezmoi after installation'
     if [[ -n "$preset" ]]; then printf 'Preset %s: resolved after checkout\n' "$preset"; fi
   fi
-  printf '%s\n' 'Planned: chezmoi init --source=<sourceDir> [--promptBool answers] [--promptString identity] --apply'
+  if [[ -e "${config_file:-}" || -L "${config_file:-}" ]]; then
+    printf '%s\n' 'Planned: chezmoi apply --source=<sourceDir>'
+  else
+    printf '%s\n' 'Planned for first install: chezmoi init --source=<sourceDir> [--promptBool answers] [--promptString identity] --apply'
+    [[ -n "${config_file:-}" ]] || printf '%s\n' 'With an existing config: chezmoi apply --source=<sourceDir>'
+  fi
   exit 0
 fi
 if [[ -n "$preset" ]] && command -v chezmoi >/dev/null 2>&1; then
@@ -165,6 +172,10 @@ source "$source_dir/bootstrap/scripts/common.sh"
 # shellcheck source=bootstrap/scripts/git-version.sh
 source "$source_dir/bootstrap/scripts/git-version.sh"
 confirm_git_version "$source_dir/bootstrap/manifests/git-min-version.txt" >/dev/null
+if [[ -e "$config_file" || -L "$config_file" ]]; then
+  chezmoi apply "--source=$source_dir"
+  exit $?
+fi
 args=(init "--source=$source_dir")
 if [[ -n "$preset" ]]; then
   # shellcheck source=bootstrap/scripts/stack-selection.sh

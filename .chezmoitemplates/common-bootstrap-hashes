@@ -1,4 +1,5 @@
 # Shared bootstrap code hash: {{ include "bootstrap/scripts/common.sh" | sha256sum }}
 # Local overlay helper hash: {{ include "bootstrap/scripts/local-overlays.sh" | sha256sum }}
 # Local overlay inventory hash: {{ include "bootstrap/manifests/local-overlays.tsv" | sha256sum }}
+# Bootstrap environment rules hash: {{ include "bootstrap/manifests/bootstrap-env.tsv" | sha256sum }}
 # Shared XDG code hash: {{ include "dot_local/share/oh-my-devenv/xdg.sh" | sha256sum }}

@@ -86,8 +86,11 @@ try {
     $missing = @('git', 'chezmoi' | Where-Object { -not (Get-Command $_ -CommandType Application -ErrorAction SilentlyContinue) })
     [Console]::WriteLine("Platform: Windows; package manager: winget`nMissing bootstrap tools: $($missing -join ', ')`nRepository: $repo`nBranch: $branch")
     if ($dryRun) {
+        $configFile = $null
         if (Get-Command chezmoi -CommandType Application -ErrorAction SilentlyContinue) {
             $sourceDir = (& chezmoi source-path); if ($LASTEXITCODE -ne 0) { throw 'Could not resolve chezmoi source.' }
+            $configFile = (& chezmoi execute-template '{{ .chezmoi.configFile }}'); if ($LASTEXITCODE -ne 0) { throw 'Could not resolve chezmoi configuration.' }
+            Assert-NoPresetConfig $preset $configFile
             [Console]::WriteLine("Source directory: $sourceDir")
             if (Get-Item -LiteralPath $sourceDir -Force -ErrorAction SilentlyContinue) {
                 if (-not (Get-Command git -CommandType Application -ErrorAction SilentlyContinue)) { throw 'Git is required to verify the existing checkout.' }
@@ -98,7 +101,12 @@ try {
             [Console]::WriteLine('Source directory: resolved by chezmoi after installation')
             if ($preset) { [Console]::WriteLine("Preset ${preset}: resolved after checkout") }
         }
-        [Console]::WriteLine('Planned: chezmoi init --source=<sourceDir> [--promptBool answers] [--promptString identity] --apply')
+        if ($configFile -and (Get-Item -LiteralPath $configFile -Force -ErrorAction SilentlyContinue)) {
+            [Console]::WriteLine('Planned: chezmoi apply --source=<sourceDir>')
+        } else {
+            [Console]::WriteLine('Planned for first install: chezmoi init --source=<sourceDir> [--promptBool answers] [--promptString identity] --apply')
+            if (-not $configFile) { [Console]::WriteLine('With an existing config: chezmoi apply --source=<sourceDir>') }
+        }
         exit 0
     }
     if ($preset -and (Get-Command chezmoi -CommandType Application -ErrorAction SilentlyContinue)) {
@@ -135,6 +143,14 @@ try {
     . (Join-Path $sourceDir 'bootstrap/windows/common.ps1')
     . (Join-Path $sourceDir 'bootstrap/windows/git-version.ps1')
     Confirm-GitVersion -ManifestPath (Join-Path $sourceDir 'bootstrap/manifests/git-min-version.txt') | Out-Null
+    if (Get-Item -LiteralPath $configFile -Force -ErrorAction SilentlyContinue) {
+        Invoke-Checked 'chezmoi' @('apply', "--source=$sourceDir")
+        exit 0
+    }
+    $destination = (& chezmoi execute-template '{{ .chezmoi.destDir }}')
+    if ($LASTEXITCODE -ne 0 -or -not $destination) { throw 'Could not resolve chezmoi destination.' }
+    . (Join-Path $sourceDir 'bootstrap/windows/bootstrap-env.ps1')
+    $null = Get-BootstrapEnvironment -Destination $destination
     $initArgs = @('init', "--source=$sourceDir")
     if ($preset) {
         . (Join-Path $sourceDir 'bootstrap/windows/stack-selection.ps1')

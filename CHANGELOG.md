@@ -7,12 +7,42 @@ versioning and release policy lives in
 
 ## [Unreleased]
 
+### Added
+
+- `DOTFILES_GITHUB_BASE_URL` selects a mirror for new Oh My Zsh core and
+  plugin clones and Maple Mono release downloads. Exact asset overrides take
+  precedence. Use `--repo` or `-Repo` to select the first checkout.
+- Windows accepts `DOTFILES_MAPLE_MONO_URL` for the pinned Maple Mono archive.
+  The archive still needs to match the manifest's SHA-256 digest.
+
+### Changed
+
+- `bootstrap.env` is data-only on Unix and Windows. Use the keys in
+  `bootstrap/manifests/bootstrap-env.tsv`. File values override process values.
+  Migrate existing files manually before applying. For example, change
+  `export GOPROXY='https://proxy.example.invalid:8443,direct'` to
+  `GOPROXY=https://proxy.example.invalid:8443,direct`. HTTPS URLs accept
+  decimal ports from 1 to 65535. Go proxy lists accept HTTPS URLs, `direct`,
+  and `off` separated by commas or pipes. Move shell logic and unsupported
+  variables out of the file.
+- If `bootstrap.env` previously set `XDG_STATE_HOME`, keep the original
+  value in the invoking environment or the chezmoi `[scriptEnv]` table for
+  hooks. On Unix, `omd uninstall` uses the configured `[scriptEnv]` value
+  when set. For direct `uninstall.sh`, export the original value before
+  preview and removal so the script finds the original backup root.
+- Both entry installers use `chezmoi apply` with an existing config. Presets
+  still require first-time init. Manual `chezmoi init` drops hand-added
+  `[scriptEnv]` entries.
+- On the next apply, Unix Hooks 20, 22, 25, 30, 40, 50, and 51 and Windows
+  Hooks 22 and 50 rerun once where applicable because their source hashes change.
+  Editing the local `bootstrap.env` alone does not rerun successful hooks.
+
 ### Fixed
 
-- Reject symlinks and other non-regular `bootstrap.env` entries before Unix
-  bootstrap scripts load them. Move the entry aside before retrying. Updating
-  `bootstrap/scripts/common.sh` changes the shared bootstrap hash and reruns
-  Hooks 20, 22, 25, 30, 40, 50, and 51 once on the next apply where applicable.
+- Reject symlinks and other non-regular `bootstrap.env` entries before loading
+  them. Move the entry aside before retrying.
+- On Unix, reject invalid UTF-8 anywhere in `bootstrap.env`, including in
+  comments. Save the file as UTF-8 or move it aside before retrying.
 
 ## [0.15.0] - 2026-12-14
 

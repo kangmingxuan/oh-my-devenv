@@ -83,7 +83,7 @@ download_font_archive() {
     --retry-all-errors \
     "$@" \
     --output "$archive_path.part" \
-    "${DOTFILES_MAPLE_MONO_URL:-$MAPLE_MONO_URL}"
+    "${DOTFILES_MAPLE_MONO_URL:-$(github_asset_url "$MAPLE_MONO_URL")}"
 }
 
 # A partial download resumes on the next run, and restarts when the server

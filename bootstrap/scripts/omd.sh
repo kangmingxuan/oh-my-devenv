@@ -212,7 +212,7 @@ prepare_overlay_environment() {
   if [[ "$config_home_set" == x && "$config_home" != "$HOME/.config" ]]; then
     fail "Unsupported XDG_CONFIG_HOME='$config_home'. Unset it or set it to '$HOME/.config'."
   fi
-  # Import the path and inventory helpers without loading bootstrap.env.
+  # Keep overlay commands available when bootstrap.env needs repair.
   # shellcheck source=../../dot_local/share/oh-my-devenv/xdg.sh
   source "$repo_root/dot_local/share/oh-my-devenv/xdg.sh"
   oh_my_devenv_setup_xdg_config_home
@@ -312,7 +312,7 @@ run_uninstall() {
     # shellcheck source=common.sh
     source "$omd_script_dir/common.sh" >&2 || exit 1
     [[ "${HOME%/}" == "$invocation_home" && "$(command -v chezmoi)" -ef "$chezmoi_bin" ]] ||
-      fail 'Uninstall uses the default chezmoi executable and HOME. Correct PATH or bootstrap.env and retry.'
+      fail 'Uninstall uses the default chezmoi executable and HOME. Correct PATH and retry.'
     chezmoi --source="$repo_root" execute-template "$context"
   )" || exit 1
   [[ "$explicit_context" == "$default_context" ]] ||
@@ -401,7 +401,6 @@ run_restore() {
     load_backup_state_home || exit 1
     # shellcheck source=common.sh
     source "$omd_script_dir/common.sh" >&2 || exit 1
-    [[ "$HOME" == "$home" || "$HOME" == "$home/" ]] || fail 'bootstrap.env must not change HOME during restore.'
     first_run_backup_root
   )" || exit 1
   [[ ! -L "$backup_root" ]] || fail "First-run backup root is a link: '$backup_root'."

@@ -1,4 +1,4 @@
-param([string]$ManifestPath)
+param([string]$ManifestPath, [string]$Destination = $HOME)
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -75,12 +75,14 @@ if ($MyInvocation.InvocationName -ne '.') {
     . (Join-Path $PSScriptRoot 'common.ps1')
     . (Join-Path $PSScriptRoot 'mise.ps1')
     . (Join-Path $PSScriptRoot 'ecosystem.ps1')
+    . (Join-Path $PSScriptRoot 'bootstrap-env.ps1')
     trap {
         Write-BootstrapFailure -Failure $_
         exit (Get-BootstrapExitCode -Failure $_)
     }
     Write-LogPhase -Message 'Syncing go tools...'
     Update-HookPath -Managed -Go
-    Install-GoTool -ManifestPath $ManifestPath
+    $goManifest = $ManifestPath
+    Invoke-WithBootstrapEnvironment -Destination $Destination -Action { Install-GoTool -ManifestPath $goManifest }
     Write-LogPhaseDone
 }

@@ -612,6 +612,13 @@ function Invoke-PowerShellCompletion { throw 'Completion fixture reached.' }
             $uvDirectory = Join-Path $localData 'uv environments'
             $uvLauncher = Join-Path $bin 'fixture-uv.exe'
             $goManifest = [IO.Path]::Combine($probeManifests, 'ecosystem', 'go-tools.txt')
+            if ($missingUv) {
+                $bootstrapOverlay = Read-LocalOverlay -Manifest (Join-Path $probeManifests 'local-overlays.tsv') |
+                    Where-Object Id -CEQ 'bootstrap_env'
+                $bootstrapData = Join-Path $destination (Expand-LocalOverlayLocation -Location $bootstrapOverlay.Location)
+                [void][IO.Directory]::CreateDirectory((Split-Path -Parent $bootstrapData))
+                [IO.File]::WriteAllText($bootstrapData, 'UV_INDEX_URL=https://index.example.invalid/simple')
+            }
             if ($missingGo -or $missingUv) {
                 $manifest = [IO.Path]::Combine($probeManifests, 'ecosystem', 'uv-tools.txt')
                 [IO.File]::WriteAllText($manifest, 'fixture-uv==1.2.3')
@@ -652,6 +659,7 @@ class Fixture {
             case "install":
                 if (args.Length != 5 || args[2] != "--python" || args[3] != Path.Combine(bin, "python.exe")
                     || args[4] != "fixture-uv==1.2.3") return 92;
+                if (Environment.GetEnvironmentVariable("UV_INDEX_URL") != "https://index.example.invalid/simple") return 94;
                 File.Copy(Path.Combine(bin, "uv.exe"), Path.Combine(bin, "fixture-uv.exe"));
                 return 0;
             default:
@@ -728,7 +736,8 @@ class Fixture {
                     $nextLines.Count | Should -Be 2
                     $installer = (Join-Path $probeHelpers 'install-go-tools.ps1').Replace("'", "''")
                     $manifestArgument = $goManifest.Replace("'", "''")
-                    $nextLines[0] | Should -BeExactly "  $nextLabel & '$installer' -ManifestPath '$manifestArgument'"
+                    $destinationArgument = $destination.Replace("'", "''")
+                    $nextLines[0] | Should -BeExactly "  $nextLabel & '$installer' -ManifestPath '$manifestArgument' -Destination '$destinationArgument'"
                 }
                 default {
                     $result.Stderr | Should -Match ([regex]::Escape("Application 'fixture-uv.exe' was not found on PATH."))
@@ -738,9 +747,11 @@ class Fixture {
                     $nextLines[0] | Should -Match '\$env:DOTFILES_FORCE_REINSTALL = ''1'''
                     $uvLauncher | Should -Not -Exist
                     $environment.DOTFILES_FORCE_REINSTALL = $PreviousForce
+                    $environment.UV_INDEX_URL = 'https://process.example.invalid/simple'
                     $repair = $nextLines[0].Substring("  $nextLabel ".Length)
                     $repairCheck = '$ErrorActionPreference = ''Stop''; $before = $env:DOTFILES_FORCE_REINSTALL; ' +
-                        $repair + '; if ($env:DOTFILES_FORCE_REINSTALL -cne $before) { throw ''Force setting was not restored.'' }'
+                        '$index = $env:UV_INDEX_URL; ' + $repair +
+                        '; if ($env:DOTFILES_FORCE_REINSTALL -cne $before -or $env:UV_INDEX_URL -cne $index) { throw ''Repair settings were not restored.'' }'
                     $null = Invoke-NativeCommand @options -Arguments @('-NoProfile', '-Command', $repairCheck) -Environment $environment
                     $uvLauncher | Should -Exist
                 }

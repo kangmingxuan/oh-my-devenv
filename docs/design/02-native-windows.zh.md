@@ -390,7 +390,8 @@ WinGet 将清单要求的用户范围应用到 Oh My Posh MSIX。
 SSH 客户端的可选设置见 [Windows 上的 Git SSH](../05-windows-dev-setup.md#git-ssh-on-windows)。
 缓存位置的设置见 [Dev Drive 缓存](../05-windows-dev-setup.md#dev-drive-caches)。
 
-以下 overlay 在 Windows 上不适用：`env`、`bootstrap_env`、`secrets`、`zshrc`、`bashrc` 和 `ghostty`。
+Windows 引导通过 `bootstrap_env` overlay 读取工具和 Maple Mono 下载设置。
+`env`、`secrets`、`zshrc`、`bashrc` 和 `ghostty` overlay 适用于 Unix。
 
 在阶段 2 中，随加载它的 profile 一起新增一个 Windows overlay：`profile.local.ps1`（第 9 节）。把它加入 `local-overlays.tsv` 和 `docs/local-overlay-examples/`，并在同一次改动中更新 `local-overlays.tsv` 的所有读取方。
 

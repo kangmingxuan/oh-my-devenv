@@ -997,10 +997,7 @@ expect_overlay_check_failure() {
 
 checker_bootstrap_path="$(checker_overlay_path bootstrap_env)"
 mkdir -p "${checker_bootstrap_path%/*}"
-cat >"$check_root/bootstrap-target" <<'EOF'
-export OH_MY_DEVENV_SMOKE_BOOTSTRAP=loaded
-printf '%s\n' "$OH_MY_DEVENV_SMOKE_BOOTSTRAP" >"$HOME/.bootstrap-env-loaded"
-EOF
+printf '%s\n' 'DOTFILES_FORCE_REINSTALL=1' >"$check_root/bootstrap-target"
 cat >"$check_stub_bin/apt-get" <<'EOF'
 #!/bin/sh
 printf '%s\n' "$1" >>"$CHECK_ROOT/package.calls"
@@ -1020,7 +1017,7 @@ run_bootstrap_entrypoint() {
     common)
       # Test the explicit source status independently of errexit.
       # shellcheck disable=SC2016
-      run_check_fixture "$darwin_chezmoi_data" bash -c 'source "$1" || exit "$?"' _ "$script_dir/common.sh"
+      run_check_fixture "$darwin_chezmoi_data" bash -c 'source "$1" || exit "$?"; printf "%s\n" "${DOTFILES_FORCE_REINSTALL:-unset}"' _ "$script_dir/common.sh"
       ;;
     hook-00)
       run_check_fixture "$darwin_chezmoi_data" "$(command -v chezmoi)" --config="$banner_config" \
@@ -1053,8 +1050,7 @@ for bootstrap_kind in symlink dangling directory fifo missing regular; do
   for bootstrap_entrypoint in common hook-00 hook-20 checker uninstall installer; do
     bootstrap_result="$bootstrap_entrypoint with $bootstrap_kind bootstrap.env"
     bootstrap_log="$check_root/bootstrap-$bootstrap_kind-$bootstrap_entrypoint.log"
-    bootstrap_marker="$check_root/home/.bootstrap-env-loaded"
-    rm -f "$bootstrap_marker" "$check_root/package.calls" "$check_root/home/"{.package-target,.new,later-hook}
+    rm -f "$check_root/package.calls" "$check_root/home/"{.package-target,.new,later-hook}
     printf 'original\n' >"$check_root/home/.existing"
     bootstrap_status=0
     run_bootstrap_entrypoint "$bootstrap_entrypoint" >"$bootstrap_log" 2>&1 || bootstrap_status=$?
@@ -1064,11 +1060,12 @@ for bootstrap_kind in symlink dangling directory fifo missing regular; do
           cat "$bootstrap_log" >&2
           fail_test "$bootstrap_result exited $bootstrap_status, expected 0"
         fi
-        if [[ "$bootstrap_kind" == regular ]]; then
-          [[ -f "$bootstrap_marker" && "$(cat "$bootstrap_marker")" == loaded ]] \
-            || fail_test "$bootstrap_result did not load the export"
-        else
-          [[ ! -e "$bootstrap_marker" ]] || fail_test "$bootstrap_result ran the bootstrap fixture"
+        if [[ "$bootstrap_entrypoint" == common ]]; then
+          if [[ "$bootstrap_kind" == regular ]]; then
+            [[ "$(cat "$bootstrap_log")" == 1 ]] || fail_test "$bootstrap_result did not export 1"
+          else
+            [[ "$(cat "$bootstrap_log")" == unset ]] || fail_test "$bootstrap_result did not leave the variable unset"
+          fi
         fi
         ;;
       *)
@@ -1078,8 +1075,8 @@ for bootstrap_kind in symlink dangling directory fifo missing regular; do
         fi
         assert_file_contains "$bootstrap_log" "overlay bootstrap_env: expected a regular file at '$checker_bootstrap_path'"
         assert_file_contains "$bootstrap_log" 'Move it aside before retrying.'
-        [[ ! -e "$bootstrap_marker" && ! -e "$check_root/package.calls" && ! -e "$check_root/home/.package-target" ]] \
-          || fail_test "$bootstrap_result sourced the overlay or called the package manager"
+        [[ ! -e "$check_root/package.calls" && ! -e "$check_root/home/.package-target" ]] \
+          || fail_test "$bootstrap_result called the package manager"
         [[ "$(cat "$check_root/home/.existing")" == original && ! -e "$check_root/home/.new" && ! -e "$check_root/home/later-hook" ]] \
           || fail_test "$bootstrap_result changed a managed fixture or ran a later hook"
         ;;
@@ -1091,7 +1088,7 @@ for bootstrap_kind in symlink dangling directory fifo missing regular; do
     rm -f "$checker_bootstrap_path"
   fi
 done
-rm -f "$bootstrap_marker" "$check_root/home/"{.existing,.new,.package-target,later-hook} "$check_root/package.calls"
+rm -f "$check_root/home/"{.existing,.new,.package-target,later-hook} "$check_root/package.calls"
 rm "$check_stub_bin/apt-get" "$check_stub_bin/sudo"
 
 checker_secrets_path="$(checker_overlay_path secrets)"

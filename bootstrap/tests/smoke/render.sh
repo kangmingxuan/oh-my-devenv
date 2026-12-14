@@ -268,9 +268,10 @@ mkdir -p "$tmp_dir/home/.config/oh-my-devenv"
 printf '%s\n' 'export OH_MY_DEVENV_SMOKE_SHELL=loaded' >"$tmp_dir/home/.config/oh-my-devenv/env.sh"
 bootstrap_env_fixture="$(fixture_bootstrap_env "$tmp_dir/home")"
 mkdir -p "${bootstrap_env_fixture%/*}"
-printf '%s\n' 'export OH_MY_DEVENV_SMOKE_BOOTSTRAP=loaded' >"$bootstrap_env_fixture"
+# Use a public bootstrap input and verify each entry point's load boundary.
+printf '%s\n' 'DOTFILES_FORCE_REINSTALL=1' >"$bootstrap_env_fixture"
 # shellcheck disable=SC2016
-source_env_command='source "$1"; oh_my_devenv_setup_xdg_dirs; oh_my_devenv_source_env_file "$XDG_CONFIG_HOME/oh-my-devenv/env.sh"; printf "%s:%s\n" "${OH_MY_DEVENV_SMOKE_SHELL:-unset}" "${OH_MY_DEVENV_SMOKE_BOOTSTRAP:-unset}"'
+source_env_command='source "$1"; oh_my_devenv_setup_xdg_dirs; oh_my_devenv_source_env_file "$XDG_CONFIG_HOME/oh-my-devenv/env.sh"; printf "%s:%s\n" "${OH_MY_DEVENV_SMOKE_SHELL:-unset}" "${DOTFILES_FORCE_REINSTALL:-unset}"'
 loaded_env="$(env -i PATH="/usr/bin:/bin" HOME="$tmp_dir/home" XDG_CONFIG_HOME="$tmp_dir/home/.config" \
   bash -c "$source_env_command" \
   _ "$smoke_xdg_resolver")"
@@ -279,15 +280,16 @@ if [[ "$loaded_env" != "loaded:unset" ]]; then
 fi
 
 # shellcheck disable=SC2016
-source_bootstrap_command='source "$1"; printf "%s:%s\n" "${OH_MY_DEVENV_SMOKE_SHELL:-unset}" "${OH_MY_DEVENV_SMOKE_BOOTSTRAP:-unset}"'
+source_bootstrap_command='source "$1"; printf "%s:%s\n" "${OH_MY_DEVENV_SMOKE_SHELL:-unset}" "${DOTFILES_FORCE_REINSTALL:-unset}"'
 loaded_bootstrap="$(env -i PATH="/usr/bin:/bin" HOME="$tmp_dir/home" XDG_CONFIG_HOME="$tmp_dir/home/.config" \
   bash -c "$source_bootstrap_command" \
   _ "$script_dir/common.sh")"
-if [[ "$loaded_bootstrap" != "unset:loaded" ]]; then
+if [[ "$loaded_bootstrap" != "unset:1" ]]; then
   fail_test "bootstrap env consumer boundary returned '$loaded_bootstrap'"
 fi
 
-for guarded_env_name in env.sh bootstrap.env; do
+(
+  guarded_env_name=env.sh
   guarded_env_home="$tmp_dir/$guarded_env_name-must-not-move-xdg"
   guarded_env_root="$guarded_env_home/.config"
   mkdir -p "$guarded_env_root/oh-my-devenv"
@@ -301,7 +303,8 @@ for guarded_env_name in env.sh bootstrap.env; do
     fail_test "$guarded_env_name changed XDG_CONFIG_HOME to '$restored_xdg' despite the guard"
   fi
   assert_file_contains "$tmp_dir/$guarded_env_name-moved-xdg.err" "must not change XDG_CONFIG_HOME"
-done
+)
+rm "$bootstrap_env_fixture"
 
 smoke_phase "Rendering and checking shell templates..."
 render_template dot_zshrc.tmpl "$tmp_dir/dot_zshrc"
@@ -494,9 +497,10 @@ mkdir -p "$shared_choice_scripts" "$shared_choice_manifests" "${shared_choice_xd
 map_smoke_brew_prefixes "$script_dir/common.sh" "$shared_choice_root" >"$shared_choice_scripts/common.sh"
 cp "$script_dir/local-overlays.sh" "$shared_choice_scripts/"
 # shellcheck disable=SC2016
-printf '%s\t%s\t%s\t%s\t%s\n' bootstrap_env bootstrap.env.example '$XDG_CONFIG_HOME/fixture.env' exact unix \
+printf '%s\t%s\t%s\t%s\t%s\n' bootstrap_env bootstrap.env.example '$XDG_CONFIG_HOME/fixture.env' exact both \
   >"$shared_choice_manifests/local-overlays.tsv"
-printf 'export BOOTSTRAP_FIXTURE=loaded\n' >"$shared_choice_home/.config/fixture.env"
+printf 'BOOTSTRAP_FIXTURE\tflag\tboth\n' >"$shared_choice_manifests/bootstrap-env.tsv"
+printf 'BOOTSTRAP_FIXTURE=1\n' >"$shared_choice_home/.config/fixture.env"
 map_smoke_brew_prefixes "$xdg_resolver" "$shared_choice_root" >"$shared_choice_xdg"
 cp "$shared_choice_xdg" "$shared_choice_shell_xdg"
 
@@ -636,7 +640,7 @@ done
 # The synthetic manifest carries the only overlay this bootstrap fixture reads.
 # shellcheck disable=SC2016
 bootstrap_fixture="$(run_shared_choice_bootstrap 'printf "%s\n" "${BOOTSTRAP_FIXTURE:-}"')"
-[[ "$bootstrap_fixture" == loaded ]] || fail_test "bootstrap.env did not follow the overlay inventory"
+[[ "$bootstrap_fixture" == 1 ]] || fail_test "bootstrap.env did not follow the overlay inventory"
 
 restricted_bootstrap_bin="$shared_choice_root/restricted-bin"
 mkdir -p "$restricted_bootstrap_bin"
@@ -646,39 +650,29 @@ done
 # shellcheck disable=SC2016
 bootstrap_fixture="$(run_shared_choice_bootstrap 'printf "%s\n" "${BOOTSTRAP_FIXTURE:-}"' \
   PATH="$restricted_bootstrap_bin")" || fail_test 'bootstrap overlay requires awk on incoming PATH'
-[[ "$bootstrap_fixture" == loaded ]] || fail_test 'restricted PATH prevented bootstrap overlay loading'
+[[ "$bootstrap_fixture" == 1 ]] || fail_test 'restricted PATH prevented bootstrap overlay loading'
 
 bootstrap_fixture_manifest="$shared_choice_manifests/local-overlays.tsv"
 cp "$bootstrap_fixture_manifest" "$bootstrap_fixture_manifest.exact"
 # shellcheck disable=SC2016
 bootstrap_fixture_glob='$XDG_CONFIG_HOME/fixture*.env'
-printf '%s\t%s\t%s\t%s\t%s\n' bootstrap_env bootstrap.env.example "$bootstrap_fixture_glob" glob unix \
+printf '%s\t%s\t%s\t%s\t%s\n' bootstrap_env bootstrap.env.example "$bootstrap_fixture_glob" glob both \
   >"$bootstrap_fixture_manifest"
 expect_failure "$tmp_dir/bootstrap-glob.err" run_shared_choice_bootstrap ':'
 assert_file_contains "$tmp_dir/bootstrap-glob.err" "bootstrap_env"
 assert_file_contains "$tmp_dir/bootstrap-glob.err" "$bootstrap_fixture_glob"
+sed 's/both$/windows/' "$bootstrap_fixture_manifest.exact" >"$bootstrap_fixture_manifest"
+expect_failure "$tmp_dir/bootstrap-platform.err" run_shared_choice_bootstrap ':'
+assert_file_contains "$tmp_dir/bootstrap-platform.err" 'local overlay bootstrap_env is unavailable on unix'
 mv "$bootstrap_fixture_manifest.exact" "$bootstrap_fixture_manifest"
 
-strict_bootstrap_bash=""
-while IFS= read -r bash_candidate; do
-  if "$bash_candidate" -c '(( BASH_VERSINFO[0] >= 5 ))'; then
-    strict_bootstrap_bash="$bash_candidate"
-    break
-  fi
-done < <(type -ap bash)
-if [[ -n "$strict_bootstrap_bash" ]]; then
-  cat >"$shared_choice_home/.config/fixture.env" <<'EOF'
-BOOTSTRAP_FIXTURE=$(false)
-export BOOTSTRAP_FIXTURE
-EOF
-  # shellcheck disable=SC2016
-  expect_failure "$tmp_dir/bootstrap-errexit.err" env -i HOME="$shared_choice_home" PATH=/usr/bin:/bin \
-    "$strict_bootstrap_bash" -eu -c '. "$1"; : >"$HOME/bootstrap-continued"' _ "$shared_choice_scripts/common.sh"
-  [[ ! -e "$shared_choice_home/bootstrap-continued" ]] || fail_test 'bootstrap continued after an overlay failure'
-  rm "$shared_choice_home/.config/fixture.env"
-else
-  log_skip "Bootstrap overlay errexit regression requires Bash 5 on PATH."
-fi
+# shellcheck disable=SC2016
+printf '%s\n' 'BOOTSTRAP_FIXTURE=$(false)' >"$shared_choice_home/.config/fixture.env"
+# shellcheck disable=SC2016
+expect_failure "$tmp_dir/bootstrap-errexit.err" env -i HOME="$shared_choice_home" PATH=/usr/bin:/bin \
+  bash -eu -c '. "$1"; : >"$HOME/bootstrap-continued"' _ "$shared_choice_scripts/common.sh"
+[[ ! -e "$shared_choice_home/bootstrap-continued" ]] || fail_test 'bootstrap continued after an overlay failure'
+rm "$shared_choice_home/.config/fixture.env"
 
 syntax_check bash "$script_dir/go-path.sh"
 syntax_check zsh "$script_dir/go-path.sh"

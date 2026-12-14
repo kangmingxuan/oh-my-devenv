@@ -326,7 +326,13 @@ case "$1" in
   source-path) printf '%s\n' "$HOME/.local/share/chezmoi" ;;
   execute-template) printf '%s\n' "$HOME/.config/chezmoi/chezmoi.toml" ;;
   --source=*) [[ "$2" == execute-template ]] || exit 1; printf '%s\n' "${BOOTSTRAP_TEST_DESKTOP:-true}" ;;
-  init) printf '%s\n' "$@" >"$BOOTSTRAP_LOG"; printf 'LC_ALL=%s\n' "${LC_ALL-unset}" >>"$BOOTSTRAP_LOG" ;;
+  init | apply)
+    {
+      printf '%s|' "$@"
+      if [[ "$1" == init ]]; then printf 'LC_ALL=%s' "${LC_ALL-unset}"; fi
+      printf '\n'
+    } >>"$BOOTSTRAP_LOG"
+    ;;
   *) exit 1 ;;
 esac
 STUB
@@ -335,6 +341,7 @@ ln -s "$(command -v uname)" "$bootstrap_bin/uname"
 printf '#!/bin/sh\nexit 97\n' >"$bootstrap_bin/apt-get"
 chmod +x "$bootstrap_bin/apt-get"
 run_bootstrap_options() {
+  rm -f "$bootstrap_fixture/init.log"
   env HOME="$bootstrap_home" XDG_CONFIG_HOME="$bootstrap_home/.config" \
     PATH="$bootstrap_bin:$PATH" BOOTSTRAP_LOG="$bootstrap_fixture/init.log" \
     BOOTSTRAP_TEST_DESKTOP="${BOOTSTRAP_TEST_DESKTOP:-true}" OH_MY_DEVENV_TEST_ALLOW_LOCAL_REPO=1 \
@@ -349,19 +356,23 @@ assert_bootstrap_status() {
 }
 run_bootstrap_fixture --preset "$bootstrap_preset" --dry-run >"$bootstrap_fixture/dry-run.log"
 [[ -z "$(find "$bootstrap_home" -mindepth 1 -print -quit)" ]] || fail_test 'Bootstrap dry run wrote to HOME'
-[[ ! -e "$bootstrap_fixture/init.log" ]] || fail_test 'Bootstrap dry run invoked init'
+[[ ! -e "$bootstrap_fixture/init.log" ]] || fail_test 'Bootstrap dry run invoked init or apply'
 mkdir -p "$bootstrap_home/.config/chezmoi"
 printf 'sentinel\n' >"$bootstrap_home/.config/chezmoi/chezmoi.toml"
 expect_failure "$bootstrap_fixture/preclone.err" run_bootstrap_fixture --preset "$bootstrap_headless"
 assert_file_contains "$bootstrap_fixture/preclone.err" 'seeds first-time initialization only'
+[[ ! -e "$bootstrap_fixture/init.log" ]] || fail_test 'Bootstrap preset refusal invoked init or apply before clone'
 expect_failure "$bootstrap_fixture/preinstall.err" env HOME="$bootstrap_home" XDG_CONFIG_HOME="$bootstrap_home/.config" \
   PATH="$bootstrap_bin" BOOTSTRAP_LOG="$bootstrap_fixture/init.log" OH_MY_DEVENV_TEST_ALLOW_LOCAL_REPO=1 \
   /bin/bash "$bootstrap_dir/install.sh" --repo "$bootstrap_remote" --preset "$bootstrap_headless"
 assert_file_contains "$bootstrap_fixture/preinstall.err" 'seeds first-time initialization only'
+[[ ! -e "$bootstrap_fixture/init.log" ]] || fail_test 'Bootstrap preset refusal invoked init or apply before install'
 [[ ! -e "$bootstrap_home/.local/share/chezmoi" ]] || fail_test 'Existing config caused a clone'
 rm "$bootstrap_home/.config/chezmoi/chezmoi.toml"
 run_bootstrap_fixture --preset "$bootstrap_headless" --name 'Fixture 测试' --email fixture@example.invalid </dev/null >"$bootstrap_fixture/run.log"
-assert_file_contains "$bootstrap_fixture/init.log" '--apply'
+bootstrap_calls="$(cat "$bootstrap_fixture/init.log")"
+[[ "$bootstrap_calls" == init\|*\|--apply\|* && "$bootstrap_calls" != *$'\n'* ]] \
+  || fail_test 'First install did not call init --apply exactly once'
 assert_file_contains "$bootstrap_fixture/init.log" '--promptBool'
 assert_file_contains "$bootstrap_fixture/init.log" '--no-tty'
 bootstrap_locale="$(printenv LC_ALL || printf unset)"
@@ -384,6 +395,7 @@ mkdir -p "$bootstrap_home/.config/oh-my-devenv"
 printf 'touch "%s"\n' "$bootstrap_fixture/overlay-ran" >"$bootstrap_home/.config/oh-my-devenv/bootstrap.env"
 run_bootstrap_fixture --preset "$bootstrap_preset" --dry-run >"$bootstrap_fixture/dry-existing.log"
 [[ ! -e "$bootstrap_fixture/overlay-ran" ]] || fail_test 'Dry run executed bootstrap.env'
+[[ ! -e "$bootstrap_fixture/init.log" ]] || fail_test 'Bootstrap dry run with checkout invoked init or apply'
 rm "$bootstrap_home/.config/oh-my-devenv/bootstrap.env"
 BOOTSTRAP_TEST_DESKTOP=false expect_failure "$bootstrap_fixture/desktop.err" run_bootstrap_fixture --preset "$fixture_preset"
 assert_file_contains "$bootstrap_fixture/desktop.err" 'supported desktop platform'
@@ -402,10 +414,17 @@ assert_file_not_contains "$bootstrap_fixture/command.err" 'secret'
 assert_bootstrap_status 2 '--repo=https://user:secret@example.invalid/repo' --dry-run
 assert_file_not_contains "$bootstrap_fixture/command.err" 'secret'
 assert_bootstrap_status 2 --repo 'https://example.invalid/repo?query=1' --dry-run
-printf 'sentinel\n' >"$bootstrap_home/.config/chezmoi/chezmoi.toml"
+printf '[scriptEnv]\nFIXTURE_KEEP = "sentinel"\n' >"$bootstrap_home/.config/chezmoi/chezmoi.toml"
 expect_failure "$bootstrap_fixture/refusal.err" run_bootstrap_fixture --preset "$bootstrap_headless"
 assert_file_contains "$bootstrap_fixture/refusal.err" 'seeds first-time initialization only'
-[[ "$(cat "$bootstrap_home/.config/chezmoi/chezmoi.toml")" == sentinel ]] || fail_test 'Bootstrap changed existing config'
+[[ ! -e "$bootstrap_fixture/init.log" ]] || fail_test 'Bootstrap preset refusal invoked init or apply'
+run_bootstrap_fixture --dry-run >"$bootstrap_fixture/dry-apply.log"
+assert_file_contains "$bootstrap_fixture/dry-apply.log" 'Planned: chezmoi apply'
+[[ ! -e "$bootstrap_fixture/init.log" ]] || fail_test 'Bootstrap apply preview invoked init or apply'
+run_bootstrap_fixture --name 'Ignored on apply' >"$bootstrap_fixture/apply.log"
+[[ "$(cat "$bootstrap_fixture/init.log")" == "apply|--source=$bootstrap_checkout|" ]] \
+  || fail_test 'Bootstrap did not use apply without init for an existing config'
+assert_file_contains "$bootstrap_home/.config/chezmoi/chezmoi.toml" 'FIXTURE_KEEP = "sentinel"'
 expect_failure "$bootstrap_fixture/origin.err" run_bootstrap_options --repo "$bootstrap_fixture/other.git"
 assert_file_contains "$bootstrap_fixture/origin.err" 'different origin'
 expect_failure "$bootstrap_fixture/xdg.err" env HOME="$bootstrap_home" XDG_CONFIG_HOME='' bash "$bootstrap_dir/install.sh" --dry-run
