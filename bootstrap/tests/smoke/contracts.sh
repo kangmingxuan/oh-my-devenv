@@ -138,8 +138,6 @@ allow_raw_output ".chezmoiscripts/run_onchange_after_20-install-system-packages.
 allow_raw_output "bootstrap/scripts/check.sh" "[error] %s [chezmoi-config-file]"
 # Pre-source XDG_CONFIG_HOME guard before common.sh is loaded.
 allow_raw_output "bootstrap/scripts/check.sh" "unsupported XDG_CONFIG_HOME="
-# Overlay preflight must run before common.sh can load bootstrap.env.
-allow_raw_output "bootstrap/scripts/check.sh" "printf '[error] %s"
 # Pre-source argument guard before common.sh is loaded.
 allow_raw_output "bootstrap/scripts/ci-apply.sh" "[error] %s --minimal | <desktop-baseline: true|false> <agents: true|false>"
 # Pre-source CI=true guard before common.sh is loaded.

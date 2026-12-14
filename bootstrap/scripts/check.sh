@@ -19,19 +19,6 @@ repo_root="$(cd "$script_dir/../.." && pwd)"
 scripts_dir="$script_dir"
 manifests_dir="$repo_root/bootstrap/manifests"
 
-# common.sh sources bootstrap.env on import. Inspect that target first.
-(
-  log_error() { printf '[error] %s\n' "$@" >&2; }
-  # shellcheck disable=SC1091
-  source "$scripts_dir/local-overlays.sh"
-  bootstrap_location="$(local_overlay_location bootstrap_env exact)" || exit 1
-  bootstrap_path="$(XDG_CONFIG_HOME="$HOME/.config" local_overlay_expand "$bootstrap_location" exact)" || exit 1
-  if [[ -L "$bootstrap_path" || ( -e "$bootstrap_path" && ! -f "$bootstrap_path" ) ]]; then
-    log_error "overlay bootstrap_env: expected a regular file at '$bootstrap_path'. Move it aside before retrying."
-    exit 1
-  fi
-)
-
 # shellcheck disable=SC1091
 source "$scripts_dir/common.sh"
 # shellcheck disable=SC1091
