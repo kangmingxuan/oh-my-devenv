@@ -661,6 +661,9 @@ printf '%s\t%s\t%s\t%s\t%s\n' bootstrap_env bootstrap.env.example "$bootstrap_fi
 expect_failure "$tmp_dir/bootstrap-glob.err" run_shared_choice_bootstrap ':'
 assert_file_contains "$tmp_dir/bootstrap-glob.err" "bootstrap_env"
 assert_file_contains "$tmp_dir/bootstrap-glob.err" "$bootstrap_fixture_glob"
+sed 's/both$/windows/' "$bootstrap_fixture_manifest.exact" >"$bootstrap_fixture_manifest"
+expect_failure "$tmp_dir/bootstrap-platform.err" run_shared_choice_bootstrap ':'
+assert_file_contains "$tmp_dir/bootstrap-platform.err" 'local overlay bootstrap_env is unavailable on unix'
 mv "$bootstrap_fixture_manifest.exact" "$bootstrap_fixture_manifest"
 
 # shellcheck disable=SC2016

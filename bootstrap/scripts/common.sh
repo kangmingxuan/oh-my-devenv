@@ -212,16 +212,34 @@ bootstrap_env_assignment_error() {
 }
 
 load_bootstrap_env() {
+  local option status=0
+  local -a enabled_options=()
+  # Bash 3.2 can also use nocaseglob for regular expression matching.
+  for option in nocasematch nocaseglob; do
+    if shopt -q "$option"; then enabled_options+=("$option"); fi
+  done
+  shopt -u nocasematch nocaseglob
+  read_bootstrap_env "$@" || status=$?
+  for option in ${enabled_options[@]+"${enabled_options[@]}"}; do
+    shopt -s "$option"
+  done
+  return "$status"
+}
+
+read_bootstrap_env() {
   local path="$1" manifest="$2" LC_ALL=C
   local content='' line='' line_number=0 key='' value='' rule='' kind='' platform='' problem=''
-  local known_keys=' ' seen_keys=' ' newlines='' read_status=0
+  local known_keys=' ' seen_keys=' ' newlines='' read_status=2
   local key_pattern='[A-Z_][A-Z0-9_]*' blank_or_comment='^[[:blank:]]*(#.*)?$'
   local host_label='[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?'
   local -a rules=() assignments=()
-  local manifest_pattern="^($key_pattern)"$'\t''(url|flag)'$'\t''(unix|windows|both)$'
+  local manifest_pattern="^($key_pattern)"$'\t''(url|goproxy|flag)'$'\t''(unix|windows|both)$'
   local assignment_pattern="^($key_pattern)=(.*)$"
   local diagnostic_key_pattern="^(export[[:blank:]]+)?($key_pattern)="
-  local url_pattern="^https://$host_label(\.$host_label)*(/([A-Za-z0-9._~+/-]|%[A-Fa-f0-9]{2})*)?$"
+  local port='0*([1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])'
+  local url="https://$host_label(\.$host_label)*(:$port)?(/([A-Za-z0-9._~+/-]|%[A-Fa-f0-9]{2})*)?"
+  local proxy_item="(direct|off|$url)"
+  local url_pattern="^$url$" goproxy_pattern="^$proxy_item([,|]$proxy_item)*$"
 
   if [[ -L "$path" || ( -e "$path" && ! -f "$path" ) ]]; then
     log_error "overlay bootstrap_env: expected a regular file at '$path'. Move it aside before retrying."
@@ -229,9 +247,12 @@ load_bootstrap_env() {
   fi
   [[ -e "$path" ]] || return 0
 
-  # An empty delimiter stops at NUL. Status 1 means end of file.
+  # Open the descriptor before reading. Status 0 means NUL and 1 means EOF.
   if [[ -f "$manifest" && -r "$manifest" ]]; then
-    IFS= read -r -d '' content <"$manifest" || read_status=$?
+    {
+      read_status=0
+      IFS= read -r -d '' content <&3 || read_status=$?
+    } 2>/dev/null 3<"$manifest" || read_status=2
   fi
   if (( read_status != 1 )); then
     log_error "Cannot read bootstrap environment rules from '$manifest'. Restore the manifest from the checkout."
@@ -252,12 +273,17 @@ load_bootstrap_env() {
     return 1
   fi
 
-  read_status=0
+  content=''
+  read_status=2
   if [[ -r "$path" ]]; then
-    IFS= read -r -d '' content <"$path" || read_status=$?
+    {
+      read_status=0
+      IFS= read -r -d '' content <&3 || read_status=$?
+    } 2>/dev/null 3<"$path" || read_status=2
   fi
+  content="${content#$'\357\273\277'}"
   if (( read_status != 1 )); then
-    if [[ -r "$path" ]] && (( read_status == 0 )); then
+    if (( read_status == 0 )); then
       newlines="${content//[!$'\n']/}"
       line="${content##*$'\n'}"
       key='<assignment>'
@@ -292,6 +318,8 @@ load_bootstrap_env() {
           problem='expected flag value 1'
         elif [[ "$kind" == url && ! "$value" =~ $url_pattern ]]; then
           problem='expected a literal HTTPS URL'
+        elif [[ "$kind" == goproxy && ! "$value" =~ $goproxy_pattern ]]; then
+          problem='expected a Go proxy list of HTTPS URLs, direct, or off'
         fi
       fi
     else
@@ -314,7 +342,8 @@ github_asset_url() {
   local upstream='https://github.com' original="$1"
   local base="${DOTFILES_GITHUB_BASE_URL:-$upstream}"
   if [[ "$original" == "$upstream/"* ]]; then
-    printf '%s/%s\n' "${base%/}" "${original#"$upstream/"}"
+    while [[ "$base" == */ ]]; do base="${base%/}"; done
+    printf '%s/%s\n' "$base" "${original#"$upstream/"}"
   else
     printf '%s\n' "$original"
   fi
@@ -330,7 +359,7 @@ source "$common_repo_root/dot_local/share/oh-my-devenv/xdg.sh"
 source "$common_script_dir/local-overlays.sh"
 oh_my_devenv_setup_xdg_dirs
 local_overlay_load || return 1
-bootstrap_env_location="$(local_overlay_location bootstrap_env exact)" || return 1
+bootstrap_env_location="$(local_overlay_location bootstrap_env exact unix)" || return 1
 bootstrap_env_path="$(local_overlay_expand "$bootstrap_env_location" exact)" || return 1
 load_bootstrap_env "$bootstrap_env_path" "$common_repo_root/bootstrap/manifests/bootstrap-env.tsv" || return 1
 

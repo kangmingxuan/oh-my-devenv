@@ -1062,9 +1062,9 @@ for bootstrap_kind in symlink dangling directory fifo missing regular; do
         fi
         if [[ "$bootstrap_entrypoint" == common ]]; then
           if [[ "$bootstrap_kind" == regular ]]; then
-            assert_file_contains "$bootstrap_log" '1'
+            [[ "$(cat "$bootstrap_log")" == 1 ]] || fail_test "$bootstrap_result did not export 1"
           else
-            assert_file_contains "$bootstrap_log" 'unset'
+            [[ "$(cat "$bootstrap_log")" == unset ]] || fail_test "$bootstrap_result did not leave the variable unset"
           fi
         fi
         ;;

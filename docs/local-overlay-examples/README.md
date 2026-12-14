@@ -88,21 +88,29 @@ For cache settings, see [Dev Drive caches](../05-windows-dev-setup.md#dev-drive-
 
 ## Bootstrap settings
 
-Use a regular file with one literal `KEY=VALUE` per line. Blank lines and
-whole-line `#` comments are allowed. The
+Use a regular UTF-8 file with one literal `KEY=VALUE` per line. An initial UTF-8
+BOM, blank lines, and whole-line `#` comments are allowed. The
 [bootstrap environment inventory](../../bootstrap/manifests/bootstrap-env.tsv)
-lists the allowed keys, value kinds, and platforms. Use an absolute `https://`
-URL with a hostname and optional path for `url` and `1` for `flag`. URLs use
-letters, digits, URL path characters (`.`, `_`, `~`, `+`, `/`, `-`), and `%HH`
-escapes.
-Leave out ports, credentials, queries, fragments, quotes, `export`, and shell
+lists the allowed keys, value kinds, and platforms.
+
+- For `url`, use an absolute `https://` URL with a hostname, an optional
+  decimal port from 1 to 65535, and an optional path. Paths use letters,
+  digits, `.`, `_`, `~`, `+`, `/`, `-`, and `%HH` escapes.
+- For `goproxy`, use one or more HTTPS URLs, `direct`, or `off`. Separate
+  items with `,` or `|`. Leave out empty items and whitespace.
+- For `flag`, use `1`.
+
+Leave out credentials, queries, fragments, quotes, `export`, and shell
 expansions. Put only the keys for your platform in the file.
 
 Bootstrap validates the whole file before using any value. A valid entry
 overrides the same process variable. Omitted keys retain their inherited
 values. Shell startup reads its own overlays. Set path variables such as
 `XDG_STATE_HOME`, `MISE_DATA_DIR`, and `MISE_SHIMS_DIR` in the invoking
-environment or the chezmoi `[scriptEnv]` table for hooks.
+environment or the chezmoi `[scriptEnv]` table for hooks. On Unix,
+`omd uninstall` also uses the configured `[scriptEnv]` value of
+`XDG_STATE_HOME` when set. For direct `uninstall.sh`, export the original
+`XDG_STATE_HOME` in the invoking environment before preview and removal.
 
 Correct the reported line or move the file aside and retry the failed apply.
 An edit to `bootstrap.env` alone does not rerun successful onchange hooks.

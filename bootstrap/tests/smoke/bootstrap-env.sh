@@ -4,19 +4,33 @@ smoke_phase "Testing data-only bootstrap settings..."
 (
   env_path="$tmp_dir/bootstrap-env.fixture"
   manifest="$tmp_dir/bootstrap-env-allowlist.tsv"
-  printf '%s\n' $'FIXTURE_URL\turl\tboth' $'FIXTURE_UNIX\tflag\tunix' $'FIXTURE_WINDOWS\tflag\twindows' >"$manifest"
+  printf '%s\n' $'FIXTURE_URL\turl\tboth' $'FIXTURE_PROXY\tgoproxy\tboth' \
+    $'FIXTURE_UNIX\tflag\tunix' $'FIXTURE_WINDOWS\tflag\twindows' >"$manifest"
 
   export FIXTURE_URL=https://process.example.invalid/ FIXTURE_UNIX=0 FIXTURE_WINDOWS=process
-  printf '\r\n \t# comment\r\nFIXTURE_URL=https://file.example.invalid/a/b\r\nFIXTURE_UNIX=1' >"$env_path"
+  IFS= read -r example_comment <"$repo_root/docs/local-overlay-examples/bootstrap.env.example"
+  printf '\357\273\277%s\r\n\r\n \t# comment\r\nFIXTURE_URL=https://file.example.invalid:8443/a/b\r\nFIXTURE_UNIX=1' "$example_comment" >"$env_path"
   load_bootstrap_env "$env_path" "$manifest"
   # shellcheck disable=SC2016
   [[ "$(bash -c 'printf "%s %s %s" "$FIXTURE_URL" "$FIXTURE_UNIX" "$FIXTURE_WINDOWS"')" \
-    == 'https://file.example.invalid/a/b 1 process' ]] || fail_test 'Bootstrap settings did not override or preserve the expected process values'
+    == 'https://file.example.invalid:8443/a/b 1 process' ]] || fail_test 'Bootstrap settings did not override or preserve the expected process values'
 
   export FIXTURE_URL=https://process.example.invalid/ FIXTURE_UNIX=0
   : >"$env_path"
   load_bootstrap_env "$env_path" "$manifest"
   [[ "$FIXTURE_URL" == https://process.example.invalid/ ]] || fail_test 'An empty file changed the process environment'
+
+  for valid_port in 1 00080 9999 10000 60000 65000 65500 65530 65535; do
+    printf 'FIXTURE_URL=https://file.example.invalid:%s\n' "$valid_port" >"$env_path"
+    load_bootstrap_env "$env_path" "$manifest"
+    [[ "$FIXTURE_URL" == "https://file.example.invalid:$valid_port" ]] || fail_test 'A valid port was not exported'
+  done
+  for valid_proxy in direct off 'https://one.example.invalid:8443/,direct|off,https://two.example.invalid/a'; do
+    printf 'FIXTURE_PROXY=%s\n' "$valid_proxy" >"$env_path"
+    load_bootstrap_env "$env_path" "$manifest"
+    [[ "$FIXTURE_PROXY" == "$valid_proxy" ]] || fail_test 'A valid Go proxy list was not exported'
+  done
+  export FIXTURE_URL=https://process.example.invalid/
 
   assert_invalid_bootstrap_env() {
     local key="$1" reason="$2" forbidden="${3:-value-do-not-print}"
@@ -51,12 +65,51 @@ EOF
   for invalid_url in http://value-do-not-print.invalid https://user@value-do-not-print.invalid \
     'https://value-do-not-print.invalid/a b' 'https://value-do-not-print.invalid/#fragment' \
     'https://value-do-not-print.invalid/?query' 'https://value-do-not-print..invalid' \
-    'https://value-do-not-print.invalid/%ZZ'; do
+    'https://value-do-not-print.invalid/%ZZ' 'https://value-do-not-print.invalid:' \
+    'https://value-do-not-print.invalid:0' 'https://value-do-not-print.invalid:65536' \
+    'https://value-do-not-print.invalid:+80' 'https://value-do-not-print.invalid:abc'; do
     printf '%s\n' 'FIXTURE_UNIX=1' "FIXTURE_URL=$invalid_url" >"$env_path"
     assert_invalid_bootstrap_env FIXTURE_URL 'expected a literal HTTPS URL'
   done
   printf '%s\n' 'FIXTURE_UNIX=1' 'FIXTURE_URL=' >"$env_path"
   assert_invalid_bootstrap_env FIXTURE_URL 'expected a literal HTTPS URL'
+
+  # shellcheck disable=SC2016
+  for invalid_proxy in '' ',direct' 'off|' 'direct,,off' 'direct|,off' 'direct, off' 'DIRECT' \
+    'direct,https://user@value-do-not-print.invalid' 'off|https://value-do-not-print.invalid/?query' \
+    'https://value-do-not-print.invalid:65536,direct' 'off,$value-do-not-print' 'direct|`value-do-not-print`'; do
+    printf 'FIXTURE_UNIX=1\nFIXTURE_PROXY=%s\n' "$invalid_proxy" >"$env_path"
+    assert_invalid_bootstrap_env FIXTURE_PROXY 'expected a Go proxy list of HTTPS URLs, direct, or off'
+  done
+
+  for caller_option in nocasematch nocaseglob; do
+    (
+      shopt -u nocasematch nocaseglob
+      shopt -s "$caller_option"
+      caller_options="$(shopt -p nocasematch nocaseglob)" || :
+      printf '%s\n' 'FIXTURE_UNIX=1' 'fixture_url=https://value-do-not-print.invalid/' >"$env_path"
+      assert_invalid_bootstrap_env '<assignment>' 'expected literal KEY=VALUE'
+      [[ "$(shopt -p nocasematch nocaseglob)" == "$caller_options" ]] || fail_test 'Parser changed caller options on assignment failure'
+      printf '%s\n' $'FIXTURE_URL\tURL\tboth' >"$manifest.bad"
+      expect_failure "$env_path.err" load_bootstrap_env "$env_path" "$manifest.bad"
+      assert_file_contains "$env_path.err" "rule in '$manifest.bad' on line 1"
+      [[ "$(shopt -p nocasematch nocaseglob)" == "$caller_options" ]] || fail_test 'Parser changed caller options on manifest failure'
+      printf 'FIXTURE_UNIX=1\n' >"$env_path"
+      load_bootstrap_env "$env_path" "$manifest"
+      [[ "$FIXTURE_UNIX" == 1 && "$(shopt -p nocasematch nocaseglob)" == "$caller_options" ]] \
+        || fail_test 'Parser lost the assignment or changed caller options on success'
+    )
+  done
+
+  chmod 000 "$env_path"
+  if [[ ! -r "$env_path" ]]; then
+    expect_failure "$env_path.err" load_bootstrap_env "$env_path" "$manifest"
+    assert_file_contains "$env_path.err" "Cannot read bootstrap.env '$env_path'"
+  fi
+  chmod 600 "$env_path"
+
+  asset_url="$(DOTFILES_GITHUB_BASE_URL=https://mirror.example.invalid/base/// github_asset_url https://github.com/owner/repo)"
+  [[ "$asset_url" == https://mirror.example.invalid/base/owner/repo ]] || fail_test 'GitHub mirror path has extra slashes'
 
   for invalid_rule in $'BAD\tbogus\tboth' $'BAD\tflag\tbogus' $'FIXTURE_UNIX\tflag\tunix' $'BAD\tflag\tboth\textra'; do
     printf '%s\n' $'FIXTURE_UNIX\tflag\tunix' "$invalid_rule" >"$manifest"

@@ -28,7 +28,7 @@ function Read-BootstrapEnvironment {
     foreach ($line in ($manifestText -split '\r?\n')) {
         $lineNumber++
         if ($line -cmatch '\A[ \t]*(#.*)?\z' -and -not $line.Contains([char]0)) { continue }
-        if ($line -cnotmatch '\A([A-Z_][A-Z0-9_]*)\t(url|flag)\t(unix|windows|both)\z' -or
+        if ($line -cnotmatch '\A([A-Z_][A-Z0-9_]*)\t(url|goproxy|flag)\t(unix|windows|both)\z' -or
             -not $rules.TryAdd($Matches[1], @{ Kind = $Matches[2]; Platform = $Matches[3] })) {
             throw "Invalid or duplicate bootstrap environment rule in '$Manifest' on line ${lineNumber}. Restore the manifest from the checkout."
         }
@@ -36,12 +36,19 @@ function Read-BootstrapEnvironment {
     if (-not $rules.Count) { throw "Empty bootstrap environment manifest '$Manifest'. Restore it from the checkout." }
 
     try {
-        $content = [Text.Encoding]::UTF8.GetString([IO.File]::ReadAllBytes($Path))
+        $content = [Text.UTF8Encoding]::new($false, $true).GetString([IO.File]::ReadAllBytes($Path))
+    } catch [Text.DecoderFallbackException] {
+        throw "Invalid UTF-8 in bootstrap.env '$Path'. Save it as UTF-8 or move it aside before retrying."
     } catch {
         throw "Cannot read bootstrap.env '$Path'. Check its permissions or move it aside before retrying."
     }
+    if ($content.StartsWith([char]0xFEFF)) { $content = $content.Substring(1) }
     $hostLabel = '[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?'
-    $url = '\Ahttps://{0}(\.{0})*(/([A-Za-z0-9._~+/-]|%[A-Fa-f0-9]{{2}})*)?\z' -f $hostLabel
+    $port = '0*([1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])'
+    $url = 'https://{0}(\.{0})*(:{1})?(/([A-Za-z0-9._~+/-]|%[A-Fa-f0-9]{{2}})*)?' -f $hostLabel, $port
+    $proxyItem = "(direct|off|$url)"
+    $urlPattern = "\A$url\z"
+    $goProxyPattern = "\A$proxyItem([,|]$proxyItem)*\z"
     $lineNumber = 0
     foreach ($line in ($content -split '\r?\n')) {
         $lineNumber++
@@ -53,7 +60,8 @@ function Read-BootstrapEnvironment {
         elseif ($rules[$key].Platform -cnotin 'windows', 'both') { 'key is unavailable on Windows' }
         elseif ($values.ContainsKey($key)) { 'duplicate key' }
         elseif ($rules[$key].Kind -ceq 'flag' -and $Matches[2] -cne '1') { 'expected flag value 1' }
-        elseif ($rules[$key].Kind -ceq 'url' -and -not [regex]::IsMatch($Matches[2], $url)) { 'expected a literal HTTPS URL' }
+        elseif ($rules[$key].Kind -ceq 'url' -and -not [regex]::IsMatch($Matches[2], $urlPattern)) { 'expected a literal HTTPS URL' }
+        elseif ($rules[$key].Kind -ceq 'goproxy' -and -not [regex]::IsMatch($Matches[2], $goProxyPattern)) { 'expected a Go proxy list of HTTPS URLs, direct, or off' }
         if ($problem) {
             throw "Invalid bootstrap.env '$Path' on line $lineNumber (${key}): $problem. Edit the line or move the file aside before retrying."
         }

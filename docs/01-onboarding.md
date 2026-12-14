@@ -342,7 +342,7 @@ If a check fails, the script exits with a nonzero status and prints diagnostics.
 ### Troubleshoot on macOS and Linux
 
 1. Run **`bash "$(chezmoi source-path)/bootstrap/scripts/check.sh"`** and capture its diagnostics. This command does not apply or install changes.
-2. Re-run with **`chezmoi apply --verbose --debug`** (or `chezmoi init --apply ...` again) and capture the failing step.
+2. Re-run with **`chezmoi apply --verbose --debug`** and capture the failing step.
 3. If the bootstrap warned about overwriting existing files, inspect backups under **`${XDG_STATE_HOME:-$HOME/.local/state}/chezmoi-first-run-backup/<timestamp>/`**, where each file keeps its original absolute path.
 
 Uninstall keeps these first-run backups in place, including with `--no-backup`.

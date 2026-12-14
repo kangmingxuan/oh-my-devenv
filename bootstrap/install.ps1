@@ -147,6 +147,10 @@ try {
         Invoke-Checked 'chezmoi' @('apply', "--source=$sourceDir")
         exit 0
     }
+    $destination = (& chezmoi execute-template '{{ .chezmoi.destDir }}')
+    if ($LASTEXITCODE -ne 0 -or -not $destination) { throw 'Could not resolve chezmoi destination.' }
+    . (Join-Path $sourceDir 'bootstrap/windows/bootstrap-env.ps1')
+    $null = Get-BootstrapEnvironment -Destination $destination
     $initArgs = @('init', "--source=$sourceDir")
     if ($preset) {
         . (Join-Path $sourceDir 'bootstrap/windows/stack-selection.ps1')

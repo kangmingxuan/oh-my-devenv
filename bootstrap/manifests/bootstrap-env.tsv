@@ -1,5 +1,5 @@
 # key	kind	platform
-GOPROXY	url	both
+GOPROXY	goproxy	both
 UV_INDEX_URL	url	both
 HOMEBREW_API_DOMAIN	url	unix
 HOMEBREW_BOTTLE_DOMAIN	url	unix

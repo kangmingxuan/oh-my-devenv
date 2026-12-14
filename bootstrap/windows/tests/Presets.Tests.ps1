@@ -119,6 +119,7 @@ Describe 'Bootstrap installer with a disposable checkout' {
         $fixture = Join-Path $TestDrive 'installer'
         $bin = Join-Path $fixture 'bin'
         $homeDir = Join-Path $fixture 'home'
+        $destination = Join-Path $fixture 'alternate destination'
         $snapshot = Join-Path $fixture 'snapshot'
         $remote = Join-Path $fixture 'remote.git'
         $initLog = Join-Path $fixture 'init.log'
@@ -146,15 +147,19 @@ if "%1"=="source-path" (
   exit /b 0
 )
 if "%1"=="execute-template" (
+  if "%~2"=="{{ .chezmoi.destDir }}" (
+    echo %BOOTSTRAP_TEST_DESTINATION%
+    exit /b 0
+  )
   echo %BOOTSTRAP_TEST_HOME%\.config\chezmoi\chezmoi.toml
   exit /b 0
 )
 if "%1"=="init" (
-  echo %* > "%BOOTSTRAP_TEST_LOG%"
+  >>"%BOOTSTRAP_TEST_LOG%" echo %*
   exit /b 0
 )
 if "%1"=="apply" (
-  echo %* > "%BOOTSTRAP_TEST_LOG%"
+  >>"%BOOTSTRAP_TEST_LOG%" echo %*
   exit /b 0
 )
 exit /b 1
@@ -165,16 +170,22 @@ exit /b 1
         $originalAllow = $env:OH_MY_DEVENV_TEST_ALLOW_LOCAL_REPO
         $originalTestHome = $env:BOOTSTRAP_TEST_HOME
         $originalTestLog = $env:BOOTSTRAP_TEST_LOG
+        $originalDestination = $env:BOOTSTRAP_TEST_DESTINATION
         $env:Path = "$bin$([IO.Path]::PathSeparator)$originalPath"
         $env:OH_MY_DEVENV_TEST_ALLOW_LOCAL_REPO = '1'
         $env:BOOTSTRAP_TEST_HOME = $homeDir
         $env:BOOTSTRAP_TEST_LOG = $initLog
+        $env:BOOTSTRAP_TEST_DESTINATION = $destination
+    }
+    BeforeEach {
+        Remove-Item -LiteralPath $initLog -ErrorAction SilentlyContinue
     }
     AfterAll {
         $env:Path = $originalPath
         $env:OH_MY_DEVENV_TEST_ALLOW_LOCAL_REPO = $originalAllow
         $env:BOOTSTRAP_TEST_HOME = $originalTestHome
         $env:BOOTSTRAP_TEST_LOG = $originalTestLog
+        $env:BOOTSTRAP_TEST_DESTINATION = $originalDestination
     }
     It 'previews without writing to the fixture home' {
         & pwsh -NoProfile -File $installer -Repo $remote -Branch $branch -Preset $headless -DryRun 2>&1 | Out-Null
@@ -224,11 +235,26 @@ exit /b 42
         }
     }
     It 'clones for init, preserves existing config on apply, and refuses a preset with saved choices' {
+        . (Join-Path $repository 'bootstrap/windows/local-overlays.ps1')
+        $overlay = Read-LocalOverlay -Manifest (Join-Path $repository 'bootstrap/manifests/local-overlays.tsv') |
+            Where-Object { $_.Id -ceq 'bootstrap_env' }
+        $data = Join-Path $destination (Expand-LocalOverlayLocation -Location $overlay.Location)
+        [void][IO.Directory]::CreateDirectory((Split-Path -Parent $data))
+        [IO.File]::WriteAllText($data, 'malformed assignment')
+        try {
+            $output = & pwsh -NoProfile -File $installer -Repo $remote -Branch $branch -Preset $headless 2>&1 | Out-String
+            $LASTEXITCODE | Should -Be 1
+            $output | Should -Match ([regex]::Escape("'$data' on line 1"))
+            Test-Path -LiteralPath $initLog | Should -BeFalse
+        } finally { Remove-Item -LiteralPath $data }
+        Remove-Item -LiteralPath $initLog -ErrorAction SilentlyContinue
         & pwsh -NoProfile -File $installer -Repo $remote -Branch $branch -Preset $headless -Name Fixture -Email fixture@example.invalid 2>&1 | Out-Null
         $LASTEXITCODE | Should -Be 0
-        $initArguments = [IO.File]::ReadAllText($initLog)
+        $initCalls = [IO.File]::ReadAllLines($initLog)
+        $initCalls.Count | Should -Be 1
+        $initArguments = $initCalls[0]
         $initArguments | Should -Match '^init '
-        $initArguments | Should -Match '--promptBool.*--apply'
+        $initArguments | Should -Match '--promptBool.* --apply$'
         $checkout = Join-Path $homeDir '.local/share/chezmoi'
         . (Join-Path $checkout 'bootstrap/windows/stack-selection.ps1')
         . (Join-Path $checkout 'bootstrap/windows/presets.ps1')
@@ -245,15 +271,20 @@ exit /b 42
         New-Item -ItemType Directory -Path (Split-Path $config) -Force | Out-Null
         $savedConfig = "[scriptEnv]`nFIXTURE_KEEP = 'sentinel'`n"
         [IO.File]::WriteAllText($config, $savedConfig)
+        Remove-Item -LiteralPath $initLog
         $output = & pwsh -NoProfile -File $installer -Repo $remote -Branch $branch -Preset $headless 2>&1 | Out-String
         $LASTEXITCODE | Should -Be 1
         $output | Should -Match 'seeds first-time initialization only'
+        Test-Path -LiteralPath $initLog | Should -BeFalse
         $preview = & pwsh -NoProfile -File $installer -Repo $remote -Branch $branch -DryRun 2>&1 | Out-String
         $LASTEXITCODE | Should -Be 0
         $preview | Should -Match 'Planned: chezmoi apply'
+        Test-Path -LiteralPath $initLog | Should -BeFalse
         & pwsh -NoProfile -File $installer -Repo $remote -Branch $branch -Name 'Ignored on apply' 2>&1 | Out-Null
         $LASTEXITCODE | Should -Be 0
-        [IO.File]::ReadAllText($initLog).Trim().Replace('"', '') | Should -BeExactly "apply --source=$checkout"
+        $applyCalls = [IO.File]::ReadAllLines($initLog)
+        $applyCalls.Count | Should -Be 1
+        $applyCalls[0].Replace('"', '') | Should -BeExactly "apply --source=$checkout"
         [IO.File]::ReadAllText($config) | Should -BeExactly $savedConfig
         $output = & pwsh -NoProfile -File $installer -Repo (Join-Path $fixture 'other.git') -Branch $branch 2>&1 | Out-String
         $LASTEXITCODE | Should -Be 1

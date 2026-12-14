@@ -20,11 +20,16 @@ versioning and release policy lives in
 - `bootstrap.env` is data-only on Unix and Windows. Use the keys in
   `bootstrap/manifests/bootstrap-env.tsv`. File values override process values.
   Migrate existing files manually before applying. For example, change
-  `export GOPROXY='https://proxy.example.invalid'` to
-  `GOPROXY=https://proxy.example.invalid`. Move shell logic and unsupported
-  variables out of the file. If it previously set `XDG_STATE_HOME`, pass the
-  same value through the invoking environment or the chezmoi `[scriptEnv]`
-  table so backup operations find the original root.
+  `export GOPROXY='https://proxy.example.invalid:8443,direct'` to
+  `GOPROXY=https://proxy.example.invalid:8443,direct`. HTTPS URLs accept
+  decimal ports from 1 to 65535. Go proxy lists accept HTTPS URLs, `direct`,
+  and `off` separated by commas or pipes. Move shell logic and unsupported
+  variables out of the file.
+- If `bootstrap.env` previously set `XDG_STATE_HOME`, keep the original
+  value in the invoking environment or the chezmoi `[scriptEnv]` table for
+  hooks. On Unix, `omd uninstall` uses the configured `[scriptEnv]` value
+  when set. For direct `uninstall.sh`, export the original value before
+  preview and removal so the script finds the original backup root.
 - Both entry installers use `chezmoi apply` with an existing config. Presets
   still require first-time init. Manual `chezmoi init` drops hand-added
   `[scriptEnv]` entries.
