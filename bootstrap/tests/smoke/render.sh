@@ -59,8 +59,19 @@ supported_linux_chezmoi_data='{"os":"linux","osRelease":{"id":"ubuntu","versionI
 wsl_chezmoi_data='{"os":"linux","osRelease":{"id":"ubuntu","versionID":"99.04","idLike":""},"kernel":{"osrelease":"microsoft-standard-WSL2"}}'
 unsupported_chezmoi_data='{"os":"linux","osRelease":{"id":"unsupported-smoke-distro","idLike":"","versionID":""},"kernel":{"osrelease":"linux"}}'
 
+# The two interactive shell loaders must point to protected exact slots.
+shell_secret_location() {
+  local row location match platform sensitivity
+  row="$(local_overlay_row "$1")" || return 1
+  IFS=$'\t' read -r _ _ location match platform sensitivity <<<"$row"
+  if [[ "$sensitivity" != secret || "$match" != exact ]] || ! local_overlay_platform_matches "$platform" "$2"; then
+    fail_test "Expected an exact secret slot for the $2 shell loader: $1"
+  fi
+  printf '%s\n' "$location"
+}
+
 # Literal strings asserted against rendered templates.
-shared_secrets_literal="$(local_overlay_location secrets exact)"
+shared_secrets_literal="$(shell_secret_location secrets unix)"
 env_overlay_literal="$(local_overlay_location env)"
 bootstrap_overlay_literal="$(local_overlay_location bootstrap_env)"
 zsh_overlay_literal="$(local_overlay_location zshrc)"
@@ -76,7 +87,7 @@ ghostty_config_dir="$XDG_CONFIG_HOME/ghostty"
 powershell_profile_source=dot_config/oh-my-devenv/powershell/profile.ps1
 powershell_overlay_literal="$(local_overlay_location powershell_profile)"
 powershell_overlay_path="$(local_overlay_expand "$powershell_overlay_literal" exact)"
-powershell_secrets_path="$(local_overlay_expand "$(local_overlay_location powershell_secrets exact)" exact)"
+powershell_secrets_path="$(local_overlay_expand "$(shell_secret_location powershell_secrets windows)" exact)"
 powershell_loader_dir="$HOME/.${powershell_profile_source#dot_}"
 powershell_loader_dir="${powershell_loader_dir%/*}"
 # shellcheck disable=SC2016
@@ -497,7 +508,7 @@ mkdir -p "$shared_choice_scripts" "$shared_choice_manifests" "${shared_choice_xd
 map_smoke_brew_prefixes "$script_dir/common.sh" "$shared_choice_root" >"$shared_choice_scripts/common.sh"
 cp "$script_dir/local-overlays.sh" "$shared_choice_scripts/"
 # shellcheck disable=SC2016
-printf '%s\t%s\t%s\t%s\t%s\n' bootstrap_env bootstrap.env.example '$XDG_CONFIG_HOME/fixture.env' exact both \
+printf '%s\t%s\t%s\t%s\t%s\t%s\n' bootstrap_env bootstrap.env.example '$XDG_CONFIG_HOME/fixture.env' exact both standard \
   >"$shared_choice_manifests/local-overlays.tsv"
 printf 'BOOTSTRAP_FIXTURE\tflag\tboth\n' >"$shared_choice_manifests/bootstrap-env.tsv"
 printf 'BOOTSTRAP_FIXTURE=1\n' >"$shared_choice_home/.config/fixture.env"
@@ -656,12 +667,12 @@ bootstrap_fixture_manifest="$shared_choice_manifests/local-overlays.tsv"
 cp "$bootstrap_fixture_manifest" "$bootstrap_fixture_manifest.exact"
 # shellcheck disable=SC2016
 bootstrap_fixture_glob='$XDG_CONFIG_HOME/fixture*.env'
-printf '%s\t%s\t%s\t%s\t%s\n' bootstrap_env bootstrap.env.example "$bootstrap_fixture_glob" glob both \
+printf '%s\t%s\t%s\t%s\t%s\t%s\n' bootstrap_env bootstrap.env.example "$bootstrap_fixture_glob" glob both standard \
   >"$bootstrap_fixture_manifest"
 expect_failure "$tmp_dir/bootstrap-glob.err" run_shared_choice_bootstrap ':'
 assert_file_contains "$tmp_dir/bootstrap-glob.err" "bootstrap_env"
 assert_file_contains "$tmp_dir/bootstrap-glob.err" "$bootstrap_fixture_glob"
-sed 's/both$/windows/' "$bootstrap_fixture_manifest.exact" >"$bootstrap_fixture_manifest"
+sed $'s/\tboth\tstandard$/\twindows\tstandard/' "$bootstrap_fixture_manifest.exact" >"$bootstrap_fixture_manifest"
 expect_failure "$tmp_dir/bootstrap-platform.err" run_shared_choice_bootstrap ':'
 assert_file_contains "$tmp_dir/bootstrap-platform.err" 'local overlay bootstrap_env is unavailable on unix'
 mv "$bootstrap_fixture_manifest.exact" "$bootstrap_fixture_manifest"

@@ -14,6 +14,17 @@ versioning and release policy lives in
   precedence. Use `--repo` or `-Repo` to select the first checkout.
 - Windows accepts `DOTFILES_MAPLE_MONO_URL` for the pinned Maple Mono archive.
   The archive still needs to match the manifest's SHA-256 digest.
+- Preview and import [non-secret overlay packs](docs/local-overlay-examples/README.md#import-an-overlay-pack)
+  from a directory or HTTPS Git with `omd overlay import` on Unix and Windows.
+  Review executable configuration before applying. Remote apply requires the
+  previewed HEAD SHA. Existing files stay in place. Remote imports forward
+  the documented proxy and CA environment variables.
+- Mark each local overlay as `standard` or `secret` in the required sixth
+  inventory column. Update custom inventories before applying. The new
+  inventory and Unix parser change the shared bootstrap hash. Selected Unix
+  Hooks 20, 22, 25, 30, 40, 50, and 51 rerun once on the next apply.
+- Add a [forking guide](docs/forking.md) and a smoke check for stale GitHub
+  repository owners.
 
 ### Changed
 

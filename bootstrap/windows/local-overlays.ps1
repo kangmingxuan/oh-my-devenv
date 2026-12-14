@@ -21,15 +21,16 @@ function Read-LocalOverlay {
             continue
         }
         $fields = $line.Split([char]9)
-        if ($fields.Count -ne 5) {
-            throw "Expected five overlay fields on row ${lineNumber}: '$Manifest'."
+        if ($fields.Count -ne 6) {
+            throw "Expected six overlay fields on row ${lineNumber}: '$Manifest'."
         }
-        $id, $example, $location, $match, $platform = $fields
+        $id, $example, $location, $match, $platform, $sensitivity = $fields
         $hasGlob = $location -match '[*?\[]'
         if ($id -cnotmatch '^[a-z][a-z0-9_]*$' -or $example -cnotmatch '\.example$' -or
             $location -cnotmatch '^\$(HOME|XDG_CONFIG_HOME)/' -or
             $match -cnotin @('exact', 'glob') -or ($match -ceq 'glob') -ne $hasGlob -or
-            $platform -cnotin @('unix', 'windows', 'both')) {
+            $platform -cnotin @('unix', 'windows', 'both') -or
+            $sensitivity -cnotin @('standard', 'secret')) {
             throw "Invalid overlay on row ${lineNumber}: '$Manifest'."
         }
         if (-not ($ids.Add($id) -and $examples.Add($example) -and $locations.Add($location))) {
@@ -41,6 +42,7 @@ function Read-LocalOverlay {
             Location = $location
             Match = $match
             Platform = $platform
+            Sensitivity = $sensitivity
         }
     }
     if ($ids.Count -eq 0) {

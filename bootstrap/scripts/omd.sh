@@ -20,7 +20,10 @@ usage() {
     '' | check) printf '  omd check\n' ;;
   esac
   case "${1:-}" in
-    '' | overlay) printf '  omd overlay list\n  omd overlay init <id> [--name <stem>]\n' ;;
+    '' | overlay)
+      printf '  omd overlay list\n  omd overlay init <id> [--name <stem>]\n'
+      printf '  omd overlay import <dir|https-git-url> [--apply] [--commit <full-sha>]\n'
+      ;;
   esac
   case "${1:-}" in
     '' | uninstall) printf '  omd uninstall [--confirm] [--no-backup]\n' ;;
@@ -168,21 +171,25 @@ omd_home_parent() {
   done
 }
 
+overlay_file_safe() {
+  local mode
+  [[ "$2" == secret ]] || return 0
+  case "$(command -p uname -s)" in
+    Darwin) mode="$(/usr/bin/stat -f '%Lp' "$1")" || return 1 ;;
+    *) mode="$(stat -c '%a' "$1")" || return 1 ;;
+  esac
+  [[ "$mode" == 600 ]]
+}
+
 overlay_state() {
-  local target="$1" match="$2" id="$3" candidate parent="${1%/*}" count=0 mode
+  local target="$1" match="$2" sensitivity="$3" candidate parent="${1%/*}" count=0
   if ! omd_home_parent "$parent" false overlay 2>/dev/null; then
     printf 'unsafe\n'
   elif [[ "$match" == exact ]]; then
     if [[ -L "$target" || ( -e "$target" && ( ! -f "$target" || ! -r "$target" ) ) ]]; then
       printf 'unsafe\n'
     elif [[ -f "$target" ]]; then
-      if [[ "$id" == secrets ]]; then
-        case "$(command -p uname -s)" in
-          Darwin) mode="$(/usr/bin/stat -f '%Lp' "$target")" || return 1 ;;
-          *) mode="$(stat -c '%a' "$target")" || return 1 ;;
-        esac
-        if [[ "$mode" != 600 ]]; then printf 'unsafe\n'; return 0; fi
-      fi
+      overlay_file_safe "$target" "$sensitivity" || { printf 'unsafe\n'; return 0; }
       printf 'present\n'
     else
       printf 'absent\n'
@@ -195,7 +202,7 @@ overlay_state() {
       # shellcheck disable=SC2053
       [[ "${candidate##*/}" == ${target##*/} ]] || continue
       [[ -e "$candidate" || -L "$candidate" ]] || continue
-      if [[ -L "$candidate" || ! -f "$candidate" || ! -r "$candidate" ]]; then
+      if [[ -L "$candidate" || ! -f "$candidate" || ! -r "$candidate" ]] || ! overlay_file_safe "$candidate" "$sensitivity"; then
         printf 'unsafe\n'
         return 0
       fi
@@ -221,12 +228,12 @@ prepare_overlay_environment() {
 }
 
 list_overlays() {
-  local row id example location match platform target state
+  local row id example location match platform sensitivity target state
   printf 'id\tplatform\tmatch\ttarget\texample\tstate\n'
-  while IFS=$'\t' read -r id example location match platform; do
+  while IFS=$'\t' read -r id example location match platform sensitivity; do
     target="$(local_overlay_expand "$location" exact)" || exit 1
     if local_overlay_platform_matches "$platform" unix; then
-      state="$(overlay_state "$target" "$match" "$id")" || exit 1
+      state="$(overlay_state "$target" "$match" "$sensitivity")" || exit 1
     else
       state="unavailable ($platform)"
     fi
@@ -234,17 +241,21 @@ list_overlays() {
   done <<<"$1"
 }
 
+overlay_file_mode() {
+  if [[ "$1" == git_hooks && "$2" == standard ]]; then printf '0755\n'; else printf '0600\n'; fi
+}
+
 init_overlay() {
   local LC_ALL=C
-  local wanted="$1" name="$2" row id example location match platform selected='' valid_ids=''
-  local target pattern suffix source_file parent placeholder_lines mask=077
+  local wanted="$1" name="$2" row id example location match platform sensitivity selected='' valid_ids=''
+  local target pattern suffix source_file parent placeholder_lines mode
   while IFS= read -r row; do
-    IFS=$'\t' read -r id example location match platform <<<"$row"
+    IFS=$'\t' read -r id example location match platform sensitivity <<<"$row"
     if local_overlay_platform_matches "$platform" unix; then valid_ids="${valid_ids:+$valid_ids, }$id"; fi
     if [[ "$id" == "$wanted" ]]; then selected="$row"; fi
   done <<<"$3"
   [[ -n "$selected" ]] || usage_error "Unknown overlay '$wanted'. Unix IDs: $valid_ids"
-  IFS=$'\t' read -r id example location match platform <<<"$selected"
+  IFS=$'\t' read -r id example location match platform sensitivity <<<"$selected"
   local_overlay_platform_matches "$platform" unix || usage_error "Overlay '$id' is unavailable on Unix ($platform only)."
   target="$(local_overlay_expand "$location" exact)" || exit 1
   if [[ "$match" == exact ]]; then
@@ -275,15 +286,15 @@ init_overlay() {
   omd_home_parent "$parent" false overlay || exit 1
   [[ -d "$parent" ]] || fail "Overlay directory disappeared: '$parent'."
   [[ ! -e "$target" && ! -L "$target" ]] || fail "Overlay appeared at '$target' during initialization."
-  if [[ "$id" == git_hooks ]]; then mask=022; fi
-  (umask "$mask"; set -C; cat <"$source_file" >"$target") || fail "Could not create overlay '$target' exclusively."
-  if [[ "$id" == git_hooks ]]; then
+  mode="$(overlay_file_mode "$id" "$sensitivity")"
+  (umask 077; set -C; cat <"$source_file" >"$target") || fail "Could not create overlay '$target' exclusively."
+  if [[ "$mode" != 0600 ]]; then
     omd_home_parent "$parent" false overlay || exit 1
     [[ -f "$target" && ! -L "$target" ]] || fail "Expected a non-linked hook file at '$target'."
-    chmod 0755 "$target" || exit 1
+    chmod "$mode" "$target" || exit 1
   fi
   printf 'Created %s\n' "$target"
-  if [[ "$id" == git_hooks ]]; then
+  if [[ "$mode" != 0600 ]]; then
     printf '[next] Review the hook and register it with the managed Git dispatcher. See docs/local-overlay-examples/README.md.\n'
   fi
   if placeholder_lines="$(local_overlay_placeholder_line_numbers "$source_file")" && [[ -n "$placeholder_lines" ]]; then
@@ -324,21 +335,21 @@ run_uninstall() {
   exec bash "$omd_script_dir/uninstall.sh" ${flags[@]+"${flags[@]}"}
 }
 
-restore_file() (
-  local backup="$1" target="$2" mode="$3" backup_root="$4" parent="${2%/*}" stage staged
-  omd_home_parent "$parent" true restore "$backup_root" || return 1
+publish_omd_file() (
+  local backup="$1" target="$2" mode="$3" backup_root="$4" operation="$5" parent="${2%/*}" stage staged
+  omd_home_parent "$parent" true "$operation" "$backup_root" || return 1
   cd -P -- "$parent" || return 1
-  omd_home_parent "$parent" false restore "$backup_root" || return 1
+  omd_home_parent "$parent" false "$operation" "$backup_root" || return 1
   [[ . -ef "$parent" && -f "$backup" && ! -L "$backup" ]] || return 1
   # Pin the working directory and publish the complete file with one link.
   # Passing "." makes ln use the staged file's basename even if a directory
   # appears at the target path.
-  stage="$(mktemp -d .omd-restore.XXXXXXXX)" || return 1
+  stage="$(mktemp -d ".omd-$operation.XXXXXXXX")" || return 1
   staged="$stage/${target##*/}"
   trap 'rm -f -- "$staged"; rmdir -- "$stage"' EXIT
   (umask 077; set -C; cat <"$backup" >"$staged") || return 1
   chmod "$mode" "$staged" || return 1
-  omd_home_parent "$parent" false restore "$backup_root" || return 1
+  omd_home_parent "$parent" false "$operation" "$backup_root" || return 1
   [[ . -ef "$parent" ]] || return 1
   ln -- "$staged" .
 )
@@ -501,7 +512,7 @@ run_restore() {
       restore)
         restore_count=$((restore_count + 1))
         if [[ "$apply" == true ]]; then
-          restore_file "${sources[index]}" "$target" "${modes[index]}" "$backup_root" ||
+          publish_omd_file "${sources[index]}" "$target" "${modes[index]}" "$backup_root" restore ||
             fail "Could not restore '$target' exclusively. Review the error and preview again."
           restored=$((restored + 1))
           state=restored
@@ -572,7 +583,13 @@ case "${1:-}" in
         inventory="$(local_overlay_inventory)" || exit 1
         init_overlay "$3" "${5:-}" "$inventory"
         ;;
-      *) usage_error 'Expected overlay list or overlay init.' ;;
+      import)
+        shift 2
+        # shellcheck source=overlay-import.sh
+        source "$omd_script_dir/overlay-import.sh"
+        import_overlays "$@"
+        ;;
+      *) usage_error 'Expected overlay list, init, or import.' ;;
     esac
     ;;
   uninstall)

@@ -1091,14 +1091,18 @@ done
 rm -f "$check_root/home/"{.existing,.new,.package-target,later-hook} "$check_root/package.calls"
 rm "$check_stub_bin/apt-get" "$check_stub_bin/sudo"
 
-checker_secrets_path="$(checker_overlay_path secrets)"
+printf '%s\n' \
+  $'netrc\tprivate.example\t$HOME/.private\texact\tunix\tsecret' \
+  $'foreign_test\tforeign.example\t$HOME/.foreign\texact\twindows\tsecret' \
+  >>"$check_root/bootstrap/manifests/local-overlays.tsv"
+checker_secrets_path="$check_root/home/.private"
 checker_glob="$(checker_overlay_path ssh_config)"
 checker_glob_directory="${checker_glob%/*}"
 checker_glob_directory_match="${checker_glob/\*/directory}"
 mkdir -p "${checker_secrets_path%/*}" "$checker_glob_directory_match"
 ln -s "$check_root/missing-secret" "$checker_secrets_path"
 expect_overlay_check_failure
-assert_file_contains "$check_root/overlay.log" "overlay secrets: expected a regular file at '$checker_secrets_path'"
+assert_file_contains "$check_root/overlay.log" "overlay netrc: expected a regular file at '$checker_secrets_path'"
 assert_file_contains "$check_root/overlay.log" "overlay ssh_config: expected a regular file at '$checker_glob_directory_match'"
 assert_file_contains "$check_root/overlay.log" "$plain_failed_label Checks failed. (2 failed overlay checks)"
 rm "$checker_secrets_path"
@@ -1113,7 +1117,7 @@ assert_checker_repair "$check_root/overlay.log" 1 "chmod 600 $(printf '%q' "$che
 [[ "$(file_mode "$checker_secrets_path")" == 644 ]] || fail_test 'Checker changed the secrets file mode'
 
 chmod 600 "$checker_secrets_path"
-checker_foreign_path="$(checker_overlay_path powershell_secrets)"
+checker_foreign_path="$check_root/home/.foreign"
 mkdir -p "$checker_foreign_path"
 checker_glob_match="$checker_glob_directory/${checker_glob##*/}"
 checker_glob_match="${checker_glob_match/\*/.hidden}"
@@ -1121,14 +1125,14 @@ printf '%s\n' 'Host <your-host>' >"$checker_glob_match"
 run_overlay_check >"$check_root/overlay.stdout" 2>"$check_root/overlay.stderr"
 assert_file_contains "$check_root/overlay.stdout" 'All checks passed.'
 assert_file_contains "$check_root/overlay.stdout" 'Agent launchers verified (sign-in untested). Optional secrets overlay: present.'
-assert_file_contains "$check_root/overlay.stderr" "overlay secrets: unresolved placeholder in '$checker_secrets_path' on line 3."
+assert_file_contains "$check_root/overlay.stderr" "overlay netrc: unresolved placeholder in '$checker_secrets_path' on line 3."
 assert_file_contains "$check_root/overlay.stderr" "overlay ssh_config: unresolved placeholder in '$checker_glob_match' on line 1."
 for checker_stream in "$check_root/overlay.stdout" "$check_root/overlay.stderr"; do
-  for checker_hidden_text in canary-secret '<your-token>' '<comment-canary>' '<ini-canary>' 'on line 2.' powershell_secrets; do
+  for checker_hidden_text in canary-secret '<your-token>' '<comment-canary>' '<ini-canary>' 'on line 2.' foreign_test; do
     assert_file_not_contains "$checker_stream" "$checker_hidden_text"
   done
 done
-[[ "$(grep -Fc 'overlay secrets:' "$check_root/overlay.stderr")" == 1 ]] \
+[[ "$(grep -Fc 'overlay netrc:' "$check_root/overlay.stderr")" == 1 ]] \
   || fail_test 'Checker warned about a secrets comment'
 rm "$checker_secrets_path" "$checker_glob_match"
 rmdir "$checker_foreign_path"

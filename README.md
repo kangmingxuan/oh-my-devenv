@@ -261,6 +261,7 @@ mise configuration. The final check runs on every apply. The
 | Check the environment without applying configuration or installing tools | `omd check` |
 | Find the source, configuration, destination, and first-run backups | `omd where` |
 | List local overlays and their current state | `omd overlay list` |
+| Preview a [non-secret overlay pack](docs/local-overlay-examples/README.md#import-an-overlay-pack) | `omd overlay import <source>` |
 | Preview baseline removal | `omd uninstall` |
 | Preview or restore files saved on first apply | `omd restore [<timestamp>] [--apply]` |
 
@@ -282,6 +283,7 @@ When they do not, fork it or borrow the parts you like.
 ## Documentation
 
 - [Onboarding](docs/01-onboarding.md) — prompts, hook order, success signals, and troubleshooting.
+- [When to fork](docs/forking.md) — choose between overlay packs and a separate baseline.
 - [Local overlay examples](docs/local-overlay-examples/README.md) — templates for private and machine-only values.
 - [Documentation map](docs/README.md) — every guide in one place.
 - [Contributing](CONTRIBUTING.md) — scope rules and secret hygiene.

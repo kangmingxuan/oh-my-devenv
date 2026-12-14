@@ -209,6 +209,7 @@ chezmoi 先渲染 dotfiles，再运行有序 hook。hook 从 `bootstrap/manifest
 | 检查环境，不应用配置也不安装工具 | `omd check` |
 | 查看源码、配置、目标目录和首次备份路径 | `omd where` |
 | 查看本地覆盖项及其状态 | `omd overlay list` |
+| 预览[不含密钥的 overlay 包](docs/local-overlay-examples/README.md#import-an-overlay-pack) | `omd overlay import <source>` |
 | 预览卸载 | `omd uninstall` |
 | 预览或恢复首次 apply 保存的文件 | `omd restore [<timestamp>] [--apply]` |
 
@@ -223,6 +224,7 @@ oh-my-devenv 是一位维护者主观鲜明的个人基线，适用于笔记本�
 ## 文档
 
 - [Onboarding](docs/01-onboarding.md) —— 提示项、hook 顺序、成功信号和故障排查。
+- [何时维护自己的分叉](docs/forking.md) —— 选择 overlay 包或独立基线。
 - [本地 overlay 示例](docs/local-overlay-examples/README.md) —— 存放私有和机器专属值的模板。
 - [文档地图](docs/README.md) —— 所有指南的入口。
 - [贡献指南](CONTRIBUTING.md) —— 范围规则和密钥卫生。
