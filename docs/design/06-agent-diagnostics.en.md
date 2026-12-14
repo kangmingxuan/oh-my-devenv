@@ -107,8 +107,8 @@ including escaping, all status values, `repair` command and null, invalid
 catalog data, early stops, and exit/stream behavior. Test selected and skipped
 checks without claiming that omitted probes passed. Reject missing or stale
 JSON evidence. Exercise the full recovery sequence and
-byte comparisons on both CI platforms. Validate Bash 3.2 behavior and Windows
-PowerShell behavior on their targets.
+byte comparisons on both CI platforms. Validate Bash 3.2 behavior and PowerShell
+7.6+ (`pwsh`) behavior on native Windows.
 
 ## Sequence and alternatives
 
