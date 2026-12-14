@@ -1,0 +1,105 @@
+# Agent 诊断
+
+状态：设计已接受；实现待完成。
+
+所有者于 2026-12-12 批准六个 Wave 的路线图，并于 2026-12-14 锁定 S1–S3。
+设计咨询提供输入，并非决定。本文区分已批准的契约和仍待实现阶段确定的选择。
+
+## 目标和现状
+
+为 agent 提供带版本的诊断报告、仅存于源码的工作流程和 CI 恢复证据。
+报告是证据，不是修改机器的许可。
+
+在基线 `ad78ec3`，[Unix 检查器](../../bootstrap/scripts/check.sh)和
+[Windows 检查器](../../bootstrap/windows/check.ps1)提供面向人的检查。
+[Unix](../../bootstrap/scripts/omd.sh) 和 [Windows](../../bootstrap/windows/omd.ps1)
+分派器拒绝 `omd check` 的操作数。Unix 和 Windows 的
+[Hook 60 模板](../../.chezmoiscripts)使用有效配置调用检查器，然后输出后续步骤。
+[Unix CI](../../bootstrap/scripts/ci-apply.sh)通过人类可读文本检查 hook 是否成功，
+并执行卸载和重新 apply。[Windows CI 配置](../../bootstrap/windows/tests/ci-configuration.ps1)
+也断言人类可读输出并测试 restore。实际任务定义在 [CI](../../.github/workflows/ci.yml)。
+
+## S1：报告契约
+
+两个平台的检查器均提供 JSON 格式。`omd check --format json` 转发给对应平台的检查器。
+已批准的 schema 如下：
+
+```json
+{"schemaVersion":1,"checks":[{"id":"example.check","layer":"example","owner":"baseline","status":"ok","detail":"Check passed.","repair":null}]}
+```
+
+| 字段 | 契约 |
+| --- | --- |
+| `schemaVersion` | 整数 `1`。消费者拒绝不支持的版本。 |
+| `checks` | 检查记录数组。 |
+| `id` | 检查标识。`bootstrap/manifests/checks.tsv` 拥有 ID 目录。 |
+| `layer` | 检查所属的诊断层。 |
+| `owner` | 负责检查或其修复的一方。 |
+| `status` | `ok`、`warn`、`error` 或 `skip` 之一。 |
+| `detail` | 人类可读的检查结果，以及需要时的手动步骤。 |
+| `repair` | 一个精确、安全、可运行的命令，或 `null`。这不是执行许可。 |
+
+实现确定 ID 条目、layer 和 owner 的词汇、字段校验以及观测结果到记录的映射。
+不要将未运行的探测视为健康。报告应避免包含秘密或原始配置值。手动步骤属于
+`detail`，不应写成看似可执行的命令字符串。
+
+咨询建议在 stdout 输出一个 JSON 文档，在 stderr 输出安全的调用错误；检查完成且
+无错误时退出码为零；诊断或传输失败时非零；用退出码 `2` 表示用法错误。咨询还建议
+保留原生失败码。这些流和退出码细节需要实现评审；锁定决定未指定精确代码。
+实现必须规定并测试最终的流和退出契约，包括提前失败、转发的进程退出码、警告、
+跳过、错误选项和无法生成有效报告的情况。消费者必须同时检查报告和退出状态，
+并拒绝缺失、格式错误、重复或不一致的输出。
+
+## S2：仅存于源码的 doctor
+
+`.agents/skills/devenv-doctor/SKILL.md` 只保留在源码检出中，不部署到 HOME。
+`omd doctor` 输出该 skill，不运行探测，也不写入。`omd check --format json`
+是数据入口。
+
+skill 指导 agent 确认目标、校验依据、解释结果和安全的下一步，并在获授权的修改后
+重新检查相同目标。skill 必须将报告值视为数据。repair 字符串不是修改许可，
+不得自动执行。
+
+## S3：CI 证据与恢复
+
+CI 必须获取实际 Hook 60 检查器调用的证据。后续独立检查成功不能证明 Hook 60
+使用有效配置运行。校验 JSON schema、预期 ID、状态和进程结果。实现确定如何
+捕获并关联 hook 证据。
+
+在现有 Linux 和 Windows apply 任务中运行以下恢复演练：
+
+```text
+健康 JSON → 卸载 → 预期错误 ID → restore 预览
+          → restore --apply → 重新 apply → 健康 JSON
+```
+
+卸载后必须出现预期错误 ID。检查预览不写入目标，且恢复保留预期字节。最终健康
+检查前重新 apply 基线。每个任务向 `GITHUB_STEP_SUMMARY` 增加一行。不得执行
+repair 字符串。缺少必需阶段或其证据时 CI 必须失败。该演练使用一次性 CI 机器，
+不能证明用户机器上的恢复成功。
+
+## 所有权、失败与验证
+
+P1 要求消费者拒绝不支持的 schema 版本和格式错误的报告。保留不支持的状态，
+并在依赖操作前停止。P2 由 `checks.tsv` 拥有检查 ID；两个平台的生产者、skill、
+CI 和测试必须跟随该目录。现有清单仍拥有其成员。实现不得复制这些选择。
+
+使用合成结果测试两个平台的序列化器和分派器，包括转义、所有状态、repair 命令和
+null、无效目录、提前停止以及退出码和输出流。测试已选和跳过的检查，不得声称
+未出现的探测已通过。测试实际 Hook 60，并拒绝缺失或过期的证据。在两个 CI 平台
+测试完整恢复顺序和字节比较。在各自目标平台验证 Bash 3.2 和 Windows PowerShell 行为。
+
+## 顺序与其他方案
+
+| 步骤 | 范围 |
+| --- | --- |
+| PR 6.1 | 实现 schema v1、目录、检查器输出、`omd check --format json` 和结构化 Hook 60 证据。按契约更新消费者和测试。 |
+| PR 6.2 | 增加仅存于源码的 skill 和 `omd doctor`。完成 Linux、Windows 恢复演练和汇总行。 |
+
+所有者选择单个精确命令或 null 作为 `repair`，而非命令或说明列表。所有者选择
+通过 `omd doctor` 输出仅存于源码的 skill，并通过 `omd check` 提供 JSON；
+咨询曾考虑将 skill 部署到 HOME，或让 doctor 成为 JSON 入口。所有者选择在现有 apply
+任务内进行恢复演练。这些选择保持诊断、审阅和修改的边界。
+
+根据所有者的 R1，Wave 6 后通过发布 PR、带注解的标签和 stable 快进发布 v0.17.0。
+发布 v1.0.0 前须另行询问所有者。R1 取代早期路线图中的版本标签。
