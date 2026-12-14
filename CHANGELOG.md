@@ -16,6 +16,9 @@ versioning and release policy lives in
 
 ### Changed
 
+- The [restore guide](docs/03-maintenance.md#restore-first-run-backups) now
+  explains how the next `chezmoi apply` backs up and replaces restored
+  managed files after a confirmed uninstall.
 - `omd check` applies the selected chezmoi configuration's `[scriptEnv]` like
   Hook 60. On Windows it checks the configured destination and prints a
   targeted init command if the saved selection is invalid. The text check

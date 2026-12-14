@@ -36,7 +36,7 @@ source "$script_dir/check-report.sh"
 # shellcheck source=bootstrap/scripts/uv-tools.sh
 source "$script_dir/uv-tools.sh"
 
-work_dir="$(mktemp -d)"
+work_dir="$(mktemp -d "${TMPDIR:-/tmp}/ci-apply.XXXXXXXXXX")"
 default_config_root="$HOME/.config"
 drill="${CI_RECOVERY_DRILL:-false}"
 
@@ -50,9 +50,7 @@ step() {
 }
 
 apply_baseline() {
-  local log_file="$1"
-  shift
-  chezmoi apply --source="$repo_root" "$@" 2>&1 | tee "$log_file"
+  chezmoi apply --source="$repo_root" 2>&1 | tee "$1"
 }
 
 assert_hooks_ran() {
@@ -116,18 +114,47 @@ assert_uninstalled_check() {
         next
       }
       !($1 in metadata) || metadata[$1] != $2 FS $3 || $4 !~ /^(ok|warn|error|skip)$/ { exit 1 }
-      $4 == "error" { failed[$1] = 1 }
-      END { if (!failed["managed.omd"] || !failed["runtime.mise"]) exit 1 }
+      $4 == "error" && $1 == "managed.omd" { launcher = 1 }
+      $4 == "error" && $1 == "runtime.mise" && $5 == "mise toolchain:" { toolchain = 1 }
+      END { if (!launcher || !toolchain) exit 1 }
     ' "$work_dir/check-catalog.tsv" "$work_dir/uninstalled.tsv"; then
-    log_error "Expected exit 1 and managed.omd and runtime.mise errors after uninstall. Exit $status."
+    log_error "Expected exit 1 and errors for managed.omd and runtime.mise (mise toolchain) after uninstall. Exit $status."
     return 1
   fi
+}
+
+destination_inventory() {
+  local path
+  local -a hash=(sha256sum)
+  if ! command -v sha256sum >/dev/null 2>&1; then hash=(shasum -a 256); fi
+
+  # Keep empty directories and link targets. Never traverse links.
+  find "$HOME" -type d -print0 | LC_ALL=C sort -z
+  find "$HOME" ! -type d ! -type f -print0 | LC_ALL=C sort -z |
+    while IFS= read -r -d '' path; do
+      printf '%s\0' "$path"
+      if [[ -L "$path" ]]; then
+        printf 'link\0'
+        readlink "$path"
+      elif [[ -S "$path" ]]; then
+        printf 'socket\0'
+      elif [[ -p "$path" ]]; then
+        printf 'fifo\0'
+      else
+        log_error "Unsupported destination entry: $path"
+        return 1
+      fi
+      printf '\0'
+    done
+  find "$HOME" -type f -print0 | LC_ALL=C sort -z | xargs -0 "${hash[@]}"
 }
 
 verify_restore() {
   local snapshot="$1" file target
   local -a restore=(bash "$script_dir/omd.sh" --config "$config_file" restore "${snapshot##*/}")
+  destination_inventory >"$work_dir/before-preview"
   "${restore[@]}" >"$work_dir/preview.log"
+  destination_inventory >"$work_dir/after-preview"
   grep -Fxq "$(printf '  restore %q' "$HOME/.zshrc")" "$work_dir/preview.log"
   find "$snapshot" -type f -print0 >"$work_dir/targets"
   while IFS= read -r -d '' file; do
@@ -137,6 +164,10 @@ verify_restore() {
       return 1
     fi
   done <"$work_dir/targets"
+  if ! cmp -s "$work_dir/before-preview" "$work_dir/after-preview"; then
+    log_error 'Restore preview changed the destination.'
+    return 1
+  fi
   record_recovery_phase preview
   "${restore[@]}" --apply >"$work_dir/restore.log"
   grep -Fxq "$(printf '  restored %q' "$HOME/.zshrc")" "$work_dir/restore.log"
@@ -353,12 +384,7 @@ elif bash "$script_dir/check.sh" >"$work_dir/check-after-uninstall.log" 2>&1; th
 fi
 
 step "Reapply the baseline"
-if [[ "$drill" == true ]]; then
-  # Overwrite the recovered user files on this disposable runner.
-  apply_baseline "$work_dir/apply-restore.log" --force
-else
-  apply_baseline "$work_dir/apply-restore.log"
-fi
+apply_baseline "$work_dir/apply-restore.log"
 assert_hooks_ran "$work_dir/apply-restore.log"
 assert_desktop_hook_ran "$work_dir/apply-restore.log"
 record_recovery_phase reapply

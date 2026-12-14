@@ -202,7 +202,7 @@ jobs:
       - name: Verify recovery evidence
         if: always() && matrix.platform == 'linux'
         shell: bash
-        env: &recovery_evidence
+        env:
           HEALTHY: ${{ steps.roundtrip.outputs.healthy }}
           UNINSTALL: ${{ steps.roundtrip.outputs.uninstall }}
           DIAGNOSIS: ${{ steps.roundtrip.outputs.diagnosis }}
@@ -325,7 +325,14 @@ jobs:
       - name: Verify recovery evidence
         if: always() && matrix.name == 'apply'
         shell: bash
-        env: *recovery_evidence
+        env:
+          HEALTHY: ${{ steps.roundtrip.outputs.healthy }}
+          UNINSTALL: ${{ steps.roundtrip.outputs.uninstall }}
+          DIAGNOSIS: ${{ steps.roundtrip.outputs.diagnosis }}
+          PREVIEW: ${{ steps.roundtrip.outputs.preview }}
+          RESTORE: ${{ steps.roundtrip.outputs.restore }}
+          REAPPLY: ${{ steps.roundtrip.outputs.reapply }}
+          FINAL: ${{ steps.roundtrip.outputs.final }}
         run: bash bootstrap/scripts/ci-recovery-summary.sh apply-windows
 
   # The one required status check on main. A job skipped by a condition reports

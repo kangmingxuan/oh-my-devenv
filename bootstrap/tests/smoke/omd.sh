@@ -101,6 +101,11 @@ STUB
     omd_expect 1 doctor
     assert_file_contains "$omd_fixture/stderr" "$doctor_skill"
     [[ ! -s "$omd_fixture/stdout" ]] || fail_test 'doctor printed a missing skill'
+    ln -s "$omd_fixture/skill.saved" "$omd_source/$doctor_skill"
+    omd_expect 1 doctor
+    assert_file_contains "$omd_fixture/stderr" "$doctor_skill"
+    [[ ! -s "$omd_fixture/stdout" ]] || fail_test 'doctor printed a linked skill'
+    rm "$omd_source/$doctor_skill"
     mv "$omd_fixture/skill.saved" "$omd_source/$doctor_skill"
     mv "$omd_fixture/check.saved" "$omd_source/bootstrap/scripts/check.sh"
   )

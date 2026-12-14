@@ -1851,7 +1851,11 @@ if [[ "${3:-}" == restore ]]; then
     if [[ "$CI_PROBE_BAD_REPORT" == corrupt ]]; then printf 'extra\n' >>"$HOME/.zshrc"; fi
     printf '  restored %q\n' "$HOME/.zshrc"
   else
-    if [[ "$CI_PROBE_BAD_REPORT" == writes ]]; then : >"$HOME/.config/mise/config.toml"; fi
+    case "$CI_PROBE_BAD_REPORT" in
+      writes) : >"$HOME/.config/mise/config.toml" ;;
+      new-directory) mkdir "$HOME/.unexpected" ;;
+      edits-unmanaged) printf 'edited\n' >"$HOME/unmanaged file" ;;
+    esac
     printf '  restore %q\n' "$HOME/.zshrc"
   fi
   exit 0
@@ -1867,9 +1871,12 @@ if [[ -f "$HOME/uninstalled" ]]; then
   report_check system.version error 'Unrelated failure.'
   if [[ "$CI_PROBE_BAD_REPORT" != wrong-id ]]; then report_check managed.omd error 'Missing launcher.'; fi
   if [[ "$CI_PROBE_BAD_REPORT" == wrong-status ]]; then
-    report_check runtime.mise warn 'Missing config.'
+    report_check runtime.mise warn 'mise toolchain: missing config.'
+  elif [[ "$CI_PROBE_BAD_REPORT" == wrong-subject ]]; then
+    report_check runtime.mise ok 'mise toolchain: synthetic success.'
+    report_check runtime.mise error 'mise current: version probe failed.'
   else
-    report_check runtime.mise error 'Missing config.'
+    report_check runtime.mise error 'mise toolchain: missing config.'
   fi
   if [[ "$CI_PROBE_BAD_REPORT" != empty ]]; then write_check_report; fi
   if [[ "$CI_PROBE_BAD_REPORT" == wrong-exit ]]; then exit 0; fi
@@ -1919,6 +1926,7 @@ set -euo pipefail
 case "$1" in
   execute-template) exit 0 ;;
   apply)
+    [[ $# == 2 && "$2" == --source=* ]]
     backup="$HOME/.local/state/chezmoi-first-run-backup/fixture$HOME"
     if [[ -f "$HOME/uninstalled" || ! -d "$backup" ]]; then
       if [[ ! -f "$HOME/uninstalled" || "${CI_PROBE_SKIP_RESTORE:-}" != true ]]; then
@@ -1952,13 +1960,14 @@ chmod +x "$ci_probe_bin"/{chezmoi,env}
 run_ci_recovery_probe() {
   local probe_home="$ci_probe/recovery-$1"
   mkdir -p "$probe_home"
+  printf 'seeded\n' >"$probe_home/unmanaged file"
   env -i CI=true HOME="$probe_home" TMPDIR="$ci_probe" PATH="$ci_probe_bin:/usr/bin:/bin" \
     REAL_CI_CHEZMOI="$(command -v chezmoi)" CI_PROBE_BAD_REPORT="$1" CI_PROBE_DESKTOP=false \
-    CI_RECOVERY_DRILL=true GITHUB_OUTPUT="$probe_home/evidence" bash "$ci_probe_scripts/ci-apply.sh" false false
+    CI_RECOVERY_DRILL=true GITHUB_OUTPUT="$ci_probe/$1.evidence" bash "$ci_probe_scripts/ci-apply.sh" false false
 }
 run_ci_recovery_probe valid >"$ci_probe/recovery.log" 2>&1 ||
   fail_test "Synthetic recovery failed: $(<"$ci_probe/recovery.log")"
-recovery_phases="$(cut -d= -f1 "$ci_probe/recovery-valid/evidence" | paste -sd ' ' -)"
+recovery_phases="$(cut -d= -f1 "$ci_probe/valid.evidence" | paste -sd ' ' -)"
 [[ "$recovery_phases" == 'healthy uninstall diagnosis preview restore reapply final' ]] ||
   fail_test "Incomplete recovery phases: $recovery_phases"
 recovery_summary() {
@@ -1970,11 +1979,15 @@ recovery_summary pass
 assert_file_contains "$ci_probe/summary-pass" '| fixture | pass | pass | pass | pass | pass | pass | pass |'
 expect_failure "$ci_probe/summary.err" recovery_summary ''
 assert_file_contains "$ci_probe/summary-" '| missing |'
-for invalid in wrong-id wrong-status empty wrong-exit writes corrupt; do
+for invalid in wrong-id wrong-status wrong-subject empty wrong-exit writes new-directory edits-unmanaged corrupt; do
   expect_failure "$ci_probe/$invalid.err" run_ci_recovery_probe "$invalid"
   case "$invalid" in
     writes) assert_file_contains "$ci_probe/$invalid.err" 'absent restore destination' ;;
-    corrupt) assert_file_contains "$ci_probe/recovery-$invalid/evidence" 'preview=pass' ;;
+    new-directory|edits-unmanaged)
+      assert_file_contains "$ci_probe/$invalid.err" 'Restore preview changed the destination'
+      assert_file_not_contains "$ci_probe/$invalid.evidence" 'preview=pass'
+      ;;
+    corrupt) assert_file_contains "$ci_probe/$invalid.evidence" 'preview=pass' ;;
     *) assert_file_contains "$ci_probe/$invalid.err" 'Expected exit 1' ;;
   esac
 done

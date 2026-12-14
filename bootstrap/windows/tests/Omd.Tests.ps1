@@ -194,6 +194,26 @@ exit $status
         }
     }
 
+    It 'rejects a symbolic link to a readable doctor skill' {
+        $skill = Join-Path $checkout '.agents/skills/devenv-doctor/SKILL.md'
+        [IO.File]::Move($skill, "$skill.saved")
+        try {
+            try {
+                $null = [IO.File]::CreateSymbolicLink($skill, "$skill.saved")
+            } catch [UnauthorizedAccessException], [PlatformNotSupportedException], [IO.IOException] {
+                Set-ItResult -Skipped -Because "Cannot create a file symbolic link on this host. $_"
+                return
+            }
+            $result = Invoke-TestOmd -Command @('doctor')
+            $result.ExitCode | Should -Be 1
+            $result.Stdout | Should -BeNullOrEmpty
+            $result.Stderr | Should -Match 'regular skill file.*SKILL\.md'
+        } finally {
+            [IO.File]::Delete($skill)
+            [IO.File]::Move("$skill.saved", $skill)
+        }
+    }
+
     It 'fails closed for a source without a dispatcher' {
         $emptySource = [IO.Directory]::CreateDirectory((Join-Path $TestDrive 'missing checkout')).FullName
         $emptyConfig = Join-Path $TestDrive 'missing config.json'

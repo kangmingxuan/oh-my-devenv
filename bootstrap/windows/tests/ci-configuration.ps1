@@ -44,6 +44,38 @@ function Invoke-FixtureJsonCheck {
     ) -AllowFailure -TimeoutSeconds 300
 }
 
+function Get-PreviewInventory {
+    param([string[]]$Path)
+
+    $entries = [Collections.Generic.List[string]]::new()
+    foreach ($item in Get-Item -LiteralPath $Path -Force) {
+        if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Unexpected link '$item'." }
+        if ($item.PSIsContainer) {
+            $entries.Add("directory $($item.FullName)")
+            foreach ($child in Get-ChildItem -LiteralPath $item.FullName -Force) {
+                $entries.AddRange([string[]]@(Get-PreviewInventory -Path $child.FullName))
+            }
+        } else {
+            $hash = (Get-FileHash -LiteralPath $item.FullName -Algorithm SHA256).Hash
+            $entries.Add("file $hash $($item.FullName)")
+        }
+    }
+    $entries.Sort([StringComparer]::Ordinal)
+    $entries
+}
+
+function Invoke-CheckedPreview {
+    param([string[]]$Arguments, [hashtable]$Environment, [string[]]$Path)
+
+    [string[]]$before = @(Get-PreviewInventory -Path $Path)
+    $result = Invoke-NativeCommand -Executable $pwsh -Arguments $Arguments -Environment $Environment
+    [string[]]$after = @(Get-PreviewInventory -Path $Path)
+    if (-not [Linq.Enumerable]::SequenceEqual[string]($before, $after)) {
+        throw 'Restore preview changed the destination.'
+    }
+    $result
+}
+
 function Get-FixtureOutputLabel {
     param([string]$Level)
     $row = $fixtureOutput | Where-Object { $_.Mode -ceq 'plain' -and $_.Level -ceq $Level }
@@ -65,7 +97,9 @@ function Invoke-FixtureApply {
     param([switch]$Reapply, [switch]$AfterRestore)
 
     if ($Mode -ceq 'smoke') { $exportsBeforeApply = Get-FixtureWinGetExportCount }
-    $result = Invoke-FixtureChezmoi -Arguments @('apply', '--force') -AllowFailure -TimeoutSeconds 900
+    $applyArgs = @('apply')
+    if (-not ($drill -and $AfterRestore)) { $applyArgs += '--force' }
+    $result = Invoke-FixtureChezmoi -Arguments $applyArgs -AllowFailure -TimeoutSeconds 900
     Write-Host $result.Stdout
     Write-Host $result.Stderr
     $script:fixtureInstallLog += $result.Stdout + $result.Stderr
@@ -2055,9 +2089,46 @@ if ($env:OH_MY_DEVENV_PROFILE_LOADED -cne '1' -or $env:OH_MY_DEVENV_POSH_CONFIG 
     if ($drill -and -not [Linq.Enumerable]::SequenceEqual[byte]($restoredMiseBytes, [Text.Encoding]::UTF8.GetBytes($oldMise))) {
         throw 'The first-run backup no longer matches the seeded mise configuration.'
     }
-    $restoreArgs = @('-NoProfile', '-File', (Join-Path $helpers 'omd.ps1'), '--config', $config, 'restore', $miseSnapshot[0].Name)
+    $dispatcherArgs = @('-NoProfile', '-File', (Join-Path $helpers 'omd.ps1'), '--config')
+    $restoreCommand = @('restore', $miseSnapshot[0].Name)
+    $restoreArgs = $dispatcherArgs + $config + $restoreCommand
     $restoreEnvironment = @{ OH_MY_DEVENV_WINDOWS_BACKUP_ROOT = $null; NO_COLOR = '1' }
-    $restorePreview = Invoke-NativeCommand -Executable $pwsh -Arguments $restoreArgs -Environment $restoreEnvironment
+    if ($drill) {
+        # The logged-in profile contains locked registry hives and active caches.
+        # Replay the Hook 10 snapshot in a private HOME to check every entry.
+        $previewHome = Join-Path $fixture 'preview-home'
+        $previewRoot = Join-Path $fixture 'preview-backups'
+        $previewConfig = Join-Path $fixture 'preview.json'
+        $previewSnapshot = Join-Path $previewRoot $miseSnapshot[0].Name
+        $originalTree = Get-BackupPath -Path $destination -RunDirectory $miseSnapshot[0].FullName
+        $previewTree = Get-BackupPath -Path $previewHome -RunDirectory $previewSnapshot
+        [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($previewTree))
+        Copy-Item -LiteralPath $originalTree -Destination $previewTree -Recurse -Force
+        $previewSettings = $fixtureConfig.Clone()
+        $previewSettings.destDir = $previewHome
+        $previewSettings.scriptEnv = @{ OH_MY_DEVENV_WINDOWS_BACKUP_ROOT = $previewRoot }
+        Set-FixtureText -Path $previewConfig -Content ($previewSettings | ConvertTo-Json -Depth 4)
+        $unmanaged = @($profilePath, $profileOverlay, $gitOverlay, $sshOverlay, $unownedCompletion)
+        foreach ($file in $unmanaged) {
+            $relative = [IO.Path]::GetRelativePath($destination, $file)
+            if ([IO.Path]::IsPathRooted($relative) -or $relative.StartsWith('..\')) {
+                throw "Expected a fixture path under the hosted HOME. Found '$file'."
+            }
+            $copy = Join-Path $previewHome $relative
+            [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($copy))
+            [IO.File]::Copy($file, $copy)
+        }
+        $previewEnvironment = $restoreEnvironment.Clone()
+        $previewEnvironment.USERPROFILE = $previewHome
+        $previewEnvironment.HOME = $previewHome
+        $previewArgs = $dispatcherArgs + $previewConfig + $restoreCommand
+        $isolated = Invoke-CheckedPreview -Arguments $previewArgs -Environment $previewEnvironment -Path $previewHome
+        $previewMise = Join-Path $previewHome ([IO.Path]::GetRelativePath($destination, $miseConfig))
+        if (-not $isolated.Stdout.Contains("restore '$previewMise'")) { throw 'Missing isolated restore preview.' }
+        $restorePreview = Invoke-CheckedPreview -Arguments $restoreArgs -Environment $restoreEnvironment -Path $unmanaged
+    } else {
+        $restorePreview = Invoke-NativeCommand -Executable $pwsh -Arguments $restoreArgs -Environment $restoreEnvironment
+    }
     if (-not $restorePreview.Stdout.Contains("restore '$miseConfig'") -or [IO.File]::Exists($miseConfig)) {
         throw 'Retained-source restore did not preview the pre-existing config without writes.'
     }
