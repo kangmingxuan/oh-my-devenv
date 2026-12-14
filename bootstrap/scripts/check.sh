@@ -94,13 +94,24 @@ report_result() {
   fi
 }
 
+overlay_leaf_subject() {
+  local LC_ALL=C leaf="$1" character index
+  for (( index=0; index<${#leaf}; index++ )); do
+    character="${leaf:index:1}"
+    case "$character" in
+      [A-Za-z0-9._~-]) printf '%s' "$character" ;;
+      *) printf '%%%02X' "'$character" ;;
+    esac
+  done
+}
+
 check_overlay_file() {
-  local id="$1" path="$2" sensitivity="$3" mode="" lines="" line_number="" repair=""
+  local id="$1" path="$2" sensitivity="$3" subject="$4" mode="" lines="" line_number="" repair=""
 
   [[ -L "$path" || -e "$path" ]] || return 0
   overlay_probe_ran=true
   if [[ -L "$path" || ! -f "$path" ]]; then
-    report_check overlay.audit error "Overlay $id: move the entry aside. Expected a regular file."
+    report_check overlay.audit error "$subject: move the entry aside. Expected a regular file."
     log_error "overlay $id: expected a regular file at '$path'. Move it aside before retrying."
     errors=$((errors + 1))
     return 0
@@ -111,7 +122,7 @@ check_overlay_file() {
       *) mode="$(stat -c '%a' "$path" 2>/dev/null)" || mode="" ;;
     esac
     if [[ -z "$mode" ]]; then
-      report_check overlay.audit error "Overlay $id: could not read file mode."
+      report_check overlay.audit error "$subject: could not read file mode."
       log_error "overlay $id: could not read file mode for '$path'."
       errors=$((errors + 1))
       return 0
@@ -119,7 +130,7 @@ check_overlay_file() {
     if [[ "$mode" != 600 ]]; then
       log_error "overlay $id: '$path' has mode $mode. Expected 600."
       printf -v repair 'chmod 600 %q' "$path"
-      report_check overlay.audit error "Overlay $id: expected file mode 600." "$repair"
+      report_check overlay.audit error "$subject: expected file mode 600." "$repair"
       record_repair "$repair"
       errors=$((errors + 1))
       return 0
@@ -128,7 +139,7 @@ check_overlay_file() {
   fi
   # Capture line numbers only. Discard diagnostics from the file reader.
   if ! lines="$(local_overlay_placeholder_line_numbers "$path" 2>/dev/null)"; then
-    report_check overlay.audit error "Overlay $id: could not read the file."
+    report_check overlay.audit error "$subject: could not read the file."
     log_error "overlay $id: could not read '$path'."
     errors=$((errors + 1))
     return 0
@@ -136,9 +147,9 @@ check_overlay_file() {
   while IFS= read -r line_number; do
     [[ -n "$line_number" ]] || continue
     log_warn "overlay $id: unresolved placeholder in '$path' on line $line_number."
-    report_check overlay.audit warn "Overlay $id: unresolved placeholder on line $line_number."
+    report_check overlay.audit warn "$subject: unresolved placeholder on line $line_number."
   done <<<"$lines"
-  if [[ -z "$lines" ]]; then report_check overlay.audit ok "Overlay $id: verified."; fi
+  if [[ -z "$lines" ]]; then report_check overlay.audit ok "$subject: verified."; fi
 }
 
 check_local_overlays() {
@@ -150,7 +161,7 @@ check_local_overlays() {
     # Treat the directory literally. Only the last path component is a glob.
     path="$(local_overlay_expand "$location" exact)"
     if [[ "$match" == exact ]]; then
-      check_overlay_file "$id" "$path" "$sensitivity"
+      check_overlay_file "$id" "$path" "$sensitivity" "Overlay $id"
       continue
     fi
     directory="${path%/*}"
@@ -170,7 +181,8 @@ check_local_overlays() {
       for candidate in "$directory"/* "$directory"/.[!.]* "$directory"/..?*; do
         # shellcheck disable=SC2053
         [[ "${candidate##*/}" == ${path##*/} ]] || continue
-        check_overlay_file "$id" "$candidate" "$sensitivity"
+        [[ -e "$candidate" || -L "$candidate" ]] || continue
+        check_overlay_file "$id" "$candidate" "$sensitivity" "Overlay $id/$(overlay_leaf_subject "${candidate##*/}")"
       done
     fi
   done
@@ -396,20 +408,27 @@ check_mise_toolchain() {
   local missing=""
   local tool=""
   local version=""
+  local before="$errors"
 
   if [[ -z "$mise_bin" ]]; then
     log_missing "mise"
     record_repair "$mise_repair"
+    report_check runtime.mise error 'mise toolchain: mise is unavailable.' "$mise_repair"
     errors=$((errors + 1))
     return 0
   fi
   log_ok "mise"
   check_path "$XDG_CONFIG_HOME/mise/config.toml" "mise config"
+  if (( errors != before )); then
+    report_check runtime.mise error 'mise toolchain: managed mise config is missing.' "$apply_repair"
+    return 0
+  fi
 
   # Only stdout contains the list of missing tools.
   if ! missing="$(cd / 2>&1 && capture_probe "$mise_bin" ls --current --missing --no-header)"; then
     log_warn "mise could not inspect the configured toolchain"
     [[ -z "$missing" ]] || log_detail "$missing"
+    report_check runtime.mise error 'mise toolchain: could not inspect the configured toolchain.'
     errors=$((errors + 1))
     return 0
   fi
@@ -421,11 +440,13 @@ check_mise_toolchain() {
       fi
     done <<<"$missing"
     record_repair "$mise_tools_repair"
+    report_check runtime.mise error 'mise toolchain: configured tools are missing.' "$mise_tools_repair"
     errors=$((errors + 1))
     return 0
   fi
 
   log_ok "mise toolchain"
+  report_check runtime.mise ok 'mise toolchain: verified.'
 }
 
 resolve_ghostty_bin() {
@@ -705,9 +726,7 @@ else
   check_cmd omd "${omd_path%/*}" "$apply_repair" || true
 fi
 report_result managed.omd "$before" 'Managed omd launcher' "$apply_repair"
-before="$errors"
 check_mise_toolchain
-report_result runtime.mise "$before" 'mise toolchain' "${mise_tools_repair:-$mise_repair}"
 
 # Ecosystem tools
 before="$errors"
@@ -804,16 +823,18 @@ zsh_entrypoint="$oh_my_zsh_dir/oh-my-zsh.sh"
 if [[ -e "$zsh_entrypoint" || ( ! -e "$oh_my_zsh_dir" && ! -L "$oh_my_zsh_dir" ) ]]; then
   check_path "$zsh_entrypoint" "oh-my-zsh" "$zsh_repair"
   check_oh_my_zsh_plugins "$zsh_manifest" "$oh_my_zsh_dir/custom" "$zsh_repair"
+  report_result shell.assets "$before" 'Oh My Zsh assets'
 elif [[ -d "$oh_my_zsh_dir/.git" ]] && git -C "$oh_my_zsh_dir" cat-file -e HEAD:oh-my-zsh.sh 2>/dev/null; then
   printf -v zsh_restore 'git -C %q checkout HEAD -- oh-my-zsh.sh' "$oh_my_zsh_dir"
   check_path "$zsh_entrypoint" "oh-my-zsh" "$zsh_restore"
   check_oh_my_zsh_plugins "$zsh_manifest" "$oh_my_zsh_dir/custom" "$zsh_repair"
+  report_result shell.assets "$before" 'Oh My Zsh assets'
 else
   log_missing oh-my-zsh "$zsh_entrypoint is missing."
   log_next "Move '$oh_my_zsh_dir' aside, then run \`$zsh_repair\`."
   errors=$((errors + 1))
+  report_check shell.assets error 'Oh My Zsh assets: move the conflicting directory aside, then rerun chezmoi apply to reinstall the managed assets.'
 fi
-report_result shell.assets "$before" 'Oh My Zsh assets'
 before="$errors"
 completion_installer=install-shell-completions.sh
 completion_manifest="$manifests_dir/shell/completions.txt"

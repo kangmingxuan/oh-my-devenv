@@ -309,6 +309,11 @@ is `ok`, `warn`, `error`, or `skip`. A skip includes the reason a probe did
 not run. When `repair` is present, it contains one exact runnable command.
 Otherwise its value is JSON `null`.
 
+JSON output is UTF-8. On Unix, invalid byte sequences in `detail` become
+U+FFFD. A repair command with invalid UTF-8 becomes `null`, with a manual
+instruction in `detail`. PowerShell supplies UTF-16 strings, and its JSON
+serializer uses ASCII escapes for Unicode.
+
 JSON mode writes exactly one JSON document to stdout and sends diagnostics
 to stderr. It exits `0` when the report contains no `error` records and
 `1` when any record is an error. A usage error exits `2` with empty stdout.

@@ -60,15 +60,18 @@ function ConvertTo-CheckReport {
 }
 
 function Read-CheckReport {
-    param([string]$Document, [object]$Catalog, [int]$ExitCode, [string[]]$Required)
+    param([string]$Document, [object]$Catalog, [int]$ExitCode, [string[]]$Required, [hashtable]$RequiredSubject = @{})
 
-    $report = ConvertFrom-Json -InputObject $Document -AsHashtable -NoEnumerate
+    [System.Text.Json.JsonDocument]::Parse($Document).Dispose()
+    $report = ConvertFrom-Json -InputObject $Document -AsHashtable -NoEnumerate -DateKind String
     if ($report -isnot [Collections.IDictionary] -or $report.Count -ne 2 -or
         $report['schemaVersion'] -isnot [long] -or $report['schemaVersion'] -ne 1 -or
         $report['checks'] -isnot [array] -or -not $report['checks'].Count) {
         throw 'Invalid environment check report envelope.'
     }
     $verified = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    $seenSubjects = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    $verifiedSubjects = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
     $hasError = $false
     foreach ($record in $report['checks']) {
         if ($record -isnot [Collections.IDictionary] -or $record.Count -ne 6 -or
@@ -83,12 +86,29 @@ function Read-CheckReport {
             $record['layer'] -cne $Catalog[$id].Layer -or $record['owner'] -cne $Catalog[$id].Owner) {
             throw 'The check record does not match the Windows check catalog.'
         }
+        if ($id -cin $Required -and $record['status'] -ceq 'skip') {
+            throw "The report skipped a required '$id' check."
+        }
+        if ($RequiredSubject.ContainsKey($id)) {
+            $subject = [regex]::Match($record['detail'], '\A[a-z][a-z0-9 .-]*:').Value
+            if (-not $subject -or -not $seenSubjects.Add("$id $subject")) {
+                throw "The report contains a missing or duplicate subject for '$id'."
+            }
+            if ($record['status'] -ceq 'ok') { [void]$verifiedSubjects.Add("$id $subject") }
+        }
         if ($record['status'] -ceq 'error') { $hasError = $true }
         if ($record['status'] -ceq 'ok') { [void]$verified.Add($id) }
     }
     if ($ExitCode -ne [int]$hasError) { throw 'Check records do not match the checker exit code.' }
     foreach ($id in $Required) {
         if (-not $verified.Contains($id)) { throw "The report omitted a successful '$id' check." }
+    }
+    foreach ($entry in $RequiredSubject.GetEnumerator()) {
+        foreach ($subject in $entry.Value) {
+            if (-not $verifiedSubjects.Contains("$($entry.Key) $subject")) {
+                throw "The report omitted successful evidence for '$($entry.Key) $subject'."
+            }
+        }
     }
     $report
 }

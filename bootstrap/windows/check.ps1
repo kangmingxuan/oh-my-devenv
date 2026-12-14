@@ -48,6 +48,29 @@ $bootstrapEnvPath = Join-Path $PSScriptRoot 'bootstrap-env.ps1'
 . (Join-Path $PSScriptRoot '../../dot_config/oh-my-devenv/powershell/init-cache.ps1')
 . (Join-Path $PSScriptRoot '../../dot_config/oh-my-devenv/powershell/overlay-audit.ps1')
 
+$checkerParameters = $PSBoundParameters
+$hasEffectiveSelection = $checkerParameters.ContainsKey('EffectiveSelection')
+if ($hasEffectiveSelection) {
+    if ($checkerParameters.ContainsKey('EnabledStacks') -or $checkerParameters.ContainsKey('DesktopBaseline')) {
+        [Console]::Error.WriteLine('Use the effective selection or explicit stack and desktop arguments.')
+        exit 2
+    }
+    try {
+        [System.Text.Json.JsonDocument]::Parse($EffectiveSelection).Dispose()
+        $selection = ConvertFrom-Json -InputObject $EffectiveSelection -NoEnumerate -DateKind String
+        if ($selection -isnot [array] -or $selection.Count -ne 2 -or $selection[0] -isnot [string] -or
+            $selection[1] -isnot [string] -or $selection[1] -cnotin 'true', 'false') {
+            throw 'Expected a stack string and a desktop choice.'
+        }
+        $EnabledStacks = $selection[0].Split(' ', [StringSplitOptions]::RemoveEmptyEntries)
+        Assert-EnabledStack -EnabledStacks $EnabledStacks
+        $DesktopBaseline = $selection[1] -ceq 'true'
+    } catch {
+        [Console]::Error.WriteLine('Invalid effective preset selection.')
+        exit 2
+    }
+}
+
 function Add-CheckFinding {
     param([string]$Id, [string]$Status, [string]$Detail, [object]$Repair)
 
@@ -112,7 +135,13 @@ $runtimeRepair = 'Push-Location "$env:SystemDrive\"; try { mise.exe install } fi
 function Invoke-EnvironmentCheck {
     if ($jsonFormat) {
         if (-not $Config) {
-            $configurationTool = Get-PathApplication -Name chezmoi
+            $callerPath = $env:PATH
+            try {
+                Update-HookPath -Managed
+                $configurationTool = Get-PathApplication -Name chezmoi
+            } finally {
+                $env:PATH = $callerPath
+            }
             $configurationPath = Invoke-NativeCommand -Executable $configurationTool.Source -Arguments @(
                 'execute-template', '{{ .chezmoi.configFile }}'
             )
@@ -128,6 +157,7 @@ function Invoke-EnvironmentCheck {
     $checkName = 'overlay bootstrap_env'
     $checkId = 'overlay.audit'
     $checkRepair = $null
+    $checkDetail = $null
     try {
         $null = Get-BootstrapEnvironment -Destination $Destination
         $checkName = 'Local overlay inventory'
@@ -139,6 +169,12 @@ function Invoke-EnvironmentCheck {
             $checkName = "overlay $($overlay.Id)"
             $isSecrets = $overlay.Sensitivity -ceq 'secret'
             foreach ($path in Get-LocalOverlayAuditPath -Destination $Destination -Overlay $overlay) {
+                $subject = $checkName
+                if ($overlay.Match -ceq 'glob') {
+                    $leaf = [Uri]::EscapeDataString([IO.Path]::GetFileName($path))
+                    $subject += "/$leaf"
+                }
+                $checkDetail = "${subject}: check failed. See diagnostics."
                 $audit = Get-OverlayFileAudit -Path $path -Secrets:$isSecrets
                 if ($null -eq $audit) { continue }
                 $overlayFound = $true
@@ -152,12 +188,13 @@ function Invoke-EnvironmentCheck {
                 $placeholderLines = @(Read-LocalOverlayPlaceholderLine -Path $path)
                 foreach ($lineNumber in $placeholderLines) {
                     Write-LogWarn -Message "${checkName}: unresolved placeholder in '$path' on line $lineNumber."
-                    Add-CheckFinding -Id overlay.audit -Status warn -Detail "${checkName}: unresolved placeholder on line $lineNumber."
+                    Add-CheckFinding -Id overlay.audit -Status warn -Detail "${subject}: unresolved placeholder on line $lineNumber."
                 }
                 if (-not $placeholderLines.Count) {
-                    Add-CheckFinding -Id overlay.audit -Status ok -Detail "${checkName}: verified."
+                    Add-CheckFinding -Id overlay.audit -Status ok -Detail "${subject}: verified."
                 }
             }
+            $checkDetail = $null
         }
 
         if (-not $overlayFound) {
@@ -167,8 +204,10 @@ function Invoke-EnvironmentCheck {
         $checkId = 'shell.profile'
         $checkName = 'PowerShell init cache'
         $checkRepair = 'Move the reported conflicting path aside and open a new PowerShell session to rebuild the cache.'
+        $checkDetail = "${checkName}: $checkRepair"
         $completionLocalData = Get-CompletionLocalData -Destination $Destination
         $null = @(Get-OwnedInitCacheFile -LocalData $completionLocalData)
+        $checkDetail = $null
 
         $checkId = 'config.selection'
         $checkName = 'Environment'
@@ -178,22 +217,13 @@ function Invoke-EnvironmentCheck {
         $chezmoiArgs = @(if ($Config) { "--config=$Config" })
         $checkName = 'Stack configuration'
         $checkRepair = $initRepair
-        if ($EffectiveSelection) {
-            if ($checkerParameters.ContainsKey('EnabledStacks') -or $checkerParameters.ContainsKey('DesktopBaseline')) {
-                throw 'Use the effective selection or explicit stack and desktop arguments.'
-            }
-            $selection = ConvertFrom-Json -InputObject $EffectiveSelection -NoEnumerate
-            if ($selection -isnot [array] -or $selection.Count -ne 2 -or $selection[0] -isnot [string] -or
-                $selection[1] -cnotin 'true', 'false') { throw 'Invalid effective preset selection.' }
-            $EnabledStacks = $selection[0].Split(' ', [StringSplitOptions]::RemoveEmptyEntries)
-            $DesktopBaseline = $selection[1] -ceq 'true'
-        } elseif (-not $checkerParameters.ContainsKey('EnabledStacks')) {
+        if (-not $hasEffectiveSelection -and -not $checkerParameters.ContainsKey('EnabledStacks')) {
             $EnabledStacks = @(Get-ConfiguredStack -Chezmoi $chezmoi.Source -Config $Config)
         }
-        Assert-EnabledStack -EnabledStacks $EnabledStacks
+        if (-not $hasEffectiveSelection) { Assert-EnabledStack -EnabledStacks $EnabledStacks }
         $checkName = 'Desktop configuration'
         $checkRepair = $initRepair
-        if (-not $EffectiveSelection -and -not $checkerParameters.ContainsKey('DesktopBaseline')) {
+        if (-not $hasEffectiveSelection -and -not $checkerParameters.ContainsKey('DesktopBaseline')) {
             $data = Invoke-NativeCommand -Executable $chezmoi.Source -Arguments ($chezmoiArgs + @('data', '--format=json'))
             $savedDesktop = (ConvertFrom-Json -InputObject $data.Stdout -AsHashtable)['desktopBaseline']
             if ($savedDesktop -isnot [bool]) { throw "chezmoi configuration requires a boolean desktopBaseline. Run 'chezmoi init' first." }
@@ -253,6 +283,7 @@ function Invoke-EnvironmentCheck {
         $checkRepair = $miseRepair
         if (Get-PathApplication -Name mise.exe -Optional) { $checkRepair = $runtimeRepair }
         Confirm-MiseToolchain
+        Add-CheckFinding -Id runtime.mise -Status ok -Detail 'mise ls --missing: no configured tools are missing.'
         $configPath = Join-Path $Destination '.config/mise/config.toml'
         $checkId = 'shell.path'
         $checkName = 'User Path'
@@ -275,7 +306,7 @@ function Invoke-EnvironmentCheck {
         $checkName = 'mise toolchain'
         $checkRepair = $runtimeRepair
         $runtimes = @(Get-MiseProfileCommand -ConfigPath $configPath -ShimsDirectory $managedEntries[0])
-        Add-CheckFinding -Id runtime.mise -Status ok -Detail 'mise toolchain verified.'
+        Add-CheckFinding -Id runtime.mise -Status ok -Detail 'mise profile commands: verified.'
         $checkId = 'ecosystem.tools'
         $checkName = 'Ecosystem tools'
         $stackArgs = '@(' + (($EnabledStacks | ForEach-Object { Format-RepairArgument $_ }) -join ', ') + ')'
@@ -340,7 +371,9 @@ function Invoke-EnvironmentCheck {
         $checkId = 'system.ssh'
         $checkName = 'SSH config'
         $checkRepair = 'Make sure the Windows OpenSSH client is installed and ssh.exe is on Path.'
+        $checkDetail = "${checkName}: $checkRepair"
         $ssh = Get-PathApplication -Name ssh
+        $checkDetail = $null
         Write-LogOk -Name 'SSH executable' -Detail $ssh.Source
 
         $checkRepair = $applyRepair
@@ -357,16 +390,21 @@ function Invoke-EnvironmentCheck {
         Write-LogOk -Name 'SSH config' -Detail "$sshConfig"
         Add-CheckFinding -Id system.ssh -Status ok -Detail 'SSH reads the managed user configuration.'
 
+        $desktopPackageManifest = Join-Path $manifestRoot 'desktop/winget-packages.json'
         $packageManifests = @(
             Join-Path $manifestRoot 'system/winget-packages.json'
-            if ($DesktopBaseline) { Join-Path $manifestRoot 'desktop/winget-packages.json' }
+            if ($DesktopBaseline) { $desktopPackageManifest }
         )
         $checkId = 'system.packages'
         $checkName = 'WinGet packages'
         $checkRepair = @(foreach ($path in $packageManifests) {
             "& { . $commonScript; . $packageScript; Update-HookPath; Install-WinGetPackage -ManifestPath $(Format-RepairArgument $path) }"
         })
-        Confirm-WinGetPackage -ManifestPath $packageManifests
+        Confirm-WinGetPackage -ManifestPath $packageManifests -OnMissing {
+            param($ManifestFile, [string[]]$Missing)
+            $id = if ($ManifestFile -ceq $desktopPackageManifest) { 'desktop.packages' } else { 'system.packages' }
+            Add-CheckFinding -Id $id -Status error -Detail "WinGet packages: missing $($Missing -join ', '). Install them from the winget source using user scope."
+        }
         Add-CheckFinding -Id system.packages -Status ok -Detail 'WinGet system package manifest verified.'
         if ($DesktopBaseline) {
             Add-CheckFinding -Id desktop.packages -Status ok -Detail 'WinGet desktop package manifest verified.'
@@ -421,7 +459,7 @@ function Invoke-EnvironmentCheck {
         Write-LogPhaseDone
         Write-LogSummary -Message 'All checks passed.' -Counts "$($runtimes.Count + 4) core tools"
     } catch {
-        if ($jsonFormat -and -not ($checkId -ceq 'agents.cli' -and $checkRecords.Count -and
+        if ($jsonFormat -and -not ($checkId -cin 'agents.cli', 'system.packages' -and $checkRecords.Count -and
             $checkRecords[$checkRecords.Count - 1].status -ceq 'error')) {
             $repair = switch ($checkId) {
                 'managed.files' { $applyRepair }
@@ -432,7 +470,7 @@ function Invoke-EnvironmentCheck {
                     }
                 }
             }
-            Add-CheckFinding -Id $checkId -Status error -Detail "${checkName}: check failed. See diagnostics." -Repair $repair
+            Add-CheckFinding -Id $checkId -Status error -Detail ($checkDetail ?? "${checkName}: check failed. See diagnostics.") -Repair $repair
         }
         $displayName = if ($checkId -ceq 'managed.files') { 'Managed files' } else { $checkName }
         Write-LogMissing -Name $displayName
@@ -444,7 +482,6 @@ function Invoke-EnvironmentCheck {
     }
 }
 
-$checkerParameters = $PSBoundParameters
 $script:CheckExitCode = 0
 if ($jsonFormat) {
     try {
@@ -452,9 +489,11 @@ if ($jsonFormat) {
         $checkCatalog = Read-CheckCatalog -Path (Join-Path $manifestRoot 'checks.tsv')
         $checkRecords = [Collections.Generic.List[object]]::new()
         Invoke-EnvironmentCheck *>&1 | ForEach-Object { [Console]::Error.WriteLine([string]$_) }
+        if (-not $checkRecords.Count) { throw 'The checker produced no findings.' }
+        $hasError = @($checkRecords | Where-Object status -CEQ error).Count -gt 0
         $document = ConvertTo-CheckReport -Checks ($checkRecords.ToArray())
         [Console]::Out.WriteLine($document)
-        if ($checkRecords.status -ccontains 'error') { exit 1 }
+        if ($hasError) { exit 1 }
         exit 0
     } catch {
         Write-LogError -Message "Could not produce an environment check report. $($_.Exception.Message)"

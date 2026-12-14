@@ -21,10 +21,16 @@ read_check_catalog() {
 }
 
 json_string() {
-  local LC_ALL=C value="$1" character escaped index
+  local LC_ALL=C value="$1" strict="${2:-false}" character escaped
+  local continuation=$'[\200-\277]'
+  local lead_three=$'(\340[\240-\277]|[\341-\354\356-\357][\200-\277]|\355[\200-\237])'
+  local lead_four=$'(\360[\220-\277]|[\361-\363][\200-\277]|\364[\200-\217])'
+  local utf8_sequence=$'^([\302-\337]'"$continuation|$lead_three$continuation|$lead_four$continuation$continuation)"
+  # Replace the longest valid prefix of an incomplete sequence as one unit.
+  local utf8_prefix=$'^([\302-\364]|'"$lead_three|$lead_four$continuation?)"
   printf '"'
-  for (( index=0; index<${#value}; index++ )); do
-    character="${value:index:1}"
+  while [[ -n "$value" ]]; do
+    character="${value:0:1}"
     case "$character" in
       '"' | \\) printf '\\%s' "$character" ;;
       [[:cntrl:]])
@@ -35,8 +41,22 @@ json_string() {
           printf '%s' "$escaped"
         fi
         ;;
+      [$'\200'-$'\377'])
+        if [[ "$value" =~ $utf8_sequence ]]; then
+          printf '%s' "${BASH_REMATCH[0]}"
+          value="${value:${#BASH_REMATCH[0]}}"
+          continue
+        fi
+        [[ "$strict" == false ]] || return 1
+        printf '\\ufffd'
+        if [[ "$value" =~ $utf8_prefix ]]; then
+          value="${value:${#BASH_REMATCH[0]}}"
+          continue
+        fi
+        ;;
       *) printf '%s' "$character" ;;
     esac
+    value="${value:1}"
   done
   printf '"'
 }
@@ -57,7 +77,12 @@ report_check() {
     error) check_has_error=true ;;
     *) printf 'Invalid check status: %s\n' "$status" >&2; exit 1 ;;
   esac
-  if [[ -n "$repair" ]]; then repair="$(json_string "$repair")"; else repair=null; fi
+  if [[ -z "$repair" ]]; then
+    repair=null
+  elif ! repair="$(json_string "$repair" true)"; then
+    repair=null
+    detail+=' The repair command contains an invalid UTF-8 path or argument. Use the diagnostics to perform the repair manually.'
+  fi
   check_records+=("{\"id\":\"$id\",\"layer\":\"$layer\",\"owner\":\"$owner\",\"status\":\"$status\",\"detail\":$(json_string "$detail"),\"repair\":$repair}")
 }
 
@@ -70,7 +95,7 @@ write_check_report() {
 finish_check_report() {
   local status="$1"
   trap - EXIT
-  if [[ "$check_complete" != true ]]; then
+  if [[ "$check_complete" != true || -z "${check_records[0]-}" ]]; then
     printf 'Could not produce an environment check report.\n' >&2
     exit 1
   fi
@@ -92,8 +117,12 @@ check_report_rows() {
   # shellcheck disable=SC2016
   chezmoi --config="$config" execute-template --with-stdin '
     {{- $report := mustFromJson .chezmoi.stdin -}}
+    {{- /* Preserve number tokens as strings in a second parse. The original
+           parse still distinguishes JSON numbers from strings. */ -}}
+    {{- $numberTokens := regexReplaceAll `"([^"\\]*(?:\\.[^"\\]*)*)"|(-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?)` .chezmoi.stdin `"${1}${2}"` | mustFromJson -}}
     {{- if not (and (kindIs "map" $report) (eq (len $report) 2)
-        (eq (mustToJson $report.schemaVersion) "1") (kindIs "slice" $report.checks) $report.checks) -}}
+        (eq (mustToJson $report.schemaVersion) "1") (eq $numberTokens.schemaVersion "1")
+        (kindIs "slice" $report.checks) $report.checks) -}}
       {{- fail "Invalid environment check report envelope" -}}
     {{- end -}}
     {{- range $record := $report.checks -}}
@@ -107,7 +136,12 @@ check_report_rows() {
           {{- fail "Invalid environment check record token" -}}
         {{- end -}}
       {{- end -}}
-      {{- printf "%s\t%s\t%s\t%s\t%s\n" $record.id $record.layer $record.owner $record.status
-          (regexFind "^(Agent CLI [^[:space:][:cntrl:]:]+:|chezmoi:)" $record.detail) -}}
+      {{- $subject := "" -}}
+      {{- if eq $record.id "agents.cli" -}}
+        {{- $subject = regexFind "^Agent CLI [^[:space:][:cntrl:]:]+:" $record.detail -}}
+      {{- else if or (eq $record.id "system.version") (eq $record.id "runtime.mise") -}}
+        {{- $subject = regexFind "^[a-z][a-z0-9 .-]*:" $record.detail -}}
+      {{- end -}}
+      {{- printf "%s\t%s\t%s\t%s\t%s\n" $record.id $record.layer $record.owner $record.status $subject -}}
     {{- end -}}'
 }

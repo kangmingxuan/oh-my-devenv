@@ -52,6 +52,7 @@ function Invoke-FixtureChezmoi {
 function Invoke-FixtureApply {
     param([switch]$Reapply)
 
+    if ($Mode -ceq 'smoke') { $exportsBeforeApply = Get-FixtureWinGetExportCount }
     $result = Invoke-FixtureChezmoi -Arguments @('apply', '--force') -AllowFailure -TimeoutSeconds 900
     Write-Host $result.Stdout
     Write-Host $result.Stderr
@@ -66,6 +67,10 @@ function Invoke-FixtureApply {
     if (-not $result.Stdout.Contains("  $nextLabel Open a new PowerShell session")) {
         throw 'The Windows check hook omitted its next steps.'
     }
+    if ($Mode -ceq 'smoke') {
+        $exportsAfterApply = Get-FixtureWinGetExportCount
+        Assert-FixtureWinGetExport -Before $exportsBeforeApply -After $exportsAfterApply -Phase 'apply'
+    }
     $check = Invoke-NativeCommand -Executable $pwsh -Arguments @(
         '-NoProfile', '-NonInteractive', '-File', (Join-Path $helpers 'omd.ps1'), '--config', $config, 'check', '--format', 'json'
     ) -AllowFailure -TimeoutSeconds 300
@@ -73,15 +78,22 @@ function Invoke-FixtureApply {
         Write-Host $check.Stderr
         throw "The standalone Windows check exited with code $($check.ExitCode)."
     }
+    if ($Mode -ceq 'smoke') {
+        Assert-FixtureWinGetExport -Before $exportsAfterApply -After (Get-FixtureWinGetExportCount) -Phase 'standalone check'
+    }
     $required = @('config.selection', 'managed.files', 'runtime.mise', 'shell.path', 'shell.profile',
         'shell.completions', 'shell.completion-probe', 'system.git-config', 'system.packages', 'system.ssh', 'system.version')
     if ($fixtureConfig.data.desktopBaseline) { $required += @('desktop.packages', 'desktop.assets') }
+    $enabledStacks = @(Get-KnownStack | Where-Object { $fixtureConfig.data.stacks[$_] })
+    $uvTools = @(Read-UvToolManifest -Path (Join-Path $source 'bootstrap/manifests/ecosystem/uv-tools.txt') -EnabledStacks $enabledStacks)
+    if ('go' -cin $enabledStacks -or $uvTools.Count) { $required += 'ecosystem.tools' }
     $catalog = Read-CheckCatalog -Path (Join-Path $source 'bootstrap/manifests/checks.tsv')
-    $script:fixtureCheckReport = Read-CheckReport -Document $check.Stdout -ExitCode $check.ExitCode -Catalog $catalog -Required $required
-    $chezmoiVersion = @($fixtureCheckReport.checks | Where-Object {
-        $_.id -ceq 'system.version' -and $_.status -ceq 'ok' -and $_.detail.StartsWith('chezmoi:', [StringComparison]::Ordinal)
-    })
-    if ($chezmoiVersion.Count -ne 1) { throw 'The standalone check omitted its chezmoi version probe.' }
+    $subject = @{
+        'system.version' = @('chezmoi:', 'git:', 'mise:', 'ssh:')
+        'runtime.mise' = @('mise ls --missing:', 'mise profile commands:')
+    }
+    $script:fixtureCheckReport = Read-CheckReport -Document $check.Stdout -ExitCode $check.ExitCode -Catalog $catalog `
+        -Required $required -RequiredSubject $subject
 }
 
 function Get-FixtureApplyPhase {
@@ -646,13 +658,24 @@ class Stub
     $env:PATH = "$shimDirectory;$(Join-Path $fixture 'runtime-bin');$($env:UV_TOOL_BIN_DIR);$env:PATH"
 }
 
-function Assert-FixtureWinGet {
+function Get-FixtureWinGetExportCount {
+    $path = $env:OH_MY_DEVENV_TEST_WINGET_LOG
+    if (-not [IO.File]::Exists($path)) { return 0 }
+    @([IO.File]::ReadAllLines($path) -ceq 'export').Count
+}
+
+function Assert-FixtureWinGetExport {
+    param([int]$Before, [int]$After, [string]$Phase)
+
+    if ($After - $Before -ne 1) {
+        throw "Expected one WinGet inventory export during $Phase."
+    }
+}
+
+function Assert-FixtureWinGetImport {
     $calls = Get-Content -LiteralPath $env:OH_MY_DEVENV_TEST_WINGET_LOG
     if (@($calls -ceq 'import').Count -ne 1) {
         throw 'Expected one WinGet import across the first apply and reapply.'
-    }
-    if (@($calls -ceq 'export').Count -ne 2) {
-        throw 'Expected one WinGet inventory export during each apply.'
     }
 }
 
@@ -1679,7 +1702,7 @@ $env:OH_MY_DEVENV_PROFILE_LOADED = '1'
                 throw "An unchanged apply rewrote '$($file.Path)'."
             }
         }
-        Assert-FixtureWinGet
+        Assert-FixtureWinGetImport
         Assert-FixturePathUnchanged
         $phase4Calls = @(Get-Content -LiteralPath (Join-Path $fixture 'phase4.log'))
         $manifestDirectory = Join-Path $source 'bootstrap/manifests/ecosystem'

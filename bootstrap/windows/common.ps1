@@ -389,11 +389,11 @@ function Invoke-NativeCommand {
     foreach ($argument in $Arguments) {
         $start.ArgumentList.Add($argument)
     }
-    foreach ($key in $Environment.Keys) {
-        if ($null -eq $Environment[$key]) {
-            [void]$start.Environment.Remove($key)
+    foreach ($entry in $Environment.GetEnumerator()) {
+        if ($null -eq $entry.Value) {
+            [void]$start.Environment.Remove($entry.Key)
         } else {
-            $start.Environment[$key] = $Environment[$key]
+            $start.Environment[$entry.Key] = $entry.Value
         }
     }
 

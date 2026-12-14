@@ -1,4 +1,3 @@
-#Requires -Version 7.6
 [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseDeclaredVarsMoreThanAssignments', '',
     Justification = 'Pester shares the catalog prepared in BeforeAll with the test cases.')]
 param()
@@ -26,6 +25,7 @@ Describe 'Windows check report' {
             ConvertTo-CheckRecord -Catalog $catalog -Id desktop.assets -Status skip -Detail 'Synthetic skip'
         )
         $document = ConvertTo-CheckReport -Checks $findings
+        $document | Should -Not -Match '[^\x00-\x7F]'
         $parsed = Read-CheckReport -Document $document -Catalog $catalog -ExitCode 1 -Required system.version
         $parsed.schemaVersion | Should -Be 1
         ($parsed.checks.status -join ',') | Should -BeExactly 'ok,warn,error,skip'
@@ -35,6 +35,43 @@ Describe 'Windows check report' {
         $parsed.checks[2].repair | Should -BeExactly $repair
         { Read-CheckReport -Document $document -Catalog $catalog -ExitCode 0 } | Should -Throw '*exit code*'
         { Read-CheckReport -Document "$document$document" -Catalog $catalog -ExitCode 1 } | Should -Throw '*'
+    }
+
+    It 'rejects malformed syntax, unsupported versions, and missing or duplicated healthy evidence' {
+        $required = @('system.version', 'runtime.mise', 'ecosystem.tools')
+        $subjects = @{
+            'system.version' = @('chezmoi:', 'git:', 'mise:', 'ssh:')
+            'runtime.mise' = @('mise ls --missing:', 'mise profile commands:')
+        }
+        $findings = @(
+            foreach ($entry in $subjects.GetEnumerator()) {
+                foreach ($subject in $entry.Value) {
+                    ConvertTo-CheckRecord -Catalog $catalog -Id $entry.Key -Status ok -Detail "$subject verified."
+                }
+            }
+            ConvertTo-CheckRecord -Catalog $catalog -Id ecosystem.tools -Status ok -Detail 'Fixture tools verified.'
+        )
+        $document = ConvertTo-CheckReport -Checks $findings
+        $validation = @{ Catalog = $catalog; ExitCode = 0; Required = $required; RequiredSubject = $subjects }
+        { Read-CheckReport @validation -Document $document } | Should -Not -Throw
+        foreach ($invalid in @("$document/* comment */", ($document -replace '\](?=[,}])', ',]'),
+            ($document.Replace('"schemaVersion":1', '"schemaVersion":1.0')))) {
+            { Read-CheckReport @validation -Document $invalid } | Should -Throw
+        }
+        $skip = ConvertTo-CheckRecord -Catalog $catalog -Id ecosystem.tools -Status skip -Detail 'Synthetic skip.'
+        $missingEcosystem = @($findings | Where-Object id -CNE ecosystem.tools)
+        $missingVersion = @($findings | Where-Object detail -CNE 'ssh: verified.')
+        $missingMise = @($findings | Where-Object detail -CNE 'mise ls --missing: verified.')
+        $duplicateSubject = $findings + ($findings | Where-Object detail -CEQ 'chezmoi: verified.')
+        foreach ($invalid in @(
+            (ConvertTo-CheckReport -Checks $missingEcosystem)
+            (ConvertTo-CheckReport -Checks ($findings + $skip))
+            (ConvertTo-CheckReport -Checks $missingVersion)
+            (ConvertTo-CheckReport -Checks $missingMise)
+            (ConvertTo-CheckReport -Checks $duplicateSubject)
+        )) {
+            { Read-CheckReport @validation -Document $invalid } | Should -Throw
+        }
     }
 
     It 'rejects unknown and Unix-only IDs' {
@@ -61,33 +98,59 @@ Describe 'Windows check report' {
             $fixtureEnvironment = [IO.Directory]::CreateDirectory((Join-Path $fixtureRoot 'dot_config/oh-my-devenv/powershell')).FullName
             $fixtureHome = [IO.Directory]::CreateDirectory((Join-Path $fixtureRoot 'destination')).FullName
             $checker = Join-Path $fixtureWindows 'check.ps1'
-            foreach ($file in 'check.ps1', 'check-report.ps1', 'common.ps1') {
+            foreach ($file in 'check.ps1', 'check-report.ps1', 'common.ps1', 'system-packages.ps1') {
                 [IO.File]::Copy((Join-Path $helpers $file), (Join-Path $fixtureWindows $file))
             }
             [IO.File]::Copy($manifest, (Join-Path $fixtureManifests 'checks.tsv'))
             [IO.File]::Copy((Join-Path $source 'dot_config/oh-my-devenv/powershell/environment.ps1'),
                 (Join-Path $fixtureEnvironment 'environment.ps1'))
-            foreach ($file in 'backup.ps1', 'profile.ps1', 'system-packages.ps1', 'desktop.ps1', 'git-version.ps1',
+            foreach ($file in 'backup.ps1', 'profile.ps1', 'desktop.ps1', 'git-version.ps1',
                 'user-path.ps1', 'mise.ps1', 'check-user-path.ps1', 'ecosystem.ps1', 'completions.ps1') {
                 [IO.File]::WriteAllText((Join-Path $fixtureWindows $file), '')
             }
             foreach ($file in 'init-cache.ps1', 'overlay-audit.ps1') {
                 [IO.File]::WriteAllText((Join-Path $fixtureEnvironment $file), '')
             }
+            $packageFixture = @{ Sources = @(@{
+                SourceDetails = @{
+                    Name = 'winget'; Type = 'Microsoft.PreIndexed.Package'; Identifier = 'Microsoft.Winget.Source_8wekyb3d8bbwe'
+                }
+                Packages = @(@{ PackageIdentifier = 'Example.System'; Scope = 'user' })
+            }) }
+            $systemDirectory = [IO.Directory]::CreateDirectory((Join-Path $fixtureManifests 'system')).FullName
+            $desktopDirectory = [IO.Directory]::CreateDirectory((Join-Path $fixtureManifests 'desktop')).FullName
+            $systemManifest = Join-Path $systemDirectory 'winget-packages.json'
+            [IO.File]::WriteAllText($systemManifest, (ConvertTo-Json -InputObject $packageFixture -Depth 6))
+            $packageFixture.Sources[0].Packages[0].PackageIdentifier = 'Example.Desktop'
+            [IO.File]::WriteAllText((Join-Path $desktopDirectory 'winget-packages.json'), (ConvertTo-Json -InputObject $packageFixture -Depth 6))
             [IO.File]::WriteAllText((Join-Path $fixtureWindows 'bootstrap-env.ps1'), @'
 function Get-BootstrapEnvironment {}
 function Read-LocalOverlay {
     if ($env:CHECK_FIXTURE_CASE -ceq 'warn') {
         @{ Id = 'fixture'; Location = 'fixture.env'; Match = 'exact'; Platform = 'windows'; Sensitivity = 'standard' }
+    } elseif ($env:CHECK_FIXTURE_CASE -ceq 'glob') {
+        @{ Id = 'fixture'; Location = '*.hook'; Match = 'glob'; Platform = 'windows'; Sensitivity = 'standard' }
     }
 }
 function Expand-LocalOverlayLocation { param($Location) $Location }
 function Get-OverlayFileAudit { @{ BroadGrant = $null } }
 function Test-LocalOverlayPlaceholderLine { param($Line) $Line.Contains('<fixture-value>') }
 function Get-CompletionLocalData { param($Destination) $Destination }
-function Get-OwnedInitCacheFile {}
-function Update-HookPath {}
-function Get-PathApplication { param($Name) @{ Source = $Name } }
+function Get-OwnedInitCacheFile {
+    if ($env:CHECK_FIXTURE_CASE -ceq 'cache-conflict') { throw 'Unsafe fixture cache path: private sentinel' }
+}
+function Update-HookPath {
+    if ($env:CHECK_FIXTURE_CASE -ceq 'managed-path') { $env:PATH = 'fixture managed Path' }
+}
+function Get-PathApplication {
+    param($Name)
+    if ($Name -ceq 'ssh' -and $env:CHECK_FIXTURE_CASE -ceq 'missing-ssh') { throw 'Unavailable executable: private sentinel' }
+    if ($Name -ceq 'chezmoi' -and $env:CHECK_FIXTURE_CASE -ceq 'managed-path' -and $env:PATH -cne 'fixture managed Path') {
+        throw 'Chezmoi is available on the managed Path only.'
+    }
+    @{ Source = $Name }
+}
+function Get-FileAttribute { param($Path) [IO.File]::GetAttributes($Path) }
 function Assert-EnabledStack {}
 function Confirm-GitVersion { 'git version fixture' }
 function Resolve-RegularFile {
@@ -110,30 +173,44 @@ function Confirm-ManagedProfile {
     $true
 }
 function Test-SshConfigRead { $true }
-function Confirm-WinGetPackage { Write-LogOk -Name 'WinGet' }
 function Invoke-GlobalMise { @{ Stdout = 'mise fixture' } }
 function Invoke-NativeCommand {
     param($Executable, $Arguments)
+    if ($Arguments[0] -ceq 'execute-template') { return @{ Stdout = $env:CHECK_FIXTURE_CONFIG } }
     if ($Arguments[0] -ceq 'var') { return @{ Stdout = Join-Path $env:CHECK_FIXTURE_HOME '.gitconfig' } }
+    if ($Executable -ceq 'winget.exe' -and $Arguments[0] -ceq 'export') {
+        [IO.File]::Copy($env:CHECK_FIXTURE_WINGET_MANIFEST, $Arguments[2])
+        [IO.File]::AppendAllText($env:CHECK_FIXTURE_WINGET_LOG, "export`n")
+        return @{ ExitCode = 0 }
+    }
     @{ Stdout = 'fixture version'; Stderr = '' }
 }
 '@)
             $fixtureConfig = Join-Path $fixtureRoot 'config.json'
             [IO.File]::WriteAllText($fixtureConfig, '{}')
             [IO.File]::WriteAllText((Join-Path $fixtureHome 'fixture.env'), 'FIXTURE=<fixture-value>')
+            foreach ($member in 'first hook.hook', 'first%20hook.hook') {
+                [IO.File]::WriteAllLines((Join-Path $fixtureHome $member), @('# fixture', 'FIXTURE=<fixture-value>'))
+            }
+            $exportLog = Join-Path $fixtureRoot 'winget.log'
             $pwsh = Join-Path $PSHOME 'pwsh.exe'
 
             function Invoke-CheckFixture {
-                param([string]$Case, [string]$Format = 'Json')
+                param([string]$Case, [string]$Format = 'Json', [string[]]$Additional)
                 $path = if ($Case -ceq 'missing') { Join-Path $fixtureRoot 'missing.json' } else { $fixtureConfig }
-                $arguments = @('-NoProfile', '-File', $checker, '-Config', $path, '-Destination', $fixtureHome,
-                    '-EffectiveSelection', '["","false"]')
+                $selection = if ($Case -ceq 'desktop-package') { '["","true"]' } else { '["","false"]' }
+                if ($Case -ceq 'invalid-selection') { $selection = '["",false]' }
+                $arguments = @('-NoProfile', '-File', $checker, '-Destination', $fixtureHome, '-EffectiveSelection', $selection)
+                if ($Case -cne 'managed-path') { $arguments += @('-Config', $path) }
                 if ($Case -cne 'error') {
                     $arguments += @('-ProfilePath', (Join-Path $fixtureHome 'profile.ps1'), '-RegistryPath', 'Fixture')
                 }
                 if ($Format) { $arguments += @('-Format', $Format) }
+                $arguments += $Additional
                 Invoke-NativeCommand -Executable $pwsh -Arguments $arguments -AllowFailure -Environment @{
                     CHECK_FIXTURE_CASE = $Case; CHECK_FIXTURE_HOME = $fixtureHome; NO_COLOR = '1'
+                    CHECK_FIXTURE_CONFIG = $fixtureConfig; CHECK_FIXTURE_WINGET_MANIFEST = $systemManifest
+                    CHECK_FIXTURE_WINGET_LOG = $exportLog
                 }
             }
         }
@@ -142,7 +219,7 @@ function Invoke-NativeCommand {
             $text = Invoke-CheckFixture -Case healthy -Format ''
             $text.ExitCode | Should -Be 0 -Because $text.Stderr
             $text.Stdout | Should -Match 'All checks passed\.'
-            foreach ($case in 'healthy', 'warn') {
+            foreach ($case in 'healthy', 'warn', 'managed-path') {
                 $result = Invoke-CheckFixture -Case $case
                 $result.ExitCode | Should -Be 0 -Because $result.Stderr
                 $result.Stderr | Should -Match 'All checks passed\.'
@@ -175,6 +252,53 @@ function Invoke-NativeCommand {
             $missing.ExitCode | Should -Be 1
             $missing.Stdout | Should -BeNullOrEmpty
             $missing.Stderr | Should -Match 'configuration is missing'
+            foreach ($misuse in @(
+                (Invoke-CheckFixture -Case invalid-selection)
+                (Invoke-CheckFixture -Case healthy -Additional @('-DesktopBaseline'))
+            )) {
+                $misuse.ExitCode | Should -Be 2
+                $misuse.Stdout | Should -BeNullOrEmpty
+                $misuse.Stderr | Should -Match '(Invalid effective|Use the effective) selection|Invalid effective preset selection'
+            }
+        }
+
+        It 'distinguishes two glob members with a placeholder on the same line' {
+            $result = Invoke-CheckFixture -Case glob
+            $result.ExitCode | Should -Be 0 -Because $result.Stderr
+            $report = Read-CheckReport -Document $result.Stdout -Catalog $catalog -ExitCode 0
+            $warnings = @($report.checks | Where-Object id -CEQ overlay.audit)
+            $warnings.Count | Should -Be 2
+            $warnings.detail | Should -Contain 'overlay fixture/first%20hook.hook: unresolved placeholder on line 2.'
+            $warnings.detail | Should -Contain 'overlay fixture/first%2520hook.hook: unresolved placeholder on line 2.'
+            $result.Stdout | Should -Not -Match 'fixture-value'
+        }
+
+        It 'reports a missing desktop registration under its own ID after one export' {
+            [IO.File]::WriteAllText($exportLog, '')
+            $result = Invoke-CheckFixture -Case desktop-package
+            $result.ExitCode | Should -Be 1 -Because $result.Stderr
+            $report = Read-CheckReport -Document $result.Stdout -Catalog $catalog -ExitCode 1
+            $findings = @($report.checks | Where-Object status -CEQ error)
+            $findings.Count | Should -Be 1
+            $findings[0].id | Should -BeExactly 'desktop.packages'
+            $findings[0].detail | Should -Match 'Example\.Desktop'
+            [IO.File]::ReadAllLines($exportLog).Count | Should -Be 1
+        }
+
+        It 'includes manual recovery for init-cache conflicts and missing OpenSSH' {
+            $cases = @{
+                'cache-conflict' = 'Move the reported conflicting path aside'
+                'missing-ssh' = 'Windows OpenSSH client is installed'
+            }
+            foreach ($case in $cases.GetEnumerator()) {
+                $result = Invoke-CheckFixture -Case $case.Key
+                $result.ExitCode | Should -Be 1 -Because $result.Stderr
+                $report = Read-CheckReport -Document $result.Stdout -Catalog $catalog -ExitCode 1
+                $finding = $report.checks | Where-Object status -CEQ error
+                $finding.detail | Should -Match $case.Value
+                $finding.repair | Should -Be $null
+                $result.Stdout | Should -Not -Match 'private sentinel'
+            }
         }
     }
 }

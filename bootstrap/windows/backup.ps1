@@ -5,7 +5,7 @@ function Get-ConfiguredScriptEnvironment {
     param([string]$Executable, [string]$Config)
     $arguments = @(if ($Config) { "--config=$Config" }) + @('dump-config', '--format=json')
     $effectiveConfig = Invoke-NativeCommand -Executable $Executable -Arguments $arguments
-    $scriptEnv = (ConvertFrom-Json -InputObject $effectiveConfig.Stdout -AsHashtable)['scriptEnv']
+    $scriptEnv = (ConvertFrom-Json -InputObject $effectiveConfig.Stdout -AsHashtable -DateKind String)['scriptEnv']
     if ($null -eq $scriptEnv) { return @{} }
     $scriptEnv
 }

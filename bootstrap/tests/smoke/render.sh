@@ -1818,8 +1818,9 @@ ci_probe_scripts="$ci_probe/bootstrap/scripts"
 ci_probe_bin="$ci_probe/bin"
 ci_probe_home="$ci_probe/home"
 mkdir -p "$ci_probe_scripts" "$ci_probe_bin" "$ci_probe_home"/{go,custom-go}/bin
-cp "$script_dir"/{ci-apply,check-report,common,go-path,install-agent-clis,local-overlays,stack-selection}.sh "$ci_probe_scripts/"
+cp "$script_dir"/{ci-apply,check-report,common,go-path,install-agent-clis,local-overlays,stack-selection,uv-tools}.sh "$ci_probe_scripts/"
 cp -R "$repo_root/bootstrap/manifests" "$ci_probe/bootstrap/"
+printf '%s\n' 'fixture-uv-tool' >"$ci_probe/bootstrap/manifests/ecosystem/uv-tools.txt"
 mkdir -p "$ci_probe/dot_local/share/oh-my-devenv"
 map_smoke_brew_prefixes "$xdg_resolver" "$ci_probe" >"$ci_probe/dot_local/share/oh-my-devenv/xdg.sh"
 printf '%s\n' $'fixture-core\thttps://installer.invalid/sh\thttps://installer.invalid/ps1\talways' \
@@ -1840,11 +1841,19 @@ check_format=json
 check_has_error=false
 check_records=()
 check_catalog="$(read_check_catalog "${0%/*}/../manifests/checks.tsv")"
-for id in config.selection system.packages managed.omd runtime.mise shell.assets shell.completions; do
+for id in config.selection system.packages managed.omd shell.assets shell.completions ecosystem.go ecosystem.uv; do
   if [[ "${CI_PROBE_BAD_REPORT:-}" != "$id" ]]; then report_check "$id" ok 'Synthetic required check.'; fi
 done
+if [[ "${CI_PROBE_BAD_REPORT:-}" == skipped-required ]]; then report_check ecosystem.uv skip 'Synthetic skipped probe.'; fi
+report_check runtime.mise ok 'mise toolchain: synthetic probe.'
+if [[ "${CI_PROBE_BAD_REPORT:-}" != missing-mise-current ]]; then report_check runtime.mise ok 'mise current: synthetic probe.'; fi
+if [[ "${CI_PROBE_BAD_REPORT:-}" == duplicate-mise ]]; then report_check runtime.mise ok 'mise current: duplicate probe.'; fi
 report_check system.version ok 'chezmoi: synthetic version probe.'
+if [[ "${CI_PROBE_BAD_REPORT:-}" != missing-git ]]; then report_check system.version ok 'git: synthetic version probe.'; fi
+report_check system.version ok 'mise: synthetic version probe.'
+if [[ "${CI_PROBE_BAD_REPORT:-}" == duplicate-version ]]; then report_check system.version warn 'chezmoi: duplicate version probe.'; fi
 if [[ "$CI_PROBE_DESKTOP" == true ]]; then
+  if [[ "${CI_PROBE_BAD_REPORT:-}" != missing-ghostty ]]; then report_check system.version ok 'ghostty: synthetic version probe.'; fi
   report_check desktop.packages ok 'Synthetic desktop packages.'
   report_check desktop.assets ok 'Synthetic desktop assets.'
 fi
@@ -1860,7 +1869,10 @@ if [[ -n "${CI_PROBE_AGENT_LOG:-}" ]]; then
     report_check agents.cli skip 'Agent CLI herdr-app: architecture is unsupported.'
   fi
 fi
-write_check_report
+case "${CI_PROBE_BAD_REPORT:-}" in
+  schema-*) write_check_report | sed "s/\"schemaVersion\":1/\"schemaVersion\":${CI_PROBE_BAD_REPORT#schema-}/" ;;
+  *) write_check_report ;;
+esac
 if [[ "${CI_PROBE_BAD_REPORT:-}" == exit ]]; then exit 1; fi
 EOF
 cat >"$ci_probe_scripts/uninstall.sh" <<'EOF'
@@ -1954,7 +1966,8 @@ expect_failure "$ci_probe/missing-ui.err" run_ci_agent_probe missing-ui true "$c
 assert_file_contains "$ci_probe/missing-ui.err" 'The standalone check did not confirm fixture-ui.'
 expect_failure "$ci_probe/missing-core.err" run_ci_agent_probe missing-core false "$ci_probe/agents-false.log" core
 assert_file_contains "$ci_probe/missing-core.err" 'The standalone check did not confirm fixture-core.'
-for bad_report in invalid exit managed.omd; do
+for bad_report in invalid exit managed.omd ecosystem.go ecosystem.uv skipped-required missing-mise-current duplicate-mise \
+    missing-git missing-ghostty duplicate-version schema-1.0 schema-1e0 schema-0.99999999999999999; do
   expect_failure "$ci_probe/$bad_report.err" run_ci_desktop_probe "$bad_report" "$desktop_hook_log" false "$bad_report"
 done
 expect_failure "$ci_probe/unexpected-agent.err" run_ci_agent_probe unexpected-agent false "$ci_probe/agents-true.log"
@@ -2028,7 +2041,7 @@ for fixture_command in brew mise; do
 done
 # shellcheck disable=SC2016
 env -i "${error_trap_env[@]}" OSTYPE=darwin HOMEBREW_FIXTURE_BIN="$homebrew_fixture_bin" \
-  /bin/bash -c 'set -euo pipefail; source "$1"; brew_command() { printf "%s/brew\n" "$HOMEBREW_FIXTURE_BIN"; }; export_tool_path; command -v brew; command -v mise' \
+  /bin/bash -c 'set -euo pipefail; source "$1"; oh_my_devenv_brew_command() { printf "%s/brew\n" "$HOMEBREW_FIXTURE_BIN"; }; export_tool_path; command -v brew; command -v mise' \
   _ "$script_dir/common.sh" >"$tmp_dir/homebrew-tool-path.out" \
   || fail_test "export_tool_path did not expose the resolved Homebrew bin directory"
 printf '%s/brew\n%s/mise\n' "$homebrew_fixture_bin" "$homebrew_fixture_bin" >"$tmp_dir/homebrew-tool-path.expected"
@@ -2036,11 +2049,11 @@ cmp -s "$tmp_dir/homebrew-tool-path.expected" "$tmp_dir/homebrew-tool-path.out" 
   || fail_test "export_tool_path resolved unexpected Homebrew tools: $(<"$tmp_dir/homebrew-tool-path.out")"
 # shellcheck disable=SC2016
 env -i "${error_trap_env[@]}" OSTYPE=darwin /bin/bash -c \
-  'set -euo pipefail; source "$1"; brew_command() { return 1; }; export_tool_path' \
+  'set -euo pipefail; source "$1"; oh_my_devenv_brew_command() { return 1; }; export_tool_path' \
   _ "$script_dir/common.sh" || fail_test "export_tool_path must succeed when Homebrew is absent"
 # shellcheck disable=SC2016
 env -i "${error_trap_env[@]}" OSTYPE=linux HOMEBREW_FIXTURE_BIN="$homebrew_fixture_bin" \
-  /bin/bash -c 'set -euo pipefail; source "$1"; brew_command() { printf "%s/brew\n" "$HOMEBREW_FIXTURE_BIN"; }; export_tool_path; [[ "$PATH" == "$HOME/.local/bin:$(oh_my_devenv_mise_shims_dir):/usr/bin:/bin" ]]' \
+  /bin/bash -c 'set -euo pipefail; source "$1"; oh_my_devenv_brew_command() { printf "%s/brew\n" "$HOMEBREW_FIXTURE_BIN"; }; export_tool_path; [[ "$PATH" == "$HOME/.local/bin:$(oh_my_devenv_mise_shims_dir):/usr/bin:/bin" ]]' \
   _ "$script_dir/common.sh" || fail_test "export_tool_path changed Linux PATH construction"
 
 desktop_disabled_override="{\"desktopBaseline\":false,\"stacks\":$full_stacks_json}"

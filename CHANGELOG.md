@@ -15,9 +15,16 @@ versioning and release policy lives in
 ### Changed
 
 - `omd check` applies the selected chezmoi configuration's `[scriptEnv]` like
-  Hook 60. The text check remains the default.
-- The Windows agent helper hash changes. Hook 51 runs once on the next apply
-  when the agents stack is enabled and keeps its existing launcher checks.
+  Hook 60. On Windows it checks the configured destination and prints a
+  targeted init command if the saved selection is invalid. The text check
+  remains the default.
+- On Unix the checker reports a missing managed mise config before inspecting
+  the configured toolchain.
+- The shared Windows helper hash changes. Hooks 20, 22, 30, 40, 50, and 51
+  rerun once on the next apply when their respective features are enabled.
+- Shared Unix tool lookup changes the hashes for Hooks 20, 22, 25, 30, 40,
+  50, and 51. These hooks rerun once on the next apply when their respective
+  features are enabled.
 
 ## [0.16.0] - 2026-12-14
 

@@ -24,11 +24,12 @@ Describe 'omd' {
         [IO.File]::Copy((Join-Path $source 'bootstrap/windows/omd.ps1'), $dispatcher, $true)
         [IO.File]::Copy((Join-Path $source 'bootstrap/windows/overlay-import.ps1'), (Join-Path $checkout 'bootstrap/windows/overlay-import.ps1'), $true)
         [IO.File]::Copy((Join-Path $source 'bootstrap/windows/backup.ps1'), (Join-Path $checkout 'bootstrap/windows/backup.ps1'), $true)
+        [IO.File]::Copy((Join-Path $source 'bootstrap/windows/common.ps1'), (Join-Path $checkout 'bootstrap/windows/common.ps1'), $true)
         [IO.File]::Copy((Join-Path $source '.chezmoitemplates/check-selection'), (Join-Path $checkout '.chezmoitemplates/check-selection'), $true)
         # Test update's dirty check on other tracked files while using the worktree dispatcher.
         $null = Invoke-NativeCommand -Executable $git -Arguments @(
             '-C', $checkout, 'update-index', '--assume-unchanged', 'bootstrap/windows/omd.ps1',
-            'bootstrap/windows/overlay-import.ps1', 'bootstrap/windows/backup.ps1')
+            'bootstrap/windows/overlay-import.ps1', 'bootstrap/windows/backup.ps1', 'bootstrap/windows/common.ps1')
         $launcherPath = Join-Path $source 'dot_local/bin/omd.ps1'
         $environmentHelper = Join-Path $homeDirectory '.config/oh-my-devenv/powershell/environment.ps1'
         [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($environmentHelper))
@@ -418,6 +419,10 @@ exit 0
             OH_MY_DEVENV_WINDOWS_PATH_STATE = 'C:\fixture path\state.json'
             OH_MY_DEVENV_WINDOWS_PROBE_BIN = 'C:\fixture probe'
             CHECK_FIXTURE_EMPTY = ''
+            CHECK_FIXTURE_DATE = '2026-12-14T09:00:00Z'
+            Keys = 'fixture keys'
+            Count = 'fixture count'
+            Values = 'fixture values'
             CHECK_FIXTURE_VALUE = "quoted '"" 日本語`nsecond line"
         }
         [IO.File]::WriteAllText($parityConfig, (ConvertTo-Json -Depth 5 -InputObject @{
@@ -446,16 +451,24 @@ $bound = ($PSBoundParameters.Keys | Sort-Object) -join ','
     probeBin = $env:OH_MY_DEVENV_WINDOWS_PROBE_BIN
     empty = $env:CHECK_FIXTURE_EMPTY
     fixture = $env:CHECK_FIXTURE_VALUE
+    date = $env:CHECK_FIXTURE_DATE
+    keys = $env:Keys
+    count = $env:Count
+    values = $env:Values
+    path = $env:PATH
     exitCode = 19
 } | ConvertTo-Json -Compress
 exit 19
 '@
         [IO.File]::WriteAllText((Join-Path $parityHelpers 'check.ps1'), $stub)
         [IO.File]::WriteAllText($target, $stub)
+        $managedChezMoi = Join-Path ([IO.Directory]::CreateDirectory((Join-Path $homeDirectory '.local/bin')).FullName) 'chezmoi.exe'
         try {
             $environment = $testEnvironment.Clone()
-            foreach ($name in $fixtureScriptEnv.Keys) { $environment[$name] = 'inherited' }
+            foreach ($entry in $fixtureScriptEnv.GetEnumerator()) { $environment[$entry.Key] = 'inherited' }
             $chezmoi = (Get-PathApplication -Name chezmoi).Source
+            [IO.File]::Copy($chezmoi, $managedChezMoi, $true)
+            $environment['PATH'] = Join-Path $TestDrive 'empty caller path'
             $hook = Invoke-NativeCommand -Executable $chezmoi -Environment $environment -AllowFailure -Arguments @(
                 "--config=$parityConfig", "--source=$paritySource", 'apply', '--include=scripts'
             )
@@ -464,16 +477,39 @@ exit 19
             $hook.Stderr | Should -Match 'exit status 19'
             $direct.ExitCode | Should -Be 19 -Because $direct.Stderr
             $direct.Stdout.Trim() | Should -BeExactly $hook.Stdout.Trim()
-            $inputs = ConvertFrom-Json -InputObject $direct.Stdout -AsHashtable
+            $inputs = ConvertFrom-Json -InputObject $direct.Stdout -AsHashtable -DateKind String
             $inputs.bound | Should -BeExactly 'Config,Destination,EffectiveSelection'
             $inputs.profile | Should -BeExactly $fixtureScriptEnv.OH_MY_DEVENV_WINDOWS_PROFILE_PATH
             $inputs.registry | Should -BeExactly $fixtureScriptEnv.OH_MY_DEVENV_WINDOWS_PATH_REGISTRY
             $inputs.probeBin | Should -BeExactly $fixtureScriptEnv.OH_MY_DEVENV_WINDOWS_PROBE_BIN
             $inputs.fixture | Should -BeExactly $fixtureScriptEnv.CHECK_FIXTURE_VALUE
-            $inputs.empty | Should -BeExactly ''
+            $inputs['empty'] | Should -BeNullOrEmpty
+            $inputs['date'] | Should -BeExactly $fixtureScriptEnv['CHECK_FIXTURE_DATE']
+            foreach ($name in 'Keys', 'Count', 'Values') {
+                $inputs[$name.ToLowerInvariant()] | Should -BeExactly $fixtureScriptEnv[$name]
+            }
+            $inputs['path'] | Should -Not -Match ([regex]::Escape([IO.Path]::GetDirectoryName($managedChezMoi)))
         } finally {
             [IO.File]::WriteAllBytes($target, $original)
+            [IO.File]::Delete($managedChezMoi)
         }
+    }
+
+    It 'prints targeted init recovery for invalid saved selection in text mode' {
+        $invalidConfig = Join-Path $TestDrive 'invalid desktop config.json'
+        [IO.File]::WriteAllText($invalidConfig, (ConvertTo-Json -Depth 4 -InputObject @{
+            sourceDir = $checkout; destDir = $homeDirectory
+            data = @{ desktopBaseline = 'invalid'; stacks = $stacks }
+        }))
+        $text = Invoke-TestOmd -Command @('--config', $invalidConfig, 'check')
+        $text.ExitCode | Should -Be 1
+        $text.Stderr | Should -Match 'boolean desktopBaseline'
+        ($text.Stdout + $text.Stderr) | Should -Match 'Checks failed\.'
+        ($text.Stdout + $text.Stderr) | Should -Match ("chezmoi init .*" + [regex]::Escape("--config=$invalidConfig"))
+        $json = Invoke-TestOmd -Command @('--config', $invalidConfig, 'check', '--format', 'json')
+        $json.ExitCode | Should -Be 1
+        $json.Stdout | Should -BeNullOrEmpty
+        $json.Stderr | Should -Match 'boolean desktopBaseline'
     }
 
     It 'rejects preview and confirmation for an alternate configured destination before delegation' {

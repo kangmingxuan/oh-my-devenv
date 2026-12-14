@@ -25,9 +25,10 @@ test_omd() (
   git -C "$omd_source" update-ref refs/remotes/origin/omd-fixture HEAD
   git -C "$omd_source" branch --set-upstream-to=origin/omd-fixture >/dev/null
   cp "$repo_root/bootstrap/scripts/omd.sh" "$omd_source/bootstrap/scripts/"
+  cp "$repo_root/dot_local/share/oh-my-devenv/xdg.sh" "$omd_source/dot_local/share/oh-my-devenv/"
   # The fixture uses the worktree dispatcher. Test update's dirty check with
   # changes to other tracked files, without staging the dispatcher.
-  git -C "$omd_source" update-index --assume-unchanged bootstrap/scripts/omd.sh
+  git -C "$omd_source" update-index --assume-unchanged bootstrap/scripts/omd.sh dot_local/share/oh-my-devenv/xdg.sh
   mkdir -p "$omd_source/dot_local/bin"
   cp "$repo_root"/dot_local/bin/* "$omd_source/dot_local/bin/"
   {
@@ -179,12 +180,14 @@ STUB
   omd_expect 19 check
 
   parity_source="$omd_fixture/check fixture"
-  mkdir -p "$parity_source/.chezmoitemplates" "$parity_source/bootstrap/scripts" "$parity_source/bootstrap/manifests"
+  mkdir -p "$parity_source/.chezmoitemplates" "$parity_source/bootstrap/scripts" "$parity_source/bootstrap/manifests" \
+    "$parity_source/dot_local/share/oh-my-devenv"
   cp "$repo_root/.chezmoiscripts/run_after_60-check.sh.tmpl" "$parity_source/"
   cp "$repo_root/.chezmoitemplates/"{enabled-stacks,desktop-baseline,stack-enabled,known-stacks,stack-inventory,shell-literal} \
     "$parity_source/.chezmoitemplates/"
   cp "$repo_root/bootstrap/manifests/stacks.txt" "$parity_source/bootstrap/manifests/"
   cp "$repo_root/bootstrap/scripts/"{check,omd}.sh "$parity_source/bootstrap/scripts/"
+  cp "$repo_root/dot_local/share/oh-my-devenv/xdg.sh" "$parity_source/dot_local/share/oh-my-devenv/"
   parity_config="$omd_fixture/check.toml"
   cp "$omd_config" "$parity_config"
   printf '\n[scriptEnv]\nXDG_CONFIG_HOME = "%s"\n' "$omd_fixture/unsupported config" >>"$parity_config"
@@ -225,6 +228,31 @@ STUB
   [[ "$hook_exit" == 1 && "$standalone_exit" == 19 ]] || fail_test 'Checker fixture exit did not reach both callers'
   assert_file_contains "$omd_fixture/hook.err" 'exit status 19'
   cmp "$omd_fixture/hook.out" "$omd_fixture/standalone.out" || fail_test 'Checker inputs differ with scriptEnv'
+  [[ "$(tail -1 "$omd_fixture/standalone.out")" == "''" ]] || fail_test 'Unix checker did not receive the empty value'
+
+  cat >"$parity_source/bootstrap/scripts/check.sh" <<'STUB'
+#!/bin/bash
+printf '%s\n' "$PATH" "$@"
+STUB
+  cp "$omd_config" "$parity_config"
+  mkdir -p "$omd_fixture/no-bash"
+  printf '\n[scriptEnv]\nPATH = "%s"\n' "$omd_fixture/no-bash" >>"$parity_config"
+  # No launcher prepends the managed directory. The checker sees the configured PATH.
+  PATH=/usr/bin:/bin omd_env "$BASH" "$parity_source/bootstrap/scripts/omd.sh" --config "$parity_config" check --format json \
+    >"$omd_fixture/standalone.out" 2>"$omd_fixture/standalone.err"
+  [[ "$(<"$omd_fixture/standalone.out")" == "$omd_fixture/no-bash"$'\n--format\njson\n'"$parity_config" ]] ||
+    fail_test 'Managed chezmoi lookup or absolute Bash launch changed the checker inputs'
+  printf '#!/bin/sh\nexit 87\n' >"$omd_fixture/no-bash/bash"
+  chmod +x "$omd_fixture/no-bash/bash"
+  PATH=/usr/bin:/bin omd_env "$BASH" "$parity_source/bootstrap/scripts/omd.sh" --config "$parity_config" check --format json \
+    >"$omd_fixture/standalone.out" 2>"$omd_fixture/standalone.err"
+  assert_file_contains "$omd_fixture/standalone.out" "$omd_fixture/no-bash"
+  rm "$parity_source/bootstrap/scripts/check.sh"
+  standalone_exit=0
+  PATH=/usr/bin:/bin omd_env "$BASH" "$parity_source/bootstrap/scripts/omd.sh" --config "$parity_config" check --format json \
+    >"$omd_fixture/standalone.out" 2>"$omd_fixture/standalone.err" || standalone_exit=$?
+  [[ "$standalone_exit" == 1 && ! -s "$omd_fixture/standalone.out" ]] || fail_test 'JSON launcher failure violated the stream or exit contract'
+  assert_file_contains "$omd_fixture/standalone.err" 'Could not launch the environment checker.'
 
   # Use a synthetic inventory to verify that both paths and example names follow its rows.
   manifest="$omd_source/bootstrap/manifests/local-overlays.tsv"

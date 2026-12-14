@@ -578,11 +578,30 @@ case "${1:-}" in
     if [[ $# -ne 0 && ( $# -ne 2 || "$1" != --format || "$2" != json ) ]]; then
       usage_error 'Expected check [--format json].'
     fi
-    resolve_chezmoi
+    # Use the checker's tool lookup without changing its inherited PATH.
+    chezmoi_bin="$(
+      # shellcheck source=../../dot_local/share/oh-my-devenv/xdg.sh
+      source "$repo_root/dot_local/share/oh-my-devenv/xdg.sh" || exit 1
+      oh_my_devenv_setup_xdg_data_home
+      # Keep the lookup Path local to this command.
+      # shellcheck disable=SC2031
+      PATH="$(oh_my_devenv_managed_tool_path):$PATH" resolve_chezmoi
+      printf '%s\n' "$chezmoi_bin"
+    )" || exit 1
     read_script_environment || fail 'Could not read the chezmoi script environment.'
-    config_path="$("$chezmoi_bin" ${config_args[@]+"${config_args[@]}"} execute-template '{{ .chezmoi.configFile }}')" || exit 1
-    exec env -- "CHEZMOI_EXECUTABLE=$chezmoi_bin" ${script_env[@]+"${script_env[@]}"} \
-      bash "$omd_script_dir/check.sh" "$@" "$config_path"
+    config_path="$("$chezmoi_bin" ${config_args[@]+"${config_args[@]}"} execute-template '{{ .chezmoi.configFile }}')" ||
+      fail 'Could not resolve the chezmoi configuration.'
+    checker="$omd_script_dir/check.sh"
+    if [[ $# -eq 0 ]]; then
+      exec env -- "CHEZMOI_EXECUTABLE=$chezmoi_bin" ${script_env[@]+"${script_env[@]}"} "$BASH" "$checker" "$config_path"
+    fi
+    check_exit=0
+    env -- "CHEZMOI_EXECUTABLE=$chezmoi_bin" ${script_env[@]+"${script_env[@]}"} \
+      "$BASH" "$checker" "$@" "$config_path" || check_exit=$?
+    case "$check_exit" in
+      126 | 127) fail 'Could not launch the environment checker.' ;;
+      *) exit "$check_exit" ;;
+    esac
     ;;
   overlay)
     # Keep the inventory array in script scope on Bash 3.2.

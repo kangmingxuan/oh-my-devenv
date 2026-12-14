@@ -87,6 +87,17 @@ oh_my_devenv_brew_command() {
   done
 }
 
+# Print the managed tool directories in bootstrap lookup order.
+# Call after resolving XDG_DATA_HOME.
+oh_my_devenv_managed_tool_path() {
+  local tool_path brew_bin=""
+  tool_path="$HOME/.local/bin:$(oh_my_devenv_mise_shims_dir)"
+  if [[ "${OSTYPE:-}" == darwin* ]] && brew_bin="$(oh_my_devenv_brew_command)"; then
+    tool_path="$tool_path:$(dirname "$brew_bin")"
+  fi
+  printf '%s\n' "$tool_path"
+}
+
 oh_my_devenv_source_env_file() {
   local env_file="$1"
   local expected_xdg_config_home="$XDG_CONFIG_HOME"

@@ -33,6 +33,8 @@ source "$script_dir/common.sh"
 source "$script_dir/stack-selection.sh"
 # shellcheck source=bootstrap/scripts/check-report.sh
 source "$script_dir/check-report.sh"
+# shellcheck source=bootstrap/scripts/uv-tools.sh
+source "$script_dir/uv-tools.sh"
 
 work_dir="$(mktemp -d)"
 default_config_root="$HOME/.config"
@@ -56,6 +58,7 @@ assert_hooks_ran() {
 
 assert_healthy_check() {
   local required='config.selection system.packages managed.omd runtime.mise shell.assets shell.completions system.version'
+  local versions='chezmoi: git: mise:'
   if ! bash "$script_dir/omd.sh" --config "$config_file" check --format json >"$work_dir/check.json"; then
     log_error 'The standalone environment check failed after apply.'
     return 1
@@ -64,18 +67,31 @@ assert_healthy_check() {
     log_error 'The standalone environment check did not return a valid report.'
     return 1
   fi
-  if [[ "$desktop_baseline" == true ]]; then required+=' desktop.packages desktop.assets'; fi
-  if ! awk -F '\t' -v required="$required" '
+  if [[ "$desktop_baseline" == true ]]; then
+    required+=' desktop.packages desktop.assets'
+    versions+=' ghostty:'
+  fi
+  if [[ " $configured_stacks " == *' go '* ]]; then required+=' ecosystem.go'; fi
+  if [[ -n "$selected_uv_tools" ]]; then required+=' ecosystem.uv'; fi
+  if ! awk -F '\t' -v required="$required" -v versions="$versions" '
+      BEGIN {
+        count = split(required, ids, " ")
+        for (i = 1; i <= count; i++) required_id[ids[i]] = 1
+        version_count = split(versions, version_subjects, " ")
+      }
       NR == FNR {
         if ($4 == "unix" || $4 == "both") metadata[$1] = $2 FS $3
         next
       }
       !($1 in metadata) || metadata[$1] != $2 FS $3 || $4 !~ /^(ok|warn|skip)$/ { exit 1 }
-      $4 == "ok" { verified[$1] = 1; if ($1 == "system.version" && $5 == "chezmoi:") chezmoi = 1 }
+      $4 == "skip" && ($1 in required_id) { exit 1 }
+      $1 ~ /^(system.version|runtime.mise)$/ && !$5 { exit 1 }
+      $5 && seen[$1, $5]++ { exit 1 }
+      $4 == "ok" { verified[$1] = 1; verified_subject[$1, $5] = 1 }
       END {
-        count = split(required, ids, " ")
         for (i = 1; i <= count; i++) if (!verified[ids[i]]) exit 1
-        if (!chezmoi) exit 1
+        for (i = 1; i <= version_count; i++) if (!verified_subject["system.version", version_subjects[i]]) exit 1
+        if (!verified_subject["runtime.mise", "mise toolchain:"] || !verified_subject["runtime.mise", "mise current:"]) exit 1
       }
     ' "$work_dir/check-catalog.tsv" "$work_dir/check.tsv"; then
     log_error 'The standalone environment check omitted required evidence or returned an invalid finding.'
@@ -126,12 +142,14 @@ if [[ "$minimal" == true ]]; then
 else
   step "Render the chezmoi config at its default location"
   known_stacks="$(read_known_stacks)"
+  configured_stacks=''
   mkdir -p "$(dirname "$config_file")"
   {
     printf 'name = "CI Runner"\nemail = "ci@example.com"\ndesktopBaseline = %s\n[stacks]\n' "$desktop_baseline"
     for stack in $known_stacks; do
       value=true
       if [[ "$stack" == agents ]]; then value="$agents"; fi
+      if [[ "$value" == true ]]; then configured_stacks="${configured_stacks:+$configured_stacks }$stack"; fi
       printf '%s = %s\n' "$stack" "$value"
     done
   } >"$work_dir/data.toml"
@@ -140,6 +158,7 @@ else
     --override-data-file "$work_dir/data.toml" \
     --file "$repo_root/.chezmoi.toml.tmpl" >"$config_file"
 fi
+selected_uv_tools="$(read_uv_tool_requirements "$repo_root/bootstrap/manifests/ecosystem/uv-tools.txt" "$configured_stacks")"
 
 read_check_catalog "$repo_root/bootstrap/manifests/checks.tsv" >"$work_dir/check-catalog.tsv"
 

@@ -1487,6 +1487,27 @@ Describe 'Managed file listing' {
         { Invoke-NativeCommand -Executable $listing.Executable -Arguments $arguments -TimeoutSeconds 1 } |
             Should -Throw '*did not finish within 1 seconds*'
     }
+
+    It 'applies collision-safe environment entries and removes null overrides' {
+        $original = $env:OMD_TEST_REMOVE
+        $env:OMD_TEST_REMOVE = 'inherited'
+        try {
+            $command = '[Console]::WriteLine((@{ keys = $env:Keys; count = $env:Count; values = $env:Values; date = $env:OMD_TEST_DATE; removed = $env:OMD_TEST_REMOVE } | ConvertTo-Json -Compress))'
+            $overrides = @{
+                Keys = 'key'; Count = 'count'; Values = 'value'
+                OMD_TEST_DATE = '2026-12-14T09:00:00Z'; OMD_TEST_REMOVE = $null
+            }
+            $result = Invoke-NativeCommand -Executable $listing.Executable -Arguments @('-NoProfile', '-Command', $command) -Environment $overrides
+            $child = ConvertFrom-Json -InputObject $result.Stdout -AsHashtable -DateKind String
+            $child['keys'] | Should -BeExactly 'key'
+            $child['count'] | Should -BeExactly 'count'
+            $child['values'] | Should -BeExactly 'value'
+            $child['date'] | Should -BeExactly '2026-12-14T09:00:00Z'
+            $child['removed'] | Should -Be $null
+        } finally {
+            $env:OMD_TEST_REMOVE = $original
+        }
+    }
 }
 
 Describe 'Lazy native completions' {

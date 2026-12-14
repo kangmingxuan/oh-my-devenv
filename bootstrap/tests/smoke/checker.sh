@@ -379,7 +379,7 @@ smoke_phase "Checking Unix JSON report encoding and streams..."
 # Report state is initialized and consumed within this serializer fixture.
 # shellcheck disable=SC2030,SC2031
 (
-  # shellcheck source=bootstrap/scripts/check-report.sh
+  # shellcheck source=check-report.sh
   source "$script_dir/check-report.sh"
   check_format=json
   check_has_error=false
@@ -403,11 +403,20 @@ smoke_phase "Checking Unix JSON report encoding and streams..."
   check_report_rows "$check_config" <"$check_root/synthetic.json" >"$check_root/synthetic.tsv"
   [[ "$(cut -f4 "$check_root/synthetic.tsv")" == $'ok\nwarn\nerror\nskip' ]] ||
     fail_test 'Synthetic JSON report did not retain each status'
+  check_records=()
+  report_check overlay.audit warn $'caf\xe9 and \xe2\x82 truncated, valid 日本語'
+  report_check managed.omd error 'Fixture error.' $'chmod 600 /fixture/caf\xe9'
+  write_check_report >"$check_root/invalid-bytes.json"
+  assert_file_contains "$check_root/invalid-bytes.json" 'caf\ufffd and \ufffd truncated, valid 日本語'
+  assert_file_contains "$check_root/invalid-bytes.json" 'perform the repair manually.'
+  [[ "$(chezmoi --config="$check_config" execute-template --with-stdin \
+    '{{ (index (mustFromJson .chezmoi.stdin).checks 1).repair | mustToJson }}' <"$check_root/invalid-bytes.json")" == null ]] ||
+    fail_test 'An invalid UTF-8 repair was not replaced with null'
   if (report_check unknown.id ok 'Unexpected') 2>"$check_root/unknown.err"; then fail_test 'Unknown check ID was accepted'; fi
 ) || fail_test 'Unix JSON report serializer fixture failed'
 
 (
-  # shellcheck source=bootstrap/scripts/check-report.sh
+  # shellcheck source=check-report.sh
   source "$script_dir/check-report.sh"
   catalog="$check_root/bootstrap/manifests/checks.tsv"
   for bad_row in $'system.version\tsystem\tbaseline\tboth' $'system.invalid\tsystem\tunknown\tboth' \
@@ -419,7 +428,7 @@ smoke_phase "Checking Unix JSON report encoding and streams..."
 
 check_json="$check_root/check.json"
 check_stderr="$check_root/check.stderr"
-# shellcheck source=bootstrap/scripts/check-report.sh
+# shellcheck source=check-report.sh
 source "$script_dir/check-report.sh"
 run_json_check() {
   run_check_fixture "$darwin_chezmoi_data" bash "$check_root/bootstrap/scripts/check.sh" \
@@ -439,26 +448,35 @@ validate_check_fixture_rows || fail_test 'Healthy checker report did not match t
 if grep -Fq $'\terror\t' "$check_root/check.tsv"; then fail_test 'Healthy JSON report has an error'; fi
 assert_file_contains "$check_stderr" 'All checks passed.'
 assert_file_not_contains "$check_json" 'All checks passed.'
-assert_file_contains "$check_root/check.tsv" $'overlay.audit\toverlay\tuser\tskip'
-assert_file_contains "$check_root/check.tsv" $'agents.cli\tagents\tuser\tok\tAgent CLI fixture-core:'
+cut -f1,4,5 "$check_root/check.tsv" >"$check_root/check-subjects.tsv"
+assert_file_contains "$check_root/check-subjects.tsv" $'overlay.audit\tskip\t'
+assert_file_contains "$check_root/check-subjects.tsv" $'agents.cli\tok\tAgent CLI fixture-core:'
 
 overlay_catalog="$check_root/bootstrap/manifests/local-overlays.tsv"
 cp "$overlay_catalog" "$check_root/local-overlays.original"
-printf '%s\n' $'report_fixture\treport-fixture.example\t$HOME/.fixture-report-env\texact\tunix\tstandard' >>"$overlay_catalog"
-json_overlay="$check_root/home/.fixture-report-env"
-printf 'FIXTURE=<secret-sentinel>\n' >"$json_overlay"
+printf '%s\n' $'report_fixture\treport-fixture.example\t$HOME/.fixture-report/*.env\tglob\tunix\tstandard' >>"$overlay_catalog"
+json_overlay="$check_root/home/.fixture-report"
+mkdir "$json_overlay"
+for member in 'first hook.env' 'first%20hook.env'; do
+  printf '# fixture\nFIXTURE=<secret-sentinel>\n' >"$json_overlay/$member"
+done
 run_json_check "$check_config"
 validate_check_fixture_rows || fail_test 'Warning report did not match the catalog'
-assert_file_contains "$check_root/check.tsv" $'overlay.audit\toverlay\tuser\twarn'
+cut -f1,4 "$check_root/check.tsv" >"$check_root/check-status.tsv"
+assert_file_contains "$check_root/check-status.tsv" $'overlay.audit\twarn'
+assert_file_contains "$check_json" 'Overlay report_fixture/first%20hook.env: unresolved placeholder on line 2.'
+assert_file_contains "$check_json" 'Overlay report_fixture/first%2520hook.env: unresolved placeholder on line 2.'
 assert_file_not_contains "$check_json" '<secret-sentinel>'
-rm "$json_overlay"
+rm "$json_overlay/"*.env
+rmdir "$json_overlay"
 mv "$check_root/local-overlays.original" "$overlay_catalog"
 
 json_exit=0
 FAIL_CHECK=agent run_json_check "$check_config" || json_exit=$?
 [[ "$json_exit" == 1 ]] || fail_test "A failed JSON agent probe returned $json_exit"
 validate_check_fixture_rows || fail_test 'Failed report did not match the catalog'
-assert_file_contains "$check_root/check.tsv" $'agents.cli\tagents\tuser\terror\tAgent CLI fixture-core:'
+cut -f1,4,5 "$check_root/check.tsv" >"$check_root/check-subjects.tsv"
+assert_file_contains "$check_root/check-subjects.tsv" $'agents.cli\terror\tAgent CLI fixture-core:'
 assert_file_contains "$check_stderr" 'failed with exit 29'
 for json_case in usage unavailable; do
   json_exit=0
@@ -653,6 +671,12 @@ if FAIL_CHECK=assets run_check_fixture "$supported_linux_chezmoi_data" bash "$ch
 fi
 printf -v repair '%q apply %q %q' "$check_stub_bin/chezmoi" "--source=$check_root" "--config=$check_config"
 assert_checker_repair "$check_log" 1 "$repair"
+json_exit=0
+FAIL_CHECK=assets run_json_check "$check_config" "$full_stacks" true || json_exit=$?
+[[ "$json_exit" == 1 ]] || fail_test 'Missing managed assets did not fail the JSON checker'
+mise_asset_repair="$(chezmoi --config="$check_config" execute-template --with-stdin \
+  '{{ range (mustFromJson .chezmoi.stdin).checks }}{{ if hasPrefix "mise toolchain:" .detail }}{{ .repair }}{{ end }}{{ end }}' <"$check_json")"
+[[ "$mise_asset_repair" == "$repair" ]] || fail_test 'Missing managed mise config did not report a targeted apply'
 printf -v repair 'bash %q %q' "$check_root/bootstrap/scripts/install-oh-my-zsh-assets.sh" \
   "$check_root/bootstrap/manifests/shell/oh-my-zsh-plugins.txt"
 assert_checker_repair "$check_log" 2 "$repair"
@@ -711,6 +735,11 @@ printf '# incomplete local directory\n' >"$check_omz_dir/local"
 check_log="$check_root/incomplete-omz.log"
 expect_completed_check_failure "$check_log" '1 failed check'
 assert_file_contains "$check_log" "Move '$check_omz_dir' aside, then run"
+json_exit=0
+run_json_check "$check_config" || json_exit=$?
+[[ "$json_exit" == 1 ]] || fail_test 'Conflicting Oh My Zsh directory did not fail the JSON checker'
+assert_file_contains "$check_json" 'move the conflicting directory aside'
+assert_file_contains "$check_json" '"detail":"Oh My Zsh assets: move the conflicting directory aside, then rerun chezmoi apply to reinstall the managed assets.","repair":null'
 [[ -f "$check_omz_dir/local" ]] || fail_test 'Checker changed an incomplete oh-my-zsh directory'
 mv "$check_omz_dir" "$check_root/omz-incomplete"
 mv "$check_omz_dir.saved" "$check_omz_dir"
