@@ -81,6 +81,35 @@ STUB
   mv "$helper.saved" "$helper"
 
   omd_expect 0 --help
+  assert_file_contains "$omd_fixture/stdout" 'omd doctor'
+  omd_expect 0 help doctor
+  grep -Fxq '  omd doctor' "$omd_fixture/stdout"
+  doctor_skill=.agents/skills/devenv-doctor/SKILL.md
+  mkdir -p "$omd_source/${doctor_skill%/*}"
+  cp "$repo_root/$doctor_skill" "$omd_source/$doctor_skill"
+  (
+    # The dispatcher must need only the skill, even without a checker.
+    mv "$omd_source/bootstrap/scripts/check.sh" "$omd_fixture/check.saved"
+    cp -R "$omd_home" "$omd_fixture/before-doctor"
+    omd_expect 0 doctor
+    cmp "$repo_root/$doctor_skill" "$omd_fixture/stdout"
+    [[ ! -s "$omd_fixture/stderr" ]] || fail_test 'doctor wrote diagnostics'
+    diff -r "$omd_fixture/before-doctor" "$omd_home"
+    omd_expect 2 doctor --format json
+    [[ ! -s "$omd_fixture/stdout" ]] || fail_test 'doctor printed output on usage error'
+    mv "$omd_source/$doctor_skill" "$omd_fixture/skill.saved"
+    omd_expect 1 doctor
+    assert_file_contains "$omd_fixture/stderr" "$doctor_skill"
+    [[ ! -s "$omd_fixture/stdout" ]] || fail_test 'doctor printed a missing skill'
+    ln -s "$omd_fixture/skill.saved" "$omd_source/$doctor_skill"
+    omd_expect 1 doctor
+    assert_file_contains "$omd_fixture/stderr" "$doctor_skill"
+    [[ ! -s "$omd_fixture/stdout" ]] || fail_test 'doctor printed a linked skill'
+    rm "$omd_source/$doctor_skill"
+    mv "$omd_fixture/skill.saved" "$omd_source/$doctor_skill"
+    mv "$omd_fixture/check.saved" "$omd_source/bootstrap/scripts/check.sh"
+  )
+  omd_expect 0 --help
   assert_file_contains "$omd_fixture/stdout" 'omd overlay init <id>'
   assert_file_contains "$omd_fixture/stdout" 'omd restore [<timestamp>] [--apply]'
   omd_expect 0 help update
@@ -620,6 +649,35 @@ STUB
   printf 'second snapshot\n' >"$second_snapshot$second_target"
 
   # Every unsafe sibling prevents writes to the otherwise valid file.
+  (
+    # Distinct snapshot prefixes map to the same physical HOME. This lets
+    # case-insensitive filesystems store both the file and the child.
+    ln -s "$omd_fixture" "$tmp_dir/omd-parent-alias"
+    alias_home="$tmp_dir/omd-parent-alias/${omd_home##*/}"
+    collision_stamp=20260103T000000Z
+    collision_snapshot="$restore_root/$collision_stamp"
+    mkdir -p "$collision_snapshot$restore_physical_home"
+    printf 'safe\n' >"$collision_snapshot$restore_physical_home/safe-sibling"
+    for file_prefix in alias physical; do
+      file_home="$alias_home"
+      child_home="$restore_physical_home"
+      if [[ "$file_prefix" == physical ]]; then
+        file_home="$restore_physical_home"
+        child_home="$alias_home"
+      fi
+      mkdir -p "$collision_snapshot$file_home" "$collision_snapshot$child_home/collision"
+      printf 'file\n' >"$collision_snapshot$file_home/Collision"
+      printf 'child\n' >"$collision_snapshot$child_home/collision/child"
+      omd_home="$alias_home" omd_xdg_config="$alias_home/.config" \
+        omd_expect 1 --config "$omd_config" restore "$collision_stamp" --apply
+      assert_file_contains "$omd_fixture/stderr" 'is also a required directory'
+      [[ ! -e "$omd_home/Collision" && ! -e "$omd_home/collision" && ! -e "$omd_home/safe-sibling" ]] ||
+        fail_test 'restore wrote destinations before rejecting a file and ancestor collision'
+      rm -- "$collision_snapshot$file_home/Collision" "$collision_snapshot$child_home/collision/child"
+      rmdir "$collision_snapshot$child_home/collision"
+    done
+    mv "$collision_snapshot" "$omd_fixture/collision-snapshot"
+  )
   outside_target="$omd_fixture/outside/file"
   union_target="$omd_home/windows-only"
   linked_target="$omd_home/restore through link/child"

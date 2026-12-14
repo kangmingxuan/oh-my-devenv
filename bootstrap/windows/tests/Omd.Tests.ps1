@@ -153,6 +153,7 @@ exit $status
             $result.ExitCode | Should -Be 0
             $result.Stdout | Should -Match 'omd overlay init'
             $result.Stdout | Should -Match 'omd restore'
+            $result.Stdout | Should -Match 'omd doctor'
             $result.Stdout | Should -Match 'omd check \[--format json\]'
         }
         $topic = Invoke-TestOmd -Command @('help', 'update')
@@ -161,6 +162,61 @@ exit $status
             $result = Invoke-TestOmd -Command $command.Args
             $result.ExitCode | Should -Be 0
             $result.Stdout.Trim() | Should -BeExactly 'omd restore [<timestamp>] [--apply]'
+        }
+    }
+
+    It 'prints only the checkout skill without checking or changing the destination' {
+        $skill = Join-Path $checkout '.agents/skills/devenv-doctor/SKILL.md'
+        $checker = Join-Path $checkout 'bootstrap/windows/check.ps1'
+        $bytes = [IO.File]::ReadAllBytes($skill)
+        # PowerShell writes its startup cache on every launch; it is not doctor output.
+        $inventory = {
+            Get-ChildItem -LiteralPath $homeDirectory -Force -Recurse -File |
+                Where-Object { -not ($_.Name -clike 'StartupProfileData-*' -and $_.Directory.Name -ceq 'PowerShell') } |
+                Get-FileHash
+        }
+        $before = & $inventory
+        [IO.File]::Move($checker, "$checker.saved")
+        try {
+            $topic = Invoke-TestOmd -Command @('help', 'doctor')
+            $topic.Stdout.Trim() | Should -BeExactly 'omd doctor'
+            $result = Invoke-TestOmd -Launcher -Command @('--config', $config, 'doctor')
+            $result.ExitCode | Should -Be 0
+            $result.Stderr | Should -BeNullOrEmpty
+            [Linq.Enumerable]::SequenceEqual[byte]([Text.Encoding]::UTF8.GetBytes($result.Stdout), $bytes) | Should -BeTrue
+            $invalid = Invoke-TestOmd -Command @('doctor', '--format', 'json')
+            $invalid.ExitCode | Should -Be 2
+            $invalid.Stdout | Should -BeNullOrEmpty
+            [IO.File]::Delete($skill)
+            $missing = Invoke-TestOmd -Command @('doctor')
+            $missing.ExitCode | Should -Be 1
+            $missing.Stdout | Should -BeNullOrEmpty
+            $missing.Stderr | Should -Match 'SKILL.md'
+            $after = & $inventory
+            Compare-Object @($before) @($after) -Property Path, Hash | Should -BeNullOrEmpty
+        } finally {
+            [IO.File]::WriteAllBytes($skill, $bytes)
+            [IO.File]::Move("$checker.saved", $checker)
+        }
+    }
+
+    It 'rejects a symbolic link to a readable doctor skill' {
+        $skill = Join-Path $checkout '.agents/skills/devenv-doctor/SKILL.md'
+        [IO.File]::Move($skill, "$skill.saved")
+        try {
+            try {
+                $null = [IO.File]::CreateSymbolicLink($skill, "$skill.saved")
+            } catch [UnauthorizedAccessException], [PlatformNotSupportedException], [IO.IOException] {
+                Set-ItResult -Skipped -Because "Cannot create a file symbolic link on this host. $_"
+                return
+            }
+            $result = Invoke-TestOmd -Command @('doctor')
+            $result.ExitCode | Should -Be 1
+            $result.Stdout | Should -BeNullOrEmpty
+            $result.Stderr | Should -Match 'regular skill file.*SKILL\.md'
+        } finally {
+            [IO.File]::Delete($skill)
+            [IO.File]::Move("$skill.saved", $skill)
         }
     }
 

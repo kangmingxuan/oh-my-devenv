@@ -31,6 +31,57 @@ $env:NO_COLOR = '1'
 . (Join-Path $PSScriptRoot 'fixtures/output-expected.ps1')
 . (Join-Path $PSScriptRoot 'fixtures/go-profile-path.ps1')
 $fixtureOutput = @(Read-OutputGolden)
+$drill = $env:CI_RECOVERY_DRILL -ceq 'true'
+
+function Write-RecoveryPhase {
+    param([string]$Phase)
+    if ($drill) { [IO.File]::AppendAllText($env:GITHUB_OUTPUT, "$Phase=pass`n") }
+}
+
+function Invoke-FixtureJsonCheck {
+    Invoke-NativeCommand -Executable $pwsh -Arguments @(
+        '-NoProfile', '-NonInteractive', '-File', (Join-Path $helpers 'omd.ps1'), '--config', $config, 'check', '--format', 'json'
+    ) -AllowFailure -TimeoutSeconds 300
+}
+
+function Get-PreviewInventory {
+    param([string[]]$Path)
+
+    $entries = [Collections.Generic.List[string]]::new()
+    foreach ($item in Get-Item -LiteralPath $Path -Force) {
+        # PowerShell writes its startup cache on every launch; it is not restore output.
+        if (-not $item.PSIsContainer -and $item.Name -clike 'StartupProfileData-*' -and $item.Directory.Name -ceq 'PowerShell' -and
+            $item.Directory.Parent.Name -ceq 'Microsoft') { continue }
+        if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Unexpected link '$item'." }
+        if ($item.PSIsContainer) {
+            $entries.Add("directory $($item.FullName)")
+            foreach ($child in Get-ChildItem -LiteralPath $item.FullName -Force) {
+                $entries.AddRange([string[]]@(Get-PreviewInventory -Path $child.FullName))
+            }
+        } else {
+            $hash = (Get-FileHash -LiteralPath $item.FullName -Algorithm SHA256).Hash
+            $entries.Add("file $hash $($item.FullName)")
+        }
+    }
+    $entries.Sort([StringComparer]::Ordinal)
+    $entries
+}
+
+function Invoke-CheckedPreview {
+    param([string[]]$Arguments, [hashtable]$Environment, [string[]]$Path)
+
+    # Let PowerShell create its startup cache directories before the baseline inventory.
+    $null = Invoke-NativeCommand -Executable $pwsh -Arguments @('-NoProfile', '-NonInteractive', '-Command', 'exit 0') `
+        -Environment $Environment
+    [string[]]$before = @(Get-PreviewInventory -Path $Path)
+    $result = Invoke-NativeCommand -Executable $pwsh -Arguments $Arguments -Environment $Environment
+    [string[]]$after = @(Get-PreviewInventory -Path $Path)
+    if (-not [Linq.Enumerable]::SequenceEqual[string]($before, $after)) {
+        Compare-Object $before $after | Select-Object -First 50 | ForEach-Object { Write-Host "$($_.SideIndicator) $($_.InputObject)" }
+        throw 'Restore preview changed the destination.'
+    }
+    $result
+}
 
 function Get-FixtureOutputLabel {
     param([string]$Level)
@@ -50,10 +101,12 @@ function Invoke-FixtureChezmoi {
 }
 
 function Invoke-FixtureApply {
-    param([switch]$Reapply)
+    param([switch]$Reapply, [switch]$AfterRestore)
 
     if ($Mode -ceq 'smoke') { $exportsBeforeApply = Get-FixtureWinGetExportCount }
-    $result = Invoke-FixtureChezmoi -Arguments @('apply', '--force') -AllowFailure -TimeoutSeconds 900
+    $applyArgs = @('apply')
+    if (-not ($drill -and $AfterRestore)) { $applyArgs += '--force' }
+    $result = Invoke-FixtureChezmoi -Arguments $applyArgs -AllowFailure -TimeoutSeconds 900
     Write-Host $result.Stdout
     Write-Host $result.Stderr
     $script:fixtureInstallLog += $result.Stdout + $result.Stderr
@@ -71,9 +124,8 @@ function Invoke-FixtureApply {
         $exportsAfterApply = Get-FixtureWinGetExportCount
         Assert-FixtureWinGetExport -Before $exportsBeforeApply -After $exportsAfterApply -Phase 'apply'
     }
-    $check = Invoke-NativeCommand -Executable $pwsh -Arguments @(
-        '-NoProfile', '-NonInteractive', '-File', (Join-Path $helpers 'omd.ps1'), '--config', $config, 'check', '--format', 'json'
-    ) -AllowFailure -TimeoutSeconds 300
+    if ($AfterRestore) { Write-RecoveryPhase reapply }
+    $check = Invoke-FixtureJsonCheck
     if ($check.ExitCode -ne 0) {
         Write-Host $check.Stderr
         throw "The standalone Windows check exited with code $($check.ExitCode)."
@@ -94,6 +146,7 @@ function Invoke-FixtureApply {
     }
     $script:fixtureCheckReport = Read-CheckReport -Document $check.Stdout -ExitCode $check.ExitCode -Catalog $catalog `
         -Required $required -RequiredSubject $subject
+    if ($AfterRestore) { Write-RecoveryPhase final }
 }
 
 function Get-FixtureApplyPhase {
@@ -1948,6 +2001,7 @@ if ($env:OH_MY_DEVENV_PROFILE_LOADED -cne '1' -or $env:OH_MY_DEVENV_POSH_CONFIG 
     }
     Set-FixtureText -Path $profilePath -Content $oldProfile
     Invoke-FixtureApply -Reapply
+    Write-RecoveryPhase healthy
     Assert-FixturePathUnchanged
     if ([IO.File]::ReadAllText($profilePath) -cne $baselineProfile) {
         throw 'Reapply did not repair the managed profile line.'
@@ -2025,6 +2079,13 @@ if ($env:OH_MY_DEVENV_PROFILE_LOADED -cne '1' -or $env:OH_MY_DEVENV_POSH_CONFIG 
         -not [IO.Directory]::Exists($backupRoot)) {
         throw 'Uninstall changed the user profile content, overlays, or backups.'
     }
+    if ($drill) {
+        Write-RecoveryPhase uninstall
+        $check = Invoke-FixtureJsonCheck
+        $catalog = Read-CheckCatalog -Path (Join-Path $source 'bootstrap/manifests/checks.tsv')
+        $null = Read-CheckReport -Document $check.Stdout -ExitCode $check.ExitCode -Catalog $catalog -RequiredError managed.files
+        Write-RecoveryPhase diagnosis
+    }
     $beforeRestore = @(Get-ChildItem -LiteralPath $backupRoot -Directory)
     $miseSnapshot = @($beforeRestore | Where-Object {
         [IO.File]::Exists((Get-BackupPath -Path $miseConfig -RunDirectory $_.FullName))
@@ -2032,11 +2093,58 @@ if ($env:OH_MY_DEVENV_PROFILE_LOADED -cne '1' -or $env:OH_MY_DEVENV_POSH_CONFIG 
     if ($miseSnapshot.Count -ne 1) { throw 'Expected one Hook 10 snapshot with the old mise configuration.' }
     $miseBackup = Get-BackupPath -Path $miseConfig -RunDirectory $miseSnapshot[0].FullName
     [byte[]]$restoredMiseBytes = [IO.File]::ReadAllBytes($miseBackup)
-    $restoreArgs = @('-NoProfile', '-File', (Join-Path $helpers 'omd.ps1'), '--config', $config, 'restore', $miseSnapshot[0].Name)
+    if ($drill -and -not [Linq.Enumerable]::SequenceEqual[byte]($restoredMiseBytes, [Text.Encoding]::UTF8.GetBytes($oldMise))) {
+        throw 'The first-run backup no longer matches the seeded mise configuration.'
+    }
+    $dispatcherArgs = @('-NoProfile', '-File', (Join-Path $helpers 'omd.ps1'), '--config')
+    $restoreCommand = @('restore', $miseSnapshot[0].Name)
+    $restoreArgs = $dispatcherArgs + $config + $restoreCommand
     $restoreEnvironment = @{ OH_MY_DEVENV_WINDOWS_BACKUP_ROOT = $null; NO_COLOR = '1' }
-    $restorePreview = Invoke-NativeCommand -Executable $pwsh -Arguments $restoreArgs -Environment $restoreEnvironment
+    if ($drill) {
+        # The logged-in profile contains locked registry hives and active caches.
+        # Replay the Hook 10 snapshot in a private HOME to check every entry.
+        $previewHome = Join-Path $fixture 'preview-home'
+        $previewRoot = Join-Path $fixture 'preview-backups'
+        $previewConfig = Join-Path $fixture 'preview.json'
+        $previewSnapshot = Join-Path $previewRoot $miseSnapshot[0].Name
+        $originalTree = Get-BackupPath -Path $destination -RunDirectory $miseSnapshot[0].FullName
+        $previewTree = Get-BackupPath -Path $previewHome -RunDirectory $previewSnapshot
+        [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($previewTree))
+        Copy-Item -LiteralPath $originalTree -Destination $previewTree -Recurse -Force
+        $previewSettings = $fixtureConfig.Clone()
+        $previewSettings.destDir = $previewHome
+        $previewSettings.scriptEnv = @{ OH_MY_DEVENV_WINDOWS_BACKUP_ROOT = $previewRoot }
+        Set-FixtureText -Path $previewConfig -Content ($previewSettings | ConvertTo-Json -Depth 4)
+        $unmanaged = @($profilePath, $profileOverlay, $gitOverlay, $sshOverlay, $unownedCompletion)
+        foreach ($file in $unmanaged) {
+            $relative = [IO.Path]::GetRelativePath($destination, $file)
+            if ([IO.Path]::IsPathRooted($relative) -or $relative.StartsWith('..\')) {
+                throw "Expected a fixture path under the hosted HOME. Found '$file'."
+            }
+            $copy = Join-Path $previewHome $relative
+            [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($copy))
+            [IO.File]::Copy($file, $copy)
+        }
+        $previewEnvironment = $restoreEnvironment.Clone()
+        $previewEnvironment.USERPROFILE = $previewHome
+        $previewEnvironment.HOME = $previewHome
+        $previewArgs = $dispatcherArgs + $previewConfig + $restoreCommand
+        $isolated = Invoke-CheckedPreview -Arguments $previewArgs -Environment $previewEnvironment -Path $previewHome
+        $previewMise = Join-Path $previewHome ([IO.Path]::GetRelativePath($destination, $miseConfig))
+        if (-not $isolated.Stdout.Contains("restore '$previewMise'")) { throw 'Missing isolated restore preview.' }
+        $restorePreview = Invoke-CheckedPreview -Arguments $restoreArgs -Environment $restoreEnvironment -Path $unmanaged
+    } else {
+        $restorePreview = Invoke-NativeCommand -Executable $pwsh -Arguments $restoreArgs -Environment $restoreEnvironment
+    }
     if (-not $restorePreview.Stdout.Contains("restore '$miseConfig'") -or [IO.File]::Exists($miseConfig)) {
         throw 'Retained-source restore did not preview the pre-existing config without writes.'
+    }
+    if ($drill) {
+        foreach ($target in $managedFiles) {
+            if ($null -ne (Get-FileAttribute -Path $target)) { throw "Restore preview wrote '$target'." }
+        }
+        if ([IO.File]::ReadAllText($profilePath) -cne $oldProfile) { throw 'Restore preview changed the profile.' }
+        Write-RecoveryPhase preview
     }
     $restoration = Invoke-NativeCommand -Executable $pwsh -Arguments ($restoreArgs + '--apply') -Environment $restoreEnvironment
     if (-not $restoration.Stdout.Contains("restored '$miseConfig'") -or
@@ -2045,7 +2153,8 @@ if ($env:OH_MY_DEVENV_PROFILE_LOADED -cne '1' -or $env:OH_MY_DEVENV_POSH_CONFIG 
         throw 'Retained-source restore did not recover the pre-existing config byte for byte.'
     }
     Write-Output 'The retained source previewed and restored the verified Hook 10 backup after uninstall.'
-    Invoke-FixtureApply
+    Write-RecoveryPhase restore
+    Invoke-FixtureApply -AfterRestore
     $restoredCopies = @(Get-ChildItem -LiteralPath $backupRoot -Directory | ForEach-Object {
         if ($_.Name -in $beforeRestore.Name) { return }
         $copy = Get-BackupPath -Path $miseConfig -RunDirectory $_.FullName

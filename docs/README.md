@@ -22,6 +22,7 @@ The repository is a single-maintainer, best-effort, opinionated baseline publish
 - [`01-onboarding.md`](01-onboarding.md): the first-run walkthrough — prompts, hook order, success signals, and troubleshooting.
 - [`05-windows-dev-setup.md`](05-windows-dev-setup.md): optional native Windows developer setup.
 - [`02-reference.md`](02-reference.md): quick reference for the bootstrap hooks, what gets installed, day-to-day commands, and common environment variables and flags.
+- Use [devenv-doctor](../.agents/skills/devenv-doctor/SKILL.md) to review [structured checks](02-reference.md#structured-environment-check) with an agent. Run `omd doctor` to print the workflow.
 - [`forking.md`](forking.md) helps you choose between an overlay pack and a fork. It lists the checkout and ownership changes for a fork.
 - [`local-overlay-examples/README.md`](local-overlay-examples/README.md): copyable templates for private and machine-local facts that must not enter the public baseline.
 

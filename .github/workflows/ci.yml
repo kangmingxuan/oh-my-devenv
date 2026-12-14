@@ -195,7 +195,22 @@ jobs:
           path: ${{ matrix.go-build-cache }}
           key: go-tools-${{ matrix.platform }}-${{ hashFiles('bootstrap/manifests/ecosystem/go-tools.txt', 'dot_config/mise/config.toml.tmpl') }}
       - name: Run the clean-machine round trip
+        id: roundtrip
+        env:
+          CI_RECOVERY_DRILL: ${{ matrix.platform == 'linux' }}
         run: bash bootstrap/scripts/ci-apply.sh "${{ matrix.desktop }}" "${{ needs.changes.outputs.agents }}"
+      - name: Verify recovery evidence
+        if: always() && matrix.platform == 'linux'
+        shell: bash
+        env:
+          HEALTHY: ${{ steps.roundtrip.outputs.healthy }}
+          UNINSTALL: ${{ steps.roundtrip.outputs.uninstall }}
+          DIAGNOSIS: ${{ steps.roundtrip.outputs.diagnosis }}
+          PREVIEW: ${{ steps.roundtrip.outputs.preview }}
+          RESTORE: ${{ steps.roundtrip.outputs.restore }}
+          REAPPLY: ${{ steps.roundtrip.outputs.reapply }}
+          FINAL: ${{ steps.roundtrip.outputs.final }}
+        run: bash bootstrap/scripts/ci-recovery-summary.sh apply-linux
 
   apply-linux-minimal:
     needs: changes
@@ -295,6 +310,9 @@ jobs:
           $arch = chezmoi execute-template '{{ .chezmoi.arch }}'
           if ($LASTEXITCODE -ne 0 -or $arch -cne $expected) { throw "Expected the $expected chezmoi. Found '$arch'." }
       - name: Validate the Windows configuration
+        id: roundtrip
+        env:
+          CI_RECOVERY_DRILL: ${{ matrix.name == 'apply' }}
         run: |
           if ('${{ matrix.mode }}' -eq 'smoke') {
             $modules = @{ PSScriptAnalyzer = '1.25.0'; Pester = '6.3.0' }
@@ -304,6 +322,18 @@ jobs:
             }
           }
           ./bootstrap/windows/tests/ci-configuration.ps1 -Mode '${{ matrix.mode }}' -Agents:('${{ needs.changes.outputs.agents }}' -ceq 'true')
+      - name: Verify recovery evidence
+        if: always() && matrix.name == 'apply'
+        shell: bash
+        env:
+          HEALTHY: ${{ steps.roundtrip.outputs.healthy }}
+          UNINSTALL: ${{ steps.roundtrip.outputs.uninstall }}
+          DIAGNOSIS: ${{ steps.roundtrip.outputs.diagnosis }}
+          PREVIEW: ${{ steps.roundtrip.outputs.preview }}
+          RESTORE: ${{ steps.roundtrip.outputs.restore }}
+          REAPPLY: ${{ steps.roundtrip.outputs.reapply }}
+          FINAL: ${{ steps.roundtrip.outputs.final }}
+        run: bash bootstrap/scripts/ci-recovery-summary.sh apply-windows
 
   # The one required status check on main. A job skipped by a condition reports
   # success, and a skipped matrix job reports its unexpanded name, so branch

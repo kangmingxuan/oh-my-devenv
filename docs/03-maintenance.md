@@ -657,6 +657,12 @@ selected by Hook 15 outside HOME. The default is the current user's
 all-hosts profile. If Hook 15 used `OH_MY_DEVENV_WINDOWS_PROFILE_PATH`,
 set the same value in the shell that runs restore.
 
+After a confirmed uninstall and restore, the next `chezmoi apply` replaces
+restored files at managed paths with the baseline versions. Hook 10 first
+saves those files in a new first-run backup. Review the snapshot path that
+Hook 10 prints. Merge any settings you need into your local overlays.
+Run `omd where` with the same configuration to find the `backup_root` again.
+
 ### Defaults and flags
 
 - **Dry-run by default.** Running the script with no flags prints

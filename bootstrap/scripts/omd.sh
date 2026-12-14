@@ -20,6 +20,9 @@ usage() {
     '' | check) printf '  omd check [--format json]\n' ;;
   esac
   case "${1:-}" in
+    '' | doctor) printf '  omd doctor\n' ;;
+  esac
+  case "${1:-}" in
     '' | overlay)
       printf '  omd overlay list\n  omd overlay init <id> [--name <stem>]\n'
       printf '  omd overlay import <dir|https-git-url> [--apply] [--commit <full-sha>]\n'
@@ -560,7 +563,7 @@ case "${1:-}" in
       usage
     else
       case "$2" in
-        help | where | update | check | overlay | uninstall | restore) usage "$2" ;;
+        help | where | update | check | doctor | overlay | uninstall | restore) usage "$2" ;;
         *) usage_error "Unknown help topic '$2'." ;;
       esac
     fi
@@ -572,6 +575,12 @@ case "${1:-}" in
   update)
     [[ $# -eq 1 ]] || usage_error 'update takes no arguments.'
     update_source
+    ;;
+  doctor)
+    [[ $# -eq 1 ]] || usage_error 'doctor takes no arguments.'
+    skill="$repo_root/.agents/skills/devenv-doctor/SKILL.md"
+    [[ -f "$skill" && ! -L "$skill" ]] || fail "Expected a regular skill file at '$skill'."
+    cat "$skill" || exit 1
     ;;
   check)
     shift

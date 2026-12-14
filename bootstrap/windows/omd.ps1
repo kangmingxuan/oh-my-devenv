@@ -11,6 +11,7 @@ $help.Add('help', '  omd --help | help [<command>]')
 $help.Add('where', '  omd where')
 $help.Add('update', '  omd update')
 $help.Add('check', '  omd check [--format json]')
+$help.Add('doctor', '  omd doctor')
 $help.Add('overlay', "  omd overlay list`n  omd overlay init <id> [--name <stem>]`n  omd overlay import <dir|https-git-url> [--apply] [--commit <full-sha>]")
 $help.Add('uninstall', '  omd uninstall [--confirm] [--no-backup]')
 $help.Add('restore', '  omd restore [<timestamp>] [--apply]')
@@ -551,6 +552,16 @@ try {
             $chezmoi = Get-PathApplication -Name chezmoi
             & $chezmoi.Source @configOption "--source=$root" update --init
             exit $LASTEXITCODE
+        }
+        'doctor' {
+            if ($operands.Count) { Write-OmdUsageError -Message 'doctor takes no arguments.' }
+            $skill = Join-Path $root '.agents/skills/devenv-doctor/SKILL.md'
+            if (-not [IO.File]::Exists($skill) -or
+                ([IO.File]::GetAttributes($skill) -band [IO.FileAttributes]::ReparsePoint)) {
+                throw "Expected a regular skill file at '$skill'."
+            }
+            $bytes = [IO.File]::ReadAllBytes($skill)
+            [Console]::OpenStandardOutput().Write($bytes, 0, $bytes.Length)
         }
         'check' {
             if ($operands.Count -and ($operands.Count -ne 2 -or $operands[0] -cne '--format' -or $operands[1] -cne 'json')) {

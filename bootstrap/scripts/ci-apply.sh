@@ -36,8 +36,13 @@ source "$script_dir/check-report.sh"
 # shellcheck source=bootstrap/scripts/uv-tools.sh
 source "$script_dir/uv-tools.sh"
 
-work_dir="$(mktemp -d)"
+work_dir="$(mktemp -d "${TMPDIR:-/tmp}/ci-apply.XXXXXXXXXX")"
 default_config_root="$HOME/.config"
+drill="${CI_RECOVERY_DRILL:-false}"
+
+record_recovery_phase() {
+  if [[ "$drill" == true ]]; then printf '%s=pass\n' "$1" >>"${GITHUB_OUTPUT:?}"; fi
+}
 
 step() {
   if [[ -n "${log_phase_started:-}" ]]; then log_phase_done; fi
@@ -45,8 +50,7 @@ step() {
 }
 
 apply_baseline() {
-  local log_file="$1"
-  chezmoi apply --source="$repo_root" 2>&1 | tee "$log_file"
+  chezmoi apply --source="$repo_root" 2>&1 | tee "$1"
 }
 
 assert_hooks_ran() {
@@ -99,6 +103,88 @@ assert_healthy_check() {
   fi
 }
 
+assert_uninstalled_check() {
+  local status=0
+  bash "$script_dir/omd.sh" --config "$config_file" check --format json >"$work_dir/uninstalled.json" || status=$?
+  if [[ "$status" != 1 ]] ||
+    ! check_report_rows "$config_file" <"$work_dir/uninstalled.json" >"$work_dir/uninstalled.tsv" ||
+    ! awk -F '\t' '
+      NR == FNR {
+        if ($4 == "unix" || $4 == "both") metadata[$1] = $2 FS $3
+        next
+      }
+      !($1 in metadata) || metadata[$1] != $2 FS $3 || $4 !~ /^(ok|warn|error|skip)$/ { exit 1 }
+      $4 == "error" && $1 == "managed.omd" { launcher = 1 }
+      $4 == "error" && $1 == "runtime.mise" && $5 == "mise toolchain:" { toolchain = 1 }
+      END { if (!launcher || !toolchain) exit 1 }
+    ' "$work_dir/check-catalog.tsv" "$work_dir/uninstalled.tsv"; then
+    log_error "Expected exit 1 and errors for managed.omd and runtime.mise (mise toolchain) after uninstall. Exit $status."
+    return 1
+  fi
+}
+
+destination_inventory() {
+  local path home_pattern
+  local -a walk
+  local -a hash=(sha256sum)
+  if ! command -v sha256sum >/dev/null 2>&1; then hash=(shasum -a 256); fi
+
+  # The baseline deploys only dot entries in HOME. Runner-owned trees such as
+  # the work root and the runner installation change during any step, so record
+  # every top-level entry but descend only into dot entries.
+  home_pattern="$(printf '%s' "$HOME" | sed 's/[][\\*?]/\\&/g')"
+  walk=(find "$HOME" -path "$home_pattern/[!.]*/*" -prune -o)
+
+  # Keep empty directories and link targets. Never traverse links.
+  "${walk[@]}" -type d -print0 | LC_ALL=C sort -z
+  "${walk[@]}" ! -type d ! -type f -print0 | LC_ALL=C sort -z |
+    while IFS= read -r -d '' path; do
+      printf '%s\0' "$path"
+      if [[ -L "$path" ]]; then
+        printf 'link\0'
+        readlink "$path"
+      elif [[ -S "$path" ]]; then
+        printf 'socket\0'
+      elif [[ -p "$path" ]]; then
+        printf 'fifo\0'
+      else
+        log_error "Unsupported destination entry: $path"
+        return 1
+      fi
+      printf '\0'
+    done
+  "${walk[@]}" -type f -print0 | LC_ALL=C sort -z | xargs -0 "${hash[@]}"
+}
+
+verify_restore() {
+  local snapshot="$1" file target
+  local -a restore=(bash "$script_dir/omd.sh" --config "$config_file" restore "${snapshot##*/}")
+  destination_inventory >"$work_dir/before-preview"
+  "${restore[@]}" >"$work_dir/preview.log"
+  destination_inventory >"$work_dir/after-preview"
+  if ! cmp -s "$work_dir/before-preview" "$work_dir/after-preview"; then
+    log_error 'Restore preview changed the destination.'
+    diff -u <(tr '\000' '\n' <"$work_dir/before-preview") \
+      <(tr '\000' '\n' <"$work_dir/after-preview") | sed -n '1,50p' >&2 || true
+    return 1
+  fi
+  grep -Fxq "$(printf '  restore %q' "$HOME/.zshrc")" "$work_dir/preview.log"
+  find "$snapshot" -type f -print0 >"$work_dir/targets"
+  while IFS= read -r -d '' file; do
+    target="${file#"$snapshot"}"
+    if [[ -e "$target" || -L "$target" ]]; then
+      log_error "Expected an absent restore destination after preview: $target"
+      return 1
+    fi
+  done <"$work_dir/targets"
+  record_recovery_phase preview
+  "${restore[@]}" --apply >"$work_dir/restore.log"
+  grep -Fxq "$(printf '  restored %q' "$HOME/.zshrc")" "$work_dir/restore.log"
+  cmp "$work_dir/seed.zshrc" "$HOME/.zshrc"
+  cmp "$work_dir/seed.zshrc" "$snapshot$HOME/.zshrc"
+  record_recovery_phase restore
+}
+
 assert_desktop_hook_ran() {
   if [[ "$desktop_baseline" == true ]] &&
     ! grep -Eq '^==> Installing the (Linux desktop baseline|desktop baseline via Homebrew)\.\.\.$' "$1"; then
@@ -117,6 +203,7 @@ read_apply_phase() {
 step "Seed pre-existing user files"
 mkdir -p "$HOME" "$default_config_root/mise"
 printf '%s\n' '# pre-existing zshrc' >"$HOME/.zshrc"
+if [[ "$drill" == true ]]; then cp "$HOME/.zshrc" "$work_dir/seed.zshrc"; fi
 printf '%s\n' 'unmanaged_sentinel = true' >"$default_config_root/mise/config.toml"
 
 config_file="$default_config_root/chezmoi/chezmoi.toml"
@@ -261,6 +348,12 @@ backup_root="$(first_run_backup_root)"
 grep -Fxq '# pre-existing zshrc' "$backup_root"/*"$HOME/.zshrc"
 # The managed mise config replaced the seeded file after the backup.
 grep -Fxq 'unmanaged_sentinel = true' "$backup_root"/*"$default_config_root/mise/config.toml"
+if [[ "$drill" == true ]]; then
+  backups=("$backup_root"/*"$HOME/.zshrc")
+  [[ ${#backups[@]} -eq 1 ]]
+  cmp "$work_dir/seed.zshrc" "${backups[0]}"
+  snapshot="${backups[0]%"$HOME/.zshrc"}"
+fi
 
 step "Reapply without changes"
 apply_baseline "$work_dir/apply-again.log"
@@ -270,9 +363,14 @@ if grep -Eq "Syncing ecosystem tools\.\.\.|Installing agent CLIs\.\.\." "$work_d
   exit 1
 fi
 assert_healthy_check
+record_recovery_phase healthy
 
 step "Uninstall"
-bash "$script_dir/uninstall.sh" --confirm --no-backup
+if [[ "$drill" == true ]]; then
+  bash "$script_dir/omd.sh" --config "$config_file" uninstall --confirm --no-backup
+else
+  bash "$script_dir/uninstall.sh" --confirm --no-backup
+fi
 # Restore depends on both buckets being empty, not only on the final hook.
 for bucket in scriptState entryState; do
   bucket_contents="$(chezmoi --source="$repo_root" state get-bucket --bucket="$bucket")"
@@ -281,17 +379,26 @@ for bucket in scriptState entryState; do
     exit 1
   fi
 done
-if bash "$script_dir/check.sh" >"$work_dir/check-after-uninstall.log" 2>&1; then
+if [[ "$drill" == true ]]; then
+  [[ ! -e "$HOME/.local/bin/omd" && ! -e "$HOME/.zshrc" && ! -e "$default_config_root/mise/config.toml" ]]
+  record_recovery_phase uninstall
+  assert_uninstalled_check
+  record_recovery_phase diagnosis
+  step "Preview and restore the first-run backup"
+  verify_restore "$snapshot"
+elif bash "$script_dir/check.sh" >"$work_dir/check-after-uninstall.log" 2>&1; then
   cat "$work_dir/check-after-uninstall.log"
   log_error "the environment check passed after uninstall."
   exit 1
 fi
 
-step "Restore with apply"
+step "Reapply the baseline"
 apply_baseline "$work_dir/apply-restore.log"
 assert_hooks_ran "$work_dir/apply-restore.log"
 assert_desktop_hook_ran "$work_dir/apply-restore.log"
+record_recovery_phase reapply
 assert_healthy_check
+record_recovery_phase final
 
 log_phase_done
 log_summary "Round trip passed."

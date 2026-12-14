@@ -15,10 +15,13 @@ Desktop.ini
 *.swn
 *~
 
-# Keep the repository skill. Ignore other agent / assistant state.
+# Keep repository skills. Ignore other agent / assistant state.
 .agents/*
 !.agents/skills/
 .agents/skills/*
+!.agents/skills/devenv-doctor/
+.agents/skills/devenv-doctor/*
+!.agents/skills/devenv-doctor/SKILL.md
 !.agents/skills/refresh-devenv-baseline/
 .agents/skills/refresh-devenv-baseline/*
 !.agents/skills/refresh-devenv-baseline/SKILL.md
