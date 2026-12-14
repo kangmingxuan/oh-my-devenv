@@ -169,7 +169,13 @@ exit $status
         $skill = Join-Path $checkout '.agents/skills/devenv-doctor/SKILL.md'
         $checker = Join-Path $checkout 'bootstrap/windows/check.ps1'
         $bytes = [IO.File]::ReadAllBytes($skill)
-        $before = Get-ChildItem -LiteralPath $homeDirectory -Force -Recurse -File | Get-FileHash
+        # PowerShell writes its startup cache on every launch; it is not doctor output.
+        $inventory = {
+            Get-ChildItem -LiteralPath $homeDirectory -Force -Recurse -File |
+                Where-Object { -not ($_.Name -clike 'StartupProfileData-*' -and $_.Directory.Name -ceq 'PowerShell') } |
+                Get-FileHash
+        }
+        $before = & $inventory
         [IO.File]::Move($checker, "$checker.saved")
         try {
             $topic = Invoke-TestOmd -Command @('help', 'doctor')
@@ -186,7 +192,7 @@ exit $status
             $missing.ExitCode | Should -Be 1
             $missing.Stdout | Should -BeNullOrEmpty
             $missing.Stderr | Should -Match 'SKILL.md'
-            $after = Get-ChildItem -LiteralPath $homeDirectory -Force -Recurse -File | Get-FileHash
+            $after = & $inventory
             Compare-Object @($before) @($after) -Property Path, Hash | Should -BeNullOrEmpty
         } finally {
             [IO.File]::WriteAllBytes($skill, $bytes)

@@ -49,6 +49,9 @@ function Get-PreviewInventory {
 
     $entries = [Collections.Generic.List[string]]::new()
     foreach ($item in Get-Item -LiteralPath $Path -Force) {
+        # PowerShell writes its startup cache on every launch; it is not restore output.
+        if (-not $item.PSIsContainer -and $item.Name -clike 'StartupProfileData-*' -and $item.Directory.Name -ceq 'PowerShell' -and
+            $item.Directory.Parent.Name -ceq 'Microsoft') { continue }
         if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Unexpected link '$item'." }
         if ($item.PSIsContainer) {
             $entries.Add("directory $($item.FullName)")
@@ -71,6 +74,7 @@ function Invoke-CheckedPreview {
     $result = Invoke-NativeCommand -Executable $pwsh -Arguments $Arguments -Environment $Environment
     [string[]]$after = @(Get-PreviewInventory -Path $Path)
     if (-not [Linq.Enumerable]::SequenceEqual[string]($before, $after)) {
+        Compare-Object $before $after | Select-Object -First 50 | ForEach-Object { Write-Host "$($_.SideIndicator) $($_.InputObject)" }
         throw 'Restore preview changed the destination.'
     }
     $result
