@@ -7,6 +7,8 @@ versioning and release policy lives in
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-12-14
+
 ### Added
 
 - Add `omd restore [<timestamp>] [--apply]` on Unix and Windows. Preview
@@ -31,7 +33,6 @@ versioning and release policy lives in
   The Windows installer preserves session PATH entries when it adds paths for
   newly installed prerequisites. Windows presets also support an empty stack
   inventory.
-
 - Print repair commands from the same installer and manifest paths used by the
   Unix and Windows environment checkers. Unix prints each command once in a
   numbered summary. Both checkers leave repair execution to the operator.
@@ -68,7 +69,6 @@ versioning and release policy lives in
   `local-overlays.tsv` and `local-overlays.sh` changes the shared bootstrap
   hashes. The affected Unix change-triggered hooks rerun once on the next
   apply when their selections apply.
-
 - Use the SSH agent default identity selection. Set `IdentityFile` and
   `IdentitiesOnly yes` per host in local SSH drop-ins when needed. Disable
   agent forwarding by default, set a three-probe server keepalive limit, and
@@ -1015,7 +1015,8 @@ Before the next apply, migrate manually:
   again when the mise configuration changes, and the environment check reports
   stale uv tool environments.
 
-[Unreleased]: https://github.com/kangmingxuan/oh-my-devenv/compare/v0.14.0...HEAD
+[Unreleased]: https://github.com/kangmingxuan/oh-my-devenv/compare/v0.15.0...HEAD
+[0.15.0]: https://github.com/kangmingxuan/oh-my-devenv/compare/v0.14.0...v0.15.0
 [0.14.0]: https://github.com/kangmingxuan/oh-my-devenv/compare/v0.13.0...v0.14.0
 [0.13.0]: https://github.com/kangmingxuan/oh-my-devenv/compare/v0.12.1...v0.13.0
 [0.12.1]: https://github.com/kangmingxuan/oh-my-devenv/compare/v0.12.0...v0.12.1
