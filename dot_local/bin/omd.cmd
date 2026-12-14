@@ -1,1 +1,1 @@
-@echo off & (goto) 2>nul & pwsh.exe -NoLogo -NoProfile -CommandWithArgs "$ErrorActionPreference = 'Stop'; $entry, $forward = [Environment]::GetCommandLineArgs() | Select-Object -Skip 5; & $entry @forward; exit $LASTEXITCODE" "%~dp0omd.ps1" %*
+@echo off & (goto) 2>nul & pwsh.exe -NoLogo -NoProfile -CommandWithArgs "$ErrorActionPreference = 'Stop'; $commandLine = [Environment]::GetCommandLineArgs(); $forward = @($commandLine | Select-Object -Skip 6); & $commandLine[5] @forward; exit $LASTEXITCODE" "%~dp0omd.ps1" %*

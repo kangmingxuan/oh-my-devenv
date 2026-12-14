@@ -26,6 +26,10 @@ versioning and release policy lives in
   50, and 51. These hooks rerun once on the next apply when their respective
   features are enabled.
 
+### Fixed
+
+- Preserve single-argument Windows `omd` commands such as `omd where`.
+
 ## [0.16.0] - 2026-12-14
 
 ### Added
