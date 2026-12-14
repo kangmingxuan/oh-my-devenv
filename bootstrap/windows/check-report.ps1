@@ -60,7 +60,8 @@ function ConvertTo-CheckReport {
 }
 
 function Read-CheckReport {
-    param([string]$Document, [object]$Catalog, [int]$ExitCode, [string[]]$Required, [hashtable]$RequiredSubject = @{})
+    param([string]$Document, [object]$Catalog, [int]$ExitCode, [string[]]$Required,
+        [hashtable]$RequiredSubject = @{}, [string]$RequiredError)
 
     [System.Text.Json.JsonDocument]::Parse($Document).Dispose()
     $report = ConvertFrom-Json -InputObject $Document -AsHashtable -NoEnumerate -DateKind String
@@ -100,6 +101,11 @@ function Read-CheckReport {
         if ($record['status'] -ceq 'ok') { [void]$verified.Add($id) }
     }
     if ($ExitCode -ne [int]$hasError) { throw 'Check records do not match the checker exit code.' }
+    if ($RequiredError -and -not @($report.checks | Where-Object {
+        $_.id -ceq $RequiredError -and $_.status -ceq 'error'
+    }).Count) {
+        throw "The report omitted the required '$RequiredError' error."
+    }
     foreach ($id in $Required) {
         if (-not $verified.Contains($id)) { throw "The report omitted a successful '$id' check." }
     }

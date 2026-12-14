@@ -37,6 +37,19 @@ Describe 'Windows check report' {
         { Read-CheckReport -Document "$document$document" -Catalog $catalog -ExitCode 1 } | Should -Throw '*'
     }
 
+    It 'requires the exact uninstall error ID and a matching failure exit' {
+        $validation = @{ Catalog = $catalog; RequiredError = 'managed.files' }
+        $missing = ConvertTo-CheckRecord -Catalog $catalog -Id managed.files -Status error -Detail 'Missing managed file.'
+        $document = ConvertTo-CheckReport -Checks @($missing)
+        { Read-CheckReport @validation -Document $document -ExitCode 1 } | Should -Not -Throw
+        { Read-CheckReport @validation -Document $document -ExitCode 0 } | Should -Throw '*exit code*'
+        $other = ConvertTo-CheckRecord -Catalog $catalog -Id system.version -Status error -Detail 'Unrelated failure.'
+        $warning = ConvertTo-CheckRecord -Catalog $catalog -Id managed.files -Status warn -Detail 'Only a warning.'
+        $wrong = ConvertTo-CheckReport -Checks @($other, $warning)
+        { Read-CheckReport @validation -Document $wrong -ExitCode 1 } | Should -Throw '*managed.files*'
+        { Read-CheckReport @validation -Document '' -ExitCode 1 } | Should -Throw
+    }
+
     It 'rejects malformed syntax, unsupported versions, and missing or duplicated healthy evidence' {
         $required = @('system.version', 'runtime.mise', 'ecosystem.tools')
         $subjects = @{

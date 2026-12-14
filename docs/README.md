@@ -18,6 +18,8 @@ The repository is a single-maintainer, best-effort, opinionated baseline publish
 
 ### Get started and use
 
+- Use [devenv-doctor](../.agents/skills/devenv-doctor/SKILL.md) to review [structured checks](02-reference.md#structured-environment-check) with an agent. Run `omd doctor` to print the workflow.
+
 - [`README.md`](../README.md): landing page and the self-contained first-run quick start. A Chinese translation lives in [`README.zh.md`](../README.zh.md).
 - [`01-onboarding.md`](01-onboarding.md): the first-run walkthrough — prompts, hook order, success signals, and troubleshooting.
 - [`05-windows-dev-setup.md`](05-windows-dev-setup.md): optional native Windows developer setup.

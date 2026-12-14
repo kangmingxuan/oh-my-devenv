@@ -198,6 +198,9 @@ chezmoi apply
 # Check the current environment without applying or installing changes
 omd check
 
+# Print the diagnostic workflow for an agent
+omd doctor
+
 # Select an explicit chezmoi config for the environment check
 omd --config /path/to/chezmoi.toml check
 
@@ -291,6 +294,12 @@ from the source checkout. In PowerShell you can also invoke the script with
 `-DesktopBaseline:$true` / `-DesktopBaseline:$false`. Each explicit selection
 overrides its saved value. When reading the saved desktop choice, both checkers
 require a boolean.
+
+`omd doctor` prints the [devenv-doctor skill](../.agents/skills/devenv-doctor/SKILL.md)
+from the active checkout to stdout. It runs no probes and writes no files.
+The skill stays in the checkout. The command takes no arguments. It exits
+`0` on success, `2` for usage errors, or `1` with a diagnostic on stderr if
+the skill is missing or unreadable.
 
 ### Structured environment check
 

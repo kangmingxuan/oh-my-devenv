@@ -9,6 +9,13 @@ while IFS= read -r managed_path; do
   [[ "$managed_path" == "$HOME/."* ]] \
     || fail_test "main chezmoi source deploys a non-dotfile target: $managed_path"
 done <<<"$managed_listing"
+skill_home="$tmp_dir/skill-home"
+mkdir -p "$skill_home"
+HOME="$skill_home" XDG_CONFIG_HOME="$skill_home/.config" chezmoi --source="$repo_root" \
+  --destination="$skill_home" --persistent-state="$tmp_dir/skill-state" \
+  --override-data-file "$tmp_data_file" apply --exclude=scripts
+[[ -z "$(find "$skill_home" -name devenv-doctor -print)" ]] ||
+  fail_test 'chezmoi deployed the source-only doctor skill'
 
 smoke_phase "Checking the local overlay inventory..."
 overlay_manifest="$repo_root/bootstrap/manifests/local-overlays.tsv"

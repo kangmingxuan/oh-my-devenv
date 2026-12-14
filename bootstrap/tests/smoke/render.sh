@@ -1274,6 +1274,7 @@ for hook_platform in "${hook_platforms[@]}" "windows|$windows_chezmoi_data"; do
 
   managed_platform="$(chezmoi --source="$repo_root" --destination="$HOME" \
     --override-data-file "$tmp_data_file" --override-data "$platform_override" managed --format=)"
+  [[ "$managed_platform" != *devenv-doctor* ]] || fail_test "$hook_platform_name manages the doctor skill"
   if [[ "$hook_platform_name" == windows ]]; then
     grep -Fxq 'core.autocrlf' <<<"$gitconfig_keys" \
       || fail_test 'Windows gitconfig does not define core.autocrlf'
@@ -1834,6 +1835,27 @@ EOF
 cat >"$ci_probe_scripts/omd.sh" <<'EOF'
 #!/bin/bash
 set -euo pipefail
+if [[ "${3:-}" == uninstall ]]; then
+  [[ "$4 $5" == '--confirm --no-backup' ]]
+  rm "$HOME/.zshrc" "$HOME/.config/mise/config.toml"
+  : >"$HOME/uninstalled"
+  exit 0
+fi
+if [[ "${3:-}" == restore ]]; then
+  [[ "$4" == fixture && -f "$HOME/uninstalled" ]]
+  if [[ "${5:-}" == --apply ]]; then
+    source "${0%/*}/common.sh"
+    backup="$(first_run_backup_root)/$4$HOME"
+    cp "$backup/.zshrc" "$HOME/"
+    cp "$backup/.config/mise/config.toml" "$HOME/.config/mise/"
+    if [[ "$CI_PROBE_BAD_REPORT" == corrupt ]]; then printf 'extra\n' >>"$HOME/.zshrc"; fi
+    printf '  restored %q\n' "$HOME/.zshrc"
+  else
+    if [[ "$CI_PROBE_BAD_REPORT" == writes ]]; then : >"$HOME/.config/mise/config.toml"; fi
+    printf '  restore %q\n' "$HOME/.zshrc"
+  fi
+  exit 0
+fi
 [[ "$#" == 5 && "$1" == --config && -f "$2" && "$3 $4 $5" == 'check --format json' ]]
 if [[ "${CI_PROBE_BAD_REPORT:-}" == invalid ]]; then printf '{}\n'; exit 0; fi
 source "${0%/*}/check-report.sh"
@@ -1841,6 +1863,18 @@ check_format=json
 check_has_error=false
 check_records=()
 check_catalog="$(read_check_catalog "${0%/*}/../manifests/checks.tsv")"
+if [[ -f "$HOME/uninstalled" ]]; then
+  report_check system.version error 'Unrelated failure.'
+  if [[ "$CI_PROBE_BAD_REPORT" != wrong-id ]]; then report_check managed.omd error 'Missing launcher.'; fi
+  if [[ "$CI_PROBE_BAD_REPORT" == wrong-status ]]; then
+    report_check runtime.mise warn 'Missing config.'
+  else
+    report_check runtime.mise error 'Missing config.'
+  fi
+  if [[ "$CI_PROBE_BAD_REPORT" != empty ]]; then write_check_report; fi
+  if [[ "$CI_PROBE_BAD_REPORT" == wrong-exit ]]; then exit 0; fi
+  exit 1
+fi
 for id in config.selection system.packages managed.omd shell.assets shell.completions ecosystem.go ecosystem.uv; do
   if [[ "${CI_PROBE_BAD_REPORT:-}" != "$id" ]]; then report_check "$id" ok 'Synthetic required check.'; fi
 done
@@ -1915,6 +1949,35 @@ printf '%s\n' "${3#PATH=}" >"$HOME/probe-path"
 printf '%s\n' "${!#}" >>"$HOME/probe-names"
 EOF
 chmod +x "$ci_probe_bin"/{chezmoi,env}
+run_ci_recovery_probe() {
+  local probe_home="$ci_probe/recovery-$1"
+  mkdir -p "$probe_home"
+  env -i CI=true HOME="$probe_home" TMPDIR="$ci_probe" PATH="$ci_probe_bin:/usr/bin:/bin" \
+    REAL_CI_CHEZMOI="$(command -v chezmoi)" CI_PROBE_BAD_REPORT="$1" CI_PROBE_DESKTOP=false \
+    CI_RECOVERY_DRILL=true GITHUB_OUTPUT="$probe_home/evidence" bash "$ci_probe_scripts/ci-apply.sh" false false
+}
+run_ci_recovery_probe valid >"$ci_probe/recovery.log" 2>&1 ||
+  fail_test "Synthetic recovery failed: $(<"$ci_probe/recovery.log")"
+recovery_phases="$(cut -d= -f1 "$ci_probe/recovery-valid/evidence" | paste -sd ' ' -)"
+[[ "$recovery_phases" == 'healthy uninstall diagnosis preview restore reapply final' ]] ||
+  fail_test "Incomplete recovery phases: $recovery_phases"
+recovery_summary() {
+  env -i PATH="$PATH" GITHUB_STEP_SUMMARY="$ci_probe/summary-$1" HEALTHY=pass UNINSTALL=pass \
+    DIAGNOSIS=pass PREVIEW=pass RESTORE=pass REAPPLY=pass FINAL="$1" \
+    bash "$script_dir/ci-recovery-summary.sh" fixture
+}
+recovery_summary pass
+assert_file_contains "$ci_probe/summary-pass" '| fixture | pass | pass | pass | pass | pass | pass | pass |'
+expect_failure "$ci_probe/summary.err" recovery_summary ''
+assert_file_contains "$ci_probe/summary-" '| missing |'
+for invalid in wrong-id wrong-status empty wrong-exit writes corrupt; do
+  expect_failure "$ci_probe/$invalid.err" run_ci_recovery_probe "$invalid"
+  case "$invalid" in
+    writes) assert_file_contains "$ci_probe/$invalid.err" 'absent restore destination' ;;
+    corrupt) assert_file_contains "$ci_probe/recovery-$invalid/evidence" 'preview=pass' ;;
+    *) assert_file_contains "$ci_probe/$invalid.err" 'Expected exit 1' ;;
+  esac
+done
 run_ci_desktop_probe() {
   local probe_home="$ci_probe/$1"
   mkdir -p "$probe_home"

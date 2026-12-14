@@ -11,6 +11,8 @@ versioning and release policy lives in
 
 - Run `omd check --format json` on Unix and Windows for a versioned environment
   check report with stable IDs, statuses, and repair commands where available.
+- Run `omd doctor` to print the source-only `devenv-doctor` skill on Unix and
+  Windows. It guides agents through diagnosis and review of proposed repairs.
 
 ### Changed
 
