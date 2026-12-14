@@ -7,6 +7,8 @@ versioning and release policy lives in
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-12-14
+
 ### Added
 
 - `DOTFILES_GITHUB_BASE_URL` selects a mirror for new Oh My Zsh core and
@@ -1063,7 +1065,8 @@ Before the next apply, migrate manually:
   again when the mise configuration changes, and the environment check reports
   stale uv tool environments.
 
-[Unreleased]: https://github.com/kangmingxuan/oh-my-devenv/compare/v0.15.0...HEAD
+[Unreleased]: https://github.com/kangmingxuan/oh-my-devenv/compare/v0.16.0...HEAD
+[0.16.0]: https://github.com/kangmingxuan/oh-my-devenv/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/kangmingxuan/oh-my-devenv/compare/v0.14.0...v0.15.0
 [0.14.0]: https://github.com/kangmingxuan/oh-my-devenv/compare/v0.13.0...v0.14.0
 [0.13.0]: https://github.com/kangmingxuan/oh-my-devenv/compare/v0.12.1...v0.13.0
