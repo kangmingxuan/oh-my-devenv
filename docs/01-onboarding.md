@@ -23,8 +23,10 @@ Fontconfig rule.
 
 From a reviewed checkout, use `bootstrap/install.sh` on Unix or
 `bootstrap/install.ps1` with PowerShell 7.6 or later on Windows. Pass a preset
-to seed first-time choices. The installer refuses a preset when a chezmoi config
-already exists. Edit the saved config and apply to change choices later. See
+to seed first-time choices. With an existing config, the installer runs
+`chezmoi apply` and refuses a preset. Use `chezmoi edit-config` and apply to
+change saved choices. Manual `chezmoi init` regenerates the config and drops
+hand-added `[scriptEnv]` entries. See
 the [bootstrap reference](02-reference.md#bootstrap-presets) for the options.
 
 Use `stable` for tagged releases or `main` for edge updates. See the
@@ -258,7 +260,8 @@ If you are on a corporate or otherwise restricted network, public registries may
 - Keep internal npm scopes in `~/.npmrc`, not in shell startup files
 - Keep internal indexes for project dependencies in each project's `uv` configuration. For bootstrap tool installs, use the platform settings below
 
-Windows hooks do not read `bootstrap.env`; see [Native Windows restricted network](#restricted-network-on-windows). For Unix settings, see [macOS and Linux restricted network](#restricted-network-on-macos-and-linux).
+See the restricted-network settings for [Windows](#restricted-network-on-windows)
+and [macOS and Linux](#restricted-network-on-macos-and-linux).
 
 ## macOS and Linux
 
@@ -323,11 +326,11 @@ If a check fails, the script exits with a nonzero status and prints diagnostics.
 ### Restricted network on macOS and Linux
 
 - Put persistent Go settings in `$XDG_CONFIG_HOME/oh-my-devenv/env.sh`
-- Put bootstrap endpoint overrides such as `GOPROXY`, `UV_INDEX_URL`, or the Homebrew domains in `$XDG_CONFIG_HOME/oh-my-devenv/bootstrap.env`. Unix hooks and scripts that source `bootstrap/scripts/common.sh` read it when they source that file. It does not affect the initial `chezmoi init` clone.
+- Put bootstrap endpoint overrides such as `GOPROXY`, `UV_INDEX_URL`, or the Homebrew domains in `$XDG_CONFIG_HOME/oh-my-devenv/bootstrap.env` as literal `KEY=VALUE` entries. Use `--repo` to select the initial checkout in the Unix installer.
 - If the public Python package hosts are blocked, point uv at your organization's package index in `$XDG_CONFIG_HOME/uv/uv.toml`. Use the same `[[index]]` block as the [Windows example](#restricted-network-on-windows).
   - uv discovers this user-level configuration by default, including when the apply hooks install uv tools.
   - Make sure the index serves package files at reachable URLs, not just package listings.
-  - Normal shell startup does not read `bootstrap.env`. An exported `UV_INDEX_URL` in that file affects only the hooks and scripts that source it, and their child processes.
+  - A `UV_INDEX_URL` entry in `bootstrap.env` applies to bootstrap and its child processes.
   - Use one default index setting. If you use `uv.toml`, remove a conflicting `UV_INDEX_URL` from `bootstrap.env`.
   - uv does not read `pip.conf` or `PIP_INDEX_URL`.
 - On Ubuntu, the pinned Maple Mono archive uses a resumable download and SHA-256 verification. If GitHub Releases is unavailable, set **`DOTFILES_MAPLE_MONO_URL`** to an alternate URL serving the exact same archive.
@@ -431,10 +434,14 @@ packages, fonts, and Herdr copies, and stops installing or checking the GUI.
 
 ### Restricted network on Windows
 
-Windows hooks do not read `bootstrap.env`. On a restricted network, configure
-each tool's own user settings before you apply. For example, if the public
-Python package hosts are blocked, point uv at your organization's package index
-in `%APPDATA%\uv\uv.toml`:
+Use `$HOME/.config/oh-my-devenv/bootstrap.env` for [supported bootstrap settings](local-overlay-examples/README.md#bootstrap-settings).
+Use `GOPROXY` and `UV_INDEX_URL` for ecosystem tools. Set `DOTFILES_GITHUB_BASE_URL`
+for a GitHub mirror that serves the pinned Maple Mono release path. Use
+`DOTFILES_MAPLE_MONO_URL` for an exact URL serving that same archive. Use
+`-Repo` to select the initial checkout in the Windows installer.
+
+To set a package index for uv outside bootstrap as well, configure
+`%APPDATA%\uv\uv.toml` and omit `UV_INDEX_URL` from `bootstrap.env`.
 
 ```toml
 [[index]]

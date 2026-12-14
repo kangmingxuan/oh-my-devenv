@@ -8,7 +8,7 @@ the baseline leaves to each user's home directory or user-owned tool config:
 | Example | Location pattern | Consumers | Lifecycle |
 | --- | --- | --- | --- |
 | `env.sh.example` | `$XDG_CONFIG_HOME/oh-my-devenv/env.sh` | Bash and Zsh | persistent environment |
-| `bootstrap.env.example` | `$XDG_CONFIG_HOME/oh-my-devenv/bootstrap.env` | bootstrap scripts | bootstrap settings |
+| `bootstrap.env.example` | `$XDG_CONFIG_HOME/oh-my-devenv/bootstrap.env` (Unix), `$HOME/.config/oh-my-devenv/bootstrap.env` (Windows) | bootstrap scripts | bootstrap settings |
 | `secrets.sh.example` | `$XDG_CONFIG_HOME/oh-my-devenv/secrets.sh` | interactive Bash and Zsh | interactive secrets |
 | `zshrc.zsh.example` | `$XDG_CONFIG_HOME/oh-my-devenv/zshrc.zsh` | Zsh | interactive shell |
 | `bashrc.bash.example` | `$XDG_CONFIG_HOME/oh-my-devenv/bashrc.bash` | Bash | interactive shell |
@@ -67,9 +67,6 @@ For cache settings, see [Dev Drive caches](../05-windows-dev-setup.md#dev-drive-
    that `Include` line before any `Host *` block.
 5. For shell overlays, open a new shell to verify. Shell startup reads
    `env.sh`, `secrets.sh`, and the shell-specific rc overlay when present.
-   Unix bootstrap reads `bootstrap.env` independently. The file is optional.
-   If the path is a symlink or another non-regular file, move it aside before
-   retrying.
 6. For a Git hook copied from `git-pre-push.example`, follow the registration
    steps below, then test it against one repo that should match your rule and
    one that should not before you trust it.
@@ -88,6 +85,36 @@ For cache settings, see [Dev Drive caches](../05-windows-dev-setup.md#dev-drive-
    - `~/.npmrc` is the right home for scoped internal npm registry configuration.
    - `$XDG_CONFIG_HOME/mise/config.local.toml` is for machine-only global mise tools and settings merged with the managed baseline.
    - `$XDG_CONFIG_HOME/ghostty/config.local.ghostty` is for machine-only appearance, sizing, or keybinding overrides on top of the shared Ghostty baseline.
+
+## Bootstrap settings
+
+Use a regular file with one literal `KEY=VALUE` per line. Blank lines and
+whole-line `#` comments are allowed. The
+[bootstrap environment inventory](../../bootstrap/manifests/bootstrap-env.tsv)
+lists the allowed keys, value kinds, and platforms. Use an absolute `https://`
+URL with a hostname and optional path for `url` and `1` for `flag`. URLs use
+letters, digits, URL path characters (`.`, `_`, `~`, `+`, `/`, `-`), and `%HH`
+escapes.
+Leave out ports, credentials, queries, fragments, quotes, `export`, and shell
+expansions. Put only the keys for your platform in the file.
+
+Bootstrap validates the whole file before using any value. A valid entry
+overrides the same process variable. Omitted keys retain their inherited
+values. Shell startup reads its own overlays. Set path variables such as
+`XDG_STATE_HOME`, `MISE_DATA_DIR`, and `MISE_SHIMS_DIR` in the invoking
+environment or the chezmoi `[scriptEnv]` table for hooks.
+
+Correct the reported line or move the file aside and retry the failed apply.
+An edit to `bootstrap.env` alone does not rerun successful onchange hooks.
+Use the checker’s repair command for an affected tool. To rerun the Unix
+Oh My Zsh installer directly, use the current checkout's plugin manifest.
+Existing clones keep their Git remotes.
+
+```bash
+source_dir="$(chezmoi source-path)"
+bash "$source_dir/bootstrap/scripts/install-oh-my-zsh-assets.sh" \
+  "$source_dir/bootstrap/manifests/shell/oh-my-zsh-plugins.txt"
+```
 
 ## mise Machine-Local Configuration
 

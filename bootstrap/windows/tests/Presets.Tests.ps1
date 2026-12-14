@@ -153,6 +153,10 @@ if "%1"=="init" (
   echo %* > "%BOOTSTRAP_TEST_LOG%"
   exit /b 0
 )
+if "%1"=="apply" (
+  echo %* > "%BOOTSTRAP_TEST_LOG%"
+  exit /b 0
+)
 exit /b 1
 '@ | Set-Content -LiteralPath (Join-Path $bin 'chezmoi.cmd') -Encoding Ascii
         '@exit /b 0' | Set-Content -LiteralPath (Join-Path $bin 'winget.cmd') -Encoding Ascii
@@ -219,10 +223,11 @@ exit /b 42
             foreach ($key in $saved.Keys) { [Environment]::SetEnvironmentVariable($key, $saved[$key], 'Process') }
         }
     }
-    It 'clones and passes answers to init, then refuses an existing config' {
+    It 'clones for init, preserves existing config on apply, and refuses a preset with saved choices' {
         & pwsh -NoProfile -File $installer -Repo $remote -Branch $branch -Preset $headless -Name Fixture -Email fixture@example.invalid 2>&1 | Out-Null
         $LASTEXITCODE | Should -Be 0
         $initArguments = [IO.File]::ReadAllText($initLog)
+        $initArguments | Should -Match '^init '
         $initArguments | Should -Match '--promptBool.*--apply'
         $checkout = Join-Path $homeDir '.local/share/chezmoi'
         . (Join-Path $checkout 'bootstrap/windows/stack-selection.ps1')
@@ -238,11 +243,18 @@ exit /b 42
         }
         $config = Join-Path $homeDir '.config/chezmoi/chezmoi.toml'
         New-Item -ItemType Directory -Path (Split-Path $config) -Force | Out-Null
-        [IO.File]::WriteAllText($config, 'sentinel')
+        $savedConfig = "[scriptEnv]`nFIXTURE_KEEP = 'sentinel'`n"
+        [IO.File]::WriteAllText($config, $savedConfig)
         $output = & pwsh -NoProfile -File $installer -Repo $remote -Branch $branch -Preset $headless 2>&1 | Out-String
         $LASTEXITCODE | Should -Be 1
         $output | Should -Match 'seeds first-time initialization only'
-        [IO.File]::ReadAllText($config) | Should -BeExactly 'sentinel'
+        $preview = & pwsh -NoProfile -File $installer -Repo $remote -Branch $branch -DryRun 2>&1 | Out-String
+        $LASTEXITCODE | Should -Be 0
+        $preview | Should -Match 'Planned: chezmoi apply'
+        & pwsh -NoProfile -File $installer -Repo $remote -Branch $branch -Name 'Ignored on apply' 2>&1 | Out-Null
+        $LASTEXITCODE | Should -Be 0
+        [IO.File]::ReadAllText($initLog).Trim().Replace('"', '') | Should -BeExactly "apply --source=$checkout"
+        [IO.File]::ReadAllText($config) | Should -BeExactly $savedConfig
         $output = & pwsh -NoProfile -File $installer -Repo (Join-Path $fixture 'other.git') -Branch $branch 2>&1 | Out-String
         $LASTEXITCODE | Should -Be 1
         $output | Should -Match 'different origin'

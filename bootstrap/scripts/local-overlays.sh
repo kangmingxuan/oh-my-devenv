@@ -31,7 +31,7 @@ local_overlay_load() {
     return 1
   fi
 
-  # Resolve awk even when bootstrap.env must supply the system PATH.
+  # The incoming PATH may omit the system directories.
   # shellcheck disable=SC2016
   if ! inventory="$(command -p awk -F '\t' '
     /^#/ || /^[[:space:]]*$/ { next }

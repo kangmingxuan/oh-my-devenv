@@ -649,16 +649,15 @@ done <<<"$uninstall_preserved_files"
 [[ -d "$repo_root" && -f "$script_dir/uninstall.sh" ]] \
   || fail_test "uninstall removed the source checkout"
 
-# Exercise more invalid saved selections with a state root moved by bootstrap.env.
-uninstall_bootstrap_env="$(fixture_bootstrap_env "$uninstall_home")"
+# Exercise more invalid saved selections with an inherited state root.
 for uninstall_selection in invalid-desktop missing-desktop invalid-stack; do
   uninstall_overlay_state_home="$tmp_dir/uninstall-overlay-state-$uninstall_selection"
-  printf 'export XDG_STATE_HOME=%q\n' "$uninstall_overlay_state_home" >"$uninstall_bootstrap_env"
+  uninstall_state_home="$uninstall_overlay_state_home"
   # shellcheck disable=SC2016
   uninstall_overlay_backups="$(with_uninstall_fixture bash -c \
     'source "$1"; first_run_backup_root' _ "$script_dir/common.sh")"
   [[ "$uninstall_overlay_backups" == "$uninstall_overlay_state_home/"* ]] \
-    || fail_test "bootstrap.env did not move the first-run backup root"
+    || fail_test "XDG_STATE_HOME did not move the first-run backup root"
   mkdir -p "$uninstall_overlay_backups/fixture"
   cp "$tmp_dir/uninstall-file.expected" "$uninstall_overlay_backups/fixture/original"
   uninstall_selection_key=desktopBaseline
@@ -711,11 +710,7 @@ for uninstall_selection in invalid-desktop missing-desktop invalid-stack; do
   done
 done
 while IFS= read -r overlay_fixture; do
-  if [[ "$overlay_fixture" == "$uninstall_bootstrap_env" ]]; then
-    assert_file_contains "$overlay_fixture" "export XDG_STATE_HOME="
-  else
-    assert_file_contains "$overlay_fixture" '# keep overlay'
-  fi
+  assert_file_contains "$overlay_fixture" '# keep overlay'
 done <<<"$overlay_fixture_listing"
 
 # The no-backup run must preserve both first-run backup roots.
@@ -758,7 +753,7 @@ mkdir -p "$uninstall_owned_directory"
 touch "$uninstall_font_marker"
 uninstall_font_alias="$tmp_dir/uninstall-font-alias"
 ln -s "$uninstall_owned_directory" "$uninstall_font_alias"
-printf 'export XDG_STATE_HOME=%q\n' "$uninstall_font_alias" >"$uninstall_bootstrap_env"
+uninstall_state_home="$uninstall_font_alias"
 # shellcheck disable=SC2016
 uninstall_nested_backups="$(with_uninstall_fixture bash -c \
   'source "$1"; first_run_backup_root' _ "$script_dir/common.sh")"
@@ -774,7 +769,7 @@ assert_file_contains "$uninstall_log" "$plain_skip_label $uninstall_nested_skip"
 assert_first_run_backup_preserved "$uninstall_nested_backups"
 
 # A marked symlink directory and a real directory with a symlink marker are unowned.
-printf 'export XDG_STATE_HOME=%q\n' "$uninstall_overlay_state_home" >"$uninstall_bootstrap_env"
+uninstall_state_home="$uninstall_overlay_state_home"
 uninstall_link_target="$tmp_dir/uninstall-font-link-target"
 mv "$uninstall_owned_directory" "$uninstall_link_target"
 ln -s "$uninstall_link_target" "$uninstall_owned_directory"

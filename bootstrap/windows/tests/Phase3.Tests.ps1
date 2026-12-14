@@ -191,6 +191,29 @@ MAPLE_MONO_SHA256=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcd
     }
 }
 
+Describe 'The Windows desktop font download URL' {
+    It 'preserves the original path, prefers the exact override, and leaves other upstreams alone' {
+        $previousBase = $env:DOTFILES_GITHUB_BASE_URL
+        $previousUrl = $env:DOTFILES_MAPLE_MONO_URL
+        try {
+            $env:DOTFILES_GITHUB_BASE_URL = $null
+            $env:DOTFILES_MAPLE_MONO_URL = $null
+            $original = [uri]'https://github.com/fixture/font/releases/download/v1/fixture.zip'
+            (Get-DesktopFontDownloadUri -DefaultUri $original).AbsoluteUri | Should -BeExactly $original.AbsoluteUri
+            $env:DOTFILES_GITHUB_BASE_URL = 'https://mirror.example.invalid/github/'
+            (Get-DesktopFontDownloadUri -DefaultUri $original).AbsoluteUri |
+                Should -BeExactly 'https://mirror.example.invalid/github/fixture/font/releases/download/v1/fixture.zip'
+            $other = [uri]'https://other.example.invalid/fixture.zip'
+            (Get-DesktopFontDownloadUri -DefaultUri $other).AbsoluteUri | Should -BeExactly $other.AbsoluteUri
+            $env:DOTFILES_MAPLE_MONO_URL = 'https://archive.example.invalid/pinned.zip'
+            (Get-DesktopFontDownloadUri -DefaultUri $original).AbsoluteUri | Should -BeExactly $env:DOTFILES_MAPLE_MONO_URL
+        } finally {
+            $env:DOTFILES_GITHUB_BASE_URL = $previousBase
+            $env:DOTFILES_MAPLE_MONO_URL = $previousUrl
+        }
+    }
+}
+
 Describe 'The Windows desktop layer' {
     BeforeEach {
         $caseRoot = [IO.Directory]::CreateDirectory((Join-Path $TestDrive ([guid]::NewGuid().ToString('N')))).FullName

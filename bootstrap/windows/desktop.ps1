@@ -154,6 +154,17 @@ function Test-DesktopFontFile {
     [bool]$file
 }
 
+function Get-DesktopFontDownloadUri {
+    param([Parameter(Mandatory)][uri]$DefaultUri)
+
+    if ($env:DOTFILES_MAPLE_MONO_URL) { return [uri]$env:DOTFILES_MAPLE_MONO_URL }
+    $upstream = 'https://github.com/'
+    if ($env:DOTFILES_GITHUB_BASE_URL -and $DefaultUri.AbsoluteUri.StartsWith($upstream, [StringComparison]::Ordinal)) {
+        return [uri]($env:DOTFILES_GITHUB_BASE_URL.TrimEnd('/') + '/' + $DefaultUri.AbsoluteUri.Substring($upstream.Length))
+    }
+    $DefaultUri
+}
+
 function Test-DesktopFontRegistryPath {
     param([object]$Value, [string]$Path)
 
@@ -171,17 +182,17 @@ function Install-DesktopFont {
     $temp = [IO.Directory]::CreateTempSubdirectory('oh-my-devenv-font-').FullName
     try {
         $archivePath = Join-Path $temp 'font.zip'
-        Invoke-WebRequest -Uri $Manifest.Url -OutFile $archivePath
+        Invoke-WebRequest -Uri (Get-DesktopFontDownloadUri -DefaultUri $Manifest.Url) -OutFile $archivePath
         $actualHash = (Get-FileHash -LiteralPath $archivePath -Algorithm SHA256).Hash
         if ($actualHash -ne $Manifest.Sha256) {
-            throw "SHA-256 mismatch for '$($Manifest.Url)': expected $($Manifest.Sha256), got $actualHash."
+            throw "SHA-256 mismatch for the $($Manifest.Family) archive. Expected $($Manifest.Sha256), got $actualHash."
         }
         $archive = [IO.Compression.ZipFile]::OpenRead($archivePath)
         try {
             foreach ($face in $Manifest.Faces) {
                 $entries = @($archive.Entries | Where-Object Name -CEQ "$face.ttf")
                 if ($entries.Count -ne 1 -or $entries[0].Length -eq 0) {
-                    throw "Expected exactly one nonempty '$face.ttf' in '$($Manifest.Url)'."
+                    throw "Expected exactly one nonempty '$face.ttf' in the font archive."
                 }
                 [IO.Compression.ZipFileExtensions]::ExtractToFile($entries[0], (Join-Path $temp "$face.ttf"))
             }

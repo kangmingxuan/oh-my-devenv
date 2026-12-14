@@ -205,7 +205,7 @@ mise 只为 `idiomatic_version_file_enable_tools` 中列出的工具读取原生
 ## 5. 被否决的方案
 
 - **mise `disable_tools`**：只对 mise 隐藏工具。Go 工具安装器、补全、环境和检查都还在，所以开关只完成了一部分。
-- **`bootstrap.env` 变量**：只有 Unix 引导脚本读取这个文件。模板、shell 启动、Windows hook 和 PowerShell profile 都不读。开关必须送达模板，所以 chezmoi 数据才是合适的位置。
+- **`bootstrap.env` 变量**：Unix 和 Windows 引导脚本读取这个文件。工具栈开关必须送达 chezmoi 模板，因此应放在 chezmoi 数据中。
 - **把缺少的 key 当作 `true`**：升级更顺，但已有机器会在不回答这个问题的情况下继续 apply，直到它的配置下次重新生成。D3 说明了这个选择。
 - **先做档位**：档位是一组栈的默认值。没有栈，就没有可以组合的东西。
 - **关闭时卸载**：见 D6。

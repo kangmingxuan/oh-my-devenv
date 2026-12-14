@@ -5,6 +5,7 @@
 # system-packages.ps1: {{ include "bootstrap/windows/system-packages.ps1" | sha256sum }}
 # common.ps1: {{ include "bootstrap/windows/common.ps1" | sha256sum }}
 # environment.ps1: {{ include "dot_config/oh-my-devenv/powershell/environment.ps1" | sha256sum }}
+{{ includeTemplate "windows-bootstrap-env-hashes" . -}}
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -22,13 +23,16 @@ if (-not $IsWindows) {
 
 . {{ includeTemplate "powershell-literal" (joinPath .chezmoi.sourceDir "bootstrap/windows/desktop.ps1") }}
 . {{ includeTemplate "powershell-literal" (joinPath .chezmoi.sourceDir "bootstrap/windows/system-packages.ps1") }}
+. {{ includeTemplate "powershell-literal" (joinPath .chezmoi.sourceDir "bootstrap/windows/bootstrap-env.ps1") }}
 
 Write-LogPhase -Message 'Installing the Windows desktop baseline...'
 Update-HookPath
 $localData = Get-DesktopLocalData -Destination {{ includeTemplate "powershell-literal" .chezmoi.destDir }}
 $target = Get-DesktopFontTarget -LocalData $localData
 $manifest = Read-DesktopFontManifest -Path {{ includeTemplate "powershell-literal" (joinPath .chezmoi.sourceDir "bootstrap/manifests/desktop/maple-mono-nf-cn.env") }}
-Install-WinGetPackage -ManifestPath {{ includeTemplate "powershell-literal" (joinPath .chezmoi.sourceDir "bootstrap/manifests/desktop/winget-packages.json") }}
-Install-DesktopFont -Manifest $manifest @target
+Invoke-WithBootstrapEnvironment -Destination {{ includeTemplate "powershell-literal" .chezmoi.destDir }} -Action {
+    Install-WinGetPackage -ManifestPath {{ includeTemplate "powershell-literal" (joinPath .chezmoi.sourceDir "bootstrap/manifests/desktop/winget-packages.json") }}
+    Install-DesktopFont -Manifest $manifest @target
+}
 Write-LogPhaseDone
 {{ end -}}

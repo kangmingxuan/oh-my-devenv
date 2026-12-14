@@ -1,7 +1,8 @@
 param(
     [string]$ManifestPath,
     [string[]]$EnabledStacks,
-    [string]$Config
+    [string]$Config,
+    [string]$Destination = $HOME
 )
 
 Set-StrictMode -Version Latest
@@ -50,6 +51,7 @@ if ($MyInvocation.InvocationName -ne '.') {
     . (Join-Path $PSScriptRoot 'common.ps1')
     . (Join-Path $PSScriptRoot 'mise.ps1')
     . (Join-Path $PSScriptRoot 'ecosystem.ps1')
+    . (Join-Path $PSScriptRoot 'bootstrap-env.ps1')
     trap {
         Write-BootstrapFailure -Failure $_
         exit (Get-BootstrapExitCode -Failure $_)
@@ -60,6 +62,8 @@ if ($MyInvocation.InvocationName -ne '.') {
         $chezmoi = Get-PathApplication -Name chezmoi
         $EnabledStacks = @(Get-ConfiguredStack -Chezmoi $chezmoi.Source -Config $Config)
     }
-    Install-UvTool -ManifestPath $ManifestPath -EnabledStacks $EnabledStacks
+    Invoke-WithBootstrapEnvironment -Destination $Destination -Action {
+        Install-UvTool -ManifestPath $ManifestPath -EnabledStacks $EnabledStacks
+    }
     Write-LogPhaseDone
 }

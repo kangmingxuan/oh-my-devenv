@@ -208,7 +208,7 @@ That probe passes `--config` for a fixture file that is not written yet, so it s
 ## 5. Rejected Alternatives
 
 - **mise `disable_tools`**: hides tools from mise only. It leaves the Go tool installer, completions, environment, and checks in place, so the switch would be partial.
-- **A `bootstrap.env` variable**: only the Unix bootstrap scripts read that file. Templates, shell startup, the Windows hooks, and the PowerShell profile do not. The flag must reach templates, so chezmoi data is the right home.
+- **A `bootstrap.env` variable**: Unix bootstrap scripts and Windows bootstrap consumers read this file. Stack selection must reach chezmoi templates, so it belongs in chezmoi data.
 - **Treat a missing key as `true`**: smoother on upgrade, but an existing machine would apply without answering the question until its configuration is next regenerated. D3 explains the choice.
 - **Profiles first**: a profile is a set of stack defaults. Without stacks there is nothing to group.
 - **Uninstall on disable**: see D6.

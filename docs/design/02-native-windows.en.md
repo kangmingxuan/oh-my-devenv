@@ -409,7 +409,9 @@ See [Git SSH on Windows](../05-windows-dev-setup.md#git-ssh-on-windows) for the 
 client selection and [Dev Drive caches](../05-windows-dev-setup.md#dev-drive-caches)
 for cache placement.
 
-These overlays do not apply on Windows: `env`, `bootstrap_env`, `secrets`, `zshrc`, `bashrc`, and `ghostty`.
+Windows bootstrap reads the `bootstrap_env` overlay for ecosystem tools and
+Maple Mono downloads. The `env`, `secrets`, `zshrc`, `bashrc`, and `ghostty`
+overlays apply to Unix.
 
 Add one Windows overlay, `profile.local.ps1` (section 9), in phase 2 together with the profile that loads it. Add it to `local-overlays.tsv` and `docs/local-overlay-examples/`, and update every reader of `local-overlays.tsv` in the same change.
 

@@ -35,7 +35,8 @@ $misePath = Join-Path $PSScriptRoot 'mise.ps1'
 . (Join-Path $PSScriptRoot 'check-user-path.ps1')
 . (Join-Path $PSScriptRoot 'ecosystem.ps1')
 . (Join-Path $PSScriptRoot 'completions.ps1')
-. (Join-Path $PSScriptRoot 'local-overlays.ps1')
+$bootstrapEnvPath = Join-Path $PSScriptRoot 'bootstrap-env.ps1'
+. $bootstrapEnvPath
 . (Join-Path $PSScriptRoot '../../dot_config/oh-my-devenv/powershell/init-cache.ps1')
 . (Join-Path $PSScriptRoot '../../dot_config/oh-my-devenv/powershell/overlay-audit.ps1')
 
@@ -96,6 +97,9 @@ Write-LogPhase -Message 'Running environment checks...'
 $checkName = 'Local overlay inventory'
 $checkRepair = $null
 try {
+    $checkName = 'overlay bootstrap_env'
+    $null = Get-BootstrapEnvironment -Destination $Destination
+    $checkName = 'Local overlay inventory'
     $secretsOverlayState = 'absent'
     $overlays = @(Read-LocalOverlay -Manifest (Join-Path $manifestRoot 'local-overlays.tsv'))
     foreach ($overlay in $overlays) {
@@ -204,12 +208,12 @@ try {
     if ($Go) {
         $goManifest = Join-Path $manifestRoot 'ecosystem/go-tools.txt'
         $goScript = Format-RepairArgument (Join-Path $PSScriptRoot 'install-go-tools.ps1')
-        $checkRepair = "& $goScript -ManifestPath $(Format-RepairArgument $goManifest)"
+        $checkRepair = "& $goScript -ManifestPath $(Format-RepairArgument $goManifest) -Destination $(Format-RepairArgument $Destination)"
         $commands += @(Confirm-EcosystemTool -GoManifest $goManifest -EnabledStacks $EnabledStacks)
     }
     $uvManifest = Join-Path $manifestRoot 'ecosystem/uv-tools.txt'
     $uvScript = Format-RepairArgument (Join-Path $PSScriptRoot 'install-uv-tools.ps1')
-    $uvInstall = "& $uvScript -ManifestPath $(Format-RepairArgument $uvManifest) -EnabledStacks $stackArgs"
+    $uvInstall = "& $uvScript -ManifestPath $(Format-RepairArgument $uvManifest) -EnabledStacks $stackArgs -Destination $(Format-RepairArgument $Destination)"
     $checkRepair = '& { $previousForce = $env:DOTFILES_FORCE_REINSTALL; try { $env:DOTFILES_FORCE_REINSTALL = ''1''; ' +
         $uvInstall + ' } finally { $env:DOTFILES_FORCE_REINSTALL = $previousForce } }'
     $commands += @(Confirm-EcosystemTool -UvManifest $uvManifest -EnabledStacks $EnabledStacks)
@@ -270,8 +274,11 @@ try {
         $target = Get-DesktopFontTarget -LocalData $localData
         $fontManifest = Join-Path $manifestRoot 'desktop/maple-mono-nf-cn.env'
         $desktopScript = Format-RepairArgument $desktopPath
-        $checkRepair = "& { . $commonScript; . $desktopScript; `$target = Get-DesktopFontTarget -LocalData $(Format-RepairArgument $localData); " +
-            "Install-DesktopFont -Manifest (Read-DesktopFontManifest -Path $(Format-RepairArgument $fontManifest)) @target }"
+        $bootstrapEnvScript = Format-RepairArgument $bootstrapEnvPath
+        $checkRepair = "& { . $commonScript; . $desktopScript; . $bootstrapEnvScript; " +
+            "`$target = Get-DesktopFontTarget -LocalData $(Format-RepairArgument $localData); " +
+            "Invoke-WithBootstrapEnvironment -Destination $(Format-RepairArgument $Destination) -Action { " +
+            "Install-DesktopFont -Manifest (Read-DesktopFontManifest -Path $(Format-RepairArgument $fontManifest)) @target } }"
         $manifest = Read-DesktopFontManifest -Path $fontManifest
         Confirm-DesktopFont -Manifest $manifest @target
         $checkName = 'Windows Terminal fragment'

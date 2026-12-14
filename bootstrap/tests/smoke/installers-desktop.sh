@@ -34,6 +34,36 @@ expect_failure "$brew_fixture/failure.err" env -i \
   BREW_CALLS="$brew_fixture/calls" FAIL_BREW=1 \
   bash "$brew_fixture_scripts/install-brew-packages.sh" "$repo_root/bootstrap/manifests/system/Brewfile"
 
+smoke_phase "Testing GitHub mirror selection for Oh My Zsh assets..."
+omz_mirror_fixture="$tmp_dir/omz-mirror"
+mkdir -p "$omz_mirror_fixture/bin"
+cat >"$omz_mirror_fixture/bin/git" <<'EOF'
+#!/bin/sh
+[ "$1" = clone ] && [ "$2" = --depth ] && [ "$3" = 1 ] || exit 1
+printf '%s\n' "$4" >>"$OMZ_URL_LOG"
+EOF
+chmod +x "$omz_mirror_fixture/bin/git"
+printf '%s\n' 'fixture-owner/fixture-plugin plugins/fixture-plugin' >"$omz_mirror_fixture/plugins"
+for omz_mirror_case in default mirror exact; do
+  omz_mirror_base=https://github.com
+  omz_mirror_override=''
+  omz_core_override=''
+  if [[ "$omz_mirror_case" != default ]]; then
+    omz_mirror_base=https://mirror.example.invalid/github
+    omz_mirror_override="$omz_mirror_base/"
+  fi
+  if [[ "$omz_mirror_case" == exact ]]; then omz_core_override=https://core.example.invalid/oh-my-zsh.git; fi
+  omz_mirror_home="$omz_mirror_fixture/$omz_mirror_case"
+  mkdir -p "$omz_mirror_home"
+  env -i HOME="$omz_mirror_home" PATH="$omz_mirror_fixture/bin:$PATH" OMZ_URL_LOG="$omz_mirror_home/urls" \
+    DOTFILES_GITHUB_BASE_URL="$omz_mirror_override" \
+    DOTFILES_OH_MY_ZSH_GIT_URL="$omz_core_override" \
+    bash "$script_dir/install-oh-my-zsh-assets.sh" "$omz_mirror_fixture/plugins" >"$omz_mirror_home/install.log"
+  printf '%s\n' "${omz_core_override:-$omz_mirror_base/ohmyzsh/ohmyzsh.git}" \
+    "$omz_mirror_base/fixture-owner/fixture-plugin.git" >"$omz_mirror_home/expected"
+  assert_output_exact "$omz_mirror_home/expected" "$omz_mirror_home/urls"
+done
+
 smoke_phase "Testing the desktop font installer with a local archive..."
 require_command zip
 require_command unzip
@@ -91,22 +121,26 @@ run_font_installer() {
     XDG_CONFIG_HOME="$font_case/home/.config" XDG_DATA_HOME="$font_data" XDG_CACHE_HOME="$font_case/cache" \
     FONT_ARCHIVE="$font_fixture/fonts.zip" FONT_INSTALL_DIR="$font_install_dir" \
     FONT_URL_LOG="$font_case/curl.urls" DOTFILES_MAPLE_MONO_URL="$font_override" \
+    DOTFILES_GITHUB_BASE_URL="$font_base" \
     FAIL_FONT_CACHE="${FAIL_FONT_CACHE:-0}" \
     bash "$script_dir/install-maple-mono-font.sh" "$1"
 }
 bad_font_sha="$(printf 'invalid archive checksum\n' | "$font_fixture/bin/sha256sum" | awk '{print $1}')"
 sed "s/^MAPLE_MONO_SHA256=.*/MAPLE_MONO_SHA256=$bad_font_sha/" \
   "$desktop_font_manifest" >"$font_fixture/mismatch.env"
-for font_source in default mirror; do
+for font_source in default mirror exact; do
   font_case="$font_fixture/$font_source"
   font_data="$font_case/data"
   font_install_dir="$(XDG_DATA_HOME="$font_data" maple_mono_font_dir)"
   font_marker="$(XDG_DATA_HOME="$font_data" maple_mono_font_marker)"
   font_override=""
-  if [[ "$font_source" == mirror ]]; then
-    font_override=https://mirror.example/pinned.zip
-  fi
+  font_base=""
+  if [[ "$font_source" != default ]]; then font_base=https://mirror.example/github; fi
+  if [[ "$font_source" == exact ]]; then font_override=https://archive.example/pinned.zip; fi
   expected_font_url="${font_override:-$MAPLE_MONO_URL}"
+  if [[ "$font_source" == mirror ]]; then
+    expected_font_url="${MAPLE_MONO_URL/#https:\/\/github.com/$font_base}"
+  fi
   mkdir -p "$font_case"
   run_font_installer "$font_fixture/manifest.env" >"$font_case/install.log" 2>&1 \
     || fail_test "$font_source font install failed: $(<"$font_case/install.log")"

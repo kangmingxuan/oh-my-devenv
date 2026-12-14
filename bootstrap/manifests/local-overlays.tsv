@@ -3,7 +3,7 @@
 # The uninstallers use this inventory to protect local overlays.
 # id	example	location	match	platform
 env	env.sh.example	$XDG_CONFIG_HOME/oh-my-devenv/env.sh	exact	unix
-bootstrap_env	bootstrap.env.example	$XDG_CONFIG_HOME/oh-my-devenv/bootstrap.env	exact	unix
+bootstrap_env	bootstrap.env.example	$XDG_CONFIG_HOME/oh-my-devenv/bootstrap.env	exact	both
 secrets	secrets.sh.example	$XDG_CONFIG_HOME/oh-my-devenv/secrets.sh	exact	unix
 zshrc	zshrc.zsh.example	$XDG_CONFIG_HOME/oh-my-devenv/zshrc.zsh	exact	unix
 bashrc	bashrc.bash.example	$XDG_CONFIG_HOME/oh-my-devenv/bashrc.bash	exact	unix

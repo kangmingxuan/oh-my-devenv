@@ -15,6 +15,7 @@
 # environment.ps1: {{ include "dot_config/oh-my-devenv/powershell/environment.ps1" | sha256sum }}
 # mise.ps1: {{ include "bootstrap/windows/mise.ps1" | sha256sum }}
 # ecosystem mise config: {{ includeTemplate "ecosystem-mise-config-hash" . }}
+{{ includeTemplate "windows-bootstrap-env-hashes" . -}}
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -34,13 +35,16 @@ if (-not $IsWindows) { throw 'This hook requires native Windows.' }
 . {{ includeTemplate "powershell-literal" (joinPath .chezmoi.sourceDir "bootstrap/windows/install-go-tools.ps1") }}
 {{ end -}}
 . {{ includeTemplate "powershell-literal" (joinPath .chezmoi.sourceDir "bootstrap/windows/install-uv-tools.ps1") }}
+. {{ includeTemplate "powershell-literal" (joinPath .chezmoi.sourceDir "bootstrap/windows/bootstrap-env.ps1") }}
 
 Write-LogPhase -Message 'Syncing ecosystem tools...'
 Update-HookPath -Managed -Go:${{ $stackGo }}
 $manifests = {{ includeTemplate "powershell-literal" (joinPath .chezmoi.sourceDir "bootstrap/manifests/ecosystem") }}
+Invoke-WithBootstrapEnvironment -Destination {{ includeTemplate "powershell-literal" .chezmoi.destDir }} -Action {
 {{ if eq $stackGo "true" -}}
-Install-GoTool -ManifestPath (Join-Path $manifests 'go-tools.txt')
+    Install-GoTool -ManifestPath (Join-Path $manifests 'go-tools.txt')
 {{ end -}}
-Install-UvTool -ManifestPath (Join-Path $manifests 'uv-tools.txt') `
-    -EnabledStacks @('{{ includeTemplate "selected-manifest-stacks" (dict "rows" $uvRows) }}'.Split(' ', [StringSplitOptions]::RemoveEmptyEntries))
+    Install-UvTool -ManifestPath (Join-Path $manifests 'uv-tools.txt') `
+        -EnabledStacks @('{{ includeTemplate "selected-manifest-stacks" (dict "rows" $uvRows) }}'.Split(' ', [StringSplitOptions]::RemoveEmptyEntries))
+}
 Write-LogPhaseDone

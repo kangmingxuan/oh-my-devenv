@@ -207,6 +207,119 @@ brew_command() {
   fi
 }
 
+bootstrap_env_assignment_error() {
+  log_error "Invalid bootstrap.env '$1' on line $2 ($3): $4. Edit the line or move the file aside before retrying."
+}
+
+load_bootstrap_env() {
+  local path="$1" manifest="$2" LC_ALL=C
+  local content='' line='' line_number=0 key='' value='' rule='' kind='' platform='' problem=''
+  local known_keys=' ' seen_keys=' ' newlines='' read_status=0
+  local key_pattern='[A-Z_][A-Z0-9_]*' blank_or_comment='^[[:blank:]]*(#.*)?$'
+  local host_label='[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?'
+  local -a rules=() assignments=()
+  local manifest_pattern="^($key_pattern)"$'\t''(url|flag)'$'\t''(unix|windows|both)$'
+  local assignment_pattern="^($key_pattern)=(.*)$"
+  local diagnostic_key_pattern="^(export[[:blank:]]+)?($key_pattern)="
+  local url_pattern="^https://$host_label(\.$host_label)*(/([A-Za-z0-9._~+/-]|%[A-Fa-f0-9]{2})*)?$"
+
+  if [[ -L "$path" || ( -e "$path" && ! -f "$path" ) ]]; then
+    log_error "overlay bootstrap_env: expected a regular file at '$path'. Move it aside before retrying."
+    return 1
+  fi
+  [[ -e "$path" ]] || return 0
+
+  # An empty delimiter stops at NUL. Status 1 means end of file.
+  if [[ -f "$manifest" && -r "$manifest" ]]; then
+    IFS= read -r -d '' content <"$manifest" || read_status=$?
+  fi
+  if (( read_status != 1 )); then
+    log_error "Cannot read bootstrap environment rules from '$manifest'. Restore the manifest from the checkout."
+    return 1
+  fi
+  while IFS= read -r line; do
+    line_number=$((line_number + 1))
+    [[ ! "$line" =~ $blank_or_comment ]] || continue
+    if [[ ! "$line" =~ $manifest_pattern || "$known_keys" == *" ${BASH_REMATCH[1]} "* ]]; then
+      log_error "Invalid or duplicate bootstrap environment rule in '$manifest' on line $line_number. Restore the manifest from the checkout."
+      return 1
+    fi
+    known_keys+="${BASH_REMATCH[1]} "
+    rules+=("$line")
+  done <<<"${content//$'\r\n'/$'\n'}"
+  if [[ "$known_keys" == ' ' ]]; then
+    log_error "Empty bootstrap environment manifest '$manifest'. Restore it from the checkout."
+    return 1
+  fi
+
+  read_status=0
+  if [[ -r "$path" ]]; then
+    IFS= read -r -d '' content <"$path" || read_status=$?
+  fi
+  if (( read_status != 1 )); then
+    if [[ -r "$path" ]] && (( read_status == 0 )); then
+      newlines="${content//[!$'\n']/}"
+      line="${content##*$'\n'}"
+      key='<assignment>'
+      [[ ! "$line" =~ $diagnostic_key_pattern ]] || key="${BASH_REMATCH[2]}"
+      bootstrap_env_assignment_error "$path" "$((${#newlines} + 1))" "$key" 'expected literal KEY=VALUE'
+    else
+      log_error "Cannot read bootstrap.env '$path'. Check its permissions or move it aside before retrying."
+    fi
+    return 1
+  fi
+
+  line_number=0
+  while IFS= read -r line; do
+    line_number=$((line_number + 1))
+    [[ ! "$line" =~ $blank_or_comment ]] || continue
+    key='<assignment>'
+    if [[ "$line" =~ $assignment_pattern ]]; then
+      key="${BASH_REMATCH[1]}" value="${BASH_REMATCH[2]}"
+      if [[ "$known_keys" != *" $key "* ]]; then
+        problem='unknown key'
+      elif [[ "$seen_keys" == *" $key "* ]]; then
+        problem='duplicate key'
+      else
+        for rule in ${rules[@]+"${rules[@]}"}; do
+          [[ "$rule" == "$key"$'\t'* ]] && break
+        done
+        kind="${rule#*$'\t'}" platform="${rule##*$'\t'}"
+        kind="${kind%%$'\t'*}"
+        if [[ "$platform" != both && "$platform" != unix ]]; then
+          problem='key is unavailable on Unix'
+        elif [[ "$kind" == flag && "$value" != 1 ]]; then
+          problem='expected flag value 1'
+        elif [[ "$kind" == url && ! "$value" =~ $url_pattern ]]; then
+          problem='expected a literal HTTPS URL'
+        fi
+      fi
+    else
+      [[ ! "$line" =~ $diagnostic_key_pattern ]] || key="${BASH_REMATCH[2]}"
+      problem='expected literal KEY=VALUE'
+    fi
+    if [[ -n "$problem" ]]; then
+      bootstrap_env_assignment_error "$path" "$line_number" "$key" "$problem"
+      return 1
+    fi
+    seen_keys+="$key "
+    assignments+=("$line")
+  done <<<"${content//$'\r\n'/$'\n'}"
+
+  # Export only after the complete file passes validation.
+  [[ "$seen_keys" == ' ' ]] || export "${assignments[@]}"
+}
+
+github_asset_url() {
+  local upstream='https://github.com' original="$1"
+  local base="${DOTFILES_GITHUB_BASE_URL:-$upstream}"
+  if [[ "$original" == "$upstream/"* ]]; then
+    printf '%s/%s\n' "${base%/}" "${original#"$upstream/"}"
+  else
+    printf '%s\n' "$original"
+  fi
+}
+
 common_script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 common_repo_root="$(cd "$common_script_dir/../.." && pwd)"
 
@@ -219,14 +332,6 @@ oh_my_devenv_setup_xdg_dirs
 local_overlay_load || return 1
 bootstrap_env_location="$(local_overlay_location bootstrap_env exact)" || return 1
 bootstrap_env_path="$(local_overlay_expand "$bootstrap_env_location" exact)" || return 1
-if [[ -L "$bootstrap_env_path" || ( -e "$bootstrap_env_path" && ! -f "$bootstrap_env_path" ) ]]; then
-  log_error "overlay bootstrap_env: expected a regular file at '$bootstrap_env_path'. Move it aside before retrying."
-  return 1
-fi
-oh_my_devenv_source_env_file "$bootstrap_env_path"
-bootstrap_env_status=$?
-if (( bootstrap_env_status != 0 )); then
-  return "$bootstrap_env_status"
-fi
+load_bootstrap_env "$bootstrap_env_path" "$common_repo_root/bootstrap/manifests/bootstrap-env.tsv" || return 1
 
-unset common_script_dir bootstrap_env_location bootstrap_env_path bootstrap_env_status
+unset common_script_dir bootstrap_env_location bootstrap_env_path

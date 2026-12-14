@@ -327,6 +327,7 @@ case "$1" in
   execute-template) printf '%s\n' "$HOME/.config/chezmoi/chezmoi.toml" ;;
   --source=*) [[ "$2" == execute-template ]] || exit 1; printf '%s\n' "${BOOTSTRAP_TEST_DESKTOP:-true}" ;;
   init) printf '%s\n' "$@" >"$BOOTSTRAP_LOG"; printf 'LC_ALL=%s\n' "${LC_ALL-unset}" >>"$BOOTSTRAP_LOG" ;;
+  apply) printf '%s\n' "$@" >"$BOOTSTRAP_LOG" ;;
   *) exit 1 ;;
 esac
 STUB
@@ -361,6 +362,7 @@ assert_file_contains "$bootstrap_fixture/preinstall.err" 'seeds first-time initi
 [[ ! -e "$bootstrap_home/.local/share/chezmoi" ]] || fail_test 'Existing config caused a clone'
 rm "$bootstrap_home/.config/chezmoi/chezmoi.toml"
 run_bootstrap_fixture --preset "$bootstrap_headless" --name 'Fixture 测试' --email fixture@example.invalid </dev/null >"$bootstrap_fixture/run.log"
+[[ "$(head -1 "$bootstrap_fixture/init.log")" == init ]] || fail_test 'First install did not call init'
 assert_file_contains "$bootstrap_fixture/init.log" '--apply'
 assert_file_contains "$bootstrap_fixture/init.log" '--promptBool'
 assert_file_contains "$bootstrap_fixture/init.log" '--no-tty'
@@ -402,10 +404,15 @@ assert_file_not_contains "$bootstrap_fixture/command.err" 'secret'
 assert_bootstrap_status 2 '--repo=https://user:secret@example.invalid/repo' --dry-run
 assert_file_not_contains "$bootstrap_fixture/command.err" 'secret'
 assert_bootstrap_status 2 --repo 'https://example.invalid/repo?query=1' --dry-run
-printf 'sentinel\n' >"$bootstrap_home/.config/chezmoi/chezmoi.toml"
+printf '[scriptEnv]\nFIXTURE_KEEP = "sentinel"\n' >"$bootstrap_home/.config/chezmoi/chezmoi.toml"
 expect_failure "$bootstrap_fixture/refusal.err" run_bootstrap_fixture --preset "$bootstrap_headless"
 assert_file_contains "$bootstrap_fixture/refusal.err" 'seeds first-time initialization only'
-[[ "$(cat "$bootstrap_home/.config/chezmoi/chezmoi.toml")" == sentinel ]] || fail_test 'Bootstrap changed existing config'
+run_bootstrap_fixture --dry-run >"$bootstrap_fixture/dry-apply.log"
+assert_file_contains "$bootstrap_fixture/dry-apply.log" 'Planned: chezmoi apply'
+run_bootstrap_fixture --name 'Ignored on apply' >"$bootstrap_fixture/apply.log"
+[[ "$(cat "$bootstrap_fixture/init.log")" == $'apply\n'"--source=$bootstrap_checkout" ]] \
+  || fail_test 'Bootstrap did not use apply without init for an existing config'
+assert_file_contains "$bootstrap_home/.config/chezmoi/chezmoi.toml" 'FIXTURE_KEEP = "sentinel"'
 expect_failure "$bootstrap_fixture/origin.err" run_bootstrap_options --repo "$bootstrap_fixture/other.git"
 assert_file_contains "$bootstrap_fixture/origin.err" 'different origin'
 expect_failure "$bootstrap_fixture/xdg.err" env HOME="$bootstrap_home" XDG_CONFIG_HOME='' bash "$bootstrap_dir/install.sh" --dry-run
