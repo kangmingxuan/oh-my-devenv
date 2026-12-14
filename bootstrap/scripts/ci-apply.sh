@@ -124,13 +124,20 @@ assert_uninstalled_check() {
 }
 
 destination_inventory() {
-  local path
+  local path work_root
+  local -a walk=(find "$HOME")
   local -a hash=(sha256sum)
   if ! command -v sha256sum >/dev/null 2>&1; then hash=(shasum -a 256); fi
 
+  # The runner writes step files beside the workspace during the preview.
+  if [[ -n "${RUNNER_WORKSPACE:-}" ]]; then
+    work_root="$(printf '%s' "${RUNNER_WORKSPACE%/*}" | sed 's/[][\\*?]/\\&/g')"
+    walk+=(-path "$work_root" -prune -o)
+  fi
+
   # Keep empty directories and link targets. Never traverse links.
-  find "$HOME" -type d -print0 | LC_ALL=C sort -z
-  find "$HOME" ! -type d ! -type f -print0 | LC_ALL=C sort -z |
+  "${walk[@]}" -type d -print0 | LC_ALL=C sort -z
+  "${walk[@]}" ! -type d ! -type f -print0 | LC_ALL=C sort -z |
     while IFS= read -r -d '' path; do
       printf '%s\0' "$path"
       if [[ -L "$path" ]]; then
@@ -146,7 +153,7 @@ destination_inventory() {
       fi
       printf '\0'
     done
-  find "$HOME" -type f -print0 | LC_ALL=C sort -z | xargs -0 "${hash[@]}"
+  "${walk[@]}" -type f -print0 | LC_ALL=C sort -z | xargs -0 "${hash[@]}"
 }
 
 verify_restore() {
@@ -155,6 +162,12 @@ verify_restore() {
   destination_inventory >"$work_dir/before-preview"
   "${restore[@]}" >"$work_dir/preview.log"
   destination_inventory >"$work_dir/after-preview"
+  if ! cmp -s "$work_dir/before-preview" "$work_dir/after-preview"; then
+    log_error 'Restore preview changed the destination.'
+    diff -u <(tr '\000' '\n' <"$work_dir/before-preview") \
+      <(tr '\000' '\n' <"$work_dir/after-preview") | sed -n '1,50p' >&2 || true
+    return 1
+  fi
   grep -Fxq "$(printf '  restore %q' "$HOME/.zshrc")" "$work_dir/preview.log"
   find "$snapshot" -type f -print0 >"$work_dir/targets"
   while IFS= read -r -d '' file; do
@@ -164,10 +177,6 @@ verify_restore() {
       return 1
     fi
   done <"$work_dir/targets"
-  if ! cmp -s "$work_dir/before-preview" "$work_dir/after-preview"; then
-    log_error 'Restore preview changed the destination.'
-    return 1
-  fi
   record_recovery_phase preview
   "${restore[@]}" --apply >"$work_dir/restore.log"
   grep -Fxq "$(printf '  restored %q' "$HOME/.zshrc")" "$work_dir/restore.log"

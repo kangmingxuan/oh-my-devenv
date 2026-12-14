@@ -1852,6 +1852,11 @@ if [[ "${3:-}" == restore ]]; then
     printf '  restored %q\n' "$HOME/.zshrc"
   else
     case "$CI_PROBE_BAD_REPORT" in
+      valid)
+        mkdir -p "${RUNNER_WORKSPACE%/*}/_temp"
+        printf 'step output\n' >"${RUNNER_WORKSPACE%/*}/_temp/output"
+        ln -s output "${RUNNER_WORKSPACE%/*}/_temp/link"
+        ;;
       writes) : >"$HOME/.config/mise/config.toml" ;;
       new-directory) mkdir "$HOME/.unexpected" ;;
       edits-unmanaged) printf 'edited\n' >"$HOME/unmanaged file" ;;
@@ -1959,14 +1964,16 @@ EOF
 chmod +x "$ci_probe_bin"/{chezmoi,env}
 run_ci_recovery_probe() {
   local probe_home="$ci_probe/recovery-$1"
-  mkdir -p "$probe_home"
+  mkdir -p "$probe_home/work/repo"
   printf 'seeded\n' >"$probe_home/unmanaged file"
   env -i CI=true HOME="$probe_home" TMPDIR="$ci_probe" PATH="$ci_probe_bin:/usr/bin:/bin" \
+    RUNNER_WORKSPACE="$probe_home/work/repo" \
     REAL_CI_CHEZMOI="$(command -v chezmoi)" CI_PROBE_BAD_REPORT="$1" CI_PROBE_DESKTOP=false \
     CI_RECOVERY_DRILL=true GITHUB_OUTPUT="$ci_probe/$1.evidence" bash "$ci_probe_scripts/ci-apply.sh" false false
 }
 run_ci_recovery_probe valid >"$ci_probe/recovery.log" 2>&1 ||
   fail_test "Synthetic recovery failed: $(<"$ci_probe/recovery.log")"
+assert_file_contains "$ci_probe/recovery-valid/work/_temp/output" 'step output'
 recovery_phases="$(cut -d= -f1 "$ci_probe/valid.evidence" | paste -sd ' ' -)"
 [[ "$recovery_phases" == 'healthy uninstall diagnosis preview restore reapply final' ]] ||
   fail_test "Incomplete recovery phases: $recovery_phases"
@@ -1982,10 +1989,14 @@ assert_file_contains "$ci_probe/summary-" '| missing |'
 for invalid in wrong-id wrong-status wrong-subject empty wrong-exit writes new-directory edits-unmanaged corrupt; do
   expect_failure "$ci_probe/$invalid.err" run_ci_recovery_probe "$invalid"
   case "$invalid" in
-    writes) assert_file_contains "$ci_probe/$invalid.err" 'absent restore destination' ;;
-    new-directory|edits-unmanaged)
+    writes|new-directory|edits-unmanaged)
       assert_file_contains "$ci_probe/$invalid.err" 'Restore preview changed the destination'
       assert_file_not_contains "$ci_probe/$invalid.evidence" 'preview=pass'
+      case "$invalid" in
+        writes) assert_file_contains "$ci_probe/$invalid.err" '/.config/mise/config.toml' ;;
+        new-directory) assert_file_contains "$ci_probe/$invalid.err" '/.unexpected' ;;
+        edits-unmanaged) assert_file_contains "$ci_probe/$invalid.err" '/unmanaged file' ;;
+      esac
       ;;
     corrupt) assert_file_contains "$ci_probe/$invalid.evidence" 'preview=pass' ;;
     *) assert_file_contains "$ci_probe/$invalid.err" 'Expected exit 1' ;;
