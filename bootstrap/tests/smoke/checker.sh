@@ -997,14 +997,102 @@ expect_overlay_check_failure() {
 
 checker_bootstrap_path="$(checker_overlay_path bootstrap_env)"
 mkdir -p "${checker_bootstrap_path%/*}"
-# The target would leave a marker if the checker sourced the link.
-# shellcheck disable=SC2016
-printf 'touch "$CHECK_ROOT/linked-bootstrap-ran"\n' >"$check_root/bootstrap-target"
-ln -s "$check_root/bootstrap-target" "$checker_bootstrap_path"
-expect_overlay_check_failure
-assert_file_contains "$check_root/overlay.log" "overlay bootstrap_env: expected a regular file at '$checker_bootstrap_path'"
-[[ ! -e "$check_root/linked-bootstrap-ran" ]] || fail_test 'Checker sourced a linked bootstrap overlay'
-rm "$checker_bootstrap_path"
+cat >"$check_root/bootstrap-target" <<'EOF'
+export OH_MY_DEVENV_SMOKE_BOOTSTRAP=loaded
+printf '%s\n' "$OH_MY_DEVENV_SMOKE_BOOTSTRAP" >"$HOME/.bootstrap-env-loaded"
+EOF
+cat >"$check_stub_bin/apt-get" <<'EOF'
+#!/bin/sh
+printf '%s\n' "$1" >>"$CHECK_ROOT/package.calls"
+if [ "$1" = install ]; then touch "$HOME/.package-target"; fi
+EOF
+cat >"$check_stub_bin/sudo" <<'EOF'
+#!/bin/sh
+if [ "$*" = -v ]; then exit 0; fi
+[ "$1" = env ] && [ "$3" = apt-get ] || exit 99
+exec "$@"
+EOF
+chmod +x "$check_stub_bin/apt-get" "$check_stub_bin/sudo"
+printf 'fixture-package\n' >"$check_root/bootstrap-packages.txt"
+
+run_bootstrap_entrypoint() {
+  case "$1" in
+    common)
+      # Test the explicit source status independently of errexit.
+      # shellcheck disable=SC2016
+      run_check_fixture "$darwin_chezmoi_data" bash -c 'source "$1" || exit "$?"' _ "$script_dir/common.sh"
+      ;;
+    hook-00)
+      run_check_fixture "$darwin_chezmoi_data" "$(command -v chezmoi)" --config="$banner_config" \
+        --source="$banner_source" --destination="$check_root/home" \
+        --persistent-state="$check_root/banner-state.boltdb" apply --force
+      ;;
+    hook-20)
+      run_check_fixture "$supported_linux_chezmoi_data" bash \
+        "$tmp_dir/hook-debian-run_onchange_after_20-install-system-packages.sh"
+      ;;
+    checker) run_overlay_check ;;
+    uninstall)
+      run_check_fixture "$darwin_chezmoi_data" env HOMEBREW_PREFIX="$check_root" bash "$script_dir/uninstall.sh"
+      ;;
+    installer)
+      run_check_fixture "$supported_linux_chezmoi_data" bash \
+        "$script_dir/install-apt-packages.sh" "$check_root/bootstrap-packages.txt"
+      ;;
+  esac
+}
+
+for bootstrap_kind in symlink dangling directory fifo missing regular; do
+  case "$bootstrap_kind" in
+    symlink) ln -s "$check_root/bootstrap-target" "$checker_bootstrap_path" ;;
+    dangling) ln -s "$check_root/missing-bootstrap-target" "$checker_bootstrap_path" ;;
+    directory) mkdir "$checker_bootstrap_path" ;;
+    fifo) mkfifo "$checker_bootstrap_path" ;;
+    regular) cp "$check_root/bootstrap-target" "$checker_bootstrap_path" ;;
+  esac
+  for bootstrap_entrypoint in common hook-00 hook-20 checker uninstall installer; do
+    bootstrap_result="$bootstrap_entrypoint with $bootstrap_kind bootstrap.env"
+    bootstrap_log="$check_root/bootstrap-$bootstrap_kind-$bootstrap_entrypoint.log"
+    bootstrap_marker="$check_root/home/.bootstrap-env-loaded"
+    rm -f "$bootstrap_marker" "$check_root/package.calls" "$check_root/home/"{.package-target,.new,later-hook}
+    printf 'original\n' >"$check_root/home/.existing"
+    bootstrap_status=0
+    run_bootstrap_entrypoint "$bootstrap_entrypoint" >"$bootstrap_log" 2>&1 || bootstrap_status=$?
+    case "$bootstrap_kind" in
+      missing | regular)
+        if [[ "$bootstrap_status" != 0 ]]; then
+          cat "$bootstrap_log" >&2
+          fail_test "$bootstrap_result exited $bootstrap_status, expected 0"
+        fi
+        if [[ "$bootstrap_kind" == regular ]]; then
+          [[ -f "$bootstrap_marker" && "$(cat "$bootstrap_marker")" == loaded ]] \
+            || fail_test "$bootstrap_result did not load the export"
+        else
+          [[ ! -e "$bootstrap_marker" ]] || fail_test "$bootstrap_result ran the bootstrap fixture"
+        fi
+        ;;
+      *)
+        if [[ "$bootstrap_status" != 1 ]]; then
+          cat "$bootstrap_log" >&2
+          fail_test "$bootstrap_result exited $bootstrap_status, expected 1"
+        fi
+        assert_file_contains "$bootstrap_log" "overlay bootstrap_env: expected a regular file at '$checker_bootstrap_path'"
+        assert_file_contains "$bootstrap_log" 'Move it aside before retrying.'
+        [[ ! -e "$bootstrap_marker" && ! -e "$check_root/package.calls" && ! -e "$check_root/home/.package-target" ]] \
+          || fail_test "$bootstrap_result sourced the overlay or called the package manager"
+        [[ "$(cat "$check_root/home/.existing")" == original && ! -e "$check_root/home/.new" && ! -e "$check_root/home/later-hook" ]] \
+          || fail_test "$bootstrap_result changed a managed fixture or ran a later hook"
+        ;;
+    esac
+  done
+  if [[ "$bootstrap_kind" == directory ]]; then
+    rmdir "$checker_bootstrap_path"
+  else
+    rm -f "$checker_bootstrap_path"
+  fi
+done
+rm -f "$bootstrap_marker" "$check_root/home/"{.existing,.new,.package-target,later-hook} "$check_root/package.calls"
+rm "$check_stub_bin/apt-get" "$check_stub_bin/sudo"
 
 checker_secrets_path="$(checker_overlay_path secrets)"
 checker_glob="$(checker_overlay_path ssh_config)"

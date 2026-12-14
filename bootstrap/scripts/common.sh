@@ -219,6 +219,10 @@ oh_my_devenv_setup_xdg_dirs
 local_overlay_load || return 1
 bootstrap_env_location="$(local_overlay_location bootstrap_env exact)" || return 1
 bootstrap_env_path="$(local_overlay_expand "$bootstrap_env_location" exact)" || return 1
+if [[ -L "$bootstrap_env_path" || ( -e "$bootstrap_env_path" && ! -f "$bootstrap_env_path" ) ]]; then
+  log_error "overlay bootstrap_env: expected a regular file at '$bootstrap_env_path'. Move it aside before retrying."
+  return 1
+fi
 oh_my_devenv_source_env_file "$bootstrap_env_path"
 bootstrap_env_status=$?
 if (( bootstrap_env_status != 0 )); then

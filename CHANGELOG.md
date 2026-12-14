@@ -7,6 +7,13 @@ versioning and release policy lives in
 
 ## [Unreleased]
 
+### Fixed
+
+- Reject symlinks and other non-regular `bootstrap.env` entries before Unix
+  bootstrap scripts load them. Move the entry aside before retrying. Updating
+  `bootstrap/scripts/common.sh` changes the shared bootstrap hash and reruns
+  Hooks 20, 22, 25, 30, 40, 50, and 51 once on the next apply where applicable.
+
 ## [0.15.0] - 2026-12-14
 
 ### Added

@@ -67,7 +67,9 @@ For cache settings, see [Dev Drive caches](../05-windows-dev-setup.md#dev-drive-
    that `Include` line before any `Host *` block.
 5. For shell overlays, open a new shell to verify. Shell startup reads
    `env.sh`, `secrets.sh`, and the shell-specific rc overlay when present.
-   Bootstrap reads `bootstrap.env` independently.
+   Unix bootstrap reads `bootstrap.env` independently. The file is optional.
+   If the path is a symlink or another non-regular file, move it aside before
+   retrying.
 6. For a Git hook copied from `git-pre-push.example`, follow the registration
    steps below, then test it against one repo that should match your rule and
    one that should not before you trust it.
