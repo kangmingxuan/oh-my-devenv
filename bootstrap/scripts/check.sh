@@ -95,12 +95,16 @@ report_result() {
 }
 
 overlay_leaf_subject() {
-  local LC_ALL=C leaf="$1" character index
+  local LC_ALL=C leaf="$1" character index byte
   for (( index=0; index<${#leaf}; index++ )); do
     character="${leaf:index:1}"
     case "$character" in
       [A-Za-z0-9._~-]) printf '%s' "$character" ;;
-      *) printf '%%%02X' "'$character" ;;
+      *)
+        # Bash 3.2 sign-extends bytes above 0x7F; keep one octet.
+        printf -v byte '%d' "'$character"
+        printf '%%%02X' "$(( byte & 255 ))"
+        ;;
     esac
   done
 }

@@ -457,7 +457,7 @@ cp "$overlay_catalog" "$check_root/local-overlays.original"
 printf '%s\n' $'report_fixture\treport-fixture.example\t$HOME/.fixture-report/*.env\tglob\tunix\tstandard' >>"$overlay_catalog"
 json_overlay="$check_root/home/.fixture-report"
 mkdir "$json_overlay"
-for member in 'first hook.env' 'first%20hook.env'; do
+for member in 'first hook.env' 'first%20hook.env' $'caf\303\251.env'; do
   printf '# fixture\nFIXTURE=<secret-sentinel>\n' >"$json_overlay/$member"
 done
 run_json_check "$check_config"
@@ -466,6 +466,8 @@ cut -f1,4 "$check_root/check.tsv" >"$check_root/check-status.tsv"
 assert_file_contains "$check_root/check-status.tsv" $'overlay.audit\twarn'
 assert_file_contains "$check_json" 'Overlay report_fixture/first%20hook.env: unresolved placeholder on line 2.'
 assert_file_contains "$check_json" 'Overlay report_fixture/first%2520hook.env: unresolved placeholder on line 2.'
+# Each non-ASCII byte becomes one two-digit escape on every Bash version.
+assert_file_contains "$check_json" 'Overlay report_fixture/caf%C3%A9.env: unresolved placeholder on line 2.'
 assert_file_not_contains "$check_json" '<secret-sentinel>'
 rm "$json_overlay/"*.env
 rmdir "$json_overlay"
