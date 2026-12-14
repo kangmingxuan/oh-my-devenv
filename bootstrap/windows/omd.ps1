@@ -111,7 +111,7 @@ function Get-OmdOverlayState {
     try {
         $null = @(Get-OmdOverlayParent -RelativePath $RelativePath)
         if ($Overlay.Match -ceq 'exact') {
-            $audit = Get-OverlayFileAudit -Path $Target -Secrets:($Overlay.Id -ceq 'powershell_secrets')
+            $audit = Get-OverlayFileAudit -Path $Target -Secrets:($Overlay.Sensitivity -ceq 'secret')
             if ($null -eq $audit) { return 'absent' }
             if ($audit.BroadGrant) { return 'unsafe' }
             return 'present'
@@ -122,7 +122,8 @@ function Get-OmdOverlayState {
         $count = 0
         foreach ($entry in [IO.Directory]::EnumerateFileSystemEntries($parent)) {
             if ([IO.Path]::GetFileName($entry) -like $pattern) {
-                $null = Get-OverlayFileAudit -Path $entry
+                $audit = Get-OverlayFileAudit -Path $entry -Secrets:($Overlay.Sensitivity -ceq 'secret')
+                if ($audit.BroadGrant) { return 'unsafe' }
                 $count++
             }
         }
@@ -208,7 +209,7 @@ function Invoke-OmdOverlayInit {
     }
     $inputFile = [IO.File]::Open($examplePath, 'Open', 'Read', 'Read')
     try {
-        $security = if ($Id -ceq 'powershell_secrets') { Get-OmdSecretsSecurity }
+        $security = if ($overlay.Sensitivity -ceq 'secret') { Get-OmdSecretsSecurity }
         foreach ($directory in $missingParents) {
             [void][IO.Directory]::CreateDirectory($directory)
             $null = @(Get-OmdOverlayParent -RelativePath $relative)

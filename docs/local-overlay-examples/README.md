@@ -22,8 +22,9 @@ the baseline leaves to each user's home directory or user-owned tool config:
 | `ghostty-config.local.ghostty.example` | `$XDG_CONFIG_HOME/ghostty/config.local.ghostty` | Ghostty | tool-native configuration |
 
 [`bootstrap/manifests/local-overlays.tsv`](../../bootstrap/manifests/local-overlays.tsv)
-owns five required tab-separated fields in order: `id`, `example`, `location`,
-`match` (`exact` or `glob`), and `platform` (`unix`, `windows`, or `both`).
+owns six required tab-separated fields. In order, they are `id`, `example`,
+`location`, `match` (`exact` or `glob`), `platform` (`unix`, `windows`, or
+`both`), and `sensitivity` (`standard` or `secret`).
 The environment check uses the rows for its platform. Both uninstallers
 protect all rows.
 
@@ -54,8 +55,8 @@ pack/
   directory if your local checkout includes `.git`. Empty packs, empty
   slot directories, nested directories, links, special files, unknown or
   unavailable slots, and unsafe destinations fail validation.
-- Keep all secrets out of packs. Import rejects inventory IDs containing
-  `secret`, including `secrets` and `powershell_secrets`. Provision secret
+- Keep all secrets out of packs. Import rejects every slot whose inventory
+  row sets `sensitivity` to `secret`, regardless of its ID. Provision secret
   slots locally with `omd overlay init <id>` and a secret manager.
 
 Preview a directory, inspect its contents, then apply it. Keep the source
@@ -66,7 +67,9 @@ omd overlay import ./pack
 omd overlay import ./pack --apply
 ```
 
-For a remote pack, use a credential-free HTTPS Git URL. Preview prints
+For a remote pack, use a credential-free HTTPS Git URL without a query or
+fragment. Use brackets around IPv6 hosts. Percent-encode spaces in the path
+as `%20`. Preview prints
 the full HEAD commit. Review that exact revision, then substitute the
 printed 40-digit hexadecimal SHA in the second command.
 
@@ -80,9 +83,22 @@ Verify the author separately. Import uses a temporary shallow bare clone
 with empty templates, disabled hooks, HTTPS-only transport, no redirects,
 no submodules, and no interactive prompts. It isolates Git from system
 and user configuration. Git reads regular blobs directly without checkout
-or filters. Use a trusted Git executable on PATH. For repositories that
-need custom credentials or transport settings, retrieve and review a clean
-local directory separately.
+or filters. Use a trusted Git executable on PATH.
+
+If your proxy or CA settings exist only in Git configuration, set them in
+the calling process before preview and apply. Import forwards only nonempty
+values for these network settings.
+
+- Proxy settings are `HTTPS_PROXY`, `https_proxy`, `ALL_PROXY`, `all_proxy`,
+  `NO_PROXY`, and `no_proxy`.
+- CA settings are `GIT_SSL_CAINFO`, `GIT_SSL_CAPATH`, `SSL_CERT_FILE`,
+  `SSL_CERT_DIR`, and `CURL_CA_BUNDLE`. Support depends on Git and its TLS
+  backend. On Windows, import selects Schannel for the Windows certificate
+  store unless you set `GIT_SSL_CAINFO` or `GIT_SSL_CAPATH`.
+
+Import does not forward TLS verification overrides, askpass programs,
+credential helpers, SSH settings, or loader settings. If access requires
+other settings, retrieve and review a clean local directory separately.
 
 Preview writes no destination files or directories. Both modes validate
 the entire pack first. Fix every `reject` and preview again. Apply creates

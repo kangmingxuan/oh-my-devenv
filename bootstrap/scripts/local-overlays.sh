@@ -42,8 +42,8 @@ local_overlay_load() {
       location = $3
       match_type = $4
     }
-    NF != 5 {
-      printf "invalid local overlay inventory row %d: expected 5 fields, got %d\n", NR, NF
+    NF != 6 {
+      printf "invalid local overlay inventory row %d: expected 6 fields, got %d\n", NR, NF
       invalid = 1
       next
     }
@@ -65,6 +65,10 @@ local_overlay_load() {
     }
     $5 !~ /^(unix|windows|both)$/ {
       printf "invalid local overlay platform on row %d: %s\n", NR, $5
+      invalid = 1
+    }
+    $6 !~ /^(standard|secret)$/ {
+      printf "invalid local overlay sensitivity on row %d: %s\n", NR, $6
       invalid = 1
     }
     {

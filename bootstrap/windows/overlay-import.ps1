@@ -12,7 +12,9 @@ function Invoke-OmdPackGit {
     $start.RedirectStandardOutput = $true
     $start.StandardOutputEncoding = [Text.Encoding]::UTF8
     $start.Environment.Clear()
-    foreach ($key in 'SystemRoot', 'PATH', 'TEMP', 'TMP', 'ComSpec', 'PATHEXT') {
+    foreach ($key in 'SystemRoot', 'PATH', 'TEMP', 'TMP', 'ComSpec', 'PATHEXT', 'SystemDrive', 'WINDIR', 'ProgramData',
+        'HTTPS_PROXY', 'https_proxy', 'ALL_PROXY', 'all_proxy', 'NO_PROXY', 'no_proxy',
+        'GIT_SSL_CAINFO', 'GIT_SSL_CAPATH', 'SSL_CERT_FILE', 'SSL_CERT_DIR', 'CURL_CA_BUNDLE') {
         $value = [Environment]::GetEnvironmentVariable($key)
         if ($value) { $start.Environment[$key] = $value }
     }
@@ -23,7 +25,11 @@ function Invoke-OmdPackGit {
     $start.Environment['GIT_ALLOW_PROTOCOL'] = 'https'
     $start.Environment['GIT_CEILING_DIRECTORIES'] = [IO.Path]::GetDirectoryName($scratch)
     $start.Environment['GIT_TERMINAL_PROMPT'] = '0'
-    foreach ($item in @('-c', 'core.hooksPath=/dev/null', '-c', 'http.followRedirects=false',
+    if ($IsWindows -and -not $start.Environment['GIT_SSL_CAINFO'] -and -not $start.Environment['GIT_SSL_CAPATH']) {
+        $start.ArgumentList.Add('-c')
+        $start.ArgumentList.Add('http.sslBackend=schannel')
+    }
+    foreach ($item in @('-c', "core.hooksPath=$(Join-Path $scratch 'no-hooks')", '-c', 'http.followRedirects=false',
         '-c', 'fetch.fsckObjects=true') + $Arguments) {
         $start.ArgumentList.Add($item)
     }
@@ -81,7 +87,7 @@ function Get-OmdImportEntry {
     if (-not $overlay) { throw 'Unknown slot.' }
     $relative = Expand-LocalOverlayLocation -Location $overlay.Location
     $Destination.Value = Join-Path $HOME $relative
-    if ($id.Contains('secret')) { throw "Provision '$id' separately with overlay init and a secret manager." }
+    if ($overlay.Sensitivity -ceq 'secret') { throw "Provision '$id' separately with overlay init and a secret manager." }
     if ($overlay.Platform -cnotin @('both', 'windows')) { throw 'Unavailable on Windows.' }
     if ($overlay.Match -ceq 'glob') {
         $pattern = $relative.Split('/')[-1]
@@ -96,7 +102,7 @@ function Get-OmdImportEntry {
         }
         $relative = $relative.Substring(0, $relative.Length - $pattern.Length) + $leaf
     } elseif ($null -ne $leaf) { throw 'Expected a root file.' }
-    $target = Join-Path $HOME $relative
+    $target = [IO.Path]::GetFullPath((Join-Path $HOME $relative))
     $Destination.Value = $target
     if ($Entry.Kind -cne 'blob') { throw 'Expected a regular file.' }
     foreach ($part in $relative.Split('/')) {
@@ -105,9 +111,10 @@ function Get-OmdImportEntry {
     }
     $null = @(Get-OmdOverlayParent -RelativePath $relative)
     $null = @(Get-OmdMissingDirectory -Path ([IO.Path]::GetDirectoryName($target)))
+    $separator = [IO.Path]::DirectorySeparatorChar
     foreach ($previous in $plan) {
-        if (($target + '\').StartsWith($previous.Target + '\', [StringComparison]::OrdinalIgnoreCase) -or
-            ($previous.Target + '\').StartsWith($target + '\', [StringComparison]::OrdinalIgnoreCase)) {
+        if (($target + $separator).StartsWith($previous.Target + $separator, [StringComparison]::OrdinalIgnoreCase) -or
+            ($previous.Target + $separator).StartsWith($target + $separator, [StringComparison]::OrdinalIgnoreCase)) {
             throw "Duplicate or overlapping target '$target'."
         }
     }
@@ -155,12 +162,12 @@ function Invoke-OmdOverlayImport {
             $commit = $Operand[$i].ToLowerInvariant()
         } else { Write-OmdUsageError -Message 'Unexpected or duplicate overlay import argument.' }
     }
-    $remote = $pack -cmatch '\Ahttps://[A-Za-z0-9][A-Za-z0-9.-]*(:[0-9]+)?/[A-Za-z0-9._~/-]+\z'
+    $remote = $pack -cmatch '\Ahttps://([A-Za-z0-9][A-Za-z0-9.-]*|\[[0-9a-fA-F:.]*:[0-9a-fA-F:.]+\])(:[0-9]+)?/([A-Za-z0-9._~/-]|%[0-9a-fA-F]{2})+\z'
     if ($remote) {
         if ($apply -and -not $commit) { Write-OmdUsageError -Message 'Remote apply requires --commit <40-hex SHA>. Preview again.' }
     } else {
         if ($commit -or ($pack -creplace '\A[A-Za-z]:[\\/]', '') -match ':' -or $pack -match '\A[\\/]{2}') {
-            Write-OmdUsageError -Message 'Use a local directory or an HTTPS Git URL. Only HTTPS accepts --commit.'
+            Write-OmdUsageError -Message 'Use a local directory or a credential-free HTTPS Git URL without a query or fragment. Only HTTPS accepts --commit.'
         }
         $pack = [IO.Path]::GetFullPath($pack, $PWD.ProviderPath)
         if (@(Get-OmdMissingDirectory -Path $pack).Count) { throw 'Expected a non-linked local pack directory.' }
@@ -180,10 +187,12 @@ function Invoke-OmdOverlayImport {
         $plan = [Collections.Generic.List[object]]::new()
         $directories = [Collections.Generic.List[string]]::new()
         $invalid = $false
+        $entryIndex = 0
         foreach ($entry in $entries) {
+            $entryIndex++
             $destination = '-'
             try {
-                $item = Get-OmdImportEntry -Entry $entry -Inventory $Inventory -Snapshot (Join-Path $scratch $plan.Count) -Destination ([ref]$destination)
+                $item = Get-OmdImportEntry -Entry $entry -Inventory $Inventory -Snapshot (Join-Path $scratch $entryIndex) -Destination ([ref]$destination)
                 if ($item) {
                     $plan.Add($item)
                     "$($item.Action)`t$($item.Path)`t$($item.Target)"

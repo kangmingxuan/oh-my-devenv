@@ -40,8 +40,13 @@ log_next "Want machine-only tweaks? Copy starters from docs/local-overlay-exampl
 log_next "Need restricted-network overrides? Keep them local and start from docs/local-overlay-examples/ before the next apply."
 log_next "Something looks wrong? Open an issue using the repository's bug-report workflow so the report stays structured."
 {{- if eq (includeTemplate "stack-enabled" (dict "data" . "name" "agents")) "true" }}
-secrets_example="$(local_overlay_example secrets)"
-log_next "Sign in when you first launch an agent CLI. For optional API tokens, see docs/local-overlay-examples/$secrets_example."
+log_next "Sign in when you first launch an agent CLI."
+for row in "${OH_MY_DEVENV_LOCAL_OVERLAY_ROWS[@]}"; do
+  IFS=$'\t' read -r _ example _ _ platform sensitivity <<<"$row"
+  if [[ "$sensitivity" == secret ]] && local_overlay_platform_matches "$platform" unix; then
+    log_next "For optional API tokens, see docs/local-overlay-examples/$example."
+  fi
+done
 source "$scripts_dir/install-agent-clis.sh"
 agent_rows="$(read_agent_manifest "$bootstrap_dir/manifests/ecosystem/agent-clis.txt")"
 while IFS=$'\t' read -r name _ _ scope; do

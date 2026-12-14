@@ -37,7 +37,8 @@ The [smoke suite](../bootstrap/tests/smoke/contracts.sh) reads the owner
 from the Unix installer's default HTTPS GitHub URL. It checks every literal
 `github.com/<owner>/oh-my-devenv` and `github.com:<owner>/oh-my-devenv`
 reference in tracked text files, including hidden files and badge links.
-It reads working tree content. Stage new files before running it.
+It compares owners without regard to case and reads working tree content.
+Stage new files before running it.
 
 The scan excludes `CHANGELOG.md` and Markdown under `docs/design/` to
 preserve release history and links to past CI runs. Check those files

@@ -46,15 +46,15 @@ check_checkout_owner() {
   [[ "$repo" =~ ^https://github\.com/([a-zA-Z0-9_.-]+)/oh-my-devenv\.git$ ]] || return 1
   owner="${BASH_REMATCH[1]}"
   # Match each occurrence separately, including SSH examples and badge URLs.
-  references="$(git -C "$root" grep -I -i -n -o -E \
-    'github[.]com[/:][a-zA-Z0-9_.-]+/oh-my-devenv([.]git)?([^a-zA-Z0-9_.-]|$)' \
+  references="$(git -c safe.directory="$root" -C "$root" grep -I -i -n -o -E \
+    'github[.]com[/:][a-zA-Z0-9_.-]+/oh-my-devenv([.]git)?[.]?([^a-zA-Z0-9_.-]|$)' \
     -- . ':!docs/design/*.md' ':!CHANGELOG.md')" || status=$?
   [[ "$status" == 0 ]] || return 1
   awk -v owner="$owner" '{
     match(tolower($0), /github[.]com[:\/]/)
     ref = substr($0, RSTART + RLENGTH)
     sub(/\/.*/, "", ref)
-    if (ref != owner) { print "Expected GitHub owner " owner " in " $0; invalid = 1 }
+    if (tolower(ref) != tolower(owner)) { print "Expected GitHub owner " owner " in " $0; invalid = 1 }
   } END { exit invalid }' <<<"$references"
 }
 check_checkout_owner "$repo_root" || fail_test 'Check the Unix installer repository and GitHub references. See docs/forking.md.'
@@ -68,7 +68,18 @@ for fixture_owner in original-owner new-fork; do
   git -C "$owner_fixture" add .
   check_checkout_owner "$owner_fixture" || fail_test 'Owner check rejected consistent fork references'
 done
+GIT_TEST_ASSUME_DIFFERENT_OWNER=1 check_checkout_owner "$owner_fixture" ||
+  fail_test 'Owner check failed for a checkout with a different filesystem owner'
 stale_slug=original-owner/oh-my-devenv
+printf 'https://github.com/%s-extra https://github.com/%s.docs https://github.com/%s.\n' \
+  "$stale_slug" "$stale_slug" "NEW-FORK/oh-my-devenv" >"$owner_fixture/README.md"
+check_checkout_owner "$owner_fixture" || fail_test 'Owner check rejected another repository or mixed-case owner'
+for ending in . .git. ',' ')' ';' ':'; do
+  printf 'See https://github.com/%s%s\n' "$stale_slug" "$ending" >"$owner_fixture/README.md"
+  if check_checkout_owner "$owner_fixture" >"$tmp_dir/stale-owner"; then fail_test "Owner check missed stale link ending in $ending"; fi
+  assert_file_contains "$tmp_dir/stale-owner" 'README.md'
+done
+git -C "$owner_fixture" restore README.md
 printf 'https://github.com/%s https://github.com/%s.git\n' "$fixture_slug" "$stale_slug" >>"$owner_fixture/README.md"
 if check_checkout_owner "$owner_fixture" >"$tmp_dir/stale-owner"; then fail_test 'Owner check accepted a stale second URL'; fi
 assert_file_contains "$tmp_dir/stale-owner" 'README.md'
@@ -117,6 +128,9 @@ assert_ci_needs_checks() {
     || fail_test "ci-needs-checks.sh printed $actual, expected $expected, for: $paths"
 }
 assert_ci_needs_checks false $'docs/design/README.md\n'
+assert_ci_needs_checks false $'CHANGELOG.md\n'
+assert_ci_needs_checks true $'AGENTS.md\n'
+assert_ci_needs_checks true $'CONTRIBUTING.md\n'
 assert_ci_needs_checks true $'docs/forking.md\n'
 assert_ci_needs_checks true $'README.md\n'
 assert_ci_needs_checks true $'README.zh.md\n'

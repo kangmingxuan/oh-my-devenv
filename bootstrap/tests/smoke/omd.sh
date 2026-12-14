@@ -176,15 +176,16 @@ STUB
 
   # Use a synthetic inventory to verify that both paths and example names follow its rows.
   manifest="$omd_source/bootstrap/manifests/local-overlays.tsv"
-  cp "$manifest" "$omd_fixture/manifest.original"
+  cp "$repo_root/bootstrap/scripts/local-overlays.sh" "$omd_source/bootstrap/scripts/"
+  cp "$repo_root/bootstrap/manifests/local-overlays.tsv" "$omd_fixture/manifest.original"
   printf '\nexport FIXTURE_IGNORED="<T> <foo.bar>"\n' >>"$omd_source/docs/local-overlay-examples/env.sh.example"
   printf '\nexport FIXTURE_TOKEN="<fixture-token>"\n' >>"$omd_source/docs/local-overlay-examples/secrets.sh.example"
   printf '%s\n' \
-    $'fixture\tenv.sh.example\t$HOME/.oh-my-devenv-test/sub/custom\texact\tunix' \
-    $'secrets\tsecrets.sh.example\t$XDG_CONFIG_HOME/oh-my-devenv/secrets.sh\texact\tunix' \
-    $'ssh_config\tssh-config.d.corp.conf.example\t$HOME/.ssh/config.d/*.conf\tglob\tboth' \
-    $'git_hooks\tgit-pre-push.example\t$HOME/.oh-my-devenv-test/hooks/*\tglob\tboth' \
-    $'foreign\tprofile.local.ps1.example\t$HOME/.other\texact\twindows' >"$manifest"
+    $'fixture\tenv.sh.example\t$HOME/.oh-my-devenv-test/sub/custom\texact\tunix\tstandard' \
+    $'secrets\tsecrets.sh.example\t$XDG_CONFIG_HOME/oh-my-devenv/secrets.sh\texact\tunix\tsecret' \
+    $'ssh_config\tssh-config.d.corp.conf.example\t$HOME/.ssh/config.d/*.conf\tglob\tboth\tstandard' \
+    $'git_hooks\tgit-pre-push.example\t$HOME/.oh-my-devenv-test/hooks/*\tglob\tboth\tstandard' \
+    $'foreign\tprofile.local.ps1.example\t$HOME/.other\texact\twindows\tstandard' >"$manifest"
   omd_expect 0 overlay list
   [[ "$(cut -f1 "$omd_fixture/stdout")" == $'id\nfixture\nsecrets\nssh_config\ngit_hooks\nforeign' ]] \
     || fail_test 'overlay list changed the inventory order'
@@ -298,8 +299,13 @@ STUB
   assert_file_contains "$omd_fixture/stdout" $'create\tssh_config/team.conf\t'"$team"
   assert_file_contains "$omd_fixture/stdout" $'conflict-skip\tfixture'
   [[ ! -e "$team" ]] || fail_test 'preview wrote a file'
-  printf '%s\n' $'team_secrets\tprivate.example\t$HOME/.private\texact\tboth' >>"$manifest"
-  for bad in secrets team_secrets foreign absent .extra ssh_config/bad ssh_config/a..b.conf ssh_config/NUL.conf; do
+  printf '%s\n' \
+    $'netrc\tprivate.example\t$HOME/.private\texact\tboth\tsecret' \
+    $'secretary\tpublic.example\t$HOME/.public\texact\tboth\tstandard' >>"$manifest"
+  touch "$pack/secretary"
+  omd_expect 0 overlay import "$pack"
+  assert_file_contains "$omd_fixture/stdout" $'create\tsecretary\t'
+  for bad in secrets netrc foreign absent .extra ssh_config/bad ssh_config/a..b.conf ssh_config/NUL.conf; do
     touch "$pack/$bad"
     omd_expect 1 overlay import "$pack" --apply
     assert_file_contains "$omd_fixture/stderr" 'reject'
@@ -316,10 +322,45 @@ STUB
   omd_expect 1 overlay import "$pack" --apply
   rm "$pack/ssh_config/link.conf"
   [[ ! -e "$team" ]] || fail_test 'unsafe pack published a file'
-  omd_expect 0 overlay import "$pack" --apply
+  (
+    cd "$omd_fixture"
+    mkdir reltmp
+    TMPDIR=reltmp/ omd_expect 0 overlay import "$pack" --apply
+  )
+  [[ -f "$omd_home/.public" ]] || fail_test 'import skipped a standard slot containing secret in its ID'
   cmp "$team" "$pack/ssh_config/team.conf"
   grep -Fxq 'operator value' "$fixture_overlay" || fail_test 'import overwrote an existing overlay'
   [[ "$("${omd_stat[@]}" "$team")" == 600 ]] || fail_test 'import used unsafe mode'
+
+  # Inspect a real child environment without invoking a transport.
+  (
+    scratch="$omd_fixture/git scratch"
+    mkdir "$scratch"
+    cat >"$scratch/git" <<'STUB'
+#!/bin/bash
+env
+printf '%s\n' "$@"
+STUB
+    chmod +x "$scratch/git"
+    # shellcheck source=/dev/null
+    source "$repo_root/bootstrap/scripts/overlay-import.sh"
+    allowed='HTTPS_PROXY https_proxy ALL_PROXY all_proxy NO_PROXY no_proxy GIT_SSL_CAINFO GIT_SSL_CAPATH SSL_CERT_FILE SSL_CERT_DIR CURL_CA_BUNDLE'
+    for key in $allowed; do export "$key=fixture $key"; done
+    for key in GIT_SSL_NO_VERIFY GIT_ASKPASS SSH_ASKPASS GIT_SSH_COMMAND GIT_CONFIG_COUNT \
+      GIT_CONFIG_GLOBAL GIT_CREDENTIAL_HELPER LD_LIBRARY_PATH; do
+      export "$key=blocked"
+    done
+    dump="$omd_fixture/git-child"
+    PATH="$scratch:$PATH" overlay_git probe >"$dump"
+    for key in $allowed; do assert_file_contains "$dump" "$key=fixture $key"; done
+    for setting in "TMPDIR=$scratch" LC_ALL=C GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null \
+      GIT_ALLOW_PROTOCOL=https GIT_TERMINAL_PROMPT=0 core.hooksPath=/dev/null probe; do
+      assert_file_contains "$dump" "$setting"
+    done
+    assert_file_not_contains "$dump" blocked
+    HTTPS_PROXY='' PATH="$scratch:$PATH" overlay_git probe >"$dump"
+    assert_file_not_contains "$dump" 'HTTPS_PROXY='
+  )
 
   # Substitute only the transport in the fixture copy. Run real Git against
   # a local repository, including bare clone, tree validation and raw blobs.
@@ -335,7 +376,15 @@ STUB
   remote_head="$(git -C "$remote_pack" rev-parse HEAD)"
   url=https://example.invalid/team.git
   omd_expect 2 overlay import "file://$remote_pack"
-  omd_expect 2 overlay import http://example.invalid/team
+  for bad_url in http://example.invalid/team https://user:pass@example.invalid/team \
+    'https://example.invalid/team?q' 'https://example.invalid/team#ref' https://example.invalid/bad%zz; do
+    omd_expect 2 overlay import "$bad_url" --apply
+    assert_file_contains "$omd_fixture/stderr" 'credential-free HTTPS Git URL'
+  done
+  for valid_url in https://example.invalid/team%20space/repo.git 'https://[2001:db8::1]:8443/team'; do
+    omd_expect 2 overlay import "$valid_url" --apply
+    assert_file_contains "$omd_fixture/stderr" 'Remote apply requires --commit'
+  done
   omd_expect 2 overlay import "$pack" --commit "$remote_head"
   import_helper="$omd_source/bootstrap/scripts/overlay-import.sh"
   # Keep the Git URL substitution literal until the fixture runs.
@@ -371,7 +420,7 @@ STUB
   assert_file_contains "$omd_fixture/stdout" $'created\tgit_hooks/demo'
   assert_file_contains "$omd_fixture/stderr" 'Earlier files remain'
   cmp "$demo_hook" "$remote_pack/git_hooks/demo"
-  [[ -x "$demo_hook" && "$(cat "${demo_hook%/*}/second")" == raced ]] || fail_test 'exclusive publication failed'
+  [[ "$("${omd_stat[@]}" "$demo_hook")" == 755 && "$(cat "${demo_hook%/*}/second")" == raced ]] || fail_test 'exclusive publication failed'
   omd_expect 0 overlay import "$url" --apply --commit "$remote_head"
   assert_file_contains "$omd_fixture/stdout" $'conflict-skip\tgit_hooks/demo'
   ln -s demo "$remote_pack/git_hooks/link"
@@ -496,8 +545,8 @@ STUB
   linked_target="$omd_home/restore through link/child"
   glob_target="$omd_home/overlay-glob/protected.conf"
   backup_target="$restore_root/unsafe-child"
-  printf '%s\n' $'win_test\twin.example\t$HOME/windows-only\texact\twindows' \
-    $'win_glob\tglob.example\t$HOME/overlay-glob/*.conf\tglob\twindows' >>"$manifest"
+  printf '%s\n' $'win_test\twin.example\t$HOME/windows-only\texact\twindows\tstandard' \
+    $'win_glob\tglob.example\t$HOME/overlay-glob/*.conf\tglob\twindows\tstandard' >>"$manifest"
   mkdir -p "$second_snapshot${outside_target%/*}" "$second_snapshot${linked_target%/*}" "$second_snapshot$restore_root"
   [[ -d "$omd_fixture/link-target" ]] || fail_test 'expected the existing link target directory'
   ln -s "$omd_fixture/link-target" "${linked_target%/*}"

@@ -105,7 +105,7 @@ try {
     foreach ($overlay in $overlays) {
         if ($overlay.Platform -cnotin 'windows', 'both') { continue }
         $checkName = "overlay $($overlay.Id)"
-        $isSecrets = $overlay.Id -ceq 'powershell_secrets'
+        $isSecrets = $overlay.Sensitivity -ceq 'secret'
         foreach ($path in Get-LocalOverlayAuditPath -Destination $Destination -Overlay $overlay) {
             $audit = Get-OverlayFileAudit -Path $path -Secrets:$isSecrets
             if ($null -eq $audit) { continue }

@@ -32,8 +32,11 @@ Write-LogNext -Message 'If something is wrong, report it with the repository bug
 {{- if eq (includeTemplate "stack-enabled" (dict "data" . "name" "agents")) "true" }}
 . {{ includeTemplate "powershell-literal" (joinPath .chezmoi.sourceDir "bootstrap/windows/local-overlays.ps1") }}
 $secrets = Read-LocalOverlay -Manifest {{ includeTemplate "powershell-literal" (joinPath .chezmoi.sourceDir "bootstrap/manifests/local-overlays.tsv") }} |
-    Where-Object { $_.Id -ceq 'powershell_secrets' }
-Write-LogNext -Message "Sign in when you first launch an agent CLI. For optional API tokens, see docs/local-overlay-examples/$($secrets.Example)."
+    Where-Object { $_.Sensitivity -ceq 'secret' -and $_.Platform -cin 'windows', 'both' }
+Write-LogNext -Message 'Sign in when you first launch an agent CLI.'
+foreach ($slot in $secrets) {
+    Write-LogNext -Message "For optional API tokens, see docs/local-overlay-examples/$($slot.Example)."
+}
 
 . {{ includeTemplate "powershell-literal" (joinPath .chezmoi.sourceDir "bootstrap/windows/install-agent-clis.ps1") }}
 $herdr = Read-AgentManifest -Path {{ includeTemplate "powershell-literal" (joinPath .chezmoi.sourceDir "bootstrap/manifests/ecosystem/agent-clis.txt") }} |

@@ -1730,6 +1730,7 @@ Describe 'Shared local overlay manifest' {
         foreach ($overlay in $overlays) {
             $overlay.Id | Should -Not -BeNullOrEmpty
             $overlay.Example | Should -Match '\.example$'
+            $overlay.Sensitivity | Should -BeIn @('standard', 'secret')
             $overlay.Platform | Should -BeIn @('unix', 'windows', 'both')
             $fixturePath = (Expand-LocalOverlayLocation -Location $overlay.Location).Replace('*', 'smoke')
             Test-LocalOverlay -RelativePath $fixturePath -Overlays $overlays | Should -BeTrue
@@ -1737,7 +1738,7 @@ Describe 'Shared local overlay manifest' {
     }
 
     It 'rejects a managed file and a near miss for an exact overlay' {
-        $row = 'fixture', 'fixture.example', '$HOME/.config/fixture/local.ps1', 'exact', 'windows'
+        $row = 'fixture', 'fixture.example', '$HOME/.config/fixture/local.ps1', 'exact', 'windows', 'standard'
         [IO.File]::WriteAllText($manifest, ($row -join [char]9))
         $overlays = @(Read-LocalOverlay -Manifest $manifest)
         Test-LocalOverlay -RelativePath '.config/fixture/profile.ps1' -Overlays $overlays | Should -BeFalse
@@ -1748,7 +1749,7 @@ Describe 'Shared local overlay manifest' {
         @{ Location = '$HOME/.fixture/profile.ps1'; RelativePath = '.fixture/profile.ps1' }
         @{ Location = '$XDG_CONFIG_HOME/fixture/local.ps1'; RelativePath = '.config/fixture/local.ps1' }
     ) {
-        $row = 'fixture', 'fixture.example', $Location, 'exact', 'unix'
+        $row = 'fixture', 'fixture.example', $Location, 'exact', 'unix', 'standard'
         [IO.File]::WriteAllText($manifest, ($row -join [char]9))
         $overlays = @(Read-LocalOverlay -Manifest $manifest)
         Expand-LocalOverlayLocation -Location $overlays[0].Location | Should -BeExactly $RelativePath
@@ -1760,9 +1761,10 @@ Describe 'Shared local overlay manifest' {
     }
 
     It 'rejects <Fields>' -ForEach @(
-        @{ Fields = @('exact'); Expected = '*Expected five overlay fields*' }
-        @{ Fields = @('invalid', 'both'); Expected = '*Invalid overlay*' }
-        @{ Fields = @('exact', 'Windows'); Expected = '*Invalid overlay*' }
+        @{ Fields = @('exact', 'both'); Expected = '*Expected six overlay fields*' }
+        @{ Fields = @('exact', 'both', 'Secret'); Expected = '*Invalid overlay*' }
+        @{ Fields = @('invalid', 'both', 'standard'); Expected = '*Invalid overlay*' }
+        @{ Fields = @('exact', 'Windows', 'standard'); Expected = '*Invalid overlay*' }
     ) {
         $row = @('broken', 'broken.example', '$HOME/.broken') + $Fields
         [IO.File]::WriteAllText($manifest, ($row -join [char]9))
@@ -1770,17 +1772,17 @@ Describe 'Shared local overlay manifest' {
     }
 
     It 'rejects duplicate IDs, examples, and locations' -ForEach @(
-        @{ Row = @('first', 'second.example', '$HOME/.second', 'exact', 'both') }
-        @{ Row = @('second', 'first.example', '$HOME/.second', 'exact', 'both') }
-        @{ Row = @('second', 'second.example', '$HOME/.first', 'exact', 'both') }
+        @{ Row = @('first', 'second.example', '$HOME/.second', 'exact', 'both', 'standard') }
+        @{ Row = @('second', 'first.example', '$HOME/.second', 'exact', 'both', 'standard') }
+        @{ Row = @('second', 'second.example', '$HOME/.first', 'exact', 'both', 'standard') }
     ) {
-        $first = 'first', 'first.example', '$HOME/.first', 'exact', 'unix' -join [char]9
+        $first = 'first', 'first.example', '$HOME/.first', 'exact', 'unix', 'standard' -join [char]9
         [IO.File]::WriteAllLines($manifest, @($first, ($row -join "`t")))
         { Read-LocalOverlay -Manifest $manifest } | Should -Throw '*Duplicate overlay*'
     }
 
     It 'releases the manifest for immediate rewrite after successful and failed parsing' {
-        $row = 'first', 'first.example', '$HOME/.first', 'exact', 'windows' -join [char]9
+        $row = 'first', 'first.example', '$HOME/.first', 'exact', 'windows', 'standard' -join [char]9
         [IO.File]::WriteAllLines($manifest, @($row))
         @(Read-LocalOverlay -Manifest $manifest).Count | Should -Be 1
         [IO.File]::WriteAllLines($manifest, @($row, $row))

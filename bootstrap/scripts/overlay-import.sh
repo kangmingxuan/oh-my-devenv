@@ -2,7 +2,13 @@
 # Sourced by omd.sh. The pack supplies slot IDs and bytes, never target paths.
 
 overlay_git() {
-  env -i PATH="$PATH" HOME="$scratch" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null \
+  local key
+  local -a settings=(LC_ALL=C TMPDIR="$scratch")
+  for key in HTTPS_PROXY https_proxy ALL_PROXY all_proxy NO_PROXY no_proxy \
+    GIT_SSL_CAINFO GIT_SSL_CAPATH SSL_CERT_FILE SSL_CERT_DIR CURL_CA_BUNDLE; do
+    if [[ -n "${!key:-}" ]]; then settings+=("$key=${!key}"); fi
+  done
+  env -i "${settings[@]}" PATH="$PATH" HOME="$scratch" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null \
     GIT_ALLOW_PROTOCOL=https GIT_TERMINAL_PROMPT=0 GIT_CEILING_DIRECTORIES="${scratch%/*}" \
     git -C "$scratch" -c core.hooksPath=/dev/null -c http.followRedirects=false \
     -c fetch.fsckObjects=true "$@"
@@ -31,14 +37,14 @@ overlay_unique_target() (
 
 # Check one NUL-delimited entry. Keep the planned actions separate from publication.
 overlay_plan_entry() {
-  local path="$1" kind="$2" oid="$3" id="${1%%/*}" leaf='' row _ location match platform
-  local pattern suffix target parent action mode=0600 index="${#targets[@]}"
+  local path="$1" kind="$2" oid="$3" id="${1%%/*}" leaf='' row _ location match platform sensitivity
+  local pattern suffix target parent action mode index="${#targets[@]}"
   [[ "$id" =~ ^[a-z][a-z0-9_]*$ ]] || return 1
   row="$(local_overlay_row "$id")" || return 1
-  IFS=$'\t' read -r id _ location match platform <<<"$row"
+  IFS=$'\t' read -r id _ location match platform sensitivity <<<"$row"
   target="$(local_overlay_expand "$location" exact)" || return 1
   destination="$target"
-  if [[ "$id" == *secret* ]]; then
+  if [[ "$sensitivity" == secret ]]; then
     log_error "Provision '$id' separately with overlay init and a secret manager."
     return 1
   fi
@@ -76,7 +82,7 @@ overlay_plan_entry() {
     [[ ! -L "$pack/$id" && ! -L "$pack/$path" && -f "$pack/$path" ]] || return 1
     cat <"$pack/$path" >"$scratch/$index" || return 1
   fi
-  if [[ "$id" == git_hooks ]]; then mode=0755; fi
+  mode="$(overlay_file_mode "$id" "$sensitivity")"
   paths+=("$path")
   targets+=("$target")
   modes+=("$mode")
@@ -104,11 +110,12 @@ import_overlays() (
     esac
     shift
   done
-  if [[ "$pack" =~ ^https://[A-Za-z0-9][A-Za-z0-9.-]*(:[0-9]+)?/[A-Za-z0-9._~/-]+$ ]]; then
+  local url_pattern='^https://([A-Za-z0-9][A-Za-z0-9.-]*|\[[0-9a-fA-F:.]*:[0-9a-fA-F:.]+\])(:[0-9]+)?/([A-Za-z0-9._~/-]|%[0-9a-fA-F]{2})+$'
+  if [[ "$pack" =~ $url_pattern ]]; then
     remote=true
     [[ "$apply" == false || -n "$commit" ]] || usage_error 'Remote apply requires --commit <40-hex SHA>. Preview again.'
   else
-    [[ "$pack" != *:* && -z "$commit" ]] || usage_error 'Only HTTPS Git URLs accept --commit.'
+    [[ "$pack" != *:* && -z "$commit" ]] || usage_error 'Use a local directory or a credential-free HTTPS Git URL without a query or fragment. Only HTTPS accepts --commit.'
     # A trailing slash or /. makes -L follow the final link.
     while [[ "$pack" != / && ( "$pack" == */ || "$pack" == */. ) ]]; do
       pack="${pack%/.}"
@@ -123,7 +130,9 @@ import_overlays() (
   local_overlay_load || exit 1
   printf 'Review before applying. Imported overlays may contain executable configuration.\n'
   umask 077
-  scratch="$(mktemp -d "${TMPDIR:-/tmp}/omd-import.XXXXXXXX")" || exit 1
+  local temp_root="${TMPDIR:-/tmp}"
+  scratch="$(mktemp -d "${temp_root%/}/omd-import.XXXXXXXX")" || exit 1
+  scratch="$(CDPATH='' cd -P -- "$scratch" && pwd -P)" || exit 1
   trap 'rm -rf -- "$scratch"' EXIT
   if [[ "$remote" == true ]]; then
     overlay_fetch "$pack" "$commit"

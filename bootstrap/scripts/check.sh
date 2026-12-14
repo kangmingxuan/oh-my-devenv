@@ -63,7 +63,7 @@ print_repairs() {
 }
 
 check_overlay_file() {
-  local id="$1" path="$2" mode="" lines="" line_number="" repair=""
+  local id="$1" path="$2" sensitivity="$3" mode="" lines="" line_number="" repair=""
 
   [[ -L "$path" || -e "$path" ]] || return 0
   if [[ -L "$path" || ! -f "$path" ]]; then
@@ -71,7 +71,7 @@ check_overlay_file() {
     errors=$((errors + 1))
     return 0
   fi
-  if [[ "$id" == secrets ]]; then
+  if [[ "$sensitivity" == secret ]]; then
     case "$(command -p uname -s)" in
       Darwin) mode="$(/usr/bin/stat -f '%Lp' "$path" 2>/dev/null)" || mode="" ;;
       *) mode="$(stat -c '%a' "$path" 2>/dev/null)" || mode="" ;;
@@ -103,15 +103,15 @@ check_overlay_file() {
 }
 
 check_local_overlays() {
-  local row="" id="" location="" match="" platform="" path="" directory="" candidate=""
+  local row="" id="" location="" match="" platform="" sensitivity="" path="" directory="" candidate=""
 
   for row in "${OH_MY_DEVENV_LOCAL_OVERLAY_ROWS[@]}"; do
-    IFS=$'\t' read -r id _ location match platform <<<"$row"
+    IFS=$'\t' read -r id _ location match platform sensitivity <<<"$row"
     local_overlay_platform_matches "$platform" unix || continue
     # Treat the directory literally. Only the last path component is a glob.
     path="$(local_overlay_expand "$location" exact)"
     if [[ "$match" == exact ]]; then
-      check_overlay_file "$id" "$path"
+      check_overlay_file "$id" "$path" "$sensitivity"
       continue
     fi
     directory="${path%/*}"
@@ -127,7 +127,7 @@ check_local_overlays() {
       for candidate in "$directory"/* "$directory"/.[!.]* "$directory"/..?*; do
         # shellcheck disable=SC2053
         [[ "${candidate##*/}" == ${path##*/} ]] || continue
-        check_overlay_file "$id" "$candidate"
+        check_overlay_file "$id" "$candidate" "$sensitivity"
       done
     fi
   done

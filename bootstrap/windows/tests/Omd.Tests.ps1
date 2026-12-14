@@ -24,7 +24,7 @@ Describe 'omd' {
         [IO.File]::Copy((Join-Path $source 'bootstrap/windows/overlay-import.ps1'), (Join-Path $checkout 'bootstrap/windows/overlay-import.ps1'), $true)
         # Test update's dirty check on other tracked files while using the worktree dispatcher.
         $null = Invoke-NativeCommand -Executable $git -Arguments @(
-            '-C', $checkout, 'update-index', '--assume-unchanged', 'bootstrap/windows/omd.ps1')
+            '-C', $checkout, 'update-index', '--assume-unchanged', 'bootstrap/windows/omd.ps1', 'bootstrap/windows/overlay-import.ps1')
         $launcherPath = Join-Path $source 'dot_local/bin/omd.ps1'
         $environmentHelper = Join-Path $homeDirectory '.config/oh-my-devenv/powershell/environment.ps1'
         [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($environmentHelper))
@@ -97,13 +97,15 @@ exit $status
             $overlayHelper = Join-Path $checkout 'bootstrap/windows/local-overlays.ps1'
             $originalHelper = [IO.File]::ReadAllBytes($overlayHelper)
             $rows = @(
-                "fixture`tomd-test-exact.example`t`$HOME/.omd-fixture/fixture.env`texact`twindows"
-                "ssh_config`tomd-test-ssh.example`t`$HOME/.omd-fixture/ssh/*.conf`tglob`tboth"
-                "git_hooks`tomd-test-hook.example`t`$HOME/.omd-fixture/hooks/*`tglob`tboth"
-                "foreign`tomd-test-foreign.example`t`$HOME/.foreign`texact`tunix"
-                "link_parent`tomd-test-parent.example`t`$HOME/.omd-links/parent/overlay`texact`twindows"
-                "link_leaf`tomd-test-leaf.example`t`$HOME/.omd-dangling`texact`twindows"
-                "powershell_secrets`tomd-test-secrets.example`t`$HOME/.omd-secrets/local.ps1`texact`twindows"
+                "fixture`tomd-test-exact.example`t`$HOME/.omd-fixture/fixture.env`texact`twindows`tstandard"
+                "ssh_config`tomd-test-ssh.example`t`$HOME/.omd-fixture/ssh/*.conf`tglob`tboth`tstandard"
+                "git_hooks`tomd-test-hook.example`t`$HOME/.omd-fixture/hooks/*`tglob`tboth`tstandard"
+                "foreign`tomd-test-foreign.example`t`$HOME/.foreign`texact`tunix`tstandard"
+                "link_parent`tomd-test-parent.example`t`$HOME/.omd-links/parent/overlay`texact`twindows`tstandard"
+                "link_leaf`tomd-test-leaf.example`t`$HOME/.omd-dangling`texact`twindows`tstandard"
+                "netrc`tomd-test-secrets.example`t`$HOME/.omd-secrets/local.ps1`texact`twindows`tsecret"
+                "secretary`tomd-test-public.example`t`$HOME/.omd-fixture/public`texact`tboth`tstandard"
+                "overlap`tomd-test-overlap.example`t`$HOME/.omd-fixture/fixture.env/child`texact`tboth`tstandard"
             )
             $examples = [Collections.Generic.List[string]]::new()
             try {
@@ -405,7 +407,7 @@ exit 0
             $list = Invoke-TestOmd -Command @('overlay', 'list')
             $list.ExitCode | Should -Be 0 -Because $list.Stderr
             (($list.Stdout.TrimEnd() -split '\r?\n') | ForEach-Object { ($_ -split "`t")[0] }) -join ',' |
-                Should -BeExactly 'id,fixture,ssh_config,git_hooks,foreign,link_parent,link_leaf,powershell_secrets'
+                Should -BeExactly 'id,fixture,ssh_config,git_hooks,foreign,link_parent,link_leaf,netrc,secretary,overlap'
             $list.Stdout | Should -Match 'unavailable \(unix\)'
             (Test-Path -LiteralPath (Join-Path $homeDirectory '.omd-fixture')) | Should -BeFalse
             $unknown = Invoke-TestOmd -Command @('overlay', 'init', 'unknown')
@@ -450,6 +452,7 @@ exit 0
             $environment = @{ HOME = $localHome; USERPROFILE = $localHome; NO_COLOR = '1' }
             $ssh = [IO.Directory]::CreateDirectory((Join-Path $pack 'ssh_config')).FullName
             [IO.File]::WriteAllText((Join-Path $pack 'fixture'), 'replacement')
+            [IO.File]::WriteAllText((Join-Path $pack 'secretary'), 'public')
             [IO.File]::WriteAllText((Join-Path $ssh 'team.conf'), 'team')
             $command = @('overlay', 'import', $pack)
             $target = Join-Path $localHome '.omd-fixture'
@@ -459,12 +462,14 @@ exit 0
             $preview.Stdout | Should -Match 'create\s+ssh_config/team.conf'
             [IO.Directory]::Exists($target) | Should -BeFalse
             $command += '--apply'
-            foreach ($bad in 'powershell_secrets', 'foreign', 'unknown', 'ssh_config/bad', 'ssh_config/a..b.conf') {
+            foreach ($bad in 'netrc', 'overlap', 'foreign', 'unknown', 'ssh_config/bad', 'ssh_config/a..b.conf') {
                 $path = Join-Path $pack $bad
                 [IO.File]::WriteAllText($path, 'invalid')
                 $result = Invoke-TestOmd -Command $command -Environment $environment
                 $result.ExitCode | Should -Be 1
                 $result.Stderr | Should -Match 'reject'
+                if ($bad -eq 'netrc') { $result.Stderr | Should -Match 'secret manager' }
+                if ($bad -eq 'overlap') { $result.Stderr | Should -Match 'overlapping target' }
                 [IO.Directory]::Exists($target) | Should -BeFalse
                 [IO.File]::Delete($path)
             }
@@ -485,7 +490,52 @@ exit 0
             $result.ExitCode | Should -Be 0 -Because $result.Stderr
             $result.Stdout | Should -Match 'conflict-skip\s+fixture'
             [IO.File]::ReadAllText($existing) | Should -BeExactly 'operator'
+            [IO.File]::ReadAllText((Join-Path $target 'public')) | Should -BeExactly 'public'
             [IO.File]::ReadAllText((Join-Path $target 'ssh/team.conf')) | Should -BeExactly 'team'
+        }
+    }
+
+    It 'passes only explicit proxy and CA settings to isolated pack Git' {
+        $stub = Join-Path $TestDrive 'git-stub.ps1'
+        [IO.File]::WriteAllText($stub, @'
+Get-ChildItem Env: | ForEach-Object { "$($_.Name)=$($_.Value)" }
+$args
+'@)
+        $helper = Join-Path $source 'bootstrap/windows/overlay-import.ps1'
+        $probe = Join-Path $TestDrive 'probe.ps1'
+        # Use pwsh as the Git executable so the stub can inspect its real child environment.
+        $scriptText = [IO.File]::ReadAllText($helper).Replace('(Get-PathApplication -Name git).Source', '$env:OMD_PWSH').
+            Replace('$start.WorkingDirectory = $scratch', @'
+$start.WorkingDirectory = $scratch
+foreach ($arg in '-NoProfile', '-File', $env:OMD_STUB) { $start.ArgumentList.Add($arg) }
+'@)
+        [IO.File]::WriteAllText($probe, $scriptText + @'
+
+$scratch = $PSScriptRoot
+Invoke-OmdPackGit -Arguments @('probe')
+'@)
+        $environment = $testEnvironment.Clone()
+        $environment.OMD_PWSH = $pwsh
+        $environment.OMD_STUB = $stub
+        $allowed = 'HTTPS_PROXY', 'ALL_PROXY', 'NO_PROXY', 'SSL_CERT_FILE', 'SSL_CERT_DIR', 'CURL_CA_BUNDLE'
+        foreach ($key in $allowed) { $environment[$key] = "fixture $key" }
+        foreach ($key in 'GIT_SSL_NO_VERIFY', 'GIT_ASKPASS', 'SSH_ASKPASS', 'GIT_SSH_COMMAND', 'GIT_CONFIG_COUNT',
+            'GIT_CONFIG_GLOBAL', 'GIT_CREDENTIAL_HELPER', 'LD_LIBRARY_PATH') { $environment[$key] = 'blocked' }
+        foreach ($ca in '', 'GIT_SSL_CAINFO', 'GIT_SSL_CAPATH') {
+            $environment.GIT_SSL_CAINFO = ''
+            $environment.GIT_SSL_CAPATH = ''
+            if ($ca) { $environment[$ca] = 'fixture CA' }
+            $result = Invoke-NativeCommand -Executable $pwsh -Arguments @('-NoProfile', '-File', $probe) -Environment $environment
+            $lines = $result.Stdout -split '\r?\n'
+            foreach ($key in $allowed) { $lines | Should -Contain "$key=fixture $key" }
+            $lines | Should -Contain 'GIT_CONFIG_NOSYSTEM=1'
+            $lines | Should -Contain "GIT_CONFIG_GLOBAL=$(Join-Path $TestDrive 'empty-config')"
+            $lines | Should -Contain "core.hooksPath=$(Join-Path $TestDrive 'no-hooks')"
+            $lines | Should -Contain 'probe'
+            $result.Stdout | Should -Not -Match '=blocked|GIT_SSL_CA(INFO|PATH)=\r?\n'
+            if ($ca) { $lines | Should -Contain "$ca=fixture CA" }
+            if ($IsWindows -and -not $ca) { $lines | Should -Contain 'http.sslBackend=schannel' }
+            else { $lines | Should -Not -Contain 'http.sslBackend=schannel' }
         }
     }
 
@@ -505,8 +555,17 @@ exit 0
             $original = [IO.File]::ReadAllText($helper)
             $command = @('overlay', 'import', 'https://example.invalid/team.git')
             $target = Join-Path $remoteHome '.omd-fixture'
-            foreach ($bad in 'http://example.invalid/team', 'file:///fixture', 'git@example.invalid:team') {
-                (Invoke-TestOmd -Command @('overlay', 'import', $bad) -Environment $environment).ExitCode | Should -Be 2
+            foreach ($bad in 'http://example.invalid/team', 'file:///fixture', 'git@example.invalid:team',
+                'https://user:pass@example.invalid/team', 'https://example.invalid/team?q', 'https://example.invalid/team#ref',
+                'https://example.invalid/bad%zz') {
+                $result = Invoke-TestOmd -Command @('overlay', 'import', $bad, '--apply') -Environment $environment
+                $result.ExitCode | Should -Be 2
+                $result.Stderr | Should -Match 'credential-free HTTPS Git URL'
+            }
+            foreach ($url in 'https://example.invalid/team%20space/repo.git', 'https://[2001:db8::1]:8443/team') {
+                $result = Invoke-TestOmd -Command @('overlay', 'import', $url, '--apply') -Environment $environment
+                $result.ExitCode | Should -Be 2
+                $result.Stderr | Should -Match 'Remote apply requires --commit'
             }
             # Replace the transport only in the fixture copy. Simulate another
             # process creating the second target after preflight.
@@ -542,6 +601,17 @@ try {
                 $result.Stderr | Should -Match 'Preview again'
                 [IO.Directory]::Exists($target) | Should -BeFalse
                 $head = (Invoke-NativeCommand -Executable $git -Arguments @('-C', $remote, 'rev-parse', 'HEAD')).Stdout.Trim()
+                # A failure after creating the first snapshot must not reject the next blob.
+                $broken = $patched.Replace('[pscustomobject]@{ Path = $path; Kind = $kind; Source = $oid }', @'
+if ($path -eq 'fixture') { $oid = '0' * 40 }
+[pscustomobject]@{ Path = $path; Kind = $kind; Source = $oid }
+'@)
+                [IO.File]::WriteAllText($helper, $broken)
+                $partial = Invoke-TestOmd -Command $command -Environment $environment
+                $partial.ExitCode | Should -Be 1
+                $partial.Stderr | Should -Match 'reject\s+fixture'
+                $partial.Stdout | Should -Match 'create\s+git_hooks/second'
+                [IO.File]::WriteAllText($helper, $patched)
                 $result = Invoke-TestOmd -Command ($apply + $head) -Environment $environment
                 $result.ExitCode | Should -Be 1 -Because $result.Stderr
                 $result.Stdout | Should -Match 'created\s+fixture'
@@ -583,7 +653,7 @@ try {
 
     It 'creates Windows secrets with a protected ACL at creation' -Skip:(-not $IsWindows) {
         Invoke-TestOverlayFixture {
-            $result = Invoke-TestOmd -Command @('overlay', 'init', 'powershell_secrets')
+            $result = Invoke-TestOmd -Command @('overlay', 'init', 'netrc')
             $result.ExitCode | Should -Be 0 -Because $result.Stderr
             $result.Stdout | Should -Match '\[next\].*placeholders'
             $secrets = Join-Path $homeDirectory '.omd-secrets/local.ps1'
@@ -605,7 +675,7 @@ try {
                         Should -Be ([Security.AccessControl.FileSystemRights]::Modify)
                 }
             }
-            (Invoke-TestOmd -Command @('overlay', 'list')).Stdout | Should -Match '(?m)^powershell_secrets.*present'
+            (Invoke-TestOmd -Command @('overlay', 'list')).Stdout | Should -Match '(?m)^netrc.*present'
         }
     }
 

@@ -521,7 +521,9 @@ class ChezmoiStub {
             @{ GroupSid = 'S-1-5-32-545' }
         ) {
             $manifest = Join-Path $helpers '../manifests/local-overlays.tsv'
-            $overlay = Read-LocalOverlay -Manifest $manifest | Where-Object Id -CEQ 'powershell_secrets'
+            $overlay = Read-LocalOverlay -Manifest $manifest |
+                Where-Object { $_.Sensitivity -ceq 'secret' -and $_.Platform -cin 'windows', 'both' -and $_.Match -ceq 'exact' } |
+                Select-Object -First 1
             $path = Join-Path $destination (Expand-LocalOverlayLocation -Location $overlay.Location)
             [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($path))
             [IO.File]::WriteAllText($path, '# fixture secrets')
@@ -555,7 +557,7 @@ class ChezmoiStub {
             $path = Join-Path $destination (Expand-LocalOverlayLocation -Location $overlay.Location)
             [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($path))
             [IO.File]::WriteAllLines($path, @(' # <comment-canary>', ' ; <ini-canary>', '$env:FIXTURE = ''canary-secret <your-token>'''))
-            $foreign = $overlays | Where-Object Id -CEQ 'secrets'
+            $foreign = $overlays | Where-Object { $_.Platform -ceq 'unix' -and $_.Match -ceq 'exact' } | Select-Object -First 1
             [void][IO.Directory]::CreateDirectory((Join-Path $destination (Expand-LocalOverlayLocation -Location $foreign.Location)))
             $check = @('-NoProfile', '-File', (Join-Path $helpers 'check.ps1'), '-Destination', $destination, '-Config', $config)
             $result = Invoke-NativeCommand @options -Arguments $check -Environment @{ NO_COLOR = '1' } -AllowFailure
