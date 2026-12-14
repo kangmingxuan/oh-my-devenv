@@ -37,7 +37,7 @@ shell 代码加载。[Unix](../../bootstrap/install.sh) 和
   拒绝并保留不支持或格式错误的状态，指出路径和恢复步骤。诊断不得暴露值。
 - 现有 `export KEY='value'` 等 shell 格式文件需要手动迁移。
   行为发布时在 `CHANGELOG.md` 记录升级影响。
-- Windows 为相关进程加载相同数据，且不修改 `bootstrap/windows/common.ps1` 或
+- Windows 为相关进程加载相同数据。Tech Lead 采纳的约束是加载器不修改 `bootstrap/windows/common.ps1` 或
   `dot_config/oh-my-devenv/powershell/environment.ps1`。加载位置和进程生命周期由实现确定。
 - `DOTFILES_GITHUB_BASE_URL` 只覆盖检出后由仓库管理的 GitHub 资源：
   Oh My Zsh 核心和插件，以及 Maple Mono release。精确的
@@ -79,7 +79,7 @@ overlay 成员，由现有拥有方和适配器管理 URL 组成部分。消费�
 在该基线，[Unix 共享哈希 partial](../../.chezmoitemplates/common-bootstrap-hashes)
 包含 common 代码和 overlay 清单。[`.chezmoiscripts`](../../.chezmoiscripts)
 中的 Hook 20、22、25、30、40、50 和 51 引用该 partial，并受平台和选择条件约束。
-因此共享代码变更可能重跑选中的安装器。Windows Hook 20 和 51 模板也对 common 和
+因此共享代码变更可能重跑选中的安装器。Windows Hook 20、22、30、40、50 和 51 模板也对 common 和
 environment 辅助程序计算哈希。保持这两个 Windows 辅助程序不变。实现必须声明并测试
 加载器的实际哈希依赖。不能假定仅修改用户数据文件就会重跑已成功的 onchange hook；
 文档须说明直接恢复和重跑步骤。

@@ -45,7 +45,8 @@ init and a separate restore operation.
   and identify the path and recovery step. Do not expose values in diagnostics.
 - Existing shell-style `export KEY='value'` files require manual migration.
   Document the upgrade in `CHANGELOG.md` when the behavior ships.
-- Windows loads the same data for the relevant processes without editing
+- Windows loads the same data for the relevant processes. The Tech Lead
+  adopted the constraint that the loader does not edit
   `bootstrap/windows/common.ps1` or
   `dot_config/oh-my-devenv/powershell/environment.ps1`. The implementation
   determines the loader placement and process-lifetime handling.
@@ -103,8 +104,8 @@ At the base, [the Unix shared hash partial](../../.chezmoitemplates/common-boots
 includes common code and the overlay inventory. Hooks 20, 22, 25, 30, 40, 50,
 and 51 include that partial, subject to their platform and selection guards
 (see their templates under [`.chezmoiscripts`](../../.chezmoiscripts)). Shared
-changes can therefore rerun selected installers. The Windows Hook 20 and 51
-templates also hash their common and environment helpers. Keep those Windows
+changes can therefore rerun selected installers. The Windows Hook 20, 22, 30,
+40, 50, and 51 templates also hash their common and environment helpers. Keep those Windows
 helpers unchanged. The implementation must declare and test the loader's
 actual hash dependencies. Editing a user-owned data file alone must not be
 assumed to rerun a successful onchange hook; document direct recovery and

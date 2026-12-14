@@ -39,7 +39,7 @@ to the selected platform checker. The approved schema is:
 | `checks` | Array of check records. |
 | `id` | Check identity. `bootstrap/manifests/checks.tsv` owns the ID catalog. |
 | `layer` | The check's diagnostic layer. |
-| `owner` | The party responsible for the check or its remediation. |
+| `owner` | The owner identifier for the check. The implementation defines its vocabulary. |
 | `status` | One of `ok`, `warn`, `error`, or `skip`. |
 | `detail` | Human-readable finding and manual steps when needed. |
 | `repair` | One exact, safe, runnable command or `null`. It is not an instruction to execute it. |
@@ -73,12 +73,14 @@ for mutation and must not be executed automatically.
 
 ## S3: CI evidence and recovery
 
-CI must obtain evidence from the actual Hook 60 checker invocation. A later
-standalone success cannot prove that Hook 60 ran with its effective choices.
-Validate the JSON schema, expected IDs, statuses, and process result. The
-implementation chooses how to capture and correlate hook evidence.
+S3 does not lock how CI obtains the healthy-state JSON. The Tech Lead left
+this choice to PR 6.1 review. The primary consultation proposed capturing
+structured evidence from the actual Hook 60 invocation. The shadow consultation
+proposed keeping Hook 60 in text mode and running a standalone
+`check --format json`. Whichever method PR 6.1 adopts, CI validates the JSON
+schema, expected IDs, statuses, and process result.
 
-In the existing Linux and Windows apply jobs, run this recovery drill:
+In the existing `apply-linux` and `apply-windows` jobs, run this recovery drill:
 
 ```text
 healthy JSON → uninstall → expected error ID → restore preview
@@ -103,8 +105,8 @@ their members. Implementation must avoid duplicating those choices.
 Test both platform serializers and dispatchers with synthetic findings,
 including escaping, all status values, `repair` command and null, invalid
 catalog data, early stops, and exit/stream behavior. Test selected and skipped
-checks without claiming that omitted probes passed. Exercise actual Hook 60
-and reject missing or stale evidence. Exercise the full recovery sequence and
+checks without claiming that omitted probes passed. Reject missing or stale
+JSON evidence. Exercise the full recovery sequence and
 byte comparisons on both CI platforms. Validate Bash 3.2 behavior and Windows
 PowerShell behavior on their targets.
 
@@ -112,14 +114,14 @@ PowerShell behavior on their targets.
 
 | Step | Scope |
 | --- | --- |
-| PR 6.1 | Implement schema v1, catalog, checker output, `omd check --format json`, and structured Hook 60 evidence. Update consumers and tests with the contract. |
+| PR 6.1 | Implement schema v1, catalog, checker output, `omd check --format json`, and the CI JSON evidence method chosen in review. Update consumers and tests with the contract. |
 | PR 6.2 | Add the source-only skill and `omd doctor`. Complete the Linux and Windows recovery drill and summary rows. |
 
 The owner chose a single exact command or null for `repair`, instead of a list
 of commands or prose. The owner chose a source-only skill printed by `omd doctor`, alongside JSON
 through `omd check`. The consultation considered deploying the skill to HOME
 and using doctor as the JSON entry point. The owner chose recovery drills inside
-existing apply jobs. These choices keep diagnosis, review, and mutation distinct.
+the existing `apply-linux` and `apply-windows` jobs. These choices keep diagnosis, review, and mutation distinct.
 
 Under owner decision R1, release v0.17.0 after Wave 6 with a release PR,
 annotated tag, and stable fast-forward. Ask the owner separately before

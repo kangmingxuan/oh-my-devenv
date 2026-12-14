@@ -34,7 +34,7 @@
 | `checks` | 检查记录数组。 |
 | `id` | 检查标识。`bootstrap/manifests/checks.tsv` 拥有 ID 目录。 |
 | `layer` | 检查所属的诊断层。 |
-| `owner` | 负责检查或其修复的一方。 |
+| `owner` | 检查的 owner 标识。其取值词汇由实现定义。 |
 | `status` | `ok`、`warn`、`error` 或 `skip` 之一。 |
 | `detail` | 人类可读的检查结果，以及需要时的手动步骤。 |
 | `repair` | 一个精确、安全、可运行的命令，或 `null`。这不是执行许可。 |
@@ -62,11 +62,12 @@ skill 指导 agent 确认目标、校验依据、解释结果和安全的下一�
 
 ## S3：CI 证据与恢复
 
-CI 必须获取实际 Hook 60 检查器调用的证据。后续独立检查成功不能证明 Hook 60
-使用有效配置运行。校验 JSON schema、预期 ID、状态和进程结果。实现确定如何
-捕获并关联 hook 证据。
+S3 未锁定 CI 获取健康状态 JSON 的方式。Tech Lead 将该选择留给 PR 6.1 审阅。
+主咨询建议从实际 Hook 60 调用捕获结构化证据。影子咨询建议 Hook 60 保持文本模式，
+另行运行独立的 `check --format json`。无论 PR 6.1 采用哪种方式，CI 都校验 JSON
+schema、预期 ID、状态和进程结果。
 
-在现有 Linux 和 Windows apply 任务中运行以下恢复演练：
+在现有 `apply-linux` 和 `apply-windows` 任务中运行以下恢复演练：
 
 ```text
 健康 JSON → 卸载 → 预期错误 ID → restore 预览
@@ -86,20 +87,20 @@ CI 和测试必须跟随该目录。现有清单仍拥有其成员。实现不�
 
 使用合成结果测试两个平台的序列化器和分派器，包括转义、所有状态、repair 命令和
 null、无效目录、提前停止以及退出码和输出流。测试已选和跳过的检查，不得声称
-未出现的探测已通过。测试实际 Hook 60，并拒绝缺失或过期的证据。在两个 CI 平台
+未出现的探测已通过。拒绝缺失或过期的 JSON 证据。在两个 CI 平台
 测试完整恢复顺序和字节比较。在各自目标平台验证 Bash 3.2 和 Windows PowerShell 行为。
 
 ## 顺序与其他方案
 
 | 步骤 | 范围 |
 | --- | --- |
-| PR 6.1 | 实现 schema v1、目录、检查器输出、`omd check --format json` 和结构化 Hook 60 证据。按契约更新消费者和测试。 |
+| PR 6.1 | 实现 schema v1、目录、检查器输出、`omd check --format json` 和审阅中选定的 CI JSON 证据方式。按契约更新消费者和测试。 |
 | PR 6.2 | 增加仅存于源码的 skill 和 `omd doctor`。完成 Linux、Windows 恢复演练和汇总行。 |
 
 所有者选择单个精确命令或 null 作为 `repair`，而非命令或说明列表。所有者选择
 通过 `omd doctor` 输出仅存于源码的 skill，并通过 `omd check` 提供 JSON；
-咨询曾考虑将 skill 部署到 HOME，或让 doctor 成为 JSON 入口。所有者选择在现有 apply
-任务内进行恢复演练。这些选择保持诊断、审阅和修改的边界。
+咨询曾考虑将 skill 部署到 HOME，或让 doctor 成为 JSON 入口。所有者选择在现有 `apply-linux`
+和 `apply-windows` 任务内进行恢复演练。这些选择保持诊断、审阅和修改的边界。
 
 根据所有者的 R1，Wave 6 后通过发布 PR、带注解的标签和 stable 快进发布 v0.17.0。
 发布 v1.0.0 前须另行询问所有者。R1 取代早期路线图中的版本标签。
