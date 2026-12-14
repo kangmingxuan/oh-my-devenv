@@ -7,6 +7,8 @@ versioning and release policy lives in
 
 ## [Unreleased]
 
+## [0.17.0] - 2026-12-14
+
 ### Added
 
 - Run `omd check --format json` on Unix and Windows for a versioned environment
@@ -1093,7 +1095,8 @@ Before the next apply, migrate manually:
   again when the mise configuration changes, and the environment check reports
   stale uv tool environments.
 
-[Unreleased]: https://github.com/kangmingxuan/oh-my-devenv/compare/v0.16.0...HEAD
+[Unreleased]: https://github.com/kangmingxuan/oh-my-devenv/compare/v0.17.0...HEAD
+[0.17.0]: https://github.com/kangmingxuan/oh-my-devenv/compare/v0.16.0...v0.17.0
 [0.16.0]: https://github.com/kangmingxuan/oh-my-devenv/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/kangmingxuan/oh-my-devenv/compare/v0.14.0...v0.15.0
 [0.14.0]: https://github.com/kangmingxuan/oh-my-devenv/compare/v0.13.0...v0.14.0
