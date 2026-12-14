@@ -242,6 +242,14 @@ the SSH include directory. Review the new file and edit active placeholders
 before running `omd check`. To enable a Git hook, follow its registration
 instructions. See [Local overlay examples](local-overlay-examples/README.md).
 
+Run `omd overlay import <dir|https-git-url> [--apply] [--commit <full-sha>]`
+to preview a [pack of non-secret overlays](local-overlay-examples/README.md#import-an-overlay-pack).
+Review executable configuration before adding `--apply`. For HTTPS Git,
+pass the full HEAD SHA from preview with `--commit`. A changed HEAD requires
+a new preview. The installed inventory resolves destinations under HOME.
+Apply skips existing regular files and stops on unsafe entries. If a write
+fails, inspect previously created files before retrying.
+
 Use `--config <path>` or `--config=<path>` before the subcommand. `omd where`
 and `omd restore` use the selected configuration's `scriptEnv` for the
 first-run backup root.

@@ -39,6 +39,45 @@ demo_dir="$repo_root/docs/assets/demo"
    "$(sed -n 's@^Type "chezmoi init --apply \(https://[^"]*\)"$@\1@p' "$demo_dir/demo.tape.tmpl")" == "$bootstrap_default_repo" ]] \
   || fail_test 'README demo repository differs from the Unix installer'
 
+smoke_phase "Checking GitHub checkout owners..."
+check_checkout_owner() {
+  local root="$1" repo owner references status=0
+  repo="$(sed -n 's/^repo=//p' "$root/bootstrap/install.sh")" || return 1
+  [[ "$repo" =~ ^https://github\.com/([a-zA-Z0-9_.-]+)/oh-my-devenv\.git$ ]] || return 1
+  owner="${BASH_REMATCH[1]}"
+  # Match each occurrence separately, including SSH examples and badge URLs.
+  references="$(git -C "$root" grep -I -i -n -o -E \
+    'github[.]com[/:][a-zA-Z0-9_.-]+/oh-my-devenv([.]git)?([^a-zA-Z0-9_.-]|$)' \
+    -- . ':!docs/design/*.md' ':!CHANGELOG.md')" || status=$?
+  [[ "$status" == 0 ]] || return 1
+  awk -v owner="$owner" '{
+    match(tolower($0), /github[.]com[:\/]/)
+    ref = substr($0, RSTART + RLENGTH)
+    sub(/\/.*/, "", ref)
+    if (ref != owner) { print "Expected GitHub owner " owner " in " $0; invalid = 1 }
+  } END { exit invalid }' <<<"$references"
+}
+check_checkout_owner "$repo_root" || fail_test 'Check the Unix installer repository and GitHub references. See docs/forking.md.'
+owner_fixture="$tmp_dir/fork"
+git init -q "$owner_fixture"
+mkdir -p "$owner_fixture/bootstrap"
+for fixture_owner in original-owner new-fork; do
+  fixture_slug="$fixture_owner/oh-my-devenv"
+  printf 'repo=https://github.com/%s.git\n' "$fixture_slug" >"$owner_fixture/bootstrap/install.sh"
+  printf 'git@github.com:%s.git https://github.com/%s/actions\n' "$fixture_slug" "$fixture_slug" >"$owner_fixture/README.md"
+  git -C "$owner_fixture" add .
+  check_checkout_owner "$owner_fixture" || fail_test 'Owner check rejected consistent fork references'
+done
+stale_slug=original-owner/oh-my-devenv
+printf 'https://github.com/%s https://github.com/%s.git\n' "$fixture_slug" "$stale_slug" >>"$owner_fixture/README.md"
+if check_checkout_owner "$owner_fixture" >"$tmp_dir/stale-owner"; then fail_test 'Owner check accepted a stale second URL'; fi
+assert_file_contains "$tmp_dir/stale-owner" 'README.md'
+git -C "$owner_fixture" restore README.md
+printf 'git@github.com:%s.git\n' "$stale_slug" >"$owner_fixture/.hidden"
+git -C "$owner_fixture" add .hidden
+if check_checkout_owner "$owner_fixture" >"$tmp_dir/stale-owner"; then fail_test 'Owner check accepted stale SSH'; fi
+assert_file_contains "$tmp_dir/stale-owner" '.hidden'
+
 smoke_phase "Checking Bash 3.2 compatibility..."
 # All Bash code must run on macOS /bin/bash 3.2. Bash sources are discovered:
 # files with a Bash shebang or ShellCheck directive, Bash dotfiles, and Bash
@@ -78,6 +117,7 @@ assert_ci_needs_checks() {
     || fail_test "ci-needs-checks.sh printed $actual, expected $expected, for: $paths"
 }
 assert_ci_needs_checks false $'docs/design/README.md\n'
+assert_ci_needs_checks true $'docs/forking.md\n'
 assert_ci_needs_checks true $'README.md\n'
 assert_ci_needs_checks true $'README.zh.md\n'
 assert_ci_needs_checks true $'docs/01-onboarding.md\n'

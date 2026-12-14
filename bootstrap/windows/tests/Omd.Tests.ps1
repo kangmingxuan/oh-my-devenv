@@ -21,6 +21,7 @@ Describe 'omd' {
         $null = Invoke-NativeCommand -Executable $git -Arguments @('-C', $checkout, 'branch', '--set-upstream-to=origin/omd-fixture')
         $dispatcher = Join-Path $checkout 'bootstrap/windows/omd.ps1'
         [IO.File]::Copy((Join-Path $source 'bootstrap/windows/omd.ps1'), $dispatcher, $true)
+        [IO.File]::Copy((Join-Path $source 'bootstrap/windows/overlay-import.ps1'), (Join-Path $checkout 'bootstrap/windows/overlay-import.ps1'), $true)
         # Test update's dirty check on other tracked files while using the worktree dispatcher.
         $null = Invoke-NativeCommand -Executable $git -Arguments @(
             '-C', $checkout, 'update-index', '--assume-unchanged', 'bootstrap/windows/omd.ps1')
@@ -441,6 +442,117 @@ exit 0
             (Invoke-TestOmd -Command @('overlay', 'list')).Stdout | Should -Match '2 active'
         }
     }
+
+    It 'validates the full local pack before filling missing overlays' {
+        Invoke-TestOverlayFixture {
+            $pack = [IO.Directory]::CreateDirectory((Join-Path $TestDrive 'local pack')).FullName
+            $localHome = [IO.Directory]::CreateDirectory((Join-Path $TestDrive 'local home')).FullName
+            $environment = @{ HOME = $localHome; USERPROFILE = $localHome; NO_COLOR = '1' }
+            $ssh = [IO.Directory]::CreateDirectory((Join-Path $pack 'ssh_config')).FullName
+            [IO.File]::WriteAllText((Join-Path $pack 'fixture'), 'replacement')
+            [IO.File]::WriteAllText((Join-Path $ssh 'team.conf'), 'team')
+            $command = @('overlay', 'import', $pack)
+            $target = Join-Path $localHome '.omd-fixture'
+            $preview = Invoke-TestOmd -Command $command -Environment $environment
+            $preview.ExitCode | Should -Be 0 -Because $preview.Stderr
+            $preview.Stdout | Should -Match 'executable configuration'
+            $preview.Stdout | Should -Match 'create\s+ssh_config/team.conf'
+            [IO.Directory]::Exists($target) | Should -BeFalse
+            $command += '--apply'
+            foreach ($bad in 'powershell_secrets', 'foreign', 'unknown', 'ssh_config/bad', 'ssh_config/a..b.conf') {
+                $path = Join-Path $pack $bad
+                [IO.File]::WriteAllText($path, 'invalid')
+                $result = Invoke-TestOmd -Command $command -Environment $environment
+                $result.ExitCode | Should -Be 1
+                $result.Stderr | Should -Match 'reject'
+                [IO.Directory]::Exists($target) | Should -BeFalse
+                [IO.File]::Delete($path)
+            }
+            $link = Join-Path $ssh 'link.conf'
+            $null = [IO.File]::CreateSymbolicLink($link, (Join-Path $pack 'fixture'))
+            (Invoke-TestOmd -Command $command -Environment $environment).ExitCode | Should -Be 1
+            [IO.File]::Delete($link)
+            $outside = [IO.Directory]::CreateDirectory((Join-Path $TestDrive 'outside')).FullName
+            $null = [IO.Directory]::CreateSymbolicLink($target, $outside)
+            try {
+                (Invoke-TestOmd -Command $command -Environment $environment).ExitCode | Should -Be 1
+                [IO.Directory]::GetFileSystemEntries($outside).Count | Should -Be 0
+            } finally { [IO.Directory]::Delete($target) }
+            $null = [IO.Directory]::CreateDirectory($target)
+            $existing = Join-Path $target 'fixture.env'
+            [IO.File]::WriteAllText($existing, 'operator')
+            $result = Invoke-TestOmd -Command $command -Environment $environment
+            $result.ExitCode | Should -Be 0 -Because $result.Stderr
+            $result.Stdout | Should -Match 'conflict-skip\s+fixture'
+            [IO.File]::ReadAllText($existing) | Should -BeExactly 'operator'
+            [IO.File]::ReadAllText((Join-Path $target 'ssh/team.conf')) | Should -BeExactly 'team'
+        }
+    }
+
+    It 'pins Git HEAD, preserves raw blobs and reports a late conflict' {
+        Invoke-TestOverlayFixture {
+            $remote = Join-Path $TestDrive 'remote'
+            $remoteHome = [IO.Directory]::CreateDirectory((Join-Path $TestDrive 'remote home')).FullName
+            $environment = @{ HOME = $remoteHome; USERPROFILE = $remoteHome; NO_COLOR = '1' }
+            $null = Invoke-NativeCommand -Executable $git -Arguments @('init', '-q', $remote)
+            $bytes = [byte[]]@(0, 10, 13, 255)
+            [IO.File]::WriteAllBytes((Join-Path $remote 'fixture'), $bytes)
+            $commitArgs = @('-C', $remote, '-c', 'user.email=test@example.invalid', '-c', 'user.name=Fixture', 'commit', '-qm', 'fixture')
+            $null = Invoke-NativeCommand -Executable $git -Arguments @('-C', $remote, 'add', '.')
+            $null = Invoke-NativeCommand -Executable $git -Arguments $commitArgs
+            $head = (Invoke-NativeCommand -Executable $git -Arguments @('-C', $remote, 'rev-parse', 'HEAD')).Stdout.Trim()
+            $helper = Join-Path $checkout 'bootstrap/windows/overlay-import.ps1'
+            $original = [IO.File]::ReadAllText($helper)
+            $command = @('overlay', 'import', 'https://example.invalid/team.git')
+            $target = Join-Path $remoteHome '.omd-fixture'
+            foreach ($bad in 'http://example.invalid/team', 'file:///fixture', 'git@example.invalid:team') {
+                (Invoke-TestOmd -Command @('overlay', 'import', $bad) -Environment $environment).ExitCode | Should -Be 2
+            }
+            # Replace the transport only in the fixture copy. Simulate another
+            # process creating the second target after preflight.
+            $patched = $original.Replace("['GIT_ALLOW_PROTOCOL'] = 'https'", "['GIT_ALLOW_PROTOCOL'] = 'file'").
+                Replace('$pack, ''repo''', '$env:OMD_PACK_URI, ''repo''').
+                Replace('try { Write-OmdPlannedFile -Entry $item }', @'
+try {
+    if ($item.Id -eq 'git_hooks') {
+        $null = [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($item.Target))
+        [IO.File]::WriteAllText($item.Target, 'raced')
+    }
+    Write-OmdPlannedFile -Entry $item
+}
+'@)
+            $patched | Should -Match "GIT_ALLOW_PROTOCOL'\] = 'file'"
+            $patched | Should -Match 'OMD_PACK_URI'
+            $environment.OMD_PACK_URI = [Uri]::new($remote).AbsoluteUri
+            try {
+                [IO.File]::WriteAllText($helper, $patched)
+                (Invoke-TestOmd -Command ($command + '--apply') -Environment $environment).ExitCode | Should -Be 2
+                (Invoke-TestOmd -Command ($command + @('--apply', '--commit', '123')) -Environment $environment).ExitCode | Should -Be 2
+                $preview = Invoke-TestOmd -Command $command -Environment $environment
+                $preview.ExitCode | Should -Be 0 -Because $preview.Stderr
+                $preview.Stdout | Should -Match "HEAD $head"
+                [IO.Directory]::Exists($target) | Should -BeFalse
+                $null = [IO.Directory]::CreateDirectory((Join-Path $remote 'git_hooks'))
+                [IO.File]::WriteAllText((Join-Path $remote 'git_hooks/second'), 'second')
+                $null = Invoke-NativeCommand -Executable $git -Arguments @('-C', $remote, 'add', '.')
+                $null = Invoke-NativeCommand -Executable $git -Arguments $commitArgs
+                $apply = $command + @('--apply', '--commit')
+                $result = Invoke-TestOmd -Command ($apply + $head) -Environment $environment
+                $result.ExitCode | Should -Be 1
+                $result.Stderr | Should -Match 'Preview again'
+                [IO.Directory]::Exists($target) | Should -BeFalse
+                $head = (Invoke-NativeCommand -Executable $git -Arguments @('-C', $remote, 'rev-parse', 'HEAD')).Stdout.Trim()
+                $result = Invoke-TestOmd -Command ($apply + $head) -Environment $environment
+                $result.ExitCode | Should -Be 1 -Because $result.Stderr
+                $result.Stdout | Should -Match 'created\s+fixture'
+                $result.Stderr | Should -Match 'Earlier files remain'
+                [IO.File]::ReadAllBytes((Join-Path $target 'fixture.env')) | Should -Be $bytes
+                [IO.File]::ReadAllText((Join-Path $target 'hooks/second')) | Should -BeExactly 'raced'
+                (Invoke-TestOmd -Command ($apply + $head) -Environment $environment).ExitCode | Should -Be 0
+            } finally { [IO.File]::WriteAllText($helper, $original) }
+        }
+    }
+
 
     It 'refuses a linked ancestor and a dangling link' {
         Invoke-TestOverlayFixture {

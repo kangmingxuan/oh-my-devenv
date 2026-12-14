@@ -20,7 +20,10 @@ usage() {
     '' | check) printf '  omd check\n' ;;
   esac
   case "${1:-}" in
-    '' | overlay) printf '  omd overlay list\n  omd overlay init <id> [--name <stem>]\n' ;;
+    '' | overlay)
+      printf '  omd overlay list\n  omd overlay init <id> [--name <stem>]\n'
+      printf '  omd overlay import <dir|https-git-url> [--apply] [--commit <full-sha>]\n'
+      ;;
   esac
   case "${1:-}" in
     '' | uninstall) printf '  omd uninstall [--confirm] [--no-backup]\n' ;;
@@ -324,21 +327,21 @@ run_uninstall() {
   exec bash "$omd_script_dir/uninstall.sh" ${flags[@]+"${flags[@]}"}
 }
 
-restore_file() (
-  local backup="$1" target="$2" mode="$3" backup_root="$4" parent="${2%/*}" stage staged
-  omd_home_parent "$parent" true restore "$backup_root" || return 1
+publish_omd_file() (
+  local backup="$1" target="$2" mode="$3" backup_root="$4" operation="$5" parent="${2%/*}" stage staged
+  omd_home_parent "$parent" true "$operation" "$backup_root" || return 1
   cd -P -- "$parent" || return 1
-  omd_home_parent "$parent" false restore "$backup_root" || return 1
+  omd_home_parent "$parent" false "$operation" "$backup_root" || return 1
   [[ . -ef "$parent" && -f "$backup" && ! -L "$backup" ]] || return 1
   # Pin the working directory and publish the complete file with one link.
   # Passing "." makes ln use the staged file's basename even if a directory
   # appears at the target path.
-  stage="$(mktemp -d .omd-restore.XXXXXXXX)" || return 1
+  stage="$(mktemp -d ".omd-$operation.XXXXXXXX")" || return 1
   staged="$stage/${target##*/}"
   trap 'rm -f -- "$staged"; rmdir -- "$stage"' EXIT
   (umask 077; set -C; cat <"$backup" >"$staged") || return 1
   chmod "$mode" "$staged" || return 1
-  omd_home_parent "$parent" false restore "$backup_root" || return 1
+  omd_home_parent "$parent" false "$operation" "$backup_root" || return 1
   [[ . -ef "$parent" ]] || return 1
   ln -- "$staged" .
 )
@@ -501,7 +504,7 @@ run_restore() {
       restore)
         restore_count=$((restore_count + 1))
         if [[ "$apply" == true ]]; then
-          restore_file "${sources[index]}" "$target" "${modes[index]}" "$backup_root" ||
+          publish_omd_file "${sources[index]}" "$target" "${modes[index]}" "$backup_root" restore ||
             fail "Could not restore '$target' exclusively. Review the error and preview again."
           restored=$((restored + 1))
           state=restored
@@ -572,7 +575,13 @@ case "${1:-}" in
         inventory="$(local_overlay_inventory)" || exit 1
         init_overlay "$3" "${5:-}" "$inventory"
         ;;
-      *) usage_error 'Expected overlay list or overlay init.' ;;
+      import)
+        shift 2
+        # shellcheck source=overlay-import.sh
+        source "$omd_script_dir/overlay-import.sh"
+        import_overlays "$@"
+        ;;
+      *) usage_error 'Expected overlay list, init, or import.' ;;
     esac
     ;;
   uninstall)

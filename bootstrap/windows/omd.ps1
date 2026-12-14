@@ -11,7 +11,7 @@ $help.Add('help', '  omd --help | help [<command>]')
 $help.Add('where', '  omd where')
 $help.Add('update', '  omd update')
 $help.Add('check', '  omd check')
-$help.Add('overlay', "  omd overlay list`n  omd overlay init <id> [--name <stem>]")
+$help.Add('overlay', "  omd overlay list`n  omd overlay init <id> [--name <stem>]`n  omd overlay import <dir|https-git-url> [--apply] [--commit <full-sha>]")
 $help.Add('uninstall', '  omd uninstall [--confirm] [--no-backup]')
 $help.Add('restore', '  omd restore [<timestamp>] [--apply]')
 
@@ -356,7 +356,7 @@ function Get-OmdRestorePlan {
     }
 }
 
-function Write-OmdRestoredFile {
+function Write-OmdPlannedFile {
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '',
         Justification = 'The dispatcher requires --apply and validates the complete plan before writing.')]
     param([pscustomobject]$Entry)
@@ -368,10 +368,10 @@ function Write-OmdRestoredFile {
         if (@(Get-OmdMissingDirectory -Path $directory).Count) { throw "Directory disappeared: '$directory'." }
     }
     if (@(Get-OmdMissingDirectory -Path $parent).Count) { throw "Directory disappeared: '$parent'." }
-    if ($null -ne (Get-FileAttribute -Path $Entry.Target)) { throw "Restore target appeared: '$($Entry.Target)'." }
+    if ($null -ne (Get-FileAttribute -Path $Entry.Target)) { throw "Target appeared: '$($Entry.Target)'." }
     $attributes = Get-FileAttribute -Path $Entry.Source
     if ($null -eq $attributes -or ($attributes -band ([IO.FileAttributes]::Directory -bor [IO.FileAttributes]::ReparsePoint))) {
-        throw "Backup file changed: '$($Entry.Source)'."
+        throw "Source file changed: '$($Entry.Source)'."
     }
     $staged = Join-Path $parent ('.omd-restore-' + [Guid]::NewGuid().ToString('N'))
     $inputFile = [IO.File]::Open($Entry.Source, 'Open', 'Read', 'Read')
@@ -382,7 +382,7 @@ function Write-OmdRestoredFile {
             finally { $outputFile.Dispose() }
             if ([IO.FileInfo]::new($staged).Length -ne $Entry.Length -or
                 (Get-FileHash -LiteralPath $staged -Algorithm SHA256).Hash -cne $Entry.Hash) {
-                throw "Restored bytes did not verify for '$($Entry.Target)'."
+                throw "Staged bytes did not verify for '$($Entry.Target)'."
             }
             if (@(Get-OmdMissingDirectory -Path $parent).Count) { throw "Directory disappeared: '$parent'." }
             # The verified file and target are on the same filesystem. Move
@@ -477,7 +477,7 @@ function Invoke-OmdRestore {
         $counts[$entry.Action]++
         $action = $entry.Action
         if ($apply -and $action -ceq 'restore') {
-            Write-OmdRestoredFile -Entry $entry
+            Write-OmdPlannedFile -Entry $entry
             $action = 'restored'
         }
         "  $action '$($entry.Target)'"
@@ -557,14 +557,14 @@ try {
             exit $LASTEXITCODE
         }
         'overlay' {
-            if (-not $operands.Count -or [Array]::IndexOf(@('list', 'init'), $operands[0]) -lt 0) {
-                Write-OmdUsageError -Message 'Expected overlay list or overlay init.'
+            if (-not $operands.Count -or [Array]::IndexOf(@('list', 'init', 'import'), $operands[0]) -lt 0) {
+                Write-OmdUsageError -Message 'Expected overlay list, init, or import.'
             }
             $isList = $operands[0].Equals('list', [StringComparison]::Ordinal)
             $name = ''
             if ($isList) {
                 if ($operands.Count -ne 1) { Write-OmdUsageError -Message 'overlay list takes no arguments.' }
-            } else {
+            } elseif ($operands[0] -ceq 'init') {
                 if ($operands.Count -notin @(2, 4) -or -not $operands[1] -or $operands[1].StartsWith('-') -or
                     ($operands.Count -eq 4 -and (-not $operands[2].Equals('--name', [StringComparison]::Ordinal) -or -not $operands[3]))) {
                     Write-OmdUsageError -Message 'Expected overlay init <id> [--name <stem>].'
@@ -580,6 +580,10 @@ try {
             }
             $inventory = @(Read-LocalOverlay -Manifest $manifest)
             if ($isList) { Get-OmdOverlayList -Inventory $inventory }
+            elseif ($operands[0] -ceq 'import') {
+                . (Join-Path $PSScriptRoot 'overlay-import.ps1')
+                Invoke-OmdOverlayImport -Operand $operands -Inventory $inventory
+            }
             else { Invoke-OmdOverlayInit -Inventory $inventory -Id $operands[1] -Name $name }
         }
         'restore' { Invoke-OmdRestore -Operand $operands }

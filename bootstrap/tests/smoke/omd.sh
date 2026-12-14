@@ -278,9 +278,106 @@ STUB
   ln -s "$omd_fixture/ssh" "$omd_home/.ssh"
   omd_expect 1 overlay init ssh_config --name blocked
   [[ ! -e "$omd_fixture/ssh/config.d/blocked.conf" ]] || fail_test 'omd followed a symlink ancestor'
+  cp "$repo_root/bootstrap/scripts/overlay-import.sh" "$omd_source/bootstrap/scripts/"
+  pack="$omd_fixture/local pack"
+  mkdir -p "$pack/ssh_config"
+  printf 'operator replacement\n' >"$pack/fixture"
+  printf 'bytes\r\n\000end' >"$pack/ssh_config/team.conf"
+  team="$omd_home/.ssh/config.d/team.conf"
+  omd_expect 1 overlay import "$pack" --apply
+  assert_file_contains "$omd_fixture/stderr" 'non-linked directory'
+  [[ ! -e "$omd_fixture/ssh/config.d/team.conf" ]] || fail_test 'import followed a linked ancestor'
   rm "$omd_home/.ssh"
   mv "$omd_fixture/ssh" "$omd_home/.ssh"
   rm "$dangling"
+  ln -s "$pack" "$omd_fixture/linked-pack"
+  omd_expect 1 overlay import "$omd_fixture/linked-pack/." --apply
+  assert_file_contains "$omd_fixture/stderr" 'non-linked local pack'
+  omd_expect 0 overlay import "$pack"
+  assert_file_contains "$omd_fixture/stdout" 'executable configuration'
+  assert_file_contains "$omd_fixture/stdout" $'create\tssh_config/team.conf\t'"$team"
+  assert_file_contains "$omd_fixture/stdout" $'conflict-skip\tfixture'
+  [[ ! -e "$team" ]] || fail_test 'preview wrote a file'
+  printf '%s\n' $'team_secrets\tprivate.example\t$HOME/.private\texact\tboth' >>"$manifest"
+  for bad in secrets team_secrets foreign absent .extra ssh_config/bad ssh_config/a..b.conf ssh_config/NUL.conf; do
+    touch "$pack/$bad"
+    omd_expect 1 overlay import "$pack" --apply
+    assert_file_contains "$omd_fixture/stderr" 'reject'
+    [[ ! -e "$team" ]] || fail_test 'an invalid pack published a file'
+    rm "$pack/$bad"
+  done
+  mkdir "$pack/ssh_config/nested"
+  omd_expect 1 overlay import "$pack" --apply
+  rmdir "$pack/ssh_config/nested"
+  mkfifo "$pack/ssh_config/pipe.conf"
+  omd_expect 1 overlay import "$pack" --apply
+  rm "$pack/ssh_config/pipe.conf"
+  ln -s "$pack/fixture" "$pack/ssh_config/link.conf"
+  omd_expect 1 overlay import "$pack" --apply
+  rm "$pack/ssh_config/link.conf"
+  [[ ! -e "$team" ]] || fail_test 'unsafe pack published a file'
+  omd_expect 0 overlay import "$pack" --apply
+  cmp "$team" "$pack/ssh_config/team.conf"
+  grep -Fxq 'operator value' "$fixture_overlay" || fail_test 'import overwrote an existing overlay'
+  [[ "$("${omd_stat[@]}" "$team")" == 600 ]] || fail_test 'import used unsafe mode'
+
+  # Substitute only the transport in the fixture copy. Run real Git against
+  # a local repository, including bare clone, tree validation and raw blobs.
+  remote_pack="$omd_fixture/remote"
+  git init -q "$remote_pack"
+  mkdir "$remote_pack/git_hooks"
+  printf '#!/bin/sh\nexit 1\r\n\000' >"$remote_pack/git_hooks/demo"
+  commit_pack() {
+    git -C "$remote_pack" add -A
+    git -C "$remote_pack" -c user.name=Fixture -c user.email=test@example.invalid commit -qm fixture
+  }
+  commit_pack
+  remote_head="$(git -C "$remote_pack" rev-parse HEAD)"
+  url=https://example.invalid/team.git
+  omd_expect 2 overlay import "file://$remote_pack"
+  omd_expect 2 overlay import http://example.invalid/team
+  omd_expect 2 overlay import "$pack" --commit "$remote_head"
+  import_helper="$omd_source/bootstrap/scripts/overlay-import.sh"
+  # Keep the Git URL substitution literal until the fixture runs.
+  # shellcheck disable=SC2016
+  sed -e 's/GIT_ALLOW_PROTOCOL=https/GIT_ALLOW_PROTOCOL=file/' \
+    -e 's/-- "$url" repo/-- "file:\/\/$OMD_REMOTE_PACK" repo/' \
+    "$repo_root/bootstrap/scripts/overlay-import.sh" >"$import_helper"
+  assert_file_contains "$import_helper" 'GIT_ALLOW_PROTOCOL=file'
+  # shellcheck disable=SC2016
+  assert_file_contains "$import_helper" 'file://$OMD_REMOTE_PACK'
+  export OMD_REMOTE_PACK="$remote_pack"
+  omd_expect 2 overlay import "$url" --apply
+  omd_expect 2 overlay import "$url" --apply --commit 1234
+  omd_expect 0 overlay import "$url"
+  assert_file_contains "$omd_fixture/stdout" "HEAD $remote_head"
+  demo_hook="$omd_home/.oh-my-devenv-test/hooks/demo"
+  [[ ! -e "$demo_hook" ]] || fail_test 'remote preview wrote a file'
+  touch "$remote_pack/git_hooks/second"
+  commit_pack
+  omd_expect 1 overlay import "$url" --apply --commit "$remote_head"
+  assert_file_contains "$omd_fixture/stderr" 'Preview again'
+  [[ ! -e "$demo_hook" ]] || fail_test 'import accepted moved HEAD'
+  remote_head="$(git -C "$remote_pack" rev-parse HEAD)"
+  # Simulate a competing writer after preflight on the second publication.
+  cat >"$omd_bin/ln" <<'STUB'
+#!/bin/bash
+if [[ "$2" == */second ]]; then printf 'raced\n' >second; fi
+command -p ln "$@"
+STUB
+  chmod +x "$omd_bin/ln"
+  omd_expect 1 overlay import "$url" --commit "$remote_head" --apply
+  rm "$omd_bin/ln"
+  assert_file_contains "$omd_fixture/stdout" $'created\tgit_hooks/demo'
+  assert_file_contains "$omd_fixture/stderr" 'Earlier files remain'
+  cmp "$demo_hook" "$remote_pack/git_hooks/demo"
+  [[ -x "$demo_hook" && "$(cat "${demo_hook%/*}/second")" == raced ]] || fail_test 'exclusive publication failed'
+  omd_expect 0 overlay import "$url" --apply --commit "$remote_head"
+  assert_file_contains "$omd_fixture/stdout" $'conflict-skip\tgit_hooks/demo'
+  ln -s demo "$remote_pack/git_hooks/link"
+  commit_pack
+  omd_expect 1 overlay import "$url"
+  assert_file_contains "$omd_fixture/stderr" 'git_hooks/link'
   cp "$omd_fixture/manifest.original" "$manifest"
 
   omd_expect 2 uninstall --no-backup

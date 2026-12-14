@@ -27,6 +27,72 @@ owns five required tab-separated fields in order: `id`, `example`, `location`,
 The environment check uses the rows for its platform. Both uninstallers
 protect all rows.
 
+## Import an overlay pack
+
+**Review every file before applying.** Shells, Git, and other tools can
+execute imported configuration later. The importer checks placement and
+file type. It does not inspect content for credentials or safe commands.
+
+Build a dedicated directory or Git repository for the receiving platform.
+Run `omd overlay list` on that machine. Use only available IDs from its
+inventory. For example, a pack with Git preferences and an SSH fragment
+has this structure.
+
+```text
+pack/
+├── gitconfig
+└── ssh_config/
+    └── work.conf
+```
+
+- For an exact slot, use its ID as the root filename. For a glob slot, use
+  its ID as the directory name. Supply complete leaf names with the exact
+  suffix from the pattern. Start with an ASCII letter or digit. Use only
+  ASCII letters, digits, dots, underscores, and hyphens. Avoid consecutive
+  dots, trailing dots, and Windows device names.
+- Omit manifests, README files, and hidden metadata. Export a clean
+  directory if your local checkout includes `.git`. Empty packs, empty
+  slot directories, nested directories, links, special files, unknown or
+  unavailable slots, and unsafe destinations fail validation.
+- Keep all secrets out of packs. Import rejects inventory IDs containing
+  `secret`, including `secrets` and `powershell_secrets`. Provision secret
+  slots locally with `omd overlay init <id>` and a secret manager.
+
+Preview a directory, inspect its contents, then apply it. Keep the source
+and destination trees stable during import.
+
+```console
+omd overlay import ./pack
+omd overlay import ./pack --apply
+```
+
+For a remote pack, use a credential-free HTTPS Git URL. Preview prints
+the full HEAD commit. Review that exact revision, then substitute the
+printed 40-digit hexadecimal SHA in the second command.
+
+```console
+omd overlay import <https-git-url>
+omd overlay import <https-git-url> --apply --commit <full-sha>
+```
+
+If HEAD moves, preview and review again. A commit identifies the bytes.
+Verify the author separately. Import uses a temporary shallow bare clone
+with empty templates, disabled hooks, HTTPS-only transport, no redirects,
+no submodules, and no interactive prompts. It isolates Git from system
+and user configuration. Git reads regular blobs directly without checkout
+or filters. Use a trusted Git executable on PATH. For repositories that
+need custom credentials or transport settings, retrieve and review a clean
+local directory separately.
+
+Preview writes no destination files or directories. Both modes validate
+the entire pack first. Fix every `reject` and preview again. Apply creates
+missing files exclusively. On Unix it sets mode `0600` or `0755` for
+Git hooks. Register hooks separately after review. Existing regular files
+produce `conflict-skip` and stay unchanged. Compare and merge manually.
+A publication failure can leave earlier files and new directories in place.
+Inspect the `created` lines and preview again before retrying.
+
+
 ## Why `.example`?
 
 Every file in this directory ends in `.example` on purpose:
