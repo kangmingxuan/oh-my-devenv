@@ -294,7 +294,7 @@ function Invoke-EnvironmentCheck {
         $managedEntries = @(Get-ManagedProfilePathEntry -Go:$Go)
         $userPath = Read-UserPath -RegistryPath $RegistryPath
         Write-MiseUserPathWarning -PathValue $userPath -ShimsDirectory $managedEntries[0] -OnWarning {
-            Add-CheckFinding -Id shell.path -Status warn -Detail 'User Path has version-specific mise entries ahead of the shims.'
+            Add-CheckFinding -Id shell.path -Status warn -Detail 'User Path has entries that point into mise tool installations. Remove them from the user Path; the managed mise shims already provide the tools.'
         }
         $missingPath = @(Get-MissingUserPathEntry -PathValue $userPath -Entries $managedEntries)
         if ($missingPath.Count) {

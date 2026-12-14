@@ -374,7 +374,9 @@ exit 0
                 $result = Invoke-TestOmd -Command @('--config', $config, $delegated)
                 $result.ExitCode | Should -Be $(if ($delegated -eq 'check') { 19 } else { 0 }) -Because ($result.Stderr + $result.Stdout)
                 $fields = ConvertFrom-Json -InputObject $result.Stdout -AsHashtable
-                $fields.Config | Should -BeExactly $config
+                # check forwards chezmoi's rendered configFile, as Hook 60 does; chezmoi
+                # renders Windows paths with forward slashes, so compare full paths.
+                [IO.Path]::GetFullPath($fields.Config) | Should -BeExactly ([IO.Path]::GetFullPath($config))
                 $fields.Destination | Should -BeExactly $homeDirectory
                 $fields.Apply | Should -BeFalse
                 if ($delegated -eq 'check') {
