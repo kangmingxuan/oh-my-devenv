@@ -41,6 +41,8 @@ versioning and release policy lives in
 
 - Reject symlinks and other non-regular `bootstrap.env` entries before loading
   them. Move the entry aside before retrying.
+- On Unix, reject invalid UTF-8 anywhere in `bootstrap.env`, including in
+  comments. Save the file as UTF-8 or move it aside before retrying.
 
 ## [0.15.0] - 2026-12-14
 

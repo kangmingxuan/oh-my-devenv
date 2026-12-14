@@ -15,7 +15,23 @@ smoke_phase "Testing data-only bootstrap settings..."
   [[ "$(bash -c 'printf "%s %s %s" "$FIXTURE_URL" "$FIXTURE_UNIX" "$FIXTURE_WINDOWS"')" \
     == 'https://file.example.invalid:8443/a/b 1 process' ]] || fail_test 'Bootstrap settings did not override or preserve the expected process values'
 
+  printf '# café 中文 😀\nFIXTURE_UNIX=1\n' >"$env_path"
+  export FIXTURE_UNIX=0
+  load_bootstrap_env "$env_path" "$manifest"
+  [[ "$FIXTURE_UNIX" == 1 ]] || fail_test 'A valid UTF-8 comment prevented the flag from being exported'
+
   export FIXTURE_URL=https://process.example.invalid/ FIXTURE_UNIX=0
+  # Invalid lead byte, overlong sequence, surrogate, out-of-range code point, and truncation.
+  for invalid_utf8 in $'\377' $'\340\237\277' $'\355\240\200' $'\364\220\200\200' $'\342\202'; do
+    printf '# value-do-not-print%s\nFIXTURE_UNIX=1\n' "$invalid_utf8" >"$env_path"
+    status=0
+    load_bootstrap_env "$env_path" "$manifest" 2>"$env_path.err" || status=$?
+    [[ "$status" == 1 && "$FIXTURE_UNIX" == 0 ]] \
+      || fail_test "Expected invalid UTF-8 to return 1 and preserve the process flag (status $status, flag $FIXTURE_UNIX)"
+    assert_file_contains "$env_path.err" "Invalid UTF-8 in bootstrap.env '$env_path'. Save it as UTF-8 or move it aside before retrying."
+    assert_file_not_contains "$env_path.err" 'value-do-not-print'
+  done
+
   : >"$env_path"
   load_bootstrap_env "$env_path" "$manifest"
   [[ "$FIXTURE_URL" == https://process.example.invalid/ ]] || fail_test 'An empty file changed the process environment'

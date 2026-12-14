@@ -231,6 +231,14 @@ read_bootstrap_env() {
   local content='' line='' line_number=0 key='' value='' rule='' kind='' platform='' problem=''
   local known_keys=' ' seen_keys=' ' newlines='' read_status=2
   local key_pattern='[A-Z_][A-Z0-9_]*' blank_or_comment='^[[:blank:]]*(#.*)?$'
+  # Match UTF-8 byte sequences in the C locale. NUL is handled by read.
+  # Restrict the second byte where needed to exclude overlong sequences,
+  # surrogates, and code points above U+10FFFF.
+  local continuation=$'[\200-\277]'
+  local utf8_two=$'[\302-\337]'"$continuation"
+  local utf8_three=$'(\340[\240-\277]|[\341-\354\356-\357][\200-\277]|\355[\200-\237])'"$continuation"
+  local utf8_four=$'(\360[\220-\277]|[\361-\363][\200-\277]|\364[\200-\217])'"$continuation$continuation"
+  local utf8_pattern=$'^([^\200-\377]'"|$utf8_two|$utf8_three|$utf8_four)*$"
   local host_label='[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?'
   local -a rules=() assignments=()
   local manifest_pattern="^($key_pattern)"$'\t''(url|goproxy|flag)'$'\t''(unix|windows|both)$'
@@ -280,6 +288,10 @@ read_bootstrap_env() {
       read_status=0
       IFS= read -r -d '' content <&3 || read_status=$?
     } 2>/dev/null 3<"$path" || read_status=2
+  fi
+  if (( read_status == 1 )) && [[ ! "$content" =~ $utf8_pattern ]]; then
+    log_error "Invalid UTF-8 in bootstrap.env '$path'. Save it as UTF-8 or move it aside before retrying."
+    return 1
   fi
   content="${content#$'\357\273\277'}"
   if (( read_status != 1 )); then
