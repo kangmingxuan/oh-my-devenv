@@ -80,8 +80,9 @@ try {
         # Skip the executable and four host arguments. The console host splits options at colons.
         $invokeDispatcher = @'
 $ErrorActionPreference = 'Stop'
-$entry, $forward = [Environment]::GetCommandLineArgs() | Select-Object -Skip 5
-& $entry @forward
+$commandLine = [Environment]::GetCommandLineArgs()
+$forward = @($commandLine | Select-Object -Skip 6)
+& $commandLine[5] @forward
 exit $LASTEXITCODE
 '@
         & $pwsh -NoLogo -NoProfile -CommandWithArgs $invokeDispatcher $dispatcher @arguments

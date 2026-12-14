@@ -34,7 +34,9 @@ Describe 'omd' {
         $environmentHelper = Join-Path $homeDirectory '.config/oh-my-devenv/powershell/environment.ps1'
         [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($environmentHelper))
         [IO.File]::Copy((Join-Path $source 'dot_config/oh-my-devenv/powershell/environment.ps1'), $environmentHelper)
-        $config = Join-Path $TestDrive 'chezmoi [omd] config.json'
+        $configHome = Join-Path $TestDrive 'config [omd] home'
+        $configDirectory = [IO.Directory]::CreateDirectory((Join-Path $configHome 'chezmoi')).FullName
+        $config = Join-Path $configDirectory 'chezmoi.json'
         $backup = Join-Path $TestDrive 'first-run backups'
         $stacks = @{}
         foreach ($stack in Get-KnownStack) { $stacks[$stack] = $false }
@@ -172,6 +174,18 @@ exit $status
         (Invoke-TestOmd -Launcher -Command @("--config=$emptyConfig", '-h')).ExitCode | Should -Be 0
     }
 
+    It 'prints usage with no launcher arguments and dispatcher help with one' {
+        $environment = $testEnvironment.Clone()
+        $environment.XDG_CONFIG_HOME = $configHome
+        $bare = Invoke-TestOmd -Launcher -Environment $environment
+        $bare.ExitCode | Should -Be 2 -Because $bare.Stderr
+        $bare.Stderr | Should -Match 'Usage: omd'
+        $help = Invoke-TestOmd -Launcher -Environment $environment -Command @('--help')
+        $help.ExitCode | Should -Be 0 -Because $help.Stderr
+        $help.Stderr | Should -BeNullOrEmpty
+        $help.Stdout | Should -Match 'omd overlay init'
+    }
+
     It 'requires a regular managed environment helper' {
         $saved = "$environmentHelper.saved"
         [IO.File]::Move($environmentHelper, $saved)
@@ -190,18 +204,26 @@ exit $status
         }
     }
 
-    It 'preserves a joined config path when called through cmd.exe' -Skip:(-not $IsWindows) {
+    It 'forwards bare, single, and joined config arguments through cmd.exe' -Skip:(-not $IsWindows) {
         $bin = [IO.Directory]::CreateDirectory((Join-Path $TestDrive 'launcher [omd] bin')).FullName
         [IO.File]::Copy($launcherPath, (Join-Path $bin 'omd.ps1'))
         [IO.File]::Copy((Join-Path $source 'dot_local/bin/omd.cmd'), (Join-Path $bin 'omd.cmd'))
         $environment = $testEnvironment.Clone()
+        $environment.XDG_CONFIG_HOME = $configHome
         $environment.PATH = "$bin;$PSHOME;$env:PATH"
-        $result = Invoke-NativeCommand -Executable $env:ComSpec -Arguments @('/d', '/c', 'omd', "--config=$config", 'where') `
+        $cmdArguments = @('/d', '/c', 'omd')
+        $bare = Invoke-NativeCommand -Executable $env:ComSpec -Arguments $cmdArguments `
             -Environment $environment -AllowFailure
-        $result.ExitCode | Should -Be 0 -Because $result.Stderr
-        $result.Stderr | Should -BeNullOrEmpty
-        $result.Stdout.Replace('\', '/') | Should -Match ('(?m)^config: ' + [regex]::Escape($config.Replace('\', '/')) + '\r?$')
-        $result.Stdout | Should -Match ('(?m)^backup_root: ' + [regex]::Escape($backup) + '\r?$')
+        $bare.ExitCode | Should -Be 2 -Because $bare.Stderr
+        $bare.Stderr | Should -Match 'Usage: omd'
+        foreach ($command in @(@('where'), @("--config=$config", 'where'))) {
+            $result = Invoke-NativeCommand -Executable $env:ComSpec -Arguments ($cmdArguments + $command) `
+                -Environment $environment -AllowFailure
+            $result.ExitCode | Should -Be 0 -Because $result.Stderr
+            $result.Stderr | Should -BeNullOrEmpty
+            $result.Stdout.Replace('\', '/') | Should -Match ('(?m)^config: ' + [regex]::Escape($config.Replace('\', '/')) + '\r?$')
+            $result.Stdout | Should -Match ('(?m)^backup_root: ' + [regex]::Escape($backup) + '\r?$')
+        }
     }
 
     It 'forwards a dispatcher-only verb and preserves the caller Path on success and failure' {
@@ -214,17 +236,18 @@ exit $status
         $originalDispatcher = [IO.File]::ReadAllBytes($dispatcher)
         [IO.File]::WriteAllText($dispatcher, @'
 if ($PID -eq [int]$env:OMD_TEST_CALLER_PID) { throw 'Expected the dispatcher to run in a separate process.' }
-$args
+ConvertTo-Json -InputObject $args -Compress
 exit 0
 '@)
         try {
-            $forwarded = Invoke-TestOmd -Launcher -Environment $environment -Command @('--config', $config, 'fixture-command', 'two words')
+            $command = @('--config', $config, 'fixture-command', 'two words')
+            $forwarded = Invoke-TestOmd -Launcher -Environment $environment -Command $command
             $forwarded.ExitCode | Should -Be 0 -Because $forwarded.Stderr
-            $forwarded.Stdout.TrimEnd("`r", "`n") -replace '\r\n', "`n" | Should -BeExactly "--config`n$config`nfixture-command`ntwo words"
-            $operand = '--literal=C:\fixture [omd]\two words'
-            $forwarded = Invoke-TestOmd -Launcher -Environment $environment -Command @("--config=$config", 'fixture-command', $operand)
+            $forwarded.Stdout.TrimEnd("`r", "`n") | Should -BeExactly (ConvertTo-Json -InputObject $command -Compress)
+            $command = @("--config=$config", 'fixture-command', '--literal=C:\fixture [omd]\two words', 'say "hello"', '')
+            $forwarded = Invoke-TestOmd -Launcher -Environment $environment -Command $command
             $forwarded.ExitCode | Should -Be 0 -Because $forwarded.Stderr
-            $forwarded.Stdout.TrimEnd("`r", "`n") -replace '\r\n', "`n" | Should -BeExactly "--config=$config`nfixture-command`n$operand"
+            $forwarded.Stdout.TrimEnd("`r", "`n") | Should -BeExactly (ConvertTo-Json -InputObject $command -Compress)
             $failure = Invoke-TestOmd -Launcher -Environment $environment -Command @('--config', $emptyConfig, 'where')
             $failure.ExitCode | Should -Be 1 -Because $failure.Stderr
             $failure.Stderr | Should -Match ([regex]::Escape($emptySource))
