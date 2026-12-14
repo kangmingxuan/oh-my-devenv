@@ -533,12 +533,13 @@ the pull request cannot merge.
 1. Seed pre-existing user files. The minimal job creates the configuration
    with `chezmoi init --no-tty` and closed stdin. The other jobs render the
    chezmoi config at its default location.
-2. Apply, then require `All checks passed.` from the final hook and a passing
-   `bootstrap/scripts/check.sh`. When the job selects the desktop baseline,
+2. Require a successful apply, then validate standalone
+   `omd check --format json` against the same config. Check its exit code,
+   schema version, required IDs, and statuses. When the job selects the desktop baseline,
    require evidence that hook 22 entered the desktop installation branch
    on the first apply and on restore. Confirm the first-run backup contains the
    seeded Zsh and mise files.
-3. Apply again without changes. Hook 60 must report success. Hooks 50 and 51
+3. Apply again without changes. Hooks 50 and 51
    must stay skipped. Hook 55 runs on every apply. The standalone check must
    still pass.
 4. Run `uninstall.sh --confirm --no-backup`. The main chezmoi `scriptState` and
@@ -547,13 +548,16 @@ the pull request cannot merge.
 
 The script refuses to run unless `CI=true`, because it uninstalls from `$HOME`.
 
+On Windows, the apply fixture also validates the standalone JSON report after
+each successful apply. Hook 60 retains text output on both platforms.
+
 Agent-enabled full apply jobs require hook 51 install or already-present
-evidence, a hook 60 check, and a fresh-shell `--version` for each eligible row.
+evidence, a standalone agent check record, and a fresh-shell `--version` for each eligible row.
 The fresh shell records the version, resolved launcher path, runner
 architecture, and launcher type or architecture. The Ubuntu
 host job excludes desktop rows. Desktop-enabled jobs reject a `desktop-off`
 decision. Linux, native Apple Silicon, and Windows x64 jobs reject any
-architecture skip. For an allowed skip, both hook 51 and hook 60 must report
+architecture skip. For an allowed skip, both hook 51 and the standalone check must report
 it. Intel Macs skip the GUI. Windows ARM64 skips both selected Herdr tools.
 An excluded row receives no version probe or cold install.
 

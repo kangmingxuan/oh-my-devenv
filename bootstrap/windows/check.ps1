@@ -1,15 +1,23 @@
 param(
     [string]$Destination = $HOME,
-    [string]$ProfilePath = $PROFILE.CurrentUserAllHosts,
-    [string]$RegistryPath = 'Environment',
+    [string]$ProfilePath,
+    [string]$RegistryPath,
     [switch]$DesktopBaseline,
     [string]$ProbeFixtureBin,
     [string[]]$EnabledStacks,
-    [string]$Config
+    [string]$Config,
+    [string]$EffectiveSelection
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+
+# Parse the optional format here so a missing value has the documented usage exit.
+$jsonFormat = $args.Count -ne 0
+if ($jsonFormat -and ($args.Count -ne 2 -or $args[0] -ine '-Format' -or $args[1] -ine 'Json')) {
+    [Console]::Error.WriteLine('Expected check.ps1 [-Format Json] with optional checker parameters.')
+    exit 2
+}
 
 $commonPath = Join-Path $PSScriptRoot 'common.ps1'
 . $commonPath
@@ -39,6 +47,14 @@ $bootstrapEnvPath = Join-Path $PSScriptRoot 'bootstrap-env.ps1'
 . $bootstrapEnvPath
 . (Join-Path $PSScriptRoot '../../dot_config/oh-my-devenv/powershell/init-cache.ps1')
 . (Join-Path $PSScriptRoot '../../dot_config/oh-my-devenv/powershell/overlay-audit.ps1')
+
+function Add-CheckFinding {
+    param([string]$Id, [string]$Status, [string]$Detail, [object]$Repair)
+
+    if ($jsonFormat) {
+        $checkRecords.Add((ConvertTo-CheckRecord -Catalog $checkCatalog -Id $Id -Status $Status -Detail $Detail -Repair $Repair))
+    }
+}
 
 function Format-RepairArgument {
     param([string]$Value)
@@ -93,227 +109,357 @@ $miseScript = Format-RepairArgument $misePath
 $miseRepair = "& { . $commonScript; . $packageScript; . $miseScript; Update-HookPath -Managed; Install-Mise }"
 $runtimeRepair = 'Push-Location "$env:SystemDrive\"; try { mise.exe install } finally { Pop-Location }'
 
-Write-LogPhase -Message 'Running environment checks...'
-$checkName = 'Local overlay inventory'
-$checkRepair = $null
-try {
+function Invoke-EnvironmentCheck {
+    if ($jsonFormat) {
+        if (-not $Config) {
+            $configurationTool = Get-PathApplication -Name chezmoi
+            $configurationPath = Invoke-NativeCommand -Executable $configurationTool.Source -Arguments @(
+                'execute-template', '{{ .chezmoi.configFile }}'
+            )
+            $effectiveConfigPath = $configurationPath.Stdout.TrimEnd("`r`n")
+        } else {
+            $effectiveConfigPath = $Config
+        }
+        if (-not $effectiveConfigPath -or -not [IO.File]::Exists($effectiveConfigPath)) {
+            throw "Chezmoi configuration is missing. Run 'chezmoi init' first."
+        }
+    }
+    Write-LogPhase -Message 'Running environment checks...'
     $checkName = 'overlay bootstrap_env'
-    $null = Get-BootstrapEnvironment -Destination $Destination
-    $checkName = 'Local overlay inventory'
-    $secretsOverlayState = 'absent'
-    $overlays = @(Read-LocalOverlay -Manifest (Join-Path $manifestRoot 'local-overlays.tsv'))
-    foreach ($overlay in $overlays) {
-        if ($overlay.Platform -cnotin 'windows', 'both') { continue }
-        $checkName = "overlay $($overlay.Id)"
-        $isSecrets = $overlay.Sensitivity -ceq 'secret'
-        foreach ($path in Get-LocalOverlayAuditPath -Destination $Destination -Overlay $overlay) {
-            $audit = Get-OverlayFileAudit -Path $path -Secrets:$isSecrets
-            if ($null -eq $audit) { continue }
-            if ($audit.BroadGrant) {
-                $userSid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-                $removeGrants = (Get-SecretsOverlayBroadSid | ForEach-Object { "'*$_'" }) -join ' '
-                $checkRepair = "icacls $(Format-RepairArgument $path) /inheritance:r /grant:r '*S-1-5-18:(F)' '*S-1-5-32-544:(F)' '*${userSid}:(M)' /remove:g $removeGrants"
-                throw "Unsafe ACL on '$path'. An Allow ACE grants access to $($audit.BroadGrant)."
-            }
-            if ($isSecrets) { $secretsOverlayState = 'present' }
-            foreach ($lineNumber in Read-LocalOverlayPlaceholderLine -Path $path) {
-                Write-LogWarn -Message "${checkName}: unresolved placeholder in '$path' on line $lineNumber."
-            }
-        }
-    }
-
-    $checkName = 'PowerShell init cache'
-    $checkRepair = 'Move the reported conflicting path aside and open a new PowerShell session to rebuild the cache.'
-    $completionLocalData = Get-CompletionLocalData -Destination $Destination
-    $null = @(Get-OwnedInitCacheFile -LocalData $completionLocalData)
-
-    $checkName = 'Environment'
-    $checkRepair = 'Make sure the chezmoi executable is on Path and open a new PowerShell session.'
-    Update-HookPath -Managed
-    $chezmoi = Get-PathApplication -Name chezmoi
-    $chezmoiArgs = @(if ($Config) { "--config=$Config" })
-    $checkName = 'Stack configuration'
-    $checkRepair = $initRepair
-    if (-not $PSBoundParameters.ContainsKey('EnabledStacks')) {
-        $EnabledStacks = @(Get-ConfiguredStack -Chezmoi $chezmoi.Source -Config $Config)
-    }
-    Assert-EnabledStack -EnabledStacks $EnabledStacks
-    $checkName = 'Desktop configuration'
-    $checkRepair = $initRepair
-    if (-not $PSBoundParameters.ContainsKey('DesktopBaseline')) {
-        $data = Invoke-NativeCommand -Executable $chezmoi.Source -Arguments ($chezmoiArgs + @('data', '--format=json'))
-        $savedDesktop = (ConvertFrom-Json -InputObject $data.Stdout -AsHashtable)['desktopBaseline']
-        if ($savedDesktop -isnot [bool]) { throw "chezmoi configuration requires a boolean desktopBaseline. Run 'chezmoi init' first." }
-        $DesktopBaseline = $savedDesktop
-    }
-    $Go = 'go' -cin $EnabledStacks
-    $checkName = 'git'
-    $checkRepair = 'Install or update Git to the version in the diagnostic and put that executable on Path.'
-    $gitVersion = Confirm-GitVersion
-    $git = Get-PathApplication -Name git
-
-    $checkName = 'Managed files'
-    $checkRepair = $applyRepair
-    foreach ($relativePath in @('.gitconfig', '.config/mise/config.toml', '.local/bin/omd.ps1', '.local/bin/omd.cmd',
-        '.config/oh-my-devenv/powershell/profile.ps1',
-        '.config/oh-my-devenv/powershell/environment.ps1', '.config/oh-my-devenv/powershell/completions.ps1',
-        '.config/oh-my-devenv/powershell/init-cache.ps1', '.config/oh-my-devenv/powershell/overlay-audit.ps1')) {
-        $target = Join-Path $Destination $relativePath
-        if ($null -eq (Resolve-RegularFile -Path $target)) {
-            throw "Missing managed file '$target'. Run chezmoi apply."
-        }
-        Write-LogOk -Name $relativePath
-    }
-
-    $checkName = 'Git config'
-    $checkRepair = 'Correct the environment or Git settings that select the global config so Git reads the reported managed file.'
-    $gitConfig = [IO.Path]::GetFullPath((Join-Path $Destination '.gitconfig'))
-    $result = Invoke-NativeCommand -Executable $git.Source -Arguments @('var', 'GIT_CONFIG_GLOBAL')
-    # Git can read an XDG global file in addition to the managed home file.
-    $gitGlobalPaths = @($result.Stdout.TrimEnd("`r`n") -split '\r?\n' | Where-Object { $_ })
-    $gitGlobalKeys = @($gitGlobalPaths | ForEach-Object { ConvertTo-PathKey -Path ([IO.Path]::GetFullPath($_)) })
-    if ((ConvertTo-PathKey -Path $gitConfig) -cnotin $gitGlobalKeys) {
-        throw "Git global config paths '$($gitGlobalPaths -join "', '")' do not include managed file '$gitConfig'."
-    }
-    Write-LogOk -Name "Git config" -Detail "$gitConfig"
-
-    $checkName = 'PowerShell profile'
-    $checkRepair = $applyRepair
-    if ($null -eq (Resolve-RegularFile -Path $ProfilePath) -or
-        (Read-ProfileFile -Path $ProfilePath).Content -cnotmatch (Get-ManagedProfilePattern -Destination $Destination)) {
-        throw "The managed line is missing from PowerShell profile '$ProfilePath'. Run chezmoi apply."
-    }
-
-    $checkName = 'mise toolchain'
-    $checkRepair = $miseRepair
-    if (Get-PathApplication -Name mise.exe -Optional) { $checkRepair = $runtimeRepair }
-    Confirm-MiseToolchain
-    $configPath = Join-Path $Destination '.config/mise/config.toml'
-    $checkName = 'User Path'
-    $checkRepair = $applyRepair
-    $managedEntries = @(Get-ManagedProfilePathEntry -Go:$Go)
-    $userPath = Read-UserPath -RegistryPath $RegistryPath
-    Write-MiseUserPathWarning -PathValue $userPath -ShimsDirectory $managedEntries[0]
-    $missingPath = @(Get-MissingUserPathEntry -PathValue $userPath -Entries $managedEntries)
-    if ($missingPath.Count) {
-        throw "Missing directories in the user Path: $($missingPath -join '; '). Run chezmoi apply."
-    }
-    Write-LogOk -Name 'User Path' -Detail 'Managed directories are present.'
-    $checkName = 'mise toolchain'
-    $checkRepair = $runtimeRepair
-    $runtimes = @(Get-MiseProfileCommand -ConfigPath $configPath -ShimsDirectory $managedEntries[0])
-    $checkName = 'Ecosystem tools'
-    $stackArgs = '@(' + (($EnabledStacks | ForEach-Object { Format-RepairArgument $_ }) -join ', ') + ')'
-    $commands = $runtimes
-    if ($Go) {
-        $goManifest = Join-Path $manifestRoot 'ecosystem/go-tools.txt'
-        $goScript = Format-RepairArgument (Join-Path $PSScriptRoot 'install-go-tools.ps1')
-        $checkRepair = "& $goScript -ManifestPath $(Format-RepairArgument $goManifest) -Destination $(Format-RepairArgument $Destination)"
-        $commands += @(Confirm-EcosystemTool -GoManifest $goManifest -EnabledStacks $EnabledStacks)
-    }
-    $uvManifest = Join-Path $manifestRoot 'ecosystem/uv-tools.txt'
-    $uvScript = Format-RepairArgument (Join-Path $PSScriptRoot 'install-uv-tools.ps1')
-    $uvInstall = "& $uvScript -ManifestPath $(Format-RepairArgument $uvManifest) -EnabledStacks $stackArgs -Destination $(Format-RepairArgument $Destination)"
-    $checkRepair = '& { $previousForce = $env:DOTFILES_FORCE_REINSTALL; try { $env:DOTFILES_FORCE_REINSTALL = ''1''; ' +
-        $uvInstall + ' } finally { $env:DOTFILES_FORCE_REINSTALL = $previousForce } }'
-    $commands += @(Confirm-EcosystemTool -UvManifest $uvManifest -EnabledStacks $EnabledStacks)
-    if ('agents' -cin $EnabledStacks) {
-        $checkName = 'Agent CLIs'
-        $checkRepair = $null
-        $agentManifest = Join-Path $manifestRoot 'ecosystem/agent-clis.txt'
-        . (Join-Path $PSScriptRoot 'install-agent-clis.ps1')
-        Update-AgentPath -Go:$Go -RegistryPath $RegistryPath
-        Confirm-AgentCli -ManifestPath $agentManifest -IncludeDesktop:$DesktopBaseline
-        Write-LogInfo -Message "Agent launchers verified (sign-in untested). Optional secrets overlay: $secretsOverlayState."
-    }
-    $checkName = 'PowerShell completions'
-    $completionManifest = Join-Path $manifestRoot 'shell/completions.txt'
-    $completionScript = Format-RepairArgument (Join-Path $PSScriptRoot 'install-shell-completions.ps1')
-    $checkRepair = "& $completionScript -Action install -Platform windows -ManifestPath $(Format-RepairArgument $completionManifest) " +
-        "-Destination $(Format-RepairArgument $Destination) -EnabledStacks $stackArgs"
-    Invoke-PowerShellCompletion -Action check -ManifestPath $completionManifest `
-        -LocalData $completionLocalData -EnabledStacks $EnabledStacks
-    $completionNames = @(Read-CompletionManifest -Path $completionManifest -EnabledStacks $EnabledStacks |
-        ForEach-Object { $_.Name })
-    $checkName = 'PowerShell profile'
-    $checkRepair = $applyRepair
-    Confirm-ManagedProfile -ProfilePath $ProfilePath -Destination $Destination -Commands $commands -FixtureBin $ProbeFixtureBin `
-        -CompletionLocalData $completionLocalData -CompletionNames $completionNames -Go:$Go
-
-    $checkName = 'SSH config'
-    $checkRepair = 'Make sure the Windows OpenSSH client is installed and ssh.exe is on Path.'
-    $ssh = Get-PathApplication -Name ssh
-    Write-LogOk -Name 'SSH executable' -Detail $ssh.Source
-
-    $checkRepair = $applyRepair
-    $sshConfig = Join-Path $Destination '.ssh/config'
-    if ($null -eq (Resolve-RegularFile -Path $sshConfig)) {
-        throw "Missing managed SSH config '$sshConfig'. Run chezmoi apply."
-    }
-    # -G reads configuration without connecting. Omit -F to exercise the user's
-    # default path and the same permission checks as a normal connection.
-    $result = Invoke-NativeCommand -Executable $ssh.Source -Arguments @('-v', '-G', 'oh-my-devenv-check.invalid')
-    if (-not (Test-SshConfigRead -Diagnostic $result.Stderr -Path $sshConfig)) {
-        throw "SSH did not report reading its default user config at '$sshConfig'.`n$($result.Stderr)"
-    }
-    Write-LogOk -Name 'SSH config' -Detail "$sshConfig"
-
-    $packageManifests = @(
-        Join-Path $manifestRoot 'system/winget-packages.json'
-        if ($DesktopBaseline) { Join-Path $manifestRoot 'desktop/winget-packages.json' }
-    )
-    $checkName = 'WinGet packages'
-    $checkRepair = @(foreach ($path in $packageManifests) {
-        "& { . $commonScript; . $packageScript; Update-HookPath; Install-WinGetPackage -ManifestPath $(Format-RepairArgument $path) }"
-    })
-    Confirm-WinGetPackage -ManifestPath $packageManifests
-    if ($DesktopBaseline) {
-        $checkName = 'Desktop baseline'
-        $checkRepair = 'Resolve the LocalAppData or Windows Terminal requirement in the diagnostic.'
-        $localData = Get-DesktopLocalData -Destination $Destination
-        $target = Get-DesktopFontTarget -LocalData $localData
-        $fontManifest = Join-Path $manifestRoot 'desktop/maple-mono-nf-cn.env'
-        $desktopScript = Format-RepairArgument $desktopPath
-        $bootstrapEnvScript = Format-RepairArgument $bootstrapEnvPath
-        $checkRepair = "& { . $commonScript; . $desktopScript; . $bootstrapEnvScript; " +
-            "`$target = Get-DesktopFontTarget -LocalData $(Format-RepairArgument $localData); " +
-            "Invoke-WithBootstrapEnvironment -Destination $(Format-RepairArgument $Destination) -Action { " +
-            "Install-DesktopFont -Manifest (Read-DesktopFontManifest -Path $(Format-RepairArgument $fontManifest)) @target } }"
-        $manifest = Read-DesktopFontManifest -Path $fontManifest
-        Confirm-DesktopFont -Manifest $manifest @target
-        $checkName = 'Windows Terminal fragment'
-        $checkRepair = $applyRepair
-        $fragment = Join-Path $Destination 'AppData/Local/Microsoft/Windows Terminal/Fragments/oh-my-devenv/desktop.json'
-        if ($null -eq (Resolve-RegularFile -Path $fragment)) {
-            throw "Missing Windows Terminal fragment '$fragment'. Run chezmoi apply."
-        }
-        Confirm-TerminalFragment -Path $fragment -Family $manifest.Family
-    }
-    Write-LogInfo -Message 'Core tools in this environment:'
-    $checkName = 'chezmoi'
-    $checkRepair = 'Repair the chezmoi executable reported in the diagnostic.'
-    Write-LogOk -Name chezmoi -Detail (Invoke-NativeCommand -Executable $chezmoi.Source -Arguments @('--version')).Stdout.Trim()
-    $checkName = 'git'
+    $checkId = 'overlay.audit'
     $checkRepair = $null
-    Write-LogOk -Name git -Detail $gitVersion
-    $checkName = 'mise'
-    $checkRepair = 'Repair the mise.exe reported in the diagnostic.'
-    Write-LogOk -Name mise -Detail (Invoke-GlobalMise -Arguments @('--version')).Stdout.Trim()
-    $checkName = 'ssh'
-    $checkRepair = 'Repair the ssh.exe reported in the diagnostic.'
-    $version = Invoke-NativeCommand -Executable $ssh.Source -Arguments @('-V')
-    Write-LogOk -Name ssh -Detail ($version.Stderr + $version.Stdout).Trim()
-    foreach ($runtime in $runtimes) {
-        Write-LogOk -Name ([IO.Path]::GetFileNameWithoutExtension($runtime.Name)) -Detail $runtime.Version
+    try {
+        $null = Get-BootstrapEnvironment -Destination $Destination
+        $checkName = 'Local overlay inventory'
+        $secretsOverlayState = 'absent'
+        $overlayFound = $false
+        $overlays = @(Read-LocalOverlay -Manifest (Join-Path $manifestRoot 'local-overlays.tsv'))
+        foreach ($overlay in $overlays) {
+            if ($overlay.Platform -cnotin 'windows', 'both') { continue }
+            $checkName = "overlay $($overlay.Id)"
+            $isSecrets = $overlay.Sensitivity -ceq 'secret'
+            foreach ($path in Get-LocalOverlayAuditPath -Destination $Destination -Overlay $overlay) {
+                $audit = Get-OverlayFileAudit -Path $path -Secrets:$isSecrets
+                if ($null -eq $audit) { continue }
+                $overlayFound = $true
+                if ($audit.BroadGrant) {
+                    $userSid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+                    $removeGrants = (Get-SecretsOverlayBroadSid | ForEach-Object { "'*$_'" }) -join ' '
+                    $checkRepair = "icacls $(Format-RepairArgument $path) /inheritance:r /grant:r '*S-1-5-18:(F)' '*S-1-5-32-544:(F)' '*${userSid}:(M)' /remove:g $removeGrants"
+                    throw "Unsafe ACL on '$path'. An Allow ACE grants access to $($audit.BroadGrant)."
+                }
+                if ($isSecrets) { $secretsOverlayState = 'present' }
+                $placeholderLines = @(Read-LocalOverlayPlaceholderLine -Path $path)
+                foreach ($lineNumber in $placeholderLines) {
+                    Write-LogWarn -Message "${checkName}: unresolved placeholder in '$path' on line $lineNumber."
+                    Add-CheckFinding -Id overlay.audit -Status warn -Detail "${checkName}: unresolved placeholder on line $lineNumber."
+                }
+                if (-not $placeholderLines.Count) {
+                    Add-CheckFinding -Id overlay.audit -Status ok -Detail "${checkName}: verified."
+                }
+            }
+        }
+
+        if (-not $overlayFound) {
+            Add-CheckFinding -Id overlay.audit -Status skip -Detail 'No local overlay files to audit.'
+        }
+
+        $checkId = 'shell.profile'
+        $checkName = 'PowerShell init cache'
+        $checkRepair = 'Move the reported conflicting path aside and open a new PowerShell session to rebuild the cache.'
+        $completionLocalData = Get-CompletionLocalData -Destination $Destination
+        $null = @(Get-OwnedInitCacheFile -LocalData $completionLocalData)
+
+        $checkId = 'config.selection'
+        $checkName = 'Environment'
+        $checkRepair = 'Make sure the chezmoi executable is on Path and open a new PowerShell session.'
+        Update-HookPath -Managed
+        $chezmoi = Get-PathApplication -Name chezmoi
+        $chezmoiArgs = @(if ($Config) { "--config=$Config" })
+        $checkName = 'Stack configuration'
+        $checkRepair = $initRepair
+        if ($EffectiveSelection) {
+            if ($checkerParameters.ContainsKey('EnabledStacks') -or $checkerParameters.ContainsKey('DesktopBaseline')) {
+                throw 'Use the effective selection or explicit stack and desktop arguments.'
+            }
+            $selection = ConvertFrom-Json -InputObject $EffectiveSelection -NoEnumerate
+            if ($selection -isnot [array] -or $selection.Count -ne 2 -or $selection[0] -isnot [string] -or
+                $selection[1] -cnotin 'true', 'false') { throw 'Invalid effective preset selection.' }
+            $EnabledStacks = $selection[0].Split(' ', [StringSplitOptions]::RemoveEmptyEntries)
+            $DesktopBaseline = $selection[1] -ceq 'true'
+        } elseif (-not $checkerParameters.ContainsKey('EnabledStacks')) {
+            $EnabledStacks = @(Get-ConfiguredStack -Chezmoi $chezmoi.Source -Config $Config)
+        }
+        Assert-EnabledStack -EnabledStacks $EnabledStacks
+        $checkName = 'Desktop configuration'
+        $checkRepair = $initRepair
+        if (-not $EffectiveSelection -and -not $checkerParameters.ContainsKey('DesktopBaseline')) {
+            $data = Invoke-NativeCommand -Executable $chezmoi.Source -Arguments ($chezmoiArgs + @('data', '--format=json'))
+            $savedDesktop = (ConvertFrom-Json -InputObject $data.Stdout -AsHashtable)['desktopBaseline']
+            if ($savedDesktop -isnot [bool]) { throw "chezmoi configuration requires a boolean desktopBaseline. Run 'chezmoi init' first." }
+            $DesktopBaseline = $savedDesktop
+        }
+        Add-CheckFinding -Id config.selection -Status ok -Detail 'Enabled stacks and desktop selection verified.'
+        $Go = 'go' -cin $EnabledStacks
+        $checkId = 'system.version'
+        $checkName = 'git'
+        $checkRepair = 'Install or update Git to the version in the diagnostic and put that executable on Path.'
+        $gitVersion = Confirm-GitVersion
+        $git = Get-PathApplication -Name git
+
+        $checkId = 'managed.files'
+        $checkName = 'Managed files'
+        $checkRepair = $applyRepair
+        foreach ($relativePath in @('.gitconfig', '.config/mise/config.toml', '.local/bin/omd.ps1', '.local/bin/omd.cmd',
+            '.config/oh-my-devenv/powershell/profile.ps1',
+            '.config/oh-my-devenv/powershell/environment.ps1', '.config/oh-my-devenv/powershell/completions.ps1',
+            '.config/oh-my-devenv/powershell/init-cache.ps1', '.config/oh-my-devenv/powershell/overlay-audit.ps1')) {
+            $checkName = "Managed file $relativePath"
+            $target = Join-Path $Destination $relativePath
+            if ($null -eq (Resolve-RegularFile -Path $target)) {
+                throw "Missing managed file '$target'. Run chezmoi apply."
+            }
+            Write-LogOk -Name $relativePath
+            Add-CheckFinding -Id managed.files -Status ok -Detail "Managed file ${relativePath}: verified."
+        }
+
+        $checkId = 'system.git-config'
+        $checkName = 'Git config'
+        $checkRepair = 'Correct the environment or Git settings that select the global config so Git reads the reported managed file.'
+        $gitConfig = [IO.Path]::GetFullPath((Join-Path $Destination '.gitconfig'))
+        $result = Invoke-NativeCommand -Executable $git.Source -Arguments @('var', 'GIT_CONFIG_GLOBAL')
+        # Git can read an XDG global file in addition to the managed home file.
+        $gitGlobalPaths = @($result.Stdout.TrimEnd("`r`n") -split '\r?\n' | Where-Object { $_ })
+        $gitGlobalKeys = @($gitGlobalPaths | ForEach-Object { ConvertTo-PathKey -Path ([IO.Path]::GetFullPath($_)) })
+        if ((ConvertTo-PathKey -Path $gitConfig) -cnotin $gitGlobalKeys) {
+            throw "Git global config paths '$($gitGlobalPaths -join "', '")' do not include managed file '$gitConfig'."
+        }
+        Write-LogOk -Name "Git config" -Detail "$gitConfig"
+        Add-CheckFinding -Id system.git-config -Status ok -Detail 'Git reads the managed global configuration.'
+
+        $checkId = 'shell.profile'
+        $checkName = 'PowerShell profile'
+        $checkRepair = $applyRepair
+        if (-not $checkerParameters.ContainsKey('ProfilePath')) {
+            $ProfilePath = Get-HookProfilePath -Destination $Destination -HomeDirectory $HOME
+        }
+        if ($null -eq (Resolve-RegularFile -Path $ProfilePath) -or
+            (Read-ProfileFile -Path $ProfilePath).Content -cnotmatch (Get-ManagedProfilePattern -Destination $Destination)) {
+            throw "The managed line is missing from PowerShell profile '$ProfilePath'. Run chezmoi apply."
+        }
+
+        $checkId = 'runtime.mise'
+        $checkName = 'mise toolchain'
+        $checkRepair = $miseRepair
+        if (Get-PathApplication -Name mise.exe -Optional) { $checkRepair = $runtimeRepair }
+        Confirm-MiseToolchain
+        $configPath = Join-Path $Destination '.config/mise/config.toml'
+        $checkId = 'shell.path'
+        $checkName = 'User Path'
+        $checkRepair = $applyRepair
+        if (-not $checkerParameters.ContainsKey('RegistryPath')) {
+            $RegistryPath = (Get-HookUserPathTarget -Destination $Destination -HomeDirectory $HOME).RegistryPath
+        }
+        $managedEntries = @(Get-ManagedProfilePathEntry -Go:$Go)
+        $userPath = Read-UserPath -RegistryPath $RegistryPath
+        Write-MiseUserPathWarning -PathValue $userPath -ShimsDirectory $managedEntries[0] -OnWarning {
+            Add-CheckFinding -Id shell.path -Status warn -Detail 'User Path has version-specific mise entries ahead of the shims.'
+        }
+        $missingPath = @(Get-MissingUserPathEntry -PathValue $userPath -Entries $managedEntries)
+        if ($missingPath.Count) {
+            throw "Missing directories in the user Path: $($missingPath -join '; '). Run chezmoi apply."
+        }
+        Write-LogOk -Name 'User Path' -Detail 'Managed directories are present.'
+        Add-CheckFinding -Id shell.path -Status ok -Detail 'Managed User Path entries are present.'
+        $checkId = 'runtime.mise'
+        $checkName = 'mise toolchain'
+        $checkRepair = $runtimeRepair
+        $runtimes = @(Get-MiseProfileCommand -ConfigPath $configPath -ShimsDirectory $managedEntries[0])
+        Add-CheckFinding -Id runtime.mise -Status ok -Detail 'mise toolchain verified.'
+        $checkId = 'ecosystem.tools'
+        $checkName = 'Ecosystem tools'
+        $stackArgs = '@(' + (($EnabledStacks | ForEach-Object { Format-RepairArgument $_ }) -join ', ') + ')'
+        $commands = $runtimes
+        if ($Go) {
+            $goManifest = Join-Path $manifestRoot 'ecosystem/go-tools.txt'
+            $goScript = Format-RepairArgument (Join-Path $PSScriptRoot 'install-go-tools.ps1')
+            $checkRepair = "& $goScript -ManifestPath $(Format-RepairArgument $goManifest) -Destination $(Format-RepairArgument $Destination)"
+            $commands += @(Confirm-EcosystemTool -GoManifest $goManifest -EnabledStacks $EnabledStacks)
+        }
+        $uvManifest = Join-Path $manifestRoot 'ecosystem/uv-tools.txt'
+        $uvScript = Format-RepairArgument (Join-Path $PSScriptRoot 'install-uv-tools.ps1')
+        $uvInstall = "& $uvScript -ManifestPath $(Format-RepairArgument $uvManifest) -EnabledStacks $stackArgs -Destination $(Format-RepairArgument $Destination)"
+        $checkRepair = '& { $previousForce = $env:DOTFILES_FORCE_REINSTALL; try { $env:DOTFILES_FORCE_REINSTALL = ''1''; ' +
+            $uvInstall + ' } finally { $env:DOTFILES_FORCE_REINSTALL = $previousForce } }'
+        $commands += @(Confirm-EcosystemTool -UvManifest $uvManifest -EnabledStacks $EnabledStacks)
+        if ($commands.Count -gt $runtimes.Count) {
+            Add-CheckFinding -Id ecosystem.tools -Status ok -Detail 'Configured ecosystem tools verified.'
+        } else {
+            Add-CheckFinding -Id ecosystem.tools -Status skip -Detail 'No ecosystem tools are selected.'
+        }
+        if ('agents' -cin $EnabledStacks) {
+            $checkId = 'agents.cli'
+            $checkName = 'Agent CLIs'
+            $checkRepair = $null
+            $agentManifest = Join-Path $manifestRoot 'ecosystem/agent-clis.txt'
+            . (Join-Path $PSScriptRoot 'install-agent-clis.ps1')
+            Update-AgentPath -Go:$Go -RegistryPath $RegistryPath
+            Confirm-AgentCli -ManifestPath $agentManifest -IncludeDesktop:$DesktopBaseline -OnFinding {
+                param($FindingStatus, $FindingDetail)
+                Add-CheckFinding -Id agents.cli -Status $FindingStatus -Detail $FindingDetail
+            }
+            Write-LogInfo -Message "Agent launchers verified (sign-in untested). Optional secrets overlay: $secretsOverlayState."
+        } else {
+            Add-CheckFinding -Id agents.cli -Status skip -Detail 'The agents stack is disabled.'
+        }
+        $checkId = 'shell.completions'
+        $checkName = 'PowerShell completions'
+        $completionManifest = Join-Path $manifestRoot 'shell/completions.txt'
+        $completionScript = Format-RepairArgument (Join-Path $PSScriptRoot 'install-shell-completions.ps1')
+        $checkRepair = "& $completionScript -Action install -Platform windows -ManifestPath $(Format-RepairArgument $completionManifest) " +
+            "-Destination $(Format-RepairArgument $Destination) -EnabledStacks $stackArgs"
+        Invoke-PowerShellCompletion -Action check -ManifestPath $completionManifest `
+            -LocalData $completionLocalData -EnabledStacks $EnabledStacks
+        $completionNames = @(Read-CompletionManifest -Path $completionManifest -EnabledStacks $EnabledStacks |
+            ForEach-Object { $_.Name })
+        Add-CheckFinding -Id shell.completions -Status ok -Detail 'Managed completion files verified.'
+        $checkId = 'shell.profile'
+        $checkName = 'PowerShell profile'
+        $checkRepair = $applyRepair
+        if (-not $checkerParameters.ContainsKey('ProbeFixtureBin')) {
+            $ProbeFixtureBin = $env:OH_MY_DEVENV_WINDOWS_PROBE_BIN
+        }
+        $completionProbed = Confirm-ManagedProfile -ProfilePath $ProfilePath -Destination $Destination -Commands $commands -FixtureBin $ProbeFixtureBin `
+            -CompletionLocalData $completionLocalData -CompletionNames $completionNames -Go:$Go -PassThru
+        Add-CheckFinding -Id shell.profile -Status ok -Detail 'Managed PowerShell profile probe passed.'
+        if ($completionProbed) {
+            Add-CheckFinding -Id shell.completion-probe -Status ok -Detail 'The fresh PowerShell session generated completions.'
+        } else {
+            Add-CheckFinding -Id shell.completion-probe -Status skip -Detail 'The fresh PowerShell session ran no completion generator.'
+        }
+        $checkId = 'system.ssh'
+        $checkName = 'SSH config'
+        $checkRepair = 'Make sure the Windows OpenSSH client is installed and ssh.exe is on Path.'
+        $ssh = Get-PathApplication -Name ssh
+        Write-LogOk -Name 'SSH executable' -Detail $ssh.Source
+
+        $checkRepair = $applyRepair
+        $sshConfig = Join-Path $Destination '.ssh/config'
+        if ($null -eq (Resolve-RegularFile -Path $sshConfig)) {
+            throw "Missing managed SSH config '$sshConfig'. Run chezmoi apply."
+        }
+        # -G reads configuration without connecting. Omit -F to exercise the user's
+        # default path and the same permission checks as a normal connection.
+        $result = Invoke-NativeCommand -Executable $ssh.Source -Arguments @('-v', '-G', 'oh-my-devenv-check.invalid')
+        if (-not (Test-SshConfigRead -Diagnostic $result.Stderr -Path $sshConfig)) {
+            throw "SSH did not report reading its default user config at '$sshConfig'.`n$($result.Stderr)"
+        }
+        Write-LogOk -Name 'SSH config' -Detail "$sshConfig"
+        Add-CheckFinding -Id system.ssh -Status ok -Detail 'SSH reads the managed user configuration.'
+
+        $packageManifests = @(
+            Join-Path $manifestRoot 'system/winget-packages.json'
+            if ($DesktopBaseline) { Join-Path $manifestRoot 'desktop/winget-packages.json' }
+        )
+        $checkId = 'system.packages'
+        $checkName = 'WinGet packages'
+        $checkRepair = @(foreach ($path in $packageManifests) {
+            "& { . $commonScript; . $packageScript; Update-HookPath; Install-WinGetPackage -ManifestPath $(Format-RepairArgument $path) }"
+        })
+        Confirm-WinGetPackage -ManifestPath $packageManifests
+        Add-CheckFinding -Id system.packages -Status ok -Detail 'WinGet system package manifest verified.'
+        if ($DesktopBaseline) {
+            Add-CheckFinding -Id desktop.packages -Status ok -Detail 'WinGet desktop package manifest verified.'
+            $checkId = 'desktop.assets'
+            $checkName = 'Desktop baseline'
+            $checkRepair = 'Resolve the LocalAppData or Windows Terminal requirement in the diagnostic.'
+            $localData = Get-DesktopLocalData -Destination $Destination
+            $target = Get-DesktopFontTarget -LocalData $localData
+            $fontManifest = Join-Path $manifestRoot 'desktop/maple-mono-nf-cn.env'
+            $desktopScript = Format-RepairArgument $desktopPath
+            $bootstrapEnvScript = Format-RepairArgument $bootstrapEnvPath
+            $checkRepair = "& { . $commonScript; . $desktopScript; . $bootstrapEnvScript; " +
+                "`$target = Get-DesktopFontTarget -LocalData $(Format-RepairArgument $localData); " +
+                "Invoke-WithBootstrapEnvironment -Destination $(Format-RepairArgument $Destination) -Action { " +
+                "Install-DesktopFont -Manifest (Read-DesktopFontManifest -Path $(Format-RepairArgument $fontManifest)) @target } }"
+            $manifest = Read-DesktopFontManifest -Path $fontManifest
+            Confirm-DesktopFont -Manifest $manifest @target
+            $checkName = 'Windows Terminal fragment'
+            $checkRepair = $applyRepair
+            $fragment = Join-Path $Destination 'AppData/Local/Microsoft/Windows Terminal/Fragments/oh-my-devenv/desktop.json'
+            if ($null -eq (Resolve-RegularFile -Path $fragment)) {
+                throw "Missing Windows Terminal fragment '$fragment'. Run chezmoi apply."
+            }
+            Confirm-TerminalFragment -Path $fragment -Family $manifest.Family
+            Add-CheckFinding -Id desktop.assets -Status ok -Detail 'Desktop font and Terminal fragment verified.'
+        } else {
+            Add-CheckFinding -Id desktop.packages -Status skip -Detail 'The desktop baseline is disabled.'
+            Add-CheckFinding -Id desktop.assets -Status skip -Detail 'The desktop baseline is disabled.'
+        }
+        $checkId = 'system.version'
+        Write-LogInfo -Message 'Core tools in this environment:'
+        $checkName = 'chezmoi'
+        $checkRepair = 'Repair the chezmoi executable reported in the diagnostic.'
+        Write-LogOk -Name chezmoi -Detail (Invoke-NativeCommand -Executable $chezmoi.Source -Arguments @('--version')).Stdout.Trim()
+        Add-CheckFinding -Id system.version -Status ok -Detail 'chezmoi: version probe passed.'
+        $checkName = 'git'
+        $checkRepair = $null
+        Write-LogOk -Name git -Detail $gitVersion
+        Add-CheckFinding -Id system.version -Status ok -Detail 'git: version requirement verified.'
+        $checkName = 'mise'
+        $checkRepair = 'Repair the mise.exe reported in the diagnostic.'
+        Write-LogOk -Name mise -Detail (Invoke-GlobalMise -Arguments @('--version')).Stdout.Trim()
+        Add-CheckFinding -Id system.version -Status ok -Detail 'mise: version probe passed.'
+        $checkName = 'ssh'
+        $checkRepair = 'Repair the ssh.exe reported in the diagnostic.'
+        $version = Invoke-NativeCommand -Executable $ssh.Source -Arguments @('-V')
+        Write-LogOk -Name ssh -Detail ($version.Stderr + $version.Stdout).Trim()
+        Add-CheckFinding -Id system.version -Status ok -Detail 'ssh: version probe passed.'
+        foreach ($runtime in $runtimes) {
+            Write-LogOk -Name ([IO.Path]::GetFileNameWithoutExtension($runtime.Name)) -Detail $runtime.Version
+        }
+        Write-LogPhaseDone
+        Write-LogSummary -Message 'All checks passed.' -Counts "$($runtimes.Count + 4) core tools"
+    } catch {
+        if ($jsonFormat -and -not ($checkId -ceq 'agents.cli' -and $checkRecords.Count -and
+            $checkRecords[$checkRecords.Count - 1].status -ceq 'error')) {
+            $repair = switch ($checkId) {
+                'managed.files' { $applyRepair }
+                'shell.completions' { $checkRepair }
+                'overlay.audit' {
+                    if ($checkRepair -is [string] -and $checkRepair.StartsWith('icacls ', [StringComparison]::Ordinal)) {
+                        $checkRepair
+                    }
+                }
+            }
+            Add-CheckFinding -Id $checkId -Status error -Detail "${checkName}: check failed. See diagnostics." -Repair $repair
+        }
+        $displayName = if ($checkId -ceq 'managed.files') { 'Managed files' } else { $checkName }
+        Write-LogMissing -Name $displayName
+        Write-BootstrapFailure -Failure $_
+        Write-LogSummaryFailed -Message 'Checks failed.' -Counts '1 failed check'
+        foreach ($command in $checkRepair) { Write-LogNext -Message $command }
+        Write-LogNext -Message 'Re-run the environment check after repairing.'
+        $script:CheckExitCode = Get-BootstrapExitCode -Failure $_
     }
-    Write-LogPhaseDone
-    Write-LogSummary -Message 'All checks passed.' -Counts "$($runtimes.Count + 4) core tools"
-} catch {
-    Write-LogMissing -Name $checkName
-    Write-BootstrapFailure -Failure $_
-    Write-LogSummaryFailed -Message 'Checks failed.' -Counts '1 failed check'
-    foreach ($command in $checkRepair) { Write-LogNext -Message $command }
-    Write-LogNext -Message 'Re-run the environment check after repairing.'
-    exit (Get-BootstrapExitCode -Failure $_)
 }
-exit 0
+
+$checkerParameters = $PSBoundParameters
+$script:CheckExitCode = 0
+if ($jsonFormat) {
+    try {
+        . (Join-Path $PSScriptRoot 'check-report.ps1')
+        $checkCatalog = Read-CheckCatalog -Path (Join-Path $manifestRoot 'checks.tsv')
+        $checkRecords = [Collections.Generic.List[object]]::new()
+        Invoke-EnvironmentCheck *>&1 | ForEach-Object { [Console]::Error.WriteLine([string]$_) }
+        $document = ConvertTo-CheckReport -Checks ($checkRecords.ToArray())
+        [Console]::Out.WriteLine($document)
+        if ($checkRecords.status -ccontains 'error') { exit 1 }
+        exit 0
+    } catch {
+        Write-LogError -Message "Could not produce an environment check report. $($_.Exception.Message)"
+        exit 1
+    }
+}
+Invoke-EnvironmentCheck
+exit $script:CheckExitCode

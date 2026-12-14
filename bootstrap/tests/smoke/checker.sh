@@ -57,7 +57,7 @@ mkdir -p "$check_stub_bin" "$check_root/bootstrap/scripts" "$check_root/.chezmoi
   "$check_root/dot_local/share/oh-my-devenv" "$check_root/home/.config/mise" "$check_root/home/.config/chezmoi" \
   "$check_root/home/.config/ghostty" "$check_root/home/Library/Fonts" "$check_root/home/.local/bin"
 cp "$repo_root/dot_local/bin/executable_omd" "$check_root/home/.local/bin/omd"
-cp "$script_dir"/{check,common,local-overlays,desktop-font,git-version,go-tools,stack-selection,uv-tools,install-go-tools,install-uv-tools,install-oh-my-zsh-assets,install-agent-clis}.sh \
+cp "$script_dir"/{check,check-report,common,local-overlays,desktop-font,git-version,go-tools,stack-selection,uv-tools,install-go-tools,install-uv-tools,install-oh-my-zsh-assets,install-agent-clis}.sh \
   "$check_root/bootstrap/scripts/"
 cp -R "$repo_root/bootstrap/manifests" "$check_root/bootstrap/"
 check_go_manifest="$check_root/bootstrap/manifests/ecosystem/go-tools.txt"
@@ -374,6 +374,104 @@ cp "$check_root/calls" "$check_root/global-toolchain.calls"
 FAIL_CHECK=git-version expect_completed_check_failure "$check_root/old-git.log" '1 failed check'
 assert_file_contains "$check_root/old-git.log" "Found 'git version 0.0'. Git $git_minimum or newer"
 assert_file_contains "$check_root/old-git.log" 'smoke-runtime'
+
+smoke_phase "Checking Unix JSON report encoding and streams..."
+# Report state is initialized and consumed within this serializer fixture.
+# shellcheck disable=SC2030,SC2031
+(
+  # shellcheck source=bootstrap/scripts/check-report.sh
+  source "$script_dir/check-report.sh"
+  check_format=json
+  check_has_error=false
+  check_records=()
+  catalog="$check_root/bootstrap/manifests/checks.tsv"
+  check_catalog="$(read_check_catalog "$catalog")"
+  synthetic_detail=$'quote " slash \\ tab\t CR\r LF\n SOH\001 ESC\033 日本語'
+  synthetic_repair=$'printf \'%s\\n\' \'日本語\''
+  report_check runtime.mise ok "$synthetic_detail"
+  report_check overlay.audit warn 'Fixture warning'
+  report_check managed.omd error 'Fixture error' "$synthetic_repair"
+  report_check desktop.assets skip 'Fixture skip'
+  write_check_report >"$check_root/synthetic.json"
+  decoded="$(chezmoi --config="$check_config" execute-template --with-stdin \
+    '{{ (index (mustFromJson .chezmoi.stdin).checks 0).detail }}' <"$check_root/synthetic.json")"
+  [[ "$decoded" == "$synthetic_detail" ]] || fail_test 'Unix JSON string did not round trip'
+  decoded="$(chezmoi --config="$check_config" execute-template --with-stdin \
+    '{{ (index (mustFromJson .chezmoi.stdin).checks 2).repair }}' <"$check_root/synthetic.json")"
+  [[ "$decoded" == "$synthetic_repair" && "$check_has_error" == true ]] || fail_test 'Unix repair command or error status changed'
+  assert_file_contains "$check_root/synthetic.json" '"repair":null'
+  check_report_rows "$check_config" <"$check_root/synthetic.json" >"$check_root/synthetic.tsv"
+  [[ "$(cut -f4 "$check_root/synthetic.tsv")" == $'ok\nwarn\nerror\nskip' ]] ||
+    fail_test 'Synthetic JSON report did not retain each status'
+  if (report_check unknown.id ok 'Unexpected') 2>"$check_root/unknown.err"; then fail_test 'Unknown check ID was accepted'; fi
+) || fail_test 'Unix JSON report serializer fixture failed'
+
+(
+  # shellcheck source=bootstrap/scripts/check-report.sh
+  source "$script_dir/check-report.sh"
+  catalog="$check_root/bootstrap/manifests/checks.tsv"
+  for bad_row in $'system.version\tsystem\tbaseline\tboth' $'system.invalid\tsystem\tunknown\tboth' \
+      $'unknown.probe\tunknown\tbaseline\tboth'; do
+    { cat "$catalog"; printf '%s\n' "$bad_row"; } >"$check_root/invalid-catalog.tsv"
+    if read_check_catalog "$check_root/invalid-catalog.tsv" >/dev/null; then fail_test 'Invalid catalog was accepted'; fi
+  done
+)
+
+check_json="$check_root/check.json"
+check_stderr="$check_root/check.stderr"
+# shellcheck source=bootstrap/scripts/check-report.sh
+source "$script_dir/check-report.sh"
+run_json_check() {
+  run_check_fixture "$darwin_chezmoi_data" bash "$check_root/bootstrap/scripts/check.sh" \
+    --format json "$@" >"$check_json" 2>"$check_stderr"
+}
+validate_check_fixture_rows() {
+  check_report_rows "$check_config" <"$check_json" >"$check_root/check.tsv"
+  read_check_catalog "$check_root/bootstrap/manifests/checks.tsv" >"$check_root/check-catalog.tsv"
+  awk -F '\t' '
+    NR == FNR { if ($4 == "both" || $4 == "unix") allowed[$1] = $2 FS $3; next }
+    !($1 in allowed) || allowed[$1] != $2 FS $3 { exit 1 }
+  ' "$check_root/check-catalog.tsv" "$check_root/check.tsv"
+}
+
+run_json_check "$check_config"
+validate_check_fixture_rows || fail_test 'Healthy checker report did not match the catalog'
+if grep -Fq $'\terror\t' "$check_root/check.tsv"; then fail_test 'Healthy JSON report has an error'; fi
+assert_file_contains "$check_stderr" 'All checks passed.'
+assert_file_not_contains "$check_json" 'All checks passed.'
+assert_file_contains "$check_root/check.tsv" $'overlay.audit\toverlay\tuser\tskip'
+assert_file_contains "$check_root/check.tsv" $'agents.cli\tagents\tuser\tok\tAgent CLI fixture-core:'
+
+overlay_catalog="$check_root/bootstrap/manifests/local-overlays.tsv"
+cp "$overlay_catalog" "$check_root/local-overlays.original"
+printf '%s\n' $'report_fixture\treport-fixture.example\t$HOME/.fixture-report-env\texact\tunix\tstandard' >>"$overlay_catalog"
+json_overlay="$check_root/home/.fixture-report-env"
+printf 'FIXTURE=<secret-sentinel>\n' >"$json_overlay"
+run_json_check "$check_config"
+validate_check_fixture_rows || fail_test 'Warning report did not match the catalog'
+assert_file_contains "$check_root/check.tsv" $'overlay.audit\toverlay\tuser\twarn'
+assert_file_not_contains "$check_json" '<secret-sentinel>'
+rm "$json_overlay"
+mv "$check_root/local-overlays.original" "$overlay_catalog"
+
+json_exit=0
+FAIL_CHECK=agent run_json_check "$check_config" || json_exit=$?
+[[ "$json_exit" == 1 ]] || fail_test "A failed JSON agent probe returned $json_exit"
+validate_check_fixture_rows || fail_test 'Failed report did not match the catalog'
+assert_file_contains "$check_root/check.tsv" $'agents.cli\tagents\tuser\terror\tAgent CLI fixture-core:'
+assert_file_contains "$check_stderr" 'failed with exit 29'
+for json_case in usage unavailable; do
+  json_exit=0
+  if [[ "$json_case" == usage ]]; then
+    run_json_check "$check_config" "$full_stacks" wrong || json_exit=$?
+    expected_exit=2
+  else
+    run_json_check "$check_root/missing-config.toml" || json_exit=$?
+    expected_exit=1
+  fi
+  [[ "$json_exit" == "$expected_exit" && ! -s "$check_json" && -s "$check_stderr" ]] ||
+    fail_test "Wrong checker streams or exit for $json_case"
+done
 
 # Keep each binary in its installer-owned directory while corrupting its metadata.
 pin_failures=0

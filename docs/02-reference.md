@@ -278,6 +278,11 @@ chezmoi's normal config selection. The script exits non-zero and prints
 diagnostic hints when a check fails. Hook 60 uses the same script with apply's effective choices.
 Only the hook prints the next-steps block.
 
+`omd check` applies the selected configuration's `[scriptEnv]` to the checker
+process, including in text mode. On Windows it also uses the configuration's
+destination. Hook 60 and the standalone check use the same profile, registry,
+and probe directory defaults.
+
 For a direct Unix check, use `bash bootstrap/scripts/check.sh [chezmoi-config-file] [enabled-stacks] [desktop-baseline]`.
 The stack argument is a quoted, space-separated list. The desktop argument is
 `true` or `false`. On Windows run `pwsh -NoProfile -File bootstrap/windows/check.ps1`
@@ -287,6 +292,30 @@ from the source checkout. In PowerShell you can also invoke the script with
 overrides its saved value. When reading the saved desktop choice, both checkers
 require a boolean.
 
+### Structured environment check
+
+Run `omd check --format json` on either platform. For a direct checker
+invocation, put `--format json` before the Unix positional arguments or
+pass `-Format Json` to `bootstrap/windows/check.ps1`.
+
+```json
+{"schemaVersion":1,"checks":[{"id":"managed.omd","layer":"managed","owner":"baseline","status":"ok","detail":"Managed omd launcher: verified.","repair":null}]}
+```
+
+The [check catalog](../bootstrap/manifests/checks.tsv) defines each ID's
+layer, owner, and platform. An ID can repeat for different subjects. The
+`detail` field names the subject and carries any manual steps. The status
+is `ok`, `warn`, `error`, or `skip`. A skip includes the reason a probe did
+not run. When `repair` is present, it contains one exact runnable command.
+Otherwise its value is JSON `null`.
+
+JSON mode writes exactly one JSON document to stdout and sends diagnostics
+to stderr. It exits `0` when the report contains no `error` records and
+`1` when any record is an error. A usage error exits `2` with empty stdout.
+If the checker cannot produce a valid report, it exits `1`, explains the
+failure on stderr, and leaves stdout empty. Validate the report and its
+exit code before using the findings.
+
 If an eligible launcher is missing, copy the repair command printed by the
 checker. It includes the manifest path and the effective desktop choice.
 The Unix signature is `bash bootstrap/scripts/install-agent-clis.sh <manifest> <true|false>`.
@@ -294,6 +323,8 @@ The Windows signature is `& '<helper>' -ManifestPath '<manifest>' -IncludeDeskto
 or the same command with `-IncludeDesktop:$false`. Here `<helper>` is the
 source checkout's `bootstrap/windows/install-agent-clis.ps1`. For an existing
 launcher whose `--version` fails, repair the resolved copy with its own installer.
+
+### Uninstall
 
 Confirmed uninstall keeps the source checkout, local overlays, first-run
 backups, and `~/.oh-my-zsh`. See [disposable environment reset](03-maintenance.md#disposable-environment-reset)

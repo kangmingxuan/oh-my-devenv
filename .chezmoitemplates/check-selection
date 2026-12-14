@@ -1,0 +1,1 @@
+{{- list (includeTemplate "enabled-stacks" .) (includeTemplate "desktop-baseline" .) | mustToJson -}}

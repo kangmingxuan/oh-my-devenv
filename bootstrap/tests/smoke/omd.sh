@@ -92,12 +92,14 @@ STUB
   omd_expect 2 --config=
   omd_expect 2 --help update
   omd_expect 2 where --config="$omd_config"
-  omd_expect 2 check --format json
+  omd_expect 2 check --format
+  omd_expect 2 check --format text
+  omd_expect 2 check --format json extra
   omd_expect 0 help restore
   assert_file_contains "$omd_fixture/stdout" 'omd restore [<timestamp>] [--apply]'
   omd_expect 0 restore --help
   omd_env "$BASH" "$omd_source/bootstrap/scripts/omd.sh" help check >"$omd_fixture/stdout"
-  grep -Fxq '  omd check' "$omd_fixture/stdout" || fail_test 'Direct dispatcher invocation did not print help'
+  grep -Fxq '  omd check [--format json]' "$omd_fixture/stdout" || fail_test 'Direct dispatcher invocation did not print help'
 
   dispatcher="$omd_source/bootstrap/scripts/omd.sh"
   manifest="$omd_source/bootstrap/manifests/local-overlays.tsv"
@@ -171,8 +173,58 @@ exit 19
 STUB
   omd_expect 19 --config "$omd_config" check
   [[ "$(cat "$omd_fixture/stdout")" == 1$'\n'"$omd_config" ]] || fail_test 'omd check changed the config argument'
+  omd_expect 19 --config "$omd_config" check --format json
+  [[ "$(cat "$omd_fixture/stdout")" == $'3\n--format\njson\n'"$omd_config" ]] ||
+    fail_test 'omd check did not forward JSON format and selected config'
   omd_expect 19 check
-  [[ "$(cat "$omd_fixture/stdout")" == 0 ]] || fail_test 'omd check added an argument'
+
+  parity_source="$omd_fixture/check fixture"
+  mkdir -p "$parity_source/.chezmoitemplates" "$parity_source/bootstrap/scripts" "$parity_source/bootstrap/manifests"
+  cp "$repo_root/.chezmoiscripts/run_after_60-check.sh.tmpl" "$parity_source/"
+  cp "$repo_root/.chezmoitemplates/"{enabled-stacks,desktop-baseline,stack-enabled,known-stacks,stack-inventory,shell-literal} \
+    "$parity_source/.chezmoitemplates/"
+  cp "$repo_root/bootstrap/manifests/stacks.txt" "$parity_source/bootstrap/manifests/"
+  cp "$repo_root/bootstrap/scripts/"{check,omd}.sh "$parity_source/bootstrap/scripts/"
+  parity_config="$omd_fixture/check.toml"
+  cp "$omd_config" "$parity_config"
+  printf '\n[scriptEnv]\nXDG_CONFIG_HOME = "%s"\n' "$omd_fixture/unsupported config" >>"$parity_config"
+  hook_exit=0
+  omd_env "$real_omd_chezmoi" --config="$parity_config" --source="$parity_source" \
+    --destination="$omd_home" apply >"$omd_fixture/hook.log" 2>&1 || hook_exit=$?
+  standalone_exit=0
+  omd_env "$BASH" "$parity_source/bootstrap/scripts/omd.sh" --config "$parity_config" check \
+    >"$omd_fixture/standalone.log" 2>&1 || standalone_exit=$?
+  [[ "$hook_exit" == 1 && "$standalone_exit" == "$hook_exit" ]] || fail_test 'Checker exits differ with scriptEnv'
+  guard="$(grep -F 'unsupported XDG_CONFIG_HOME=' "$omd_fixture/hook.log")"
+  grep -Fxq "$guard" "$omd_fixture/standalone.log" || fail_test 'Standalone checker missed the Hook 60 XDG guard'
+
+  cp "$omd_config" "$parity_config"
+  cat >>"$parity_config" <<'EOF'
+[scriptEnv]
+CHECK_FIXTURE_VALUE = "quote \" backslash \\ 日本語\nsecond line"
+CHECK_FIXTURE_EMPTY = ""
+EOF
+  cat >"$parity_source/bootstrap/scripts/check.sh" <<'STUB'
+#!/bin/bash
+set -euo pipefail
+if [[ $# -eq 3 ]]; then
+  selection="$2|$3"
+else
+  selection="$("$CHEZMOI_EXECUTABLE" --config="$1" --source="${0%/bootstrap/scripts/check.sh}" execute-template \
+    '{{ includeTemplate "enabled-stacks" . }}|{{ includeTemplate "desktop-baseline" . }}')"
+fi
+printf '%q\n' "$1" "$selection" "${CHECK_FIXTURE_VALUE-unset}" "${CHECK_FIXTURE_EMPTY-unset}"
+exit 19
+STUB
+  hook_exit=0
+  CHECK_FIXTURE_EMPTY=inherited omd_env "$real_omd_chezmoi" --config="$parity_config" --source="$parity_source" \
+    --destination="$omd_home" apply >"$omd_fixture/hook.out" 2>"$omd_fixture/hook.err" || hook_exit=$?
+  standalone_exit=0
+  CHECK_FIXTURE_EMPTY=inherited omd_env "$BASH" "$parity_source/bootstrap/scripts/omd.sh" --config "$parity_config" check \
+    >"$omd_fixture/standalone.out" 2>"$omd_fixture/standalone.err" || standalone_exit=$?
+  [[ "$hook_exit" == 1 && "$standalone_exit" == 19 ]] || fail_test 'Checker fixture exit did not reach both callers'
+  assert_file_contains "$omd_fixture/hook.err" 'exit status 19'
+  cmp "$omd_fixture/hook.out" "$omd_fixture/standalone.out" || fail_test 'Checker inputs differ with scriptEnv'
 
   # Use a synthetic inventory to verify that both paths and example names follow its rows.
   manifest="$omd_source/bootstrap/manifests/local-overlays.tsv"

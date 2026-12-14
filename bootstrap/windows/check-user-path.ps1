@@ -2,7 +2,7 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
 function Write-MiseUserPathWarning {
-    param([hashtable]$PathValue, [string]$ShimsDirectory)
+    param([hashtable]$PathValue, [string]$ShimsDirectory, [scriptblock]$OnWarning)
 
     try {
         # mise defaults to installs under its resolved data directory, unless overridden at startup.
@@ -44,6 +44,7 @@ function Write-MiseUserPathWarning {
         if ($key -cne $shimsKey -and $key.StartsWith($prefix, [StringComparison]::Ordinal)) {
             Write-LogWarn -Message "User Path entry points into a mise tool installation: '$entry'."
             Write-LogDetail -Message 'Remove this entry from the user Path. The managed mise shims already provide the tool.'
+            if ($OnWarning) { & $OnWarning }
         }
     }
 }

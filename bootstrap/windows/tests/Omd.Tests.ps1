@@ -11,6 +11,7 @@ Describe 'omd' {
         $pesterHome = $HOME
         $source = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..'))
         . (Join-Path $source 'bootstrap/windows/common.ps1')
+        . (Join-Path $source 'bootstrap/windows/stack-selection.ps1')
         $pwsh = Join-Path $PSHOME $(if ($IsWindows) { 'pwsh.exe' } else { 'pwsh' })
         $git = (Get-PathApplication -Name git).Source
         $homeDirectory = [IO.Directory]::CreateDirectory((Join-Path $TestDrive 'home [omd]')).FullName
@@ -22,18 +23,24 @@ Describe 'omd' {
         $dispatcher = Join-Path $checkout 'bootstrap/windows/omd.ps1'
         [IO.File]::Copy((Join-Path $source 'bootstrap/windows/omd.ps1'), $dispatcher, $true)
         [IO.File]::Copy((Join-Path $source 'bootstrap/windows/overlay-import.ps1'), (Join-Path $checkout 'bootstrap/windows/overlay-import.ps1'), $true)
+        [IO.File]::Copy((Join-Path $source 'bootstrap/windows/backup.ps1'), (Join-Path $checkout 'bootstrap/windows/backup.ps1'), $true)
+        [IO.File]::Copy((Join-Path $source '.chezmoitemplates/check-selection'), (Join-Path $checkout '.chezmoitemplates/check-selection'), $true)
         # Test update's dirty check on other tracked files while using the worktree dispatcher.
         $null = Invoke-NativeCommand -Executable $git -Arguments @(
-            '-C', $checkout, 'update-index', '--assume-unchanged', 'bootstrap/windows/omd.ps1', 'bootstrap/windows/overlay-import.ps1')
+            '-C', $checkout, 'update-index', '--assume-unchanged', 'bootstrap/windows/omd.ps1',
+            'bootstrap/windows/overlay-import.ps1', 'bootstrap/windows/backup.ps1')
         $launcherPath = Join-Path $source 'dot_local/bin/omd.ps1'
         $environmentHelper = Join-Path $homeDirectory '.config/oh-my-devenv/powershell/environment.ps1'
         [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($environmentHelper))
         [IO.File]::Copy((Join-Path $source 'dot_config/oh-my-devenv/powershell/environment.ps1'), $environmentHelper)
         $config = Join-Path $TestDrive 'chezmoi [omd] config.json'
         $backup = Join-Path $TestDrive 'first-run backups'
+        $stacks = @{}
+        foreach ($stack in Get-KnownStack) { $stacks[$stack] = $false }
         $configData = @{
             sourceDir = $checkout
             destDir = $homeDirectory
+            data = @{ desktopBaseline = $false; stacks = $stacks }
             scriptEnv = @{ OH_MY_DEVENV_WINDOWS_BACKUP_ROOT = $backup }
         }
         [IO.File]::WriteAllText($config, (ConvertTo-Json -InputObject $configData -Compress))
@@ -143,7 +150,7 @@ exit $status
             $result.ExitCode | Should -Be 0
             $result.Stdout | Should -Match 'omd overlay init'
             $result.Stdout | Should -Match 'omd restore'
-            $result.Stdout | Should -Not -Match '--format'
+            $result.Stdout | Should -Match 'omd check \[--format json\]'
         }
         $topic = Invoke-TestOmd -Command @('help', 'update')
         $topic.Stdout.Trim() | Should -BeExactly 'omd update'
@@ -252,7 +259,9 @@ exit 0
         @{ Label = 'config without value'; Command = @('--config') }
         @{ Label = 'extra help token'; Command = @('--help', 'check') }
         @{ Label = 'unknown help topic'; Command = @('help', 'recover') }
-        @{ Label = 'check formatting'; Command = @('check', '--format', 'json') }
+        @{ Label = 'check format missing'; Command = @('check', '--format') }
+        @{ Label = 'check format unknown'; Command = @('check', '--format', 'text') }
+        @{ Label = 'check extra operand'; Command = @('check', '--format', 'json', 'extra') }
         @{ Label = 'overlay case'; Command = @('overlay', 'Init', 'mise') }
         @{ Label = 'no backup alone'; Command = @('uninstall', '--no-backup') }
         @{ Label = 'no Windows rollback'; Command = @('uninstall', '--confirm', '--no-backup') }
@@ -351,10 +360,11 @@ exit 17
             $original = [IO.File]::ReadAllBytes($target)
             [IO.File]::WriteAllText($target, @'
 [CmdletBinding(SupportsShouldProcess)]
-param([string]$Config, [string]$Destination, [switch]$Apply)
+param([string]$Config, [string]$Destination, [switch]$Apply, [string]$Format, [string]$EffectiveSelection)
 Set-StrictMode -Version Latest
 if ($Apply -and -not $PSCmdlet.ShouldProcess($Destination, 'fixture')) { exit 99 }
-[pscustomobject]@{ Config = $Config; Destination = $Destination; Apply = [bool]$Apply; Confirm = [bool]$PSBoundParameters['Confirm'] } |
+[pscustomobject]@{ Config = $Config; Destination = $Destination; Apply = [bool]$Apply; Confirm = [bool]$PSBoundParameters['Confirm']
+    Format = $Format; EffectiveSelection = $EffectiveSelection } |
     ConvertTo-Json -Compress
 if ($Apply -or $MyInvocation.MyCommand.Name -eq 'check.ps1') { exit 19 }
 exit 0
@@ -366,7 +376,14 @@ exit 0
                 $fields.Config | Should -BeExactly $config
                 $fields.Destination | Should -BeExactly $homeDirectory
                 $fields.Apply | Should -BeFalse
-                if ($delegated -eq 'uninstall') {
+                if ($delegated -eq 'check') {
+                    $formatted = Invoke-TestOmd -Command @('--config', $config, 'check', '--format', 'json')
+                    $formatted.ExitCode | Should -Be 19 -Because $formatted.Stderr
+                    $formattedFields = ConvertFrom-Json -InputObject $formatted.Stdout -AsHashtable
+                    $formattedFields.Format | Should -BeExactly 'Json'
+                    $formattedFields.Config | Should -BeExactly $fields.Config
+                    $formattedFields.EffectiveSelection | Should -BeExactly $fields.EffectiveSelection
+                } else {
                     $result = Invoke-TestOmd -Command @('--config', $config, 'uninstall', '--confirm')
                     $result.ExitCode | Should -Be 19 -Because $result.Stderr
                     $fields = ConvertFrom-Json -InputObject $result.Stdout -AsHashtable
@@ -374,6 +391,88 @@ exit 0
                     $fields.Confirm | Should -BeFalse
                 }
             } finally { [IO.File]::WriteAllBytes($target, $original) }
+        }
+    }
+
+    It 'passes the same effective selections and script environment as Hook 60' -Skip:(-not $IsWindows) {
+        $paritySource = Join-Path $TestDrive 'parity source'
+        $parityHelpers = Join-Path $paritySource 'bootstrap/windows'
+        $parityHome = Join-Path $TestDrive 'parity destination'
+        foreach ($directory in @($parityHelpers, $parityHome, (Join-Path $paritySource 'bootstrap/manifests'),
+            (Join-Path $paritySource 'dot_config/oh-my-devenv/powershell'))) {
+            [void][IO.Directory]::CreateDirectory($directory)
+        }
+        Copy-Item -LiteralPath (Join-Path $source '.chezmoitemplates') -Destination $paritySource -Recurse
+        foreach ($helper in 'common.ps1', 'user-path.ps1') {
+            [IO.File]::Copy((Join-Path $source "bootstrap/windows/$helper"), (Join-Path $parityHelpers $helper))
+        }
+        foreach ($relative in 'bootstrap/manifests/stacks.txt', 'dot_config/oh-my-devenv/powershell/environment.ps1') {
+            [IO.File]::Copy((Join-Path $source $relative), (Join-Path $paritySource $relative))
+        }
+        [IO.File]::Copy((Join-Path $source '.chezmoiscripts/run_after_60-check.ps1.tmpl'),
+            (Join-Path $paritySource 'run_after_60-check.ps1.tmpl'))
+        $parityConfig = Join-Path $TestDrive 'check parity.json'
+        $fixtureScriptEnv = @{
+            OH_MY_DEVENV_WINDOWS_PROFILE_PATH = 'C:\fixture path\profile.ps1'
+            OH_MY_DEVENV_WINDOWS_PATH_REGISTRY = 'Software\fixture check'
+            OH_MY_DEVENV_WINDOWS_PATH_STATE = 'C:\fixture path\state.json'
+            OH_MY_DEVENV_WINDOWS_PROBE_BIN = 'C:\fixture probe'
+            CHECK_FIXTURE_EMPTY = ''
+            CHECK_FIXTURE_VALUE = "quoted '"" 日本語`nsecond line"
+        }
+        [IO.File]::WriteAllText($parityConfig, (ConvertTo-Json -Depth 5 -InputObject @{
+            sourceDir = $checkout
+            destDir = $parityHome
+            persistentState = Join-Path $TestDrive 'parity.boltdb'
+            data = @{ desktopBaseline = $false; stacks = $stacks }
+            scriptEnv = $fixtureScriptEnv
+            interpreters = @{ ps1 = @{ command = $pwsh; args = @('-NoProfile', '-NonInteractive', '-File') } }
+        }))
+        $target = Join-Path $checkout 'bootstrap/windows/check.ps1'
+        $original = [IO.File]::ReadAllBytes($target)
+        $stub = @'
+param([string]$Config, [string]$Destination, [string]$EffectiveSelection, [string]$ProfilePath,
+    [string]$RegistryPath, [string]$ProbeFixtureBin, [string[]]$EnabledStacks, [switch]$DesktopBaseline)
+$bound = ($PSBoundParameters.Keys | Sort-Object) -join ','
+. (Join-Path $PSScriptRoot 'common.ps1')
+. (Join-Path $PSScriptRoot 'user-path.ps1')
+[ordered]@{
+    bound = $bound
+    destination = $Destination
+    config = $Config
+    choices = $EffectiveSelection
+    profile = Get-HookProfilePath -Destination $Destination -HomeDirectory $HOME
+    registry = (Get-HookUserPathTarget -Destination $Destination -HomeDirectory $HOME).RegistryPath
+    probeBin = $env:OH_MY_DEVENV_WINDOWS_PROBE_BIN
+    empty = $env:CHECK_FIXTURE_EMPTY
+    fixture = $env:CHECK_FIXTURE_VALUE
+    exitCode = 19
+} | ConvertTo-Json -Compress
+exit 19
+'@
+        [IO.File]::WriteAllText((Join-Path $parityHelpers 'check.ps1'), $stub)
+        [IO.File]::WriteAllText($target, $stub)
+        try {
+            $environment = $testEnvironment.Clone()
+            foreach ($name in $fixtureScriptEnv.Keys) { $environment[$name] = 'inherited' }
+            $chezmoi = (Get-PathApplication -Name chezmoi).Source
+            $hook = Invoke-NativeCommand -Executable $chezmoi -Environment $environment -AllowFailure -Arguments @(
+                "--config=$parityConfig", "--source=$paritySource", 'apply', '--include=scripts'
+            )
+            $direct = Invoke-TestOmd -Command @('--config', $parityConfig, 'check') -Environment $environment
+            $hook.ExitCode | Should -Be 1
+            $hook.Stderr | Should -Match 'exit status 19'
+            $direct.ExitCode | Should -Be 19 -Because $direct.Stderr
+            $direct.Stdout.Trim() | Should -BeExactly $hook.Stdout.Trim()
+            $inputs = ConvertFrom-Json -InputObject $direct.Stdout -AsHashtable
+            $inputs.bound | Should -BeExactly 'Config,Destination,EffectiveSelection'
+            $inputs.profile | Should -BeExactly $fixtureScriptEnv.OH_MY_DEVENV_WINDOWS_PROFILE_PATH
+            $inputs.registry | Should -BeExactly $fixtureScriptEnv.OH_MY_DEVENV_WINDOWS_PATH_REGISTRY
+            $inputs.probeBin | Should -BeExactly $fixtureScriptEnv.OH_MY_DEVENV_WINDOWS_PROBE_BIN
+            $inputs.fixture | Should -BeExactly $fixtureScriptEnv.CHECK_FIXTURE_VALUE
+            $inputs.empty | Should -BeExactly ''
+        } finally {
+            [IO.File]::WriteAllBytes($target, $original)
         }
     }
 

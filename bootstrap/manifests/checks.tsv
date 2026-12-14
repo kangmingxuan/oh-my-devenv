@@ -1,0 +1,22 @@
+layers	agents	config	desktop	ecosystem	managed	overlay	runtime	shell	system
+owners	baseline	user
+agents.cli	agents	user	both
+config.selection	config	user	both
+desktop.assets	desktop	baseline	both
+desktop.packages	desktop	baseline	both
+ecosystem.go	ecosystem	baseline	unix
+ecosystem.tools	ecosystem	baseline	windows
+ecosystem.uv	ecosystem	baseline	unix
+managed.files	managed	baseline	windows
+managed.omd	managed	baseline	unix
+overlay.audit	overlay	user	both
+runtime.mise	runtime	baseline	both
+shell.assets	shell	baseline	unix
+shell.completion-probe	shell	baseline	windows
+shell.completions	shell	baseline	both
+shell.path	shell	user	windows
+shell.profile	shell	baseline	windows
+system.git-config	system	user	windows
+system.packages	system	baseline	both
+system.ssh	system	user	windows
+system.version	system	baseline	both

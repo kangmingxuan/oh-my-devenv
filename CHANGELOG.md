@@ -7,6 +7,18 @@ versioning and release policy lives in
 
 ## [Unreleased]
 
+### Added
+
+- Run `omd check --format json` on Unix and Windows for a versioned environment
+  check report with stable IDs, statuses, and repair commands where available.
+
+### Changed
+
+- `omd check` applies the selected chezmoi configuration's `[scriptEnv]` like
+  Hook 60. The text check remains the default.
+- The Windows agent helper hash changes. Hook 51 runs once on the next apply
+  when the agents stack is enabled and keeps its existing launcher checks.
+
 ## [0.16.0] - 2026-12-14
 
 ### Added

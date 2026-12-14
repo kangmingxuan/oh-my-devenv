@@ -184,7 +184,7 @@ function Get-ManagedPoshThemeName {
 
 function Confirm-ManagedProfile {
     param([string]$ProfilePath, [string]$Destination, [hashtable[]]$Commands = @(), [string]$FixtureBin,
-        [string]$CompletionLocalData, [string[]]$CompletionNames = @(), [switch]$Go)
+        [string]$CompletionLocalData, [string[]]$CompletionNames = @(), [switch]$Go, [switch]$PassThru)
 
     $stackPath = Join-Path $Destination '.config/oh-my-devenv/powershell/stack-go.txt'
     if ((Read-ManagedGoStack -Path $stackPath) -ne [bool]$Go) {
@@ -235,10 +235,12 @@ function Confirm-ManagedProfile {
     } catch {
         throw [InvalidOperationException]::new("PowerShell profile check failed for '$ProfilePath'. $($_.Exception.Message)", $_.Exception)
     }
-    $detail = if ($lines -ccontains "$successMarker completions") {
+    $completionProbed = $lines -ccontains "$successMarker completions"
+    $detail = if ($completionProbed) {
         'Loaded managed settings, PATH, Oh My Posh, and generated completions.'
     } else {
         'Loaded managed settings, PATH, and Oh My Posh.'
     }
     Write-LogOk -Name 'PowerShell profile' -Detail $detail
+    if ($PassThru) { $completionProbed }
 }
