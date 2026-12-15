@@ -15,6 +15,7 @@ versioning and release policy lives in
   `bootstrap.env`, and overlay parent directories. Overlay init and import
   reject linked destinations. Restore and uninstall protect all overlay paths,
   including symlinks.
+- Unix bootstrap checks the parent directories before reading `bootstrap.env`.
 
 ## [0.18.0] - 2026-12-15
 

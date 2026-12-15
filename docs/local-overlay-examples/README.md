@@ -148,7 +148,9 @@ For cache settings, see [Dev Drive caches](../05-windows-dev-setup.md#dev-drive-
    commands reject symlinks for `secret` overlays, `bootstrap.env`, and overlay
    parent directories. `omd overlay init` and `omd overlay import` reject
    linked destinations. `omd restore` and uninstall protect all overlay paths,
-   including symlinks.
+   including symlinks. Unix bootstrap checks the parent directories before it
+   reads `bootstrap.env`. Move a symlink or non-directory parent aside, or
+   restore search permission on an inaccessible directory, before you retry.
 4. For SSH config, the baseline-managed `~/.ssh/config` already includes
    `~/.ssh/config.d/*.conf` before its `Host *` catch-all. If you adapt these
    examples outside this baseline or keep a hand-managed top-level config, add

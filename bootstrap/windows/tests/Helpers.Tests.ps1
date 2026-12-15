@@ -36,6 +36,10 @@ Describe 'Local overlay symlinks' {
 
     It 'accepts a non-link directory reparse point for read-only overlay inspection' {
         $cloud = [IO.Directory]::CreateDirectory((Join-Path $TestDrive 'cloud/subdir')).Parent.FullName
+        Mock Get-FileAttribute {
+            try { [IO.File]::GetAttributes($Path) }
+            catch [IO.FileNotFoundException], [IO.DirectoryNotFoundException] { $null }
+        }
         Mock Get-FileAttribute { [IO.FileAttributes]::Directory -bor [IO.FileAttributes]::ReparsePoint } -ParameterFilter { $Path -eq $cloud }
         Test-LocalOverlayParent -Destination $TestDrive -RelativePath 'cloud/subdir/overlay' | Should -BeTrue
     }
@@ -43,6 +47,10 @@ Describe 'Local overlay symlinks' {
     It 'stops the parent walk at a missing directory' {
         $missing = Join-Path $TestDrive 'missing-parent'
         $deeper = Join-Path $missing 'subdir'
+        Mock Get-FileAttribute {
+            try { [IO.File]::GetAttributes($Path) }
+            catch [IO.FileNotFoundException], [IO.DirectoryNotFoundException] { $null }
+        }
         Mock Get-FileAttribute { throw 'Inspected below a missing parent.' } -ParameterFilter { $Path -eq $deeper }
         Test-LocalOverlayParent -Destination $TestDrive -RelativePath 'missing-parent/subdir/overlay' | Should -BeFalse
     }
@@ -53,6 +61,10 @@ Describe 'Local overlay symlinks' {
         $deeper = Join-Path $link 'subdir'
         $null = New-Item -ItemType Junction -Path $link -Target $outside
         try {
+            Mock Get-FileAttribute {
+                try { [IO.File]::GetAttributes($Path) }
+                catch [IO.FileNotFoundException], [IO.DirectoryNotFoundException] { $null }
+            }
             Mock Get-FileAttribute { throw 'Inspected below a linked parent.' } -ParameterFilter { $Path -eq $deeper }
             { Test-LocalOverlayParent -Destination $TestDrive -RelativePath 'junction-parent/subdir/overlay' } |
                 Should -Throw '*Expected a regular directory*'

@@ -208,8 +208,18 @@ bootstrap_env_assignment_error() {
 }
 
 load_bootstrap_env() {
-  local option status=0
+  local option parent="" status=0
   local -a enabled_options=()
+
+  if parent="$(local_overlay_first_unsafe_parent "$1")"; then
+    if [[ -L "$parent" || ! -d "$parent" ]]; then
+      log_error "overlay bootstrap_env: expected a directory at '$parent'. Move it aside before retrying."
+    else
+      log_error "overlay bootstrap_env: could not access '$parent'. Check directory search permissions."
+    fi
+    return 1
+  fi
+
   # Bash 3.2 can also use nocaseglob for regular expression matching.
   for option in nocasematch nocaseglob; do
     if shopt -q "$option"; then enabled_options+=("$option"); fi
@@ -357,15 +367,15 @@ github_asset_url() {
   fi
 }
 
-common_script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-common_repo_root="$(cd "$common_script_dir/../.." && pwd)"
+common_script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)" || return 1
+common_repo_root="$(cd "$common_script_dir/../.." && pwd)" || return 1
 
 # Resolve XDG directories before bootstrap reads any local configuration.
 # shellcheck disable=SC1091
-source "$common_repo_root/dot_local/share/oh-my-devenv/xdg.sh"
+source "$common_repo_root/dot_local/share/oh-my-devenv/xdg.sh" || return 1
 # shellcheck disable=SC1091
-source "$common_script_dir/local-overlays.sh"
-oh_my_devenv_setup_xdg_dirs
+source "$common_script_dir/local-overlays.sh" || return 1
+oh_my_devenv_setup_xdg_dirs || return 1
 local_overlay_load || return 1
 bootstrap_env_location="$(local_overlay_location bootstrap_env exact unix)" || return 1
 bootstrap_env_path="$(local_overlay_expand "$bootstrap_env_location" exact)" || return 1

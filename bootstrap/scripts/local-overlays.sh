@@ -7,6 +7,29 @@ local_overlay_allows_symlink() {
   [[ "$2" == standard && "$1" != bootstrap_env ]]
 }
 
+# Check parents under HOME in order so no probe descends through an unsafe entry.
+local_overlay_first_unsafe_parent() {
+  local path="$1" home_root="${HOME%/}" parent="" remaining=""
+
+  remaining="${path#"$home_root/"}"
+  [[ "$remaining" != "$path" ]] || return 1
+  parent="${home_root:-/}"
+  while :; do
+    if [[ -L "$parent" ]]; then
+      printf '%s\n' "$parent"
+      return 0
+    fi
+    [[ -e "$parent" ]] || return 1
+    if [[ ! -d "$parent" || ! -x "$parent" ]]; then
+      printf '%s\n' "$parent"
+      return 0
+    fi
+    [[ "$remaining" == */* ]] || return 1
+    parent="${parent%/}/${remaining%%/*}"
+    remaining="${remaining#*/}"
+  done
+}
+
 local_overlay_placeholder_line_numbers() {
   LC_ALL=C awk '
     !/^[[:space:]]*[#;]/ && /<[a-z][a-z0-9-][a-z0-9-][a-z0-9-]*>/ { print NR }

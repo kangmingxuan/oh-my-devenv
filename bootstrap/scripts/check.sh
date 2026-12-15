@@ -42,8 +42,17 @@ if [[ "$check_format" == json ]]; then
   }
 fi
 
+bootstrap_env_path=""
+bootstrap_status=0
 # shellcheck disable=SC1091
-source "$scripts_dir/common.sh"
+source "$scripts_dir/common.sh" || bootstrap_status=$?
+if (( bootstrap_status != 0 )); then
+  # The overlay audit can still report an unsafe bootstrap parent. The loader
+  # resolved the inventory and paths before it rejected the parent.
+  if [[ -z "${bootstrap_env_path:-}" ]] || ! local_overlay_first_unsafe_parent "$bootstrap_env_path" >/dev/null; then
+    exit "$bootstrap_status"
+  fi
+fi
 # shellcheck disable=SC1091
 source "$scripts_dir/desktop-font.sh"
 # shellcheck disable=SC1091
@@ -157,26 +166,23 @@ check_overlay_file() {
 }
 
 check_local_overlay_parents() {
-  local id="$1" parent="$2" home="${HOME%/}"
+  local id="$1" parent="" detail="" diagnostic=""
 
-  while [[ "$parent/" == "$home/"* ]]; do
-    if [[ -L "$parent" || ( -e "$parent" && ! -d "$parent" ) ]]; then
-      report_check overlay.audit error "Overlay $id: expected a regular directory."
-      overlay_probe_ran=true
-      log_error "overlay $id: expected a directory at '$parent'. Move it aside before retrying."
-      errors=$((errors + 1))
-      return 1
-    fi
-    if [[ -d "$parent" && ! -x "$parent" ]]; then
-      report_check overlay.audit error "Overlay $id: could not access the directory."
-      overlay_probe_ran=true
-      log_error "overlay $id: could not access '$parent'. Check directory search permissions."
-      errors=$((errors + 1))
-      return 1
-    fi
-    [[ "$parent" != "$home" ]] || break
-    parent="${parent%/*}"
-  done
+  parent="$(local_overlay_first_unsafe_parent "$2")" || return 0
+  overlay_probe_ran=true
+  if [[ -L "$parent" || ! -d "$parent" ]]; then
+    detail='expected a regular directory.'
+    diagnostic="expected a directory at '$parent'. Move it aside before retrying."
+  else
+    detail='could not access the directory.'
+    diagnostic="could not access '$parent'. Check directory search permissions."
+  fi
+  report_check overlay.audit error "Overlay $id: $detail"
+  if [[ "$id" != bootstrap_env || "$bootstrap_status" == 0 ]]; then
+    log_error "overlay $id: $diagnostic"
+  fi
+  errors=$((errors + 1))
+  return 1
 }
 
 check_local_overlays() {
@@ -188,7 +194,7 @@ check_local_overlays() {
     # Treat the directory literally. Only the last path component is a glob.
     path="$(local_overlay_expand "$location" exact)"
     directory="${path%/*}"
-    check_local_overlay_parents "$id" "$directory" || continue
+    check_local_overlay_parents "$id" "$path" || continue
     if [[ "$match" == exact ]]; then
       check_overlay_file "$id" "$path" "$sensitivity" "Overlay $id"
       continue
@@ -227,6 +233,7 @@ if (( errors > 0 )); then
   print_repairs
   exit 1
 fi
+(( bootstrap_status == 0 )) || exit "$bootstrap_status"
 
 inherited_path="$PATH"
 export_tool_path

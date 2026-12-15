@@ -1187,6 +1187,47 @@ run_bootstrap_entrypoint() {
   esac
 }
 
+checker_bootstrap_parent="${checker_bootstrap_path%/*}"
+checker_bootstrap_outside="$check_root/linked-bootstrap-parent"
+checker_bootstrap_outside_file="$checker_bootstrap_outside/${checker_bootstrap_path##*/}"
+rmdir "$checker_bootstrap_parent"
+mkdir "$checker_bootstrap_outside"
+ln -s "$checker_bootstrap_outside" "$checker_bootstrap_parent"
+for bootstrap_kind in regular malformed; do
+  cp "$check_root/bootstrap-target" "$checker_bootstrap_outside_file"
+  if [[ "$bootstrap_kind" == malformed ]]; then
+    printf '%s\n' 'invalid assignment' >>"$checker_bootstrap_outside_file"
+  fi
+  bootstrap_log="$check_root/bootstrap-linked-parent-$bootstrap_kind.log"
+  bootstrap_status=0
+  # Observe the variable after a failed source in the same shell.
+  # shellcheck disable=SC2016
+  run_check_fixture "$darwin_chezmoi_data" bash -c '
+    status=0
+    source "$1" || status=$?
+    printf "DOTFILES_FORCE_REINSTALL=%s\n" "${DOTFILES_FORCE_REINSTALL-unset}"
+    exit "$status"
+  ' _ "$check_root/bootstrap/scripts/common.sh" >"$bootstrap_log" 2>&1 || bootstrap_status=$?
+  [[ "$bootstrap_status" == 1 ]] || fail_test "Expected linked bootstrap parent to stop common.sh, got $bootstrap_status"
+  assert_file_contains "$bootstrap_log" "overlay bootstrap_env: expected a directory at '$checker_bootstrap_parent'."
+  assert_file_contains "$bootstrap_log" 'DOTFILES_FORCE_REINSTALL=unset'
+  assert_file_not_contains "$bootstrap_log" 'Invalid bootstrap.env'
+
+  expect_overlay_check_failure
+  assert_file_contains "$check_root/overlay.log" "overlay bootstrap_env: expected a directory at '$checker_bootstrap_parent'."
+  assert_file_not_contains "$check_root/overlay.log" 'Invalid bootstrap.env'
+
+  bootstrap_status=0
+  run_json_check "$check_config" "$full_stacks" true || bootstrap_status=$?
+  [[ "$bootstrap_status" == 1 ]] || fail_test "Expected linked bootstrap parent to stop JSON checker, got $bootstrap_status"
+  validate_check_fixture_rows || fail_test 'Linked bootstrap parent report did not match the catalog'
+  assert_file_contains "$check_json" '"status":"error","detail":"Overlay bootstrap_env: expected a regular directory."'
+  assert_file_contains "$check_stderr" "overlay bootstrap_env: expected a directory at '$checker_bootstrap_parent'."
+  assert_file_not_contains "$check_stderr" 'Invalid bootstrap.env'
+done
+rm "$checker_bootstrap_parent"
+mkdir "$checker_bootstrap_parent"
+
 for bootstrap_kind in symlink dangling directory fifo missing regular; do
   case "$bootstrap_kind" in
     symlink) ln -s "$check_root/bootstrap-target" "$checker_bootstrap_path" ;;
