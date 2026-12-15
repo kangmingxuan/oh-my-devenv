@@ -1928,7 +1928,7 @@ $env:OH_MY_DEVENV_PROFILE_LOADED = '1'
             foreach ($invalid in @($null, 'false')) {
                 if ($null -eq $invalid) { $fixtureConfig.data.Remove('desktopBaseline') } else { $fixtureConfig.data.desktopBaseline = $invalid }
                 Set-FixtureText -Path $config -Content ($fixtureConfig | ConvertTo-Json -Depth 4)
-                Assert-FixtureCheckFailure -ReadSavedDesktop -Pattern '(?s)Desktop configuration.*boolean desktopBaseline.*chezmoi init'
+                Assert-FixtureCheckFailure -ReadSavedDesktop -Pattern '(?s)Desktop configuration.*boolean desktopBaseline.*chezmoi edit-config'
             }
         } finally {
             $fixtureConfig.data.desktopBaseline = $savedDesktop

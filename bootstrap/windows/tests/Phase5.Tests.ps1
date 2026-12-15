@@ -312,7 +312,7 @@ Describe 'PowerShell completion lifecycle' {
 
             $applied = Invoke-NativeCommand @options -Arguments ($command + $arguments + '-Apply')
             $applied.Stderr | Should -Match 'The saved chezmoi configuration.*enumerating managed targets from the current repository inventory'
-            $applied.Stdout | Should -Match ([regex]::Escape("Run 'chezmoi init', then 'chezmoi apply' to restore the baseline."))
+            $applied.Stdout | Should -Match ([regex]::Escape("Save a private config copy, run 'chezmoi init', restore your local settings, then run 'chezmoi apply'. See docs/03-maintenance.md#release--rollout."))
             $applied.Stdout | Should -Not -Match ([regex]::Escape('Re-run chezmoi apply to restore the baseline.'))
             $run = @(Get-ChildItem -LiteralPath $backupRoot -Directory)
             $run.Count | Should -Be 1

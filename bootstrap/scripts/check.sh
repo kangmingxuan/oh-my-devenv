@@ -230,9 +230,9 @@ printf -v chezmoi_repair_bin '%q' "$chezmoi_bin"
 init_repair="$chezmoi_repair_bin init$chezmoi_target_args"
 apply_repair="$chezmoi_repair_bin apply$chezmoi_target_args"
 
-if [[ "$check_format" == json && -z "$config_file" ]]; then
+if [[ -z "$config_file" && ( "$check_format" == json || $# -lt 3 ) ]]; then
   config_file="$(capture_probe "$chezmoi_bin" execute-template '{{ .chezmoi.configFile }}')" || {
-    log_error 'Could not resolve the chezmoi configuration.'
+    log_error 'Could not resolve the chezmoi configuration.' "$config_file"
     exit 1
   }
 fi
@@ -243,14 +243,20 @@ if [[ -n "$config_file" && ! -f "$config_file" ]]; then
   exit 1
 fi
 
+print_selection_recovery() {
+  log_next "For a reported boolean, use the following command to set it, then run 'chezmoi apply'."
+  log_next "$chezmoi_repair_bin edit-config$chezmoi_target_args"
+  log_next "Save a private config copy before using 'chezmoi init' as described in docs/03-maintenance.md#release--rollout."
+  log_next 'Re-run the environment check after repairing.'
+}
+
 if [[ $# -ge 2 ]]; then
   enabled_stacks="$2"
 else
   enabled_stacks="$(capture_probe read_configured_stacks "$chezmoi_bin" "$repo_root" "$config_file")" || {
     probe_status=$?
     log_error "Could not read the chezmoi stack configuration." "$enabled_stacks"
-    record_repair "$init_repair"
-    print_repairs
+    print_selection_recovery
     exit "$probe_status"
   }
 fi
@@ -279,9 +285,8 @@ platform_facts="$(
 }
 IFS='|' read -r package_manager desktop_platform_supported desktop_baseline platform config_file <<<"$platform_facts"
 if [[ -z "$desktop_baseline" ]]; then
-  log_error "chezmoi configuration requires a boolean desktopBaseline. Run 'chezmoi init' first."
-  record_repair "$init_repair"
-  print_repairs
+  log_error "chezmoi configuration requires a boolean desktopBaseline."
+  print_selection_recovery
   exit 1
 fi
 include_desktop=false

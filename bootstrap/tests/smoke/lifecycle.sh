@@ -520,7 +520,7 @@ chmod +x "$uninstall_inventory_stub_bin/chezmoi"
 uninstall_inventory_calls="$tmp_dir/uninstall-inventory-calls"
 uninstall_failure_log="$tmp_dir/uninstall-inventory-failure"
 uninstall_inventory_warning="Uninstall is enumerating managed targets from the current repository inventory."
-uninstall_recovery_hint="Run 'chezmoi init', then 'chezmoi apply' to restore the baseline."
+uninstall_recovery_hint="Save a private config copy, run 'chezmoi init', restore your local settings, then run 'chezmoi apply'. See docs/03-maintenance.md#release--rollout."
 for uninstall_failure in unrelated retry; do
   : >"$uninstall_inventory_calls"
   uninstall_diagnostic='chezmoi: fixture inventory failed'

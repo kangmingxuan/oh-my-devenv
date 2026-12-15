@@ -585,10 +585,14 @@ try {
                 if ($operands.Count) { throw }
                 Write-BootstrapFailure -Failure $_
                 Write-LogSummaryFailed -Message 'Checks failed.' -Counts '1 failed check'
-                $initOptions = @("--source=$root") + $configOption | ForEach-Object {
+                $targetOptions = @("--source=$root") + $configOption | ForEach-Object {
                     "'$([Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($_))'"
                 }
-                Write-LogNext -Message "chezmoi init $($initOptions -join ' ')"
+                $targetArgs = $targetOptions -join ' '
+                Write-LogNext -Message "For a reported boolean, use the following command to set it, then run 'chezmoi apply'."
+                Write-LogNext -Message "chezmoi edit-config $targetArgs"
+                Write-LogNext -Message "If the config is missing, run chezmoi init $targetArgs."
+                Write-LogNext -Message "Save a private config copy before using 'chezmoi init' as described in docs/03-maintenance.md#release--rollout."
                 Write-LogNext -Message 'Re-run the environment check after repairing.'
                 exit 1
             }

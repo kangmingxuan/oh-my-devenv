@@ -1,4 +1,4 @@
 {{- if not (kindIs "bool" (index . "desktopBaseline")) -}}
-{{-   fail "chezmoi configuration requires a boolean desktopBaseline. Run 'chezmoi init' first." -}}
+{{-   fail "chezmoi configuration requires a boolean desktopBaseline. Set it with 'chezmoi edit-config', then run 'chezmoi apply'. Save a private config copy before using 'chezmoi init' as described in docs/03-maintenance.md#release--rollout." -}}
 {{- end -}}
 {{- .desktopBaseline -}}

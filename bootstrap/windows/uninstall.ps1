@@ -307,7 +307,7 @@ foreach ($bucket in $stateBuckets) {
 Write-LogPhaseDone
 Write-LogSummary -Message 'Uninstall finished. Source checkout kept.'
 $next = if ($inventory.SelectionRecovered) {
-    "Run 'chezmoi init', then 'chezmoi apply' to restore the baseline."
+    "Save a private config copy, run 'chezmoi init', restore your local settings, then run 'chezmoi apply'. See docs/03-maintenance.md#release--rollout."
 } else {
     'Re-run chezmoi apply to restore the baseline.'
 }

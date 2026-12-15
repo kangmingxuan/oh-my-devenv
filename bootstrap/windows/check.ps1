@@ -124,7 +124,6 @@ if ($Config) { $chezmoiTargetArgs += ' ' + (Format-RepairArgument "--config=$Con
 if ($PSBoundParameters.ContainsKey('Destination')) {
     $chezmoiTargetArgs += ' ' + (Format-RepairArgument "--destination=$Destination")
 }
-$initRepair = "chezmoi init$chezmoiTargetArgs"
 $applyRepair = "chezmoi apply$chezmoiTargetArgs"
 $commonScript = Format-RepairArgument $commonPath
 $packageScript = Format-RepairArgument $packagePath
@@ -216,17 +215,21 @@ function Invoke-EnvironmentCheck {
         $chezmoi = Get-PathApplication -Name chezmoi
         $chezmoiArgs = @(if ($Config) { "--config=$Config" })
         $checkName = 'Stack configuration'
-        $checkRepair = $initRepair
+        $checkRepair = @(
+            "For a reported boolean, use the following command to set it, then run 'chezmoi apply'."
+            "chezmoi edit-config$chezmoiTargetArgs"
+            "If the config is missing, run chezmoi init$chezmoiTargetArgs."
+            "Save a private config copy before using 'chezmoi init' as described in docs/03-maintenance.md#release--rollout."
+        )
         if (-not $hasEffectiveSelection -and -not $checkerParameters.ContainsKey('EnabledStacks')) {
             $EnabledStacks = @(Get-ConfiguredStack -Chezmoi $chezmoi.Source -Config $Config)
         }
         if (-not $hasEffectiveSelection) { Assert-EnabledStack -EnabledStacks $EnabledStacks }
         $checkName = 'Desktop configuration'
-        $checkRepair = $initRepair
         if (-not $hasEffectiveSelection -and -not $checkerParameters.ContainsKey('DesktopBaseline')) {
             $data = Invoke-NativeCommand -Executable $chezmoi.Source -Arguments ($chezmoiArgs + @('data', '--format=json'))
             $savedDesktop = (ConvertFrom-Json -InputObject $data.Stdout -AsHashtable)['desktopBaseline']
-            if ($savedDesktop -isnot [bool]) { throw "chezmoi configuration requires a boolean desktopBaseline. Run 'chezmoi init' first." }
+            if ($savedDesktop -isnot [bool]) { throw "chezmoi configuration requires a boolean desktopBaseline. Set it with 'chezmoi edit-config'." }
             $DesktopBaseline = $savedDesktop
         }
         Add-CheckFinding -Id config.selection -Status ok -Detail 'Enabled stacks and desktop selection verified.'

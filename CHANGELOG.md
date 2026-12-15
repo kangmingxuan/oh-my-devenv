@@ -14,6 +14,7 @@ versioning and release policy lives in
   A missing or invalid required boolean makes the command exit nonzero after
   the pull and before hooks or managed writes. Automation must handle that
   exit and follow the [recovery steps](docs/03-maintenance.md#release--rollout).
+  Guard and checker messages now recommend `chezmoi edit-config` first.
   For the first upgrade to this version, run plain `chezmoi update` once with
   the same source and config. The old dispatcher still passes `--init` and
   can discard local settings while fetching this change.

@@ -292,7 +292,7 @@ done
 log_phase_done
 log_summary "Uninstall finished (--confirm). Source checkout kept."
 if (( selection_recovered )); then
-  log_next "Run 'chezmoi init', then 'chezmoi apply' to restore the baseline."
+  log_next "Save a private config copy, run 'chezmoi init', restore your local settings, then run 'chezmoi apply'. See docs/03-maintenance.md#release--rollout."
 else
   log_next "Re-run chezmoi apply to restore the baseline."
 fi

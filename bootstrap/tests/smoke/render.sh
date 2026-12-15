@@ -27,8 +27,8 @@ for guard_key in $full_stacks; do
     } >"$guard_config"
     expect_failure "$tmp_dir/stack-guard.err" chezmoi --config="$guard_config" --source="$guard_source" \
       --destination="$guard_home" --persistent-state="$tmp_dir/stack-guard.boltdb" apply
-    assert_file_contains "$tmp_dir/stack-guard.err" "stacks.$guard_key"
-    assert_file_contains "$tmp_dir/stack-guard.err" 'chezmoi init'
+    assert_file_contains "$tmp_dir/stack-guard.err" "requires a boolean stacks.$guard_key. Set it with 'chezmoi edit-config'"
+    assert_file_contains "$tmp_dir/stack-guard.err" "Save a private config copy before using 'chezmoi init'"
     [[ ! -e "$guard_home/.stack-guard" && ! -e "$guard_home/.hook-ran" ]] \
       || fail_test "invalid stacks.$guard_key reached managed writes or a before hook"
   done
@@ -45,7 +45,7 @@ for guard_desktop in missing nonboolean; do
     } >"$guard_config"
     expect_failure "$tmp_dir/desktop-guard.err" chezmoi --config="$guard_config" --source="$guard_source" \
       --destination="$guard_home" --persistent-state="$tmp_dir/stack-guard.boltdb" apply
-    assert_file_contains "$tmp_dir/desktop-guard.err" "requires a boolean desktopBaseline. Run 'chezmoi init' first."
+    assert_file_contains "$tmp_dir/desktop-guard.err" "requires a boolean desktopBaseline. Set it with 'chezmoi edit-config'"
     [[ ! -e "$guard_home/.stack-guard" && ! -e "$guard_home/.hook-ran" ]] \
       || fail_test "$guard_desktop desktopBaseline reached managed writes or a before hook with agents=$guard_agents"
   done
@@ -1047,7 +1047,7 @@ render_stack_template_cases() {
       *)
         expect_failure "$output.err" chezmoi --source="$repo_root" --override-data "$override" \
           execute-template --file "$repo_root/$template"
-        assert_file_contains "$output.err" 'chezmoi init'
+        assert_file_contains "$output.err" 'chezmoi edit-config'
         ;;
     esac
   done
@@ -1339,7 +1339,7 @@ for hook_platform in "${hook_platforms[@]}" "windows|$windows_chezmoi_data"; do
     expect_failure "$tmp_dir/windows-desktop-guard.err" chezmoi --source="$repo_root" \
       --destination="$windows_desktop_home" --override-data "$windows_without_desktop" \
       apply --exclude=scripts "$windows_desktop_home/AppData"
-    assert_file_contains "$tmp_dir/windows-desktop-guard.err" "requires a boolean desktopBaseline. Run 'chezmoi init' first."
+    assert_file_contains "$tmp_dir/windows-desktop-guard.err" "requires a boolean desktopBaseline. Set it with 'chezmoi edit-config'"
     cmp -s "$windows_desktop_target" "$tmp_dir/windows-desktop.json" \
       || fail_test 'Missing Windows desktop choice changed the Terminal fragment'
 

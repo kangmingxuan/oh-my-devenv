@@ -576,7 +576,7 @@ exit 19
         }
     }
 
-    It 'prints targeted init recovery for invalid saved selection in text mode' {
+    It 'prints targeted edit-config recovery for invalid saved selection in text mode' {
         $invalidConfig = Join-Path $TestDrive 'invalid desktop config.json'
         [IO.File]::WriteAllText($invalidConfig, (ConvertTo-Json -Depth 4 -InputObject @{
             sourceDir = $checkout; destDir = $homeDirectory
@@ -586,7 +586,7 @@ exit 19
         $text.ExitCode | Should -Be 1
         $text.Stderr | Should -Match 'boolean desktopBaseline'
         ($text.Stdout + $text.Stderr) | Should -Match 'Checks failed\.'
-        ($text.Stdout + $text.Stderr) | Should -Match ("chezmoi init .*" + [regex]::Escape("--config=$invalidConfig"))
+        ($text.Stdout + $text.Stderr) | Should -Match ("chezmoi edit-config .*" + [regex]::Escape("--source=$checkout") + ".*" + [regex]::Escape("--config=$invalidConfig"))
         $json = Invoke-TestOmd -Command @('--config', $invalidConfig, 'check', '--format', 'json')
         $json.ExitCode | Should -Be 1
         $json.Stdout | Should -BeNullOrEmpty

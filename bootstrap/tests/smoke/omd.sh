@@ -32,17 +32,26 @@ test_omd_update_config() (
     --promptString 'Git author name=Fixture,Git author email address=test@example.invalid' \
     --promptBool 'Install desktop baseline=false,Install first stack=false'
   {
-    printf 'sourceDir = "%s"\nexclude = ["scripts"]\n' "$checkout"
+    printf 'sourceDir = "%s"\n' "$checkout"
     cat "$config"
     printf '\n[scriptEnv]\nXDG_STATE_HOME = "%s/custom state"\n' "$fixture"
   } >"$fixture/expected.toml"
   cp "$fixture/expected.toml" "$config"
   launcher="$update_home/.local/bin/omd"
   update_env chezmoi --config="$config" apply --exclude=scripts "$launcher" "$update_home/.local/share/oh-my-devenv/xdg.sh"
+  # Plain update can execute hooks. Keep the publisher free of bootstrap hooks.
+  [[ ! -e "$publisher/.chezmoiscripts" ]] || fail_test 'update fixture contains bootstrap hooks'
   update_env "$launcher" --config "$config" update
   cmp "$fixture/expected.toml" "$config" || fail_test 'omd update changed the selected config'
   update_env "$launcher" --config "$config" where >"$fixture/where"
   assert_file_contains "$fixture/where" "backup_root: $fixture/custom state/chezmoi-first-run-backup"
+  cmp "$publisher/dot_update-probe" "$update_home/.update-probe"
+
+  printf 'updated\n' >"$publisher/dot_update-probe"
+  git -C "$publisher" -c user.name=Fixture -c user.email=test@example.invalid commit -qam 'update probe'
+  git -C "$upstream" fetch --quiet "$publisher" fixture:fixture
+  update_env "$launcher" --config "$config" update
+  cmp "$fixture/expected.toml" "$config"
   cmp "$publisher/dot_update-probe" "$update_home/.update-probe"
 
   printf 'second\tInstall second stack\n' >>"$inventory"
@@ -53,7 +62,7 @@ test_omd_update_config() (
   assert_file_contains "$fixture/error" 'requires a boolean stacks.second'
   cmp "$publisher/dot_update-probe" "$checkout/dot_update-probe"
   cmp "$fixture/expected.toml" "$config"
-  [[ "$(cat "$update_home/.update-probe")" == before ]] || fail_test 'guard changed the managed target'
+  [[ "$(cat "$update_home/.update-probe")" == updated ]] || fail_test 'guard changed the managed target'
 )
 test_omd_update_config
 

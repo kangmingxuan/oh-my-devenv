@@ -958,18 +958,19 @@ if [[ "$(id -u)" != 0 ]]; then
   fi
 fi
 
-# Missing initialization must fail with a direct instruction, before the
-# baseline checks. Cover normal config discovery and an explicit config path.
+# Check the recovery instructions for missing files and invalid saved choices
+# with default config discovery and with an explicit config path.
 mv "$check_config" "$check_config.saved"
 assert_direct_check_config_failure() {
-  local case_name="$1" diagnostic="$2" mode="" error_file="" output_file="" init_command=""
+  local case_name="$1" diagnostic="$2" mode="" error_file="" output_file="" command="" action=edit-config
+  [[ "$case_name" != missing ]] || action=init
   local config_args=()
   for mode in default explicit; do
     config_args=()
-    printf -v init_command '%q init %q' "$check_stub_bin/chezmoi" "--source=$check_root"
+    printf -v command '%q %s %q' "$check_stub_bin/chezmoi" "$action" "--source=$check_root"
     if [[ "$mode" == explicit ]]; then
       config_args=("$check_config")
-      printf -v init_command '%s %q' "$init_command" "--config=$check_config"
+      printf -v command '%s %q' "$command" "--config=$check_config"
     fi
     error_file="$check_root/$case_name-$mode.err"
     output_file="$check_root/$case_name-$mode.out"
@@ -977,10 +978,16 @@ assert_direct_check_config_failure() {
       ${config_args[@]+"${config_args[@]}"} >"$output_file" 2>"$error_file"; then
       fail_test "Checker accepted $case_name in $mode mode"
     fi
-    assert_checker_repair "$output_file" 1 "$init_command"
     assert_file_contains "$output_file" "$plain_next_label Re-run the environment check after repairing."
     assert_file_not_contains "$error_file" "$plain_next_label"
-    assert_file_contains "$error_file" "Run 'chezmoi init' first."
+    if [[ "$case_name" == missing ]]; then
+      assert_file_contains "$error_file" "Run 'chezmoi init' first."
+      assert_checker_repair "$output_file" 1 "$command"
+    else
+      assert_file_contains "$output_file" "$plain_next_label $command"
+      assert_file_contains "$output_file" "Save a private config copy before using 'chezmoi init'"
+      assert_file_not_contains "$error_file" "Run 'chezmoi init' first."
+    fi
     [[ -z "$diagnostic" ]] || assert_file_contains "$error_file" "$diagnostic"
     assert_file_not_contains "$error_file" 'Bootstrap step failed (exit'
     assert_file_not_contains "$error_file" 'map has no entry'
