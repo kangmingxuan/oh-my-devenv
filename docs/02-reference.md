@@ -23,7 +23,8 @@ installing packages, cloning, or writing to the home directory. The installer
 checks an existing source checkout's origin, branch, and cleanliness. It
 installs missing bootstrap prerequisites. First install uses `chezmoi init --apply`.
 With an existing config, the installer uses `chezmoi apply`. A manual `chezmoi init`
-regenerates the config and drops hand-added `[scriptEnv]` entries.
+regenerates the config and drops hand-added `[scriptEnv]` entries. Follow the
+[rollout guide](03-maintenance.md#release--rollout) to preserve local settings.
 On Windows, PowerShell 7.6, WinGet, and OpenSSH must already be available.
 
 ## Bootstrap hooks
@@ -186,10 +187,11 @@ Stop if a command fails. Confirm the final status shows `stable` tracking
 
 After the first apply, run `omd --help` in a new shell. On native Windows,
 `omd` resolves to `omd.ps1` in PowerShell and to `omd.cmd` in Command Prompt.
-If an existing installation lacks this command, run `chezmoi update --init`.
+If an existing installation lacks this command, use `chezmoi update` with its
+current source and config. See the [rollout guide](03-maintenance.md#release--rollout).
 
 ```bash
-# Pull the latest source, refresh saved choices, and reapply it
+# Pull the latest source and apply it with the saved configuration
 omd update
 
 # Re-render managed files from your local source checkout (no fetch)
@@ -234,9 +236,14 @@ omd restore
 ```
 
 `omd update` requires an attached Git branch with an upstream and clean tracked
-files. It runs `chezmoi update --init` once against that checkout. If it fails,
-inspect Git status and the failing phase before retrying. The pull may have
-already completed.
+files. It runs `chezmoi update` once against that checkout and preserves the
+config file. Use `omd --config <path> update` to select an explicit config.
+A changed config template can produce a warning while apply continues with
+the saved settings. Review the release notes for changes to the template.
+If a required desktop or stack setting is missing or invalid, the pull can
+succeed and apply exits nonzero before hooks or managed writes. Inspect Git
+status and the reported key, then follow the
+[recovery steps](03-maintenance.md#release--rollout).
 
 Run `omd overlay init <id>` to copy an example into a new local overlay. Use
 `omd overlay list` to find the ID and target. For a glob, supply the file stem.

@@ -26,8 +26,9 @@ From a reviewed checkout, use `bootstrap/install.sh` on Unix or
 to seed first-time choices. With an existing config, the installer runs
 `chezmoi apply` and refuses a preset. Use `chezmoi edit-config` and apply to
 change saved choices. Manual `chezmoi init` regenerates the config and drops
-hand-added `[scriptEnv]` entries. See
-the [bootstrap reference](02-reference.md#bootstrap-presets) for the options.
+hand-added `[scriptEnv]` entries. Follow the
+[rollout guide](03-maintenance.md#release--rollout) to preserve local settings.
+See the [bootstrap reference](02-reference.md#bootstrap-presets) for the options.
 
 Use `stable` for tagged releases or `main` for edge updates. See the
 [release channel guide](02-reference.md#release-channels) to select or switch
@@ -104,10 +105,9 @@ Replace `<go-tool>` with an installed command from the
 its resolved path. To make the custom
 directory available to other Windows applications, add it to the user `Path`.
 
-To change the selection, run `chezmoi init --prompt` and answer again. You can
-also run `chezmoi edit-config` and change `go` under `[data.stacks]` in the TOML
-configuration. Run `chezmoi apply` after either method. When upgrading from a
-version before this prompt, run `chezmoi update --init`.
+To change the selection, run `chezmoi edit-config`, set `go` under
+`[data.stacks]`, then run `chezmoi apply`. For upgrades from a version before
+this prompt, follow the [rollout guide](03-maintenance.md#release--rollout).
 
 After you turn Go off and apply, Unix and Windows shell startup stop adding
 the Go binary directory to `PATH`. An existing Windows user
@@ -143,8 +143,8 @@ managed mise configuration. The Python tools stack adds `ruff`,
 `pre-commit` are core. You can enable Python tools with Node.js off because
 `basedpyright` brings its own Node.js dependency.
 
-To change either choice, run `chezmoi init --prompt` or change `node` and
-`python-tools` under `[data.stacks]` with `chezmoi edit-config`. Run
+To change either choice, edit `node` or `python-tools` under
+`[data.stacks]` with `chezmoi edit-config`. Run
 `chezmoi apply` afterward. For unattended init, use
 `--promptBool 'Install Node.js toolchain stack=false,Install Python tools stack=false'`
 to turn off both stacks.
@@ -176,8 +176,8 @@ is present. Hook 55 provides native completions for Codex with the agent stack
 enabled and for GitHub CLI as a core tool.
 See the [agent CLI manifest](../bootstrap/manifests/ecosystem/agent-clis.txt).
 
-When upgrading from v0.8.0 or earlier to v0.9.0 or later, run
-`chezmoi update --init` once to save the new choice. See the
+When upgrading from v0.8.0 or earlier to v0.9.0 or later, save the new
+stack choice as described in the
 [upgrade steps](03-maintenance.md#release--rollout).
 
 In a new terminal, start each installed coding agent and follow its sign-in
@@ -364,8 +364,9 @@ Use native PowerShell 7.6 or later. Check the effective execution policy with
 `Get-ExecutionPolicy` inside `pwsh`. If policy blocks the hooks, the source,
 or an installer, stop and contact the device administrator.
 
-If you already have a chezmoi configuration, run `chezmoi init` before the
-next apply to pick up the Windows hook interpreter settings. Windows hooks use
+If your saved config lacks the Windows hook interpreter settings, follow the
+[config regeneration steps](03-maintenance.md#release--rollout) before the
+next apply. Windows hooks use
 `pwsh -NoProfile`. The environment check starts a separate shell to verify the profile.
 
 On a restricted network, follow the [Windows restricted-network instructions](#restricted-network-on-windows) before you apply.

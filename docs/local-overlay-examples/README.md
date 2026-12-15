@@ -193,6 +193,8 @@ environment or the chezmoi `[scriptEnv]` table for hooks. On Unix,
 `omd uninstall` also uses the configured `[scriptEnv]` value of
 `XDG_STATE_HOME` when set. For direct `uninstall.sh`, export the original
 `XDG_STATE_HOME` in the invoking environment before preview and removal.
+Before regenerating a config with hand-written `[scriptEnv]` entries, follow
+the [rollout guide](../03-maintenance.md#release--rollout).
 
 Correct the reported line or move the file aside and retry the failed apply.
 An edit to `bootstrap.env` alone does not rerun successful onchange hooks.

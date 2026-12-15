@@ -5,6 +5,6 @@
 {{- end -}}
 {{- $stacks := index .data "stacks" -}}
 {{- if not (and (kindIs "map" $stacks) (kindIs "bool" (index $stacks $name))) -}}
-{{-   fail (printf "chezmoi configuration requires a boolean stacks.%s. Run 'chezmoi init' first." $name) -}}
+{{-   fail (printf "chezmoi configuration requires a boolean stacks.%s. Set it with 'chezmoi edit-config', then run 'chezmoi apply'. Save a private config copy before using 'chezmoi init' as described in docs/03-maintenance.md#release--rollout." $name) -}}
 {{- end -}}
 {{- index $stacks $name -}}

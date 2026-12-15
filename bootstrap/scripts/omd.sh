@@ -144,7 +144,7 @@ update_source() {
 
   resolve_chezmoi
   printf 'Updating %s from %s\n' "$branch" "$upstream"
-  exec "$chezmoi_bin" ${config_args[@]+"${config_args[@]}"} --source="$repo_root" update --init
+  exec "$chezmoi_bin" ${config_args[@]+"${config_args[@]}"} --source="$repo_root" update
 }
 
 # Walk literal components from HOME. When creating, mkdir one level at a
