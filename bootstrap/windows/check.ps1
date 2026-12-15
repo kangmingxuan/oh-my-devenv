@@ -338,7 +338,7 @@ function Invoke-EnvironmentCheck {
             $agentManifest = Join-Path $manifestRoot 'ecosystem/agent-clis.txt'
             . (Join-Path $PSScriptRoot 'install-agent-clis.ps1')
             Update-AgentPath -Go:$Go -RegistryPath $RegistryPath
-            Confirm-AgentCli -ManifestPath $agentManifest -IncludeDesktop:$DesktopBaseline -OnFinding {
+            Confirm-AgentCli -ManifestPath $agentManifest -IncludeDesktop:$DesktopBaseline -SuppressSuccessStderr:$jsonFormat -OnFinding {
                 param($FindingStatus, $FindingDetail)
                 Add-CheckFinding -Id agents.cli -Status $FindingStatus -Detail $FindingDetail
             }
@@ -491,7 +491,11 @@ if ($jsonFormat) {
         . (Join-Path $PSScriptRoot 'check-report.ps1')
         $checkCatalog = Read-CheckCatalog -Path (Join-Path $manifestRoot 'checks.tsv')
         $checkRecords = [Collections.Generic.List[object]]::new()
-        Invoke-EnvironmentCheck *>&1 | ForEach-Object { [Console]::Error.WriteLine([string]$_) }
+        Invoke-EnvironmentCheck *>&1 | ForEach-Object {
+            if ($_ -is [Management.Automation.ErrorRecord] -or $_ -is [Management.Automation.WarningRecord]) {
+                Write-LogStderr -Message ([string]$_)
+            }
+        }
         if (-not $checkRecords.Count) { throw 'The checker produced no findings.' }
         $hasError = @($checkRecords | Where-Object status -CEQ error).Count -gt 0
         $document = ConvertTo-CheckReport -Checks ($checkRecords.ToArray())

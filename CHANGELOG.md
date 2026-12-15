@@ -7,6 +7,13 @@ versioning and release policy lives in
 
 ## [Unreleased]
 
+### Fixed
+
+- On Unix and Windows, `omd check --format json` leaves stderr empty on clean
+  checks. JSON mode sends warnings and failures to stderr. Run `omd check`
+  for the full progress transcript. The next apply on Windows reruns the agent
+  CLI hook when the agents stack is enabled.
+
 ## [0.18.1] - 2026-12-15
 
 ### Fixed

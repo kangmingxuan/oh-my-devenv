@@ -66,7 +66,7 @@ json_string() {
 report_check() {
   [[ "$check_format" == json ]] || return 0
   local id="$1" status="$2" detail="$3" repair="${4:-}" row layer owner platform
-  row="$(awk -F '\t' -v id="$id" '$1 == id { print; exit }' <<<"$check_catalog")"
+  row="$(awk -F '\t' -v id="$id" '$1 == id { print; exit }' <<<"$check_catalog" 3>&-)"
   IFS=$'\t' read -r _ layer owner platform <<<"$row"
   if [[ "$platform" != unix && "$platform" != both ]]; then
     printf 'Unknown Unix check ID: %s\n' "$id" >&2

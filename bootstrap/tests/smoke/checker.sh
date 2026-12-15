@@ -100,6 +100,9 @@ cat >"$check_stub_bin/check-tool" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
 name="${0##*/}"
+if [[ "${CHECK_JSON_PROBE:-}" == yes ]]; then
+  (printf 'fixture %s leaked to report descriptor\n' "$name" >&3) 2>/dev/null || :
+fi
 printf '%s %s\n' "$name" "$*" >>"$CHECK_ROOT/calls"
 case "$name" in
   chezmoi | selected-chezmoi)
@@ -146,6 +149,15 @@ case "$name" in
     esac
     ;;
   brew)
+    if [[ "$#" == 1 && "$1" == --prefix ]]; then
+      if [[ "${FAIL_CHECK:-}" == brew-prefix ]]; then
+        printf 'fixture brew prefix failed\n' >&2
+        exit 29
+      fi
+      printf '%s\n' "$CHECK_ROOT/brew-prefix"
+      printf 'fixture brew prefix notice\n' >&2
+      exit 0
+    fi
     [[ "$#" == 5 && "$1 $2" == 'bundle check' && "$4" == --no-upgrade && "$5" == --verbose ]]
     case "$3" in
       --file="$CHECK_ROOT/bootstrap/manifests/system/Brewfile" | --file="$CHECK_ROOT/bootstrap/manifests/desktop/Brewfile")
@@ -220,6 +232,11 @@ case "$name" in
     ;;
   fc-list)
     [[ "$#" == 3 && "$1" == -f && "$2" == '%{postscriptname}\n' && "$3" == ":family=$CHECK_FONT_FAMILY" ]]
+    if [[ "${FAIL_CHECK:-}" == fc-list ]]; then
+      printf 'fixture fontconfig probe failed\n' >&2
+      exit 1
+    fi
+    printf 'fixture fontconfig cache notice\n' >&2
     if [[ "${FAIL_CHECK:-}" != assets ]]; then cat "$CHECK_ROOT/font-faces"; fi
     ;;
   ghostty)
@@ -306,6 +323,8 @@ else
   [[ "$1" == check ]] || exit 92
   printf 'completions %s\n' "$2" >>"$CHECK_ROOT/calls"
   printf 'completion stacks=%s\n' "$4" >>"$CHECK_ROOT/calls"
+  printf 'fixture completion progress\n'
+  (printf 'fixture completion leaked to report descriptor\n' >&3) 2>/dev/null || :
   [[ "${FAIL_CHECK:-}" != assets ]]
 fi
 EOF
@@ -320,6 +339,7 @@ run_check_fixture() {
     DOTFILES_OH_MY_ZSH_GIT_URL="$check_root/omz-origin" GIT_ALLOW_PROTOCOL=file \
     CHEZMOI_EXECUTABLE="${CHECK_CHEZMOI_EXECUTABLE-$check_stub_bin/chezmoi}" \
     CHECK_PLATFORM_DATA="$platform_data" FAIL_CHECK="${FAIL_CHECK:-}" \
+    CHECK_JSON_PROBE="${CHECK_JSON_PROBE:-}" \
     GOFLAGS="${CHECK_GOFLAGS:-}" GOROOT=/fixture/stale/go "$@"
 }
 
@@ -431,10 +451,13 @@ check_stderr="$check_root/check.stderr"
 # shellcheck source=check-report.sh
 source "$script_dir/check-report.sh"
 run_json_check() {
-  run_check_fixture "$darwin_chezmoi_data" bash "$check_root/bootstrap/scripts/check.sh" \
+  local platform_data="$1"
+  shift
+  CHECK_JSON_PROBE=yes run_check_fixture "$platform_data" bash "$check_root/bootstrap/scripts/check.sh" \
     --format json "$@" >"$check_json" 2>"$check_stderr"
 }
 validate_check_fixture_rows() {
+  [[ "$(wc -l <"$check_json" | tr -d '[:space:]')" == 1 ]] || return 1
   check_report_rows "$check_config" <"$check_json" >"$check_root/check.tsv"
   read_check_catalog "$check_root/bootstrap/manifests/checks.tsv" >"$check_root/check-catalog.tsv"
   awk -F '\t' '
@@ -443,14 +466,41 @@ validate_check_fixture_rows() {
   ' "$check_root/check-catalog.tsv" "$check_root/check.tsv"
 }
 
-run_json_check "$check_config"
-validate_check_fixture_rows || fail_test 'Healthy checker report did not match the catalog'
-if grep -Fq $'\terror\t' "$check_root/check.tsv"; then fail_test 'Healthy JSON report has an error'; fi
-assert_file_contains "$check_stderr" 'All checks passed.'
-assert_file_not_contains "$check_json" 'All checks passed.'
+for platform_data in "$darwin_chezmoi_data" "$supported_linux_chezmoi_data"; do
+  run_json_check "$platform_data" "$check_config" || fail_test 'Healthy JSON check failed'
+  [[ ! -s "$check_stderr" ]] || fail_test 'Healthy JSON check wrote to stderr'
+  validate_check_fixture_rows || fail_test 'Healthy checker report did not match the catalog'
+  if grep -Eq $'\t(warn|error)\t' "$check_root/check.tsv"; then fail_test 'Healthy JSON report has a diagnostic'; fi
+done
 cut -f1,4,5 "$check_root/check.tsv" >"$check_root/check-subjects.tsv"
 assert_file_contains "$check_root/check-subjects.tsv" $'overlay.audit\tskip\t'
 assert_file_contains "$check_root/check-subjects.tsv" $'agents.cli\tok\tAgent CLI fixture-core:'
+
+mkdir -p "$check_root/brew-prefix/share/zsh/site-functions"
+printf '# native fixture completion\n' >"$check_root/brew-prefix/share/zsh/site-functions/_uv"
+printf 'uv\n' >"$check_root/native-completions.txt"
+run_check_fixture "$darwin_chezmoi_data" bash "$script_dir/install-shell-completions.sh" \
+  check darwin "$check_root/native-completions.txt" "$full_stacks" > /dev/null 2>"$check_stderr"
+[[ ! -s "$check_stderr" ]] || fail_test 'Successful Homebrew prefix probe wrote to stderr'
+prefix_exit=0
+FAIL_CHECK=brew-prefix run_check_fixture "$darwin_chezmoi_data" bash "$script_dir/install-shell-completions.sh" \
+  check darwin "$check_root/native-completions.txt" "$full_stacks" >/dev/null 2>"$check_stderr" || prefix_exit=$?
+[[ "$prefix_exit" == 29 ]] || fail_test "Failed Homebrew prefix probe returned $prefix_exit"
+assert_file_contains "$check_stderr" 'Could not resolve the Homebrew prefix.'
+assert_file_contains "$check_stderr" 'fixture brew prefix failed'
+
+json_exit=0
+FAIL_CHECK=fc-list run_json_check "$supported_linux_chezmoi_data" "$check_config" || json_exit=$?
+[[ "$json_exit" == 1 && ! -s "$check_json" ]] || fail_test 'Failed fontconfig probe violated the fatal JSON stream contract'
+assert_file_contains "$check_stderr" 'Could not list registered font faces.'
+assert_file_contains "$check_stderr" 'fixture fontconfig probe failed'
+
+assert_json_diagnostics_only() {
+  local chatter
+  for chatter in '==>' '[ok]' '[info]' '[skip]' '[next]' '[done]' 'All checks passed.'; do
+    assert_file_not_contains "$check_stderr" "$chatter"
+  done
+}
 
 overlay_catalog="$check_root/bootstrap/manifests/local-overlays.tsv"
 cp "$overlay_catalog" "$check_root/local-overlays.original"
@@ -465,8 +515,11 @@ for member in 'first hook.env' 'first%20hook.env' $'caf\303\251.env'; do
 done
 printf '# fixture\n' >"$check_root/report-target"
 ln -s "$check_root/report-target" "$json_overlay/exact"
-run_json_check "$check_config"
+run_json_check "$darwin_chezmoi_data" "$check_config" || fail_test 'Warning-only JSON check failed'
 validate_check_fixture_rows || fail_test 'Warning report did not match the catalog'
+assert_file_contains "$check_stderr" '[warn] overlay report_fixture:'
+assert_file_not_contains "$check_stderr" '<secret-sentinel>'
+assert_json_diagnostics_only
 # shellcheck disable=SC2016
 chezmoi --config="$check_config" execute-template --with-stdin \
   '{{ range (mustFromJson .chezmoi.stdin).checks }}{{ if eq .id "overlay.audit" }}{{ printf "%s\t%s\n" .status .detail }}{{ end }}{{ end }}' \
@@ -483,19 +536,21 @@ rmdir "$json_overlay"
 mv "$check_root/local-overlays.original" "$overlay_catalog"
 
 json_exit=0
-FAIL_CHECK=agent run_json_check "$check_config" || json_exit=$?
+FAIL_CHECK=agent run_json_check "$darwin_chezmoi_data" "$check_config" || json_exit=$?
 [[ "$json_exit" == 1 ]] || fail_test "A failed JSON agent probe returned $json_exit"
 validate_check_fixture_rows || fail_test 'Failed report did not match the catalog'
 cut -f1,4,5 "$check_root/check.tsv" >"$check_root/check-subjects.tsv"
 assert_file_contains "$check_root/check-subjects.tsv" $'agents.cli\terror\tAgent CLI fixture-core:'
 assert_file_contains "$check_stderr" 'failed with exit 29'
+assert_file_contains "$check_stderr" '[failed] Checks failed.'
+assert_json_diagnostics_only
 for json_case in usage unavailable; do
   json_exit=0
   if [[ "$json_case" == usage ]]; then
-    run_json_check "$check_config" "$full_stacks" wrong || json_exit=$?
+    run_json_check "$darwin_chezmoi_data" "$check_config" "$full_stacks" wrong || json_exit=$?
     expected_exit=2
   else
-    run_json_check "$check_root/missing-config.toml" || json_exit=$?
+    run_json_check "$darwin_chezmoi_data" "$check_root/missing-config.toml" || json_exit=$?
     expected_exit=1
   fi
   [[ "$json_exit" == "$expected_exit" && ! -s "$check_json" && -s "$check_stderr" ]] ||
@@ -683,7 +738,7 @@ fi
 printf -v repair '%q apply %q %q' "$check_stub_bin/chezmoi" "--source=$check_root" "--config=$check_config"
 assert_checker_repair "$check_log" 1 "$repair"
 json_exit=0
-FAIL_CHECK=assets run_json_check "$check_config" "$full_stacks" true || json_exit=$?
+FAIL_CHECK=assets run_json_check "$darwin_chezmoi_data" "$check_config" "$full_stacks" true || json_exit=$?
 [[ "$json_exit" == 1 ]] || fail_test 'Missing managed assets did not fail the JSON checker'
 mise_asset_repair="$(chezmoi --config="$check_config" execute-template --with-stdin \
   '{{ range (mustFromJson .chezmoi.stdin).checks }}{{ if hasPrefix "mise toolchain:" .detail }}{{ .repair }}{{ end }}{{ end }}' <"$check_json")"
@@ -747,7 +802,7 @@ check_log="$check_root/incomplete-omz.log"
 expect_completed_check_failure "$check_log" '1 failed check'
 assert_file_contains "$check_log" "Move '$check_omz_dir' aside, then run"
 json_exit=0
-run_json_check "$check_config" || json_exit=$?
+run_json_check "$darwin_chezmoi_data" "$check_config" || json_exit=$?
 [[ "$json_exit" == 1 ]] || fail_test 'Conflicting Oh My Zsh directory did not fail the JSON checker'
 assert_file_contains "$check_json" 'move the conflicting directory aside'
 assert_file_contains "$check_json" '"detail":"Oh My Zsh assets: move the conflicting directory aside, then rerun chezmoi apply to reinstall the managed assets.","repair":null'
@@ -1218,7 +1273,7 @@ for bootstrap_kind in regular malformed; do
   assert_file_not_contains "$check_root/overlay.log" 'Invalid bootstrap.env'
 
   bootstrap_status=0
-  run_json_check "$check_config" "$full_stacks" true || bootstrap_status=$?
+  run_json_check "$darwin_chezmoi_data" "$check_config" "$full_stacks" true || bootstrap_status=$?
   [[ "$bootstrap_status" == 1 ]] || fail_test "Expected linked bootstrap parent to stop JSON checker, got $bootstrap_status"
   validate_check_fixture_rows || fail_test 'Linked bootstrap parent report did not match the catalog'
   assert_file_contains "$check_json" '"status":"error","detail":"Overlay bootstrap_env: expected a regular directory."'

@@ -65,7 +65,11 @@ native_zsh_dirs=()
 if [[ "$platform" == darwin ]]; then
   brew_prefix="${HOMEBREW_PREFIX:-}"
   if [[ -z "$brew_prefix" ]] && brew_bin="$(brew_command 2>/dev/null)"; then
-    brew_prefix="$("$brew_bin" --prefix)"
+    brew_prefix="$(capture_probe "$brew_bin" --prefix)" || {
+      status=$?
+      log_error 'Could not resolve the Homebrew prefix.' "$brew_prefix"
+      exit "$status"
+    }
   fi
   if [[ -n "$brew_prefix" ]]; then
     native_zsh_dirs=("$brew_prefix/share/zsh/site-functions")

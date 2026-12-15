@@ -451,7 +451,7 @@ if ($Apply -and -not $PSCmdlet.ShouldProcess($Destination, 'fixture')) { exit 99
 [pscustomobject]@{ Config = $Config; Destination = $Destination; Apply = [bool]$Apply; Confirm = [bool]$PSBoundParameters['Confirm']
     Format = $Format; EffectiveSelection = $EffectiveSelection } |
     ConvertTo-Json -Compress
-if ($Apply -or $MyInvocation.MyCommand.Name -eq 'check.ps1') { exit 19 }
+if ($Apply -or ($MyInvocation.MyCommand.Name -eq 'check.ps1' -and $Format -cne 'Json')) { exit 19 }
 exit 0
 '@)
             try {
@@ -464,12 +464,15 @@ exit 0
                 [IO.Path]::GetFullPath($fields.Destination) | Should -BeExactly ([IO.Path]::GetFullPath($homeDirectory))
                 $fields.Apply | Should -BeFalse
                 if ($delegated -eq 'check') {
-                    $formatted = Invoke-TestOmd -Command @('--config', $config, 'check', '--format', 'json')
-                    $formatted.ExitCode | Should -Be 19 -Because $formatted.Stderr
-                    $formattedFields = ConvertFrom-Json -InputObject $formatted.Stdout -AsHashtable
-                    $formattedFields.Format | Should -BeExactly 'Json'
-                    $formattedFields.Config | Should -BeExactly $fields.Config
-                    $formattedFields.EffectiveSelection | Should -BeExactly $fields.EffectiveSelection
+                    foreach ($launcherFlag in $false, $true) {
+                        $formatted = Invoke-TestOmd -Launcher:$launcherFlag -Command @('--config', $config, 'check', '--format', 'json')
+                        $formatted.ExitCode | Should -Be 0 -Because $formatted.Stderr
+                        $formatted.Stderr | Should -BeExactly ''
+                        $formattedFields = ConvertFrom-Json -InputObject $formatted.Stdout -AsHashtable
+                        $formattedFields.Format | Should -BeExactly 'Json'
+                        $formattedFields.Config | Should -BeExactly $fields.Config
+                        $formattedFields.EffectiveSelection | Should -BeExactly $fields.EffectiveSelection
+                    }
                 } else {
                     $result = Invoke-TestOmd -Command @('--config', $config, 'uninstall', '--confirm')
                     $result.ExitCode | Should -Be 19 -Because $result.Stderr

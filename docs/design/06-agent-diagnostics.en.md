@@ -50,15 +50,20 @@ probe that did not run. Avoid putting secrets or raw configuration values in
 reports. A manual instruction belongs in `detail`, not in a string that looks
 like an executable command.
 
-The consultation proposes one JSON document on stdout, safe invocation errors
-on stderr, zero on completed checks without errors, nonzero on diagnostic or
-transport failure, and usage exit `2`. It also proposes preserving native
-failure codes. These stream and exit details require implementation review;
-the locked decision does not fix the exact codes. The implementation must
-specify and test the final stream and exit contract, including early failures,
-forwarded process exits, warnings, skips, malformed options, and cases where no
-valid report can be produced. Consumers must inspect both the report and exit
-status and reject missing, malformed, multiple, or inconsistent output.
+The owner approved the following stream contract for `omd check --format json`
+and direct JSON checker invocations. Each report is one UTF-8 JSON line.
+
+| Outcome | Exit | stdout | stderr |
+| --- | --- | --- | --- |
+| Clean pass | `0` | One report with only `ok` and `skip` findings | Empty (0 bytes) |
+| Pass with warnings | `0` | One report with at least one `warn` and no `error` findings | Warnings and their diagnostic details |
+| Completed with check errors | `1` | One report with at least one `error` finding | Warnings, missing-item and error diagnostics, failure details, and the failure summary |
+| Fatal failure before a report | `1` | Empty (0 bytes) | Fatal diagnostic |
+| Usage error | `2` | Empty (0 bytes) | Usage diagnostic |
+
+Text mode provides the full progress transcript. Consumers must capture the
+streams separately, inspect the report and exit status, and reject missing,
+malformed, multiple, or inconsistent output.
 
 ## S2: source-only doctor
 

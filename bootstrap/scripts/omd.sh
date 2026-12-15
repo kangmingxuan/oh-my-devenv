@@ -73,13 +73,14 @@ resolve_chezmoi() {
 }
 
 read_script_environment() {
-  local entry
+  local entry diagnostic_fd="${1:-2}"
   script_env=()
   # NUL framing preserves whitespace, quotes, empty values and embedded newlines.
   while IFS= read -r -d '' entry; do
     [[ -n "$entry" ]] || return 0
     script_env+=("$entry")
   done < <(
+    exec 2>&"$diagnostic_fd"
     # shellcheck disable=SC2016
     "$chezmoi_bin" ${config_args[@]+"${config_args[@]}"} dump-config --format=json |
       "$chezmoi_bin" ${config_args[@]+"${config_args[@]}"} execute-template --with-stdin \
@@ -598,13 +599,31 @@ case "${1:-}" in
       PATH="$(oh_my_devenv_managed_tool_path):$PATH" resolve_chezmoi
       printf '%s\n' "$chezmoi_bin"
     )" || exit 1
-    read_script_environment || fail 'Could not read the chezmoi script environment.'
-    config_path="$("$chezmoi_bin" ${config_args[@]+"${config_args[@]}"} execute-template '{{ .chezmoi.configFile }}')" ||
+    probe_diagnostic_fd=2
+    probe_stderr=''
+    if [[ $# -ne 0 ]]; then
+      # Chezmoi can emit configuration notices on successful lookups.
+      probe_stderr="$(mktemp)" || fail 'Could not capture chezmoi setup diagnostics.'
+      trap 'rm -f -- "$probe_stderr"' EXIT
+      exec 3>"$probe_stderr"
+      probe_diagnostic_fd=3
+    fi
+    read_script_environment "$probe_diagnostic_fd" || {
+      [[ ! -s "$probe_stderr" ]] || cat -- "$probe_stderr" >&2
+      fail 'Could not read the chezmoi script environment.'
+    }
+    if [[ -n "$probe_stderr" ]]; then exec 3>"$probe_stderr"; fi
+    config_path="$("$chezmoi_bin" ${config_args[@]+"${config_args[@]}"} execute-template '{{ .chezmoi.configFile }}' 2>&"$probe_diagnostic_fd")" || {
+      [[ ! -s "$probe_stderr" ]] || cat -- "$probe_stderr" >&2
       fail 'Could not resolve the chezmoi configuration.'
+    }
     checker="$omd_script_dir/check.sh"
     if [[ $# -eq 0 ]]; then
       exec env -- "CHEZMOI_EXECUTABLE=$chezmoi_bin" ${script_env[@]+"${script_env[@]}"} "$BASH" "$checker" "$config_path"
     fi
+    exec 3>&-
+    rm -f -- "$probe_stderr"
+    trap - EXIT
     check_exit=0
     env -- "CHEZMOI_EXECUTABLE=$chezmoi_bin" ${script_env[@]+"${script_env[@]}"} \
       "$BASH" "$checker" "$@" "$config_path" || check_exit=$?

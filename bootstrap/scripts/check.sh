@@ -31,12 +31,13 @@ manifests_dir="$repo_root/bootstrap/manifests"
 # shellcheck source=bootstrap/scripts/check-report.sh
 source "$scripts_dir/check-report.sh"
 if [[ "$check_format" == json ]]; then
-  exec 3>&1 1>&2
+  exec 3>&1 >/dev/null
   check_complete=false
   check_has_error=false
   check_records=()
   trap 'finish_check_report "$?"' EXIT
-  check_catalog="$(read_check_catalog "$manifests_dir/checks.tsv")" || {
+  # Close the saved report descriptor whenever a probe can launch a child.
+  check_catalog="$(read_check_catalog "$manifests_dir/checks.tsv" 3>&-)" || {
     printf 'Invalid check catalog: %s\n' "$manifests_dir/checks.tsv" >&2
     exit 1
   }
@@ -45,7 +46,7 @@ fi
 bootstrap_env_path=""
 bootstrap_status=0
 # shellcheck disable=SC1091
-source "$scripts_dir/common.sh" || bootstrap_status=$?
+source "$scripts_dir/common.sh" 3>&- || bootstrap_status=$?
 if (( bootstrap_status != 0 )); then
   # The overlay audit can still report an unsafe bootstrap parent. The loader
   # resolved the inventory and paths before it rejected the parent.
@@ -54,15 +55,15 @@ if (( bootstrap_status != 0 )); then
   fi
 fi
 # shellcheck disable=SC1091
-source "$scripts_dir/desktop-font.sh"
+source "$scripts_dir/desktop-font.sh" 3>&-
 # shellcheck disable=SC1091
-source "$scripts_dir/git-version.sh"
+source "$scripts_dir/git-version.sh" 3>&-
 # shellcheck disable=SC1091
-source "$scripts_dir/go-tools.sh"
+source "$scripts_dir/go-tools.sh" 3>&-
 # shellcheck disable=SC1091
-source "$scripts_dir/stack-selection.sh"
+source "$scripts_dir/stack-selection.sh" 3>&-
 # shellcheck disable=SC1091
-source "$scripts_dir/uv-tools.sh"
+source "$scripts_dir/uv-tools.sh" 3>&-
 install_error_trap "$0"
 
 repair_commands=()
@@ -221,7 +222,7 @@ errors=0
 overlay_probe_ran=false
 secrets_overlay_state=absent
 log_phase "Running environment checks..."
-check_local_overlays
+check_local_overlays 3>&-
 if [[ "$overlay_probe_ran" == false ]]; then report_check overlay.audit skip 'No local overlay files to audit.'; fi
 if (( errors > 0 )); then
   check_complete=true
@@ -236,7 +237,7 @@ fi
 (( bootstrap_status == 0 )) || exit "$bootstrap_status"
 
 inherited_path="$PATH"
-export_tool_path
+export_tool_path 3>&-
 
 # Hooks use the running chezmoi binary; manual and CI callers use PATH.
 chezmoi_bin="${CHEZMOI_EXECUTABLE:-chezmoi}"
@@ -257,7 +258,7 @@ init_repair="$chezmoi_repair_bin init$chezmoi_target_args"
 apply_repair="$chezmoi_repair_bin apply$chezmoi_target_args"
 
 if [[ -z "$config_file" && ( "$check_format" == json || $# -lt 3 ) ]]; then
-  config_file="$(capture_probe "$chezmoi_bin" execute-template '{{ .chezmoi.configFile }}')" || {
+  config_file="$(capture_probe "$chezmoi_bin" execute-template '{{ .chezmoi.configFile }}' 3>&-)" || {
     log_error 'Could not resolve the chezmoi configuration.' "$config_file"
     exit 1
   }
@@ -280,14 +281,14 @@ print_selection_recovery() {
 if [[ $# -ge 2 ]]; then
   enabled_stacks="$2"
 else
-  enabled_stacks="$(capture_probe read_configured_stacks "$chezmoi_bin" "$repo_root" "$config_file")" || {
+  enabled_stacks="$(capture_probe read_configured_stacks "$chezmoi_bin" "$repo_root" "$config_file" 3>&-)" || {
     probe_status=$?
     log_error "Could not read the chezmoi stack configuration." "$enabled_stacks"
     print_selection_recovery
     exit "$probe_status"
   }
 fi
-validate_enabled_stacks "$enabled_stacks"
+validate_enabled_stacks "$enabled_stacks" 3>&-
 
 # Use the effective desktop choice from apply, or the saved choice for direct checks.
 desktop_probe='{{ if kindIs "bool" (index . "desktopBaseline") }}{{ .desktopBaseline }}{{ end }}'
@@ -303,7 +304,7 @@ fi
 platform_facts="$(
   # shellcheck disable=SC2016
   capture_probe "$chezmoi_bin" ${chezmoi_config_args[@]+"${chezmoi_config_args[@]}"} --source="$repo_root" execute-template \
-    '{{ includeTemplate "system-package-manager" . }}|{{ includeTemplate "desktop-platform-supported" . }}|'"$desktop_probe"'|{{ .chezmoi.os }}|{{ .chezmoi.configFile }}'
+    '{{ includeTemplate "system-package-manager" . }}|{{ includeTemplate "desktop-platform-supported" . }}|'"$desktop_probe"'|{{ .chezmoi.os }}|{{ .chezmoi.configFile }}' 3>&-
 )" || {
   probe_status=$?
   log_error "Could not read the chezmoi configuration." "$platform_facts"
@@ -322,9 +323,9 @@ report_check config.selection ok 'Enabled stacks and desktop selection verified.
 go_executable=""
 go_bin_dir=""
 if [[ " $enabled_stacks " == *" go "* ]] &&
-  go_executable="$(resolve_mise_go)" && go_bin_dir="$(resolve_go_bin_dir "$go_executable")"; then
+  go_executable="$(resolve_mise_go 3>&-)" && go_bin_dir="$(resolve_go_bin_dir "$go_executable" 3>&-)"; then
   PATH="$inherited_path"
-  export_tool_path "$go_bin_dir"
+  export_tool_path "$go_bin_dir" 3>&-
 fi
 
 # These installers resolve their tools through PATH, as the checker does.
@@ -532,6 +533,7 @@ check_ghostty_config() {
 check_desktop_font_fontconfig() {
   local installed_names=""
   local postscript_name=""
+  local probe_status=0
 
   if ! command -v fc-list >/dev/null 2>&1; then
     log_missing "fontconfig"
@@ -540,7 +542,11 @@ check_desktop_font_fontconfig() {
     return 0
   fi
 
-  installed_names="$(fc-list -f '%{postscriptname}\n' ":family=$MAPLE_MONO_FAMILY")"
+  installed_names="$(capture_probe fc-list -f '%{postscriptname}\n' ":family=$MAPLE_MONO_FAMILY")" || {
+    probe_status=$?
+    log_error 'Could not list registered font faces.' "$installed_names"
+    return "$probe_status"
+  }
   for postscript_name in $MAPLE_MONO_POSTSCRIPT_NAMES; do
     if ! grep -Fxq "$postscript_name" <<<"$installed_names"; then
       log_missing "$postscript_name"
@@ -745,7 +751,7 @@ esac
 if [[ -n "$check_packages" ]]; then
   system_package_manifest="$manifests_dir/system/$package_file"
   system_package_repair="$(installer_command "$package_installer" "$system_package_manifest")"
-  "$check_packages" "$system_package_manifest" "$system_package_repair"
+  "$check_packages" "$system_package_manifest" "$system_package_repair" 3>&-
   report_result system.packages "$before" 'System package manifest' "$system_package_repair"
 else
   report_result system.packages "$before" 'System package manager'
@@ -762,13 +768,13 @@ else
   check_cmd omd "${omd_path%/*}" "$apply_repair" || true
 fi
 report_result managed.omd "$before" 'Managed omd launcher' "$apply_repair"
-check_mise_toolchain
+check_mise_toolchain 3>&-
 
 # Ecosystem tools
 before="$errors"
 if [[ " $enabled_stacks " == *" go "* ]]; then
   if [[ -n "$go_bin_dir" ]]; then
-    check_go_tools "$manifests_dir/ecosystem/go-tools.txt" "$go_executable" "$go_bin_dir"
+    check_go_tools "$manifests_dir/ecosystem/go-tools.txt" "$go_executable" "$go_bin_dir" 3>&-
   else
     if [[ -z "$go_executable" && -n "$mise_bin" ]]; then
       record_repair "$mise_tools_repair"
@@ -781,14 +787,14 @@ else
 fi
 before="$errors"
 uv_manifest="$manifests_dir/ecosystem/uv-tools.txt"
-if ! uv_tools="$(read_uv_tool_requirements "$uv_manifest" "$enabled_stacks")"; then
+if ! uv_tools="$(read_uv_tool_requirements "$uv_manifest" "$enabled_stacks" 3>&-)"; then
   errors=$((errors + 1))
-elif ! uv_bin="$(resolve_mise_uv)"; then
+elif ! uv_bin="$(resolve_mise_uv 3>&-)"; then
   if [[ -n "$mise_bin" ]]; then record_repair "$mise_tools_repair"; fi
   errors=$((errors + 1))
 else
   uv_bin_dir=""
-  if ! uv_bin_dir="$(capture_probe "$uv_bin" tool dir --bin)"; then
+  if ! uv_bin_dir="$(capture_probe "$uv_bin" tool dir --bin 3>&-)"; then
     log_warn "could not resolve the uv tool binary directory"
     [[ -z "$uv_bin_dir" ]] || log_detail "$uv_bin_dir"
     uv_bin_dir=""
@@ -796,8 +802,8 @@ else
   fi
   uv_repair="$repair_path DOTFILES_FORCE_REINSTALL=1 $(installer_command install-uv-tools.sh \
     --config "$config_file" "$uv_manifest" "$enabled_stacks")"
-  check_uv_tools "$uv_tools" "$uv_bin" "$uv_bin_dir" "$uv_repair"
-  check_uv_tool_envs "$uv_tools" "$uv_bin" "$uv_repair"
+  check_uv_tools "$uv_tools" "$uv_bin" "$uv_bin_dir" "$uv_repair" 3>&-
+  check_uv_tool_envs "$uv_tools" "$uv_bin" "$uv_repair" 3>&-
 fi
 if [[ -z "${uv_tools:-}" && "$errors" == "$before" ]]; then
   report_check ecosystem.uv skip 'No uv tools are selected.'
@@ -809,14 +815,14 @@ if [[ " $enabled_stacks " == *" agents "* ]]; then
   errors_before_agents="$errors"
   agent_installer=install-agent-clis.sh
   # shellcheck source=bootstrap/scripts/install-agent-clis.sh
-  source "$scripts_dir/$agent_installer"
+  source "$scripts_dir/$agent_installer" 3>&-
   agent_manifest="$manifests_dir/ecosystem/agent-clis.txt"
   agent_repair="$(installer_command "$agent_installer" "$agent_manifest" "$include_desktop")"
-  if agent_rows="$(read_agent_manifest "$agent_manifest")"; then
+  if agent_rows="$(read_agent_manifest "$agent_manifest" 3>&-)"; then
     while IFS=$'\t' read -r agent_name _ _ agent_scope; do
       [[ -n "$agent_name" ]] || continue
-      if ! agent_row_selected "$agent_name" "$agent_scope" "$include_desktop"; then
-        agent_decision="$(agent_row_decision "$agent_name" "$agent_scope" "$include_desktop")"
+      if ! agent_row_selected "$agent_name" "$agent_scope" "$include_desktop" 3>&-; then
+        agent_decision="$(agent_row_decision "$agent_name" "$agent_scope" "$include_desktop" 3>&-)"
         if [[ "$agent_decision" == desktop-off ]]; then
           report_check agents.cli skip "Agent CLI $agent_name: desktop baseline is disabled."
         else
@@ -824,12 +830,12 @@ if [[ " $enabled_stacks " == *" agents "* ]]; then
         fi
         continue
       fi
-      if ! agent_path="$(find_agent_cli "$agent_name")"; then
+      if ! agent_path="$(find_agent_cli "$agent_name" 3>&-)"; then
         log_missing "$agent_name"
         report_check agents.cli error "Agent CLI $agent_name: launcher is missing." "$agent_repair"
         record_repair "$agent_repair"
         errors=$((errors + 1))
-      elif agent_version="$(capture_probe "$agent_path" --version </dev/null)"; then
+      elif agent_version="$(capture_probe "$agent_path" --version </dev/null 3>&-)"; then
         log_ok "$agent_name" "$agent_version"
         report_check agents.cli ok "Agent CLI $agent_name: version probe passed."
       else
@@ -852,18 +858,18 @@ fi
 
 # Shell assets
 before="$errors"
-oh_my_zsh_dir="$(oh_my_devenv_oh_my_zsh_dir)"
+oh_my_zsh_dir="$(oh_my_devenv_oh_my_zsh_dir 3>&-)"
 zsh_manifest="$manifests_dir/shell/oh-my-zsh-plugins.txt"
 zsh_repair="$(installer_command install-oh-my-zsh-assets.sh "$zsh_manifest")"
 zsh_entrypoint="$oh_my_zsh_dir/oh-my-zsh.sh"
 if [[ -e "$zsh_entrypoint" || ( ! -e "$oh_my_zsh_dir" && ! -L "$oh_my_zsh_dir" ) ]]; then
   check_path "$zsh_entrypoint" "oh-my-zsh" "$zsh_repair"
-  check_oh_my_zsh_plugins "$zsh_manifest" "$oh_my_zsh_dir/custom" "$zsh_repair"
+  check_oh_my_zsh_plugins "$zsh_manifest" "$oh_my_zsh_dir/custom" "$zsh_repair" 3>&-
   report_result shell.assets "$before" 'Oh My Zsh assets'
-elif [[ -d "$oh_my_zsh_dir/.git" ]] && git -C "$oh_my_zsh_dir" cat-file -e HEAD:oh-my-zsh.sh 2>/dev/null; then
+elif [[ -d "$oh_my_zsh_dir/.git" ]] && git -C "$oh_my_zsh_dir" cat-file -e HEAD:oh-my-zsh.sh 2>/dev/null 3>&-; then
   printf -v zsh_restore 'git -C %q checkout HEAD -- oh-my-zsh.sh' "$oh_my_zsh_dir"
   check_path "$zsh_entrypoint" "oh-my-zsh" "$zsh_restore"
-  check_oh_my_zsh_plugins "$zsh_manifest" "$oh_my_zsh_dir/custom" "$zsh_repair"
+  check_oh_my_zsh_plugins "$zsh_manifest" "$oh_my_zsh_dir/custom" "$zsh_repair" 3>&-
   report_result shell.assets "$before" 'Oh My Zsh assets'
 else
   log_missing oh-my-zsh "$zsh_entrypoint is missing."
@@ -874,7 +880,7 @@ fi
 before="$errors"
 completion_installer=install-shell-completions.sh
 completion_manifest="$manifests_dir/shell/completions.txt"
-if ! bash "$scripts_dir/$completion_installer" check "$platform" "$completion_manifest" "$enabled_stacks"; then
+if ! bash "$scripts_dir/$completion_installer" check "$platform" "$completion_manifest" "$enabled_stacks" 3>&-; then
   record_repair "$repair_path $(installer_command "$completion_installer" install "$platform" "$completion_manifest" "$enabled_stacks")"
   errors=$((errors + 1))
 fi
@@ -883,21 +889,21 @@ report_result shell.completions "$before" 'Managed shell completions'
 if [[ "$include_desktop" == true && -n "$check_packages" ]]; then
   # Desktop baseline
   font_manifest="$manifests_dir/desktop/maple-mono-nf-cn.env"
-  desktop_font_manifest_load "$font_manifest"
+  desktop_font_manifest_load "$font_manifest" 3>&-
   desktop_package_manifest="$manifests_dir/desktop/$package_file"
   desktop_packages_repair="$(installer_command "$package_installer" "$desktop_package_manifest")"
   before="$errors"
-  "$check_packages" "$desktop_package_manifest" "$desktop_packages_repair"
+  "$check_packages" "$desktop_package_manifest" "$desktop_packages_repair" 3>&-
   report_result desktop.packages "$before" 'Desktop package manifest' "$desktop_packages_repair"
   before="$errors"
   check_path "$XDG_CONFIG_HOME/ghostty/config.ghostty" "ghostty config file"
   ghostty_bin="$(resolve_ghostty_bin || true)"
-  check_ghostty_config "$ghostty_bin"
+  check_ghostty_config "$ghostty_bin" 3>&-
   if [[ "$platform" == "darwin" ]]; then
     check_desktop_font_macos
   else
     font_repair="$(installer_command install-maple-mono-font.sh "$font_manifest")"
-    check_desktop_font_fontconfig
+    check_desktop_font_fontconfig 3>&-
   fi
   report_result desktop.assets "$before" 'Ghostty configuration and desktop font'
 else
@@ -960,8 +966,8 @@ print_mise_toolchain() {
 }
 
 log_info "Core tools in this environment:"
-print_version_line chezmoi
-if git_version="$(confirm_git_version)"; then
+print_version_line chezmoi 3>&-
+if git_version="$(confirm_git_version 3>&-)"; then
   log_ok git "$git_version"
   report_check system.version ok 'git: version requirement verified.'
   core_tools=$((core_tools + 1))
@@ -969,10 +975,10 @@ else
   report_check system.version error 'git: version requirement failed. Install the required Git version.'
   errors=$((errors + 1))
 fi
-print_version_line mise
-print_mise_toolchain
+print_version_line mise 3>&-
+print_mise_toolchain 3>&-
 if [[ "$include_desktop" == true ]]; then
-  print_version_line ghostty
+  print_version_line ghostty 3>&-
 fi
 
 log_phase_done

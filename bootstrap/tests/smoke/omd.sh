@@ -111,6 +111,20 @@ test_omd() (
   map_smoke_brew_prefixes "$xdg_resolver" "$omd_fixture" >"$omd_xdg_data/oh-my-devenv/xdg.sh"
   cat >"$omd_bin/chezmoi" <<'STUB'
 #!/bin/bash
+case "${2:-} ${3:-}" in
+  'dump-config --format=json') setup_probe=script-env ;;
+  'execute-template {{ .chezmoi.configFile }}') setup_probe=config-path ;;
+  *) setup_probe='' ;;
+esac
+if [[ -n "$setup_probe" && "${OMD_TEST_CHEZMOI_FAIL:-}" == "$setup_probe" ]]; then
+  printf 'fixture chezmoi %s failed\n' "$setup_probe" >&2
+  exit 29
+fi
+if [[ "${OMD_TEST_CHEZMOI_NOTICE:-}" == yes ]]; then
+  case "${1:-} ${2:-}" in
+    *' dump-config' | *' execute-template') printf 'fixture chezmoi notice\n' >&2 ;;
+  esac
+fi
 for token in "$@"; do
   if [[ "$token" == update ]]; then
     printf '%s\n' "$@" >>"$OMD_CALLS"
@@ -174,6 +188,8 @@ STUB
     mv "$omd_fixture/skill.saved" "$omd_source/$doctor_skill"
     mv "$omd_fixture/check.saved" "$omd_source/bootstrap/scripts/check.sh"
   )
+  # Restore the tracked fixture before testing the update dirty-check.
+  git -C "$omd_source" restore -- "$doctor_skill"
   omd_expect 0 --help
   assert_file_contains "$omd_fixture/stdout" 'omd overlay init <id>'
   assert_file_contains "$omd_fixture/stdout" 'omd restore [<timestamp>] [--apply]'
@@ -190,6 +206,8 @@ STUB
   omd_expect 2 check --format
   omd_expect 2 check --format text
   omd_expect 2 check --format json extra
+  [[ ! -s "$omd_fixture/stdout" && -s "$omd_fixture/stderr" ]] ||
+    fail_test 'Invalid JSON check arguments violated the stream contract'
   omd_expect 0 help restore
   assert_file_contains "$omd_fixture/stdout" 'omd restore [<timestamp>] [--apply]'
   omd_expect 0 restore --help
@@ -272,6 +290,32 @@ STUB
   [[ "$(cat "$omd_fixture/stdout")" == $'3\n--format\njson\n'"$omd_config" ]] ||
     fail_test 'omd check did not forward JSON format and selected config'
   omd_expect 19 check
+
+  cat >"$omd_source/bootstrap/scripts/check.sh" <<'STUB'
+#!/bin/bash
+[[ "$#" == 3 && "$1" == --format && "$2" == json && -f "$3" ]] || exit 91
+printf '%s\n' '{"schemaVersion":1,"checks":[{"id":"config.selection","layer":"config","owner":"user","status":"ok","detail":"Fixture configuration verified.","repair":null}]}'
+STUB
+  (
+    export OMD_TEST_CHEZMOI_NOTICE=yes
+    export TMPDIR="$omd_fixture/check temp"
+    mkdir "$TMPDIR"
+    omd_expect 0 --config "$omd_config" check --format json
+    [[ ! -s "$omd_fixture/stderr" ]] || fail_test 'Clean JSON check through omd wrote to stderr'
+    [[ "$(wc -l <"$omd_fixture/stdout" | tr -d '[:space:]')" == 1 ]] || fail_test 'omd did not return one JSON line'
+    check_report_rows "$omd_config" <"$omd_fixture/stdout" >"$omd_fixture/check.tsv"
+    assert_file_contains "$omd_fixture/check.tsv" $'config.selection\tconfig\tuser\tok\t'
+    [[ -z "$(ls -A "$TMPDIR")" ]] || fail_test 'Clean JSON check left temporary files'
+    for setup_probe in script-env config-path; do
+      OMD_TEST_CHEZMOI_FAIL="$setup_probe" omd_expect 1 --config "$omd_config" check --format json
+      [[ ! -s "$omd_fixture/stdout" ]] || fail_test 'Failed JSON setup wrote to stdout'
+      assert_file_contains "$omd_fixture/stderr" "fixture chezmoi $setup_probe failed"
+      if [[ "$setup_probe" == config-path ]]; then
+        assert_file_not_contains "$omd_fixture/stderr" 'fixture chezmoi notice'
+      fi
+      [[ -z "$(ls -A "$TMPDIR")" ]] || fail_test 'Failed JSON setup left temporary files'
+    done
+  )
 
   parity_source="$omd_fixture/check fixture"
   mkdir -p "$parity_source/.chezmoitemplates" "$parity_source/bootstrap/scripts" "$parity_source/bootstrap/manifests" \
