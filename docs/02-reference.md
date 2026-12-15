@@ -330,15 +330,24 @@ U+FFFD. A repair command with invalid UTF-8 becomes `null`, with a manual
 instruction in `detail`. PowerShell supplies UTF-16 strings, and its JSON
 serializer uses ASCII escapes for Unicode.
 
-JSON mode writes exactly one JSON document to stdout and sends diagnostics
-to stderr. It exits `0` when the report contains no `error` records and
-`1` when any record is an error. A usage error exits `2` with empty stdout.
-If the checker cannot produce a valid report, it exits `1`, explains the
-failure on stderr, and leaves stdout empty. Validate the report and its
-exit code before using the findings.
+The same stream contract applies to `omd check --format json` and direct
+checker invocations in JSON mode. Each report is one UTF-8 JSON line.
 
-If an eligible launcher is missing, copy the repair command printed by the
-checker. It includes the manifest path and the effective desktop choice.
+| Outcome | Exit | stdout | stderr |
+| --- | --- | --- | --- |
+| Clean pass | `0` | One report with only `ok` and `skip` findings | Empty (0 bytes) |
+| Pass with warnings | `0` | One report with at least one `warn` and no `error` findings | Warnings and their diagnostic details |
+| Completed with check errors | `1` | One report with at least one `error` finding | Warnings, missing-item and error diagnostics, failure details, and the failure summary |
+| Fatal failure before a report | `1` | Empty (0 bytes) | Fatal diagnostic |
+| Usage error | `2` | Empty (0 bytes) | Usage diagnostic |
+
+Run `omd check` in text mode for the full progress transcript. Capture the
+JSON-mode streams separately. Validate the report and its exit code before
+using the findings.
+
+If an eligible launcher is missing, rerun `omd check` in text mode with the
+same configuration to get the installer command. The command includes the
+manifest path and the effective desktop choice.
 The Unix signature is `bash bootstrap/scripts/install-agent-clis.sh <manifest> <true|false>`.
 The Windows signature is `& '<helper>' -ManifestPath '<manifest>' -IncludeDesktop:$true`
 or the same command with `-IncludeDesktop:$false`. Here `<helper>` is the

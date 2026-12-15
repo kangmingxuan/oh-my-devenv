@@ -156,19 +156,24 @@ function Install-AgentCli {
 }
 
 function Get-AgentCliVersion {
-    param([Parameter(Mandatory)][string]$Launcher)
+    param([Parameter(Mandatory)][string]$Launcher, [switch]$SuppressSuccessStderr)
 
     $result = Invoke-NativeCommand -Executable $Launcher -Arguments '--version' -CloseStandardInput -AllowFailure
     if ($result.ExitCode -ne 0) {
         throw (ConvertTo-NativeCommandException -Message "'$Launcher --version' failed with exit $($result.ExitCode). Repair that copy with its installer." -Result $result)
     }
-    if ($result.Stderr) { Write-LogStderr -Message $result.Stderr.TrimEnd("`r`n") }
+    if (-not $SuppressSuccessStderr -and $result.Stderr) { Write-LogStderr -Message $result.Stderr.TrimEnd("`r`n") }
     $result.Stdout.TrimEnd("`r`n")
 }
 
 function Confirm-AgentCli {
     [CmdletBinding(PositionalBinding = $false)]
-    param([Parameter(Mandatory)][string]$ManifestPath, [switch]$IncludeDesktop, [scriptblock]$OnFinding)
+    param(
+        [Parameter(Mandatory)][string]$ManifestPath,
+        [switch]$IncludeDesktop,
+        [switch]$SuppressSuccessStderr,
+        [scriptblock]$OnFinding
+    )
 
     if (-not $PSBoundParameters.ContainsKey('IncludeDesktop')) { throw 'Specify -IncludeDesktop:$true or -IncludeDesktop:$false.' }
     $rows = @(Read-AgentManifest -Path $ManifestPath)
@@ -184,7 +189,7 @@ function Confirm-AgentCli {
             throw "Agent CLI '$($row.Name)' was not found on Path."
         }
         try {
-            Write-LogOk -Name $row.Name -Detail (Get-AgentCliVersion -Launcher $launcher)
+            Write-LogOk -Name $row.Name -Detail (Get-AgentCliVersion -Launcher $launcher -SuppressSuccessStderr:$SuppressSuccessStderr)
         } catch {
             if ($OnFinding) { & $OnFinding 'error' "Agent CLI $($row.Name): version probe failed. Repair the selected launcher." }
             throw

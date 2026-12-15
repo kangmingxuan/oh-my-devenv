@@ -38,6 +38,23 @@ Describe 'Agent CLI helpers' {
         Mock Invoke-AgentInstaller {}
     }
 
+    It 'replays successful version stderr in text mode and drops it in JSON mode' {
+        Mock Invoke-NativeCommand { @{ ExitCode = 0; Stdout = "fixture 1.0`r`n"; Stderr = "fixture notice`r`n" } }
+        Mock Write-LogStderr {}
+        Get-AgentCliVersion -Launcher 'fixture-agent' | Should -BeExactly 'fixture 1.0'
+        Should -Invoke Write-LogStderr -Times 1 -Exactly -ParameterFilter { $Message -ceq 'fixture notice' }
+        Get-AgentCliVersion -Launcher 'fixture-agent' -SuppressSuccessStderr | Should -BeExactly 'fixture 1.0'
+        Should -Invoke Write-LogStderr -Times 1 -Exactly
+    }
+
+    It 'preserves version failure details in both modes' {
+        Mock Invoke-NativeCommand { @{ ExitCode = 29; Stdout = ''; Stderr = "fixture failure`r`n" } }
+        foreach ($suppress in $false, $true) {
+            { Get-AgentCliVersion -Launcher 'fixture-agent' -SuppressSuccessStderr:$suppress } |
+                Should -Throw '*exit 29*fixture failure*'
+        }
+    }
+
     It 'validates <Kind> before installing any row' -ForEach @(
         @{ Kind = 'an extra column'; Row = "other`thttps://installer.invalid/a`thttps://installer.invalid/b`tdesktop`textra" }
         @{ Kind = 'a partial row'; Row = "other`thttps://installer.invalid/a`thttps://installer.invalid/b" }

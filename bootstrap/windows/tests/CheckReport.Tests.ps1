@@ -193,7 +193,11 @@ function Confirm-ManagedProfile {
     $true
 }
 function Test-SshConfigRead { $true }
-function Invoke-GlobalMise { @{ Stdout = 'mise fixture' } }
+function Invoke-GlobalMise {
+    param($Arguments)
+    if ($Arguments[0] -ceq '--version') { [IO.File]::WriteAllText($env:CHECK_FIXTURE_MISE_VERSION, 'probed') }
+    @{ Stdout = 'mise fixture' }
+}
 function Invoke-NativeCommand {
     param($Executable, $Arguments)
     if ($Arguments[0] -ceq 'execute-template') { return @{ Stdout = $env:CHECK_FIXTURE_CONFIG } }
@@ -223,6 +227,7 @@ function Invoke-NativeCommand {
             $folderTarget = [IO.Directory]::CreateDirectory((Join-Path $fixtureRoot 'directory-target')).FullName
             $null = [IO.Directory]::CreateSymbolicLink((Join-Path $linkDirectory 'directory.env'), $folderTarget)
             $exportLog = Join-Path $fixtureRoot 'winget.log'
+            $miseVersionProbe = Join-Path $fixtureRoot 'mise-version-probe'
             $pwsh = Join-Path $PSHOME 'pwsh.exe'
 
             function Invoke-CheckFixture {
@@ -241,34 +246,52 @@ function Invoke-NativeCommand {
                     CHECK_FIXTURE_CASE = $Case; CHECK_FIXTURE_HOME = $fixtureHome; NO_COLOR = '1'
                     CHECK_FIXTURE_CONFIG = $fixtureConfig; CHECK_FIXTURE_WINGET_MANIFEST = $systemManifest
                     CHECK_FIXTURE_WINGET_LOG = $exportLog
+                    CHECK_FIXTURE_MISE_VERSION = $miseVersionProbe
                 }
             }
         }
 
-        It 'keeps text output by default and returns one JSON report for healthy and warning cases' {
+        It 'keeps the text progress and success summary by default' {
             $text = Invoke-CheckFixture -Case healthy -Format ''
             $text.ExitCode | Should -Be 0 -Because $text.Stderr
             $text.Stdout | Should -Match 'All checks passed\.'
-            foreach ($case in 'healthy', 'warn', 'managed-path', 'clean-link') {
-                $result = Invoke-CheckFixture -Case $case
-                $result.ExitCode | Should -Be 0 -Because $result.Stderr
-                $result.Stderr | Should -Match 'All checks passed\.'
-                $result.Stdout | Should -Not -Match 'All checks passed\.'
-                ($result.Stdout + $result.Stderr) | Should -Not -Match '<fixture-value>|<comment-canary>'
-                $report = Read-CheckReport -Document $result.Stdout -Catalog $catalog -ExitCode $result.ExitCode -Required @(
-                    'config.selection', 'shell.profile', 'shell.completion-probe', 'system.version'
-                )
-                $overlay = $report.checks | Where-Object id -CEQ overlay.audit
-                $status = switch ($case) { 'warn' { 'warn' } 'clean-link' { 'ok' } default { 'skip' } }
-                $overlay.status | Should -BeExactly $status
-                if ($status -ceq 'warn') { $result.Stderr | Should -Match '\[warn\] overlay fixture:.* on line 2\.' }
-            }
+        }
+
+        It 'returns a clean JSON line and zero stderr bytes for <Case>' -ForEach @(
+            @{ Case = 'healthy'; OverlayStatus = 'skip' }
+            @{ Case = 'managed-path'; OverlayStatus = 'skip' }
+            @{ Case = 'clean-link'; OverlayStatus = 'ok' }
+        ) {
+            [IO.File]::Delete($miseVersionProbe)
+            $result = Invoke-CheckFixture -Case $Case
+            $result.ExitCode | Should -Be 0 -Because $result.Stderr
+            $result.Stderr | Should -BeExactly ''
+            $result.Stdout | Should -Match '\A[^\r\n]+\r?\n\z'
+            $report = Read-CheckReport -Document $result.Stdout -Catalog $catalog -ExitCode $result.ExitCode -Required @(
+                'config.selection', 'shell.profile', 'shell.completion-probe', 'system.version'
+            )
+            ($report.checks | Where-Object id -CEQ overlay.audit).status | Should -BeExactly $OverlayStatus
+            @($report.checks | Where-Object status -CNotIn 'ok', 'skip').Count | Should -Be 0
+            $miseVersionProbe | Should -Exist
+        }
+
+        It 'reports a warning with only its diagnostic and no private values' {
+            $result = Invoke-CheckFixture -Case warn
+            $result.ExitCode | Should -Be 0 -Because $result.Stderr
+            $result.Stdout | Should -Match '\A[^\r\n]+\r?\n\z'
+            $report = Read-CheckReport -Document $result.Stdout -Catalog $catalog -ExitCode 0
+            ($report.checks | Where-Object id -CEQ overlay.audit).status | Should -BeExactly 'warn'
+            $result.Stderr | Should -Match '\A  \[warn\] overlay fixture:[^\r\n]* on line 2\.\r?\n\z'
+            ($result.Stdout + $result.Stderr) | Should -Not -Match '<fixture-value>|<comment-canary>'
         }
 
         It 'reports a missing managed file before resolving profile and registry inputs' {
             $result = Invoke-CheckFixture -Case error
             $result.ExitCode | Should -Be 1
             $result.Stderr | Should -Match 'Missing managed file'
+            $result.Stderr | Should -Match '\[failed\] Checks failed\.'
+            $result.Stderr | Should -Not -Match '==>|\[(ok|info|skip|next|done)\]|All checks passed\.'
+            $result.Stdout | Should -Match '\A[^\r\n]+\r?\n\z'
             $report = Read-CheckReport -Document $result.Stdout -Catalog $catalog -ExitCode $result.ExitCode
             $finding = $report.checks | Where-Object status -CEQ error
             $finding.id | Should -BeExactly 'managed.files'
