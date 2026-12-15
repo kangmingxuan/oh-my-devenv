@@ -32,7 +32,7 @@
 
 <table>
   <tr>
-    <td width="50%" valign="top"><strong>一条命令</strong><br><code>chezmoi init --apply</code> 通过有序 hook 安装每一层。首次 apply 最后会运行环境检查。重复运行是安全的。</td>
+    <td width="50%" valign="top"><strong>一条命令</strong><br><code>chezmoi init --apply</code> 通过有序 hook 安装每一层。首次 apply 最后会运行环境检查。运行 <code>chezmoi apply</code> 可重新应用已保存的配置。</td>
     <td width="50%" valign="top"><strong>一份来源，覆盖受支持的平台</strong><br>macOS（Intel 和 Apple Silicon）、Ubuntu / Debian 与 Arch Linux 共用一套模板化基线。原生 Windows 有自己的 hook。</td>
   </tr>
   <tr>
@@ -203,8 +203,8 @@ chezmoi 先渲染 dotfiles，再运行有序 hook。hook 从 `bootstrap/manifest
 
 | 任务 | 命令 |
 | --- | --- |
-| 拉取最新源码，刷新已保存的选项并重新应用 | `omd update` |
-| 升级现有安装以获取 `omd` | `chezmoi update --init`。[升级说明](docs/03-maintenance.md#release--rollout) |
+| 拉取最新源码，使用已保存的配置应用更改 | `omd update` |
+| 升级现有安装以获取 `omd` | `chezmoi update`。[升级与恢复步骤](docs/03-maintenance.md#release--rollout) |
 | 编辑本地源码后重新应用 | `chezmoi apply` |
 | 检查环境，不应用配置也不安装工具 | `omd check` |
 | 查看源码、配置、目标目录和首次备份路径 | `omd where` |

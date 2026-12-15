@@ -32,7 +32,7 @@
 
 <table>
   <tr>
-    <td width="50%" valign="top"><strong>One command</strong><br><code>chezmoi init --apply</code> installs every layer through ordered hooks. The first apply ends with an environment check. Re-running is safe.</td>
+    <td width="50%" valign="top"><strong>One command</strong><br><code>chezmoi init --apply</code> installs every layer through ordered hooks. The first apply ends with an environment check. Run <code>chezmoi apply</code> to reapply your saved configuration.</td>
     <td width="50%" valign="top"><strong>One source for supported platforms</strong><br>macOS (Intel and Apple Silicon), Ubuntu / Debian, and Arch Linux share one templated baseline. Native Windows has its own hooks.</td>
   </tr>
   <tr>
@@ -255,8 +255,8 @@ mise configuration. The final check runs on every apply. The
 
 | Task | Command |
 | --- | --- |
-| Pull the latest source, refresh saved choices, and reapply | `omd update` |
-| Upgrade an existing installation to get `omd` | `chezmoi update --init`. [Upgrade details](docs/03-maintenance.md#release--rollout) |
+| Pull the latest source and apply it with the saved configuration | `omd update` |
+| Upgrade an existing installation to get `omd` | `chezmoi update`. [Upgrade and recovery steps](docs/03-maintenance.md#release--rollout) |
 | Reapply after you edit the local source | `chezmoi apply` |
 | Check the environment without applying configuration or installing tools | `omd check` |
 | Find the source, configuration, destination, and first-run backups | `omd where` |

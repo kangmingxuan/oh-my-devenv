@@ -1,6 +1,62 @@
 # shellcheck shell=bash
 
 smoke_phase "Testing the Unix omd launcher and dispatcher..."
+test_omd_update_config() (
+  fixture="$tmp_dir/omd update"
+  publisher="$fixture/publisher"
+  upstream="$fixture/upstream.git"
+  checkout="$fixture/checkout"
+  config="$fixture/selected.toml"
+  update_home="$fixture/home"
+  update_env() {
+    env HOME="$update_home" XDG_CONFIG_HOME="$update_home/.config" XDG_DATA_HOME="$update_home/.local/share" \
+      XDG_STATE_HOME="$update_home/.local/state" XDG_CACHE_HOME="$update_home/.cache" "$@"
+  }
+  export GIT_ALLOW_PROTOCOL=file
+  CHEZMOI_EXECUTABLE="$(command -v chezmoi)"
+  export CHEZMOI_EXECUTABLE
+
+  mkdir -p "$update_home/.local/bin" "$update_home/.local/share/oh-my-devenv" "$publisher/bootstrap"
+  cp -R "$repo_root"/{.chezmoi.toml.tmpl,.chezmoiignore,.chezmoitemplates,dot_local} "$publisher/"
+  cp -R "$repo_root"/bootstrap/{scripts,manifests} "$publisher/bootstrap/"
+  inventory="$publisher/bootstrap/manifests/stacks.txt"
+  printf 'first\tInstall first stack\n' >"$inventory"
+  printf 'before\n' >"$publisher/dot_update-probe"
+  git init --quiet -b fixture "$publisher"
+  git -C "$publisher" add .
+  git -C "$publisher" -c user.name=Fixture -c user.email=test@example.invalid commit -qm initial
+  git clone --quiet --bare "$publisher" "$upstream"
+  git clone --quiet "$upstream" "$checkout"
+
+  update_env chezmoi --source="$checkout" --config="$config" init --no-tty \
+    --promptString 'Git author name=Fixture,Git author email address=test@example.invalid' \
+    --promptBool 'Install desktop baseline=false,Install first stack=false'
+  {
+    printf 'sourceDir = "%s"\nexclude = ["scripts"]\n' "$checkout"
+    cat "$config"
+    printf '\n[scriptEnv]\nXDG_STATE_HOME = "%s/custom state"\n' "$fixture"
+  } >"$fixture/expected.toml"
+  cp "$fixture/expected.toml" "$config"
+  launcher="$update_home/.local/bin/omd"
+  update_env chezmoi --config="$config" apply --exclude=scripts "$launcher" "$update_home/.local/share/oh-my-devenv/xdg.sh"
+  update_env "$launcher" --config "$config" update
+  cmp "$fixture/expected.toml" "$config" || fail_test 'omd update changed the selected config'
+  update_env "$launcher" --config "$config" where >"$fixture/where"
+  assert_file_contains "$fixture/where" "backup_root: $fixture/custom state/chezmoi-first-run-backup"
+  cmp "$publisher/dot_update-probe" "$update_home/.update-probe"
+
+  printf 'second\tInstall second stack\n' >>"$inventory"
+  printf 'after\n' >"$publisher/dot_update-probe"
+  git -C "$publisher" -c user.name=Fixture -c user.email=test@example.invalid commit -qam 'require second stack'
+  git -C "$upstream" fetch --quiet "$publisher" fixture:fixture
+  expect_failure "$fixture/error" update_env "$launcher" --config "$config" update
+  assert_file_contains "$fixture/error" 'requires a boolean stacks.second'
+  cmp "$publisher/dot_update-probe" "$checkout/dot_update-probe"
+  cmp "$fixture/expected.toml" "$config"
+  [[ "$(cat "$update_home/.update-probe")" == before ]] || fail_test 'guard changed the managed target'
+)
+test_omd_update_config
+
 test_omd() (
   omd_fixture="$tmp_dir/omd fixture"
   omd_source="$omd_fixture/source checkout"
@@ -191,7 +247,7 @@ STUB
   omd_expect 17 --config="$omd_config" update
   assert_file_contains "$omd_fixture/stdout" "Updating $omd_branch from origin/$omd_branch"
   omd_git_root="$(cd "$omd_source" && pwd -P)"
-  [[ "$(cat "$omd_calls")" == "--config=$omd_config"$'\n'"--source=$omd_git_root"$'\nupdate\n--init' ]] \
+  [[ "$(cat "$omd_calls")" == "--config=$omd_config"$'\n'"--source=$omd_git_root"$'\nupdate' ]] \
     || fail_test 'omd update did not delegate once with the bound source and config'
   cp "$repo_root/.chezmoiignore" "$omd_source/"
   cp "$repo_root/bootstrap/scripts/local-overlays.sh" "$omd_source/bootstrap/scripts/"

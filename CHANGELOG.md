@@ -7,6 +7,17 @@ versioning and release policy lives in
 
 ## [Unreleased]
 
+### Changed
+
+- **Behavior change.** `omd update` now pulls and applies with the saved
+  chezmoi config on Unix and Windows. It preserves hand-written settings.
+  A missing or invalid required boolean makes the command exit nonzero after
+  the pull and before hooks or managed writes. Automation must handle that
+  exit and follow the [recovery steps](docs/03-maintenance.md#release--rollout).
+  For the first upgrade to this version, run plain `chezmoi update` once with
+  the same source and config. The old dispatcher still passes `--init` and
+  can discard local settings while fetching this change.
+
 ## [0.17.0] - 2026-12-14
 
 ### Added

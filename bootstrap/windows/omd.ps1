@@ -550,7 +550,7 @@ try {
             Update-HookPath -Managed
             Get-OmdUpdateBranch
             $chezmoi = Get-PathApplication -Name chezmoi
-            & $chezmoi.Source @configOption "--source=$root" update --init
+            & $chezmoi.Source @configOption "--source=$root" update
             exit $LASTEXITCODE
         }
         'doctor' {

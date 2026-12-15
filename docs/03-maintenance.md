@@ -91,17 +91,35 @@ A reviewable change is ready to merge when all of the following hold:
 
 ## Release / Rollout
 
-Run `chezmoi update --init` once when upgrading from v0.8.0 or earlier to
-v0.9.0 or later. It keeps existing stack choices and asks
-`Install AI agent CLI stack` with yes as the default. Upgrades from v0.6.0 or
-earlier also get the missing toolchain prompts.
+Check the [release notes](../CHANGELOG.md) for first-upgrade instructions.
+For routine updates, use `omd update` to pull and apply with the saved config.
+If the installation lacks `omd`, use `chezmoi update`. Keep the same source
+and config for the update and each recovery command. For nondefault paths, pass
+`--source <checkout> --config <path>` before the chezmoi subcommand.
 
-A plain `chezmoi update` pulls the source and stops before managed writes and
-hooks if a current stack key or `desktopBaseline` is missing or is not a boolean.
-The guard also stops `chezmoi managed`. Run `chezmoi init` followed by
-`chezmoi apply` to recover. The active config requires a boolean under
-`[data.stacks]` for every entry in
-[`bootstrap/manifests/stacks.txt`](../bootstrap/manifests/stacks.txt).
+After the pull, a changed config template can produce a warning. If apply
+succeeds, check the release notes for settings that need a manual update.
+If a required boolean is missing or invalid, apply stops before hooks or
+managed writes. The guard also stops `chezmoi managed`. Upgrades from v0.8.0
+or earlier can need the agent stack choice. Upgrades from v0.6.0 or earlier
+can also need toolchain choices.
+
+1. Run `chezmoi edit-config`. Set the reported key to the boolean `true` or
+   `false`. In TOML, put `desktopBaseline` under `[data]` and the stack
+   choices under `[data.stacks]`. Each entry in the
+   [stack manifest](../bootstrap/manifests/stacks.txt) requires a choice.
+2. Run `chezmoi apply` with the corrected config.
+
+To regenerate the config from the current template, use these steps instead.
+
+1. Save a private copy of the selected config outside the source checkout.
+2. Run `chezmoi init` as a separate command. Answer any new prompts.
+3. Compare the generated config with the private copy. Keep the required
+   choices and restore your hand-written settings, including top-level
+   `sourceDir`, `[scriptEnv]`, and any other custom tables.
+4. Run `chezmoi apply`. Use `omd where` (or `omd --config <path> where`)
+   to verify the selected source, config, and first-run backup root.
+
 If the same validation error stops managed-file enumeration, both uninstallers
 warn and enumerate targets using the current repository inventory. They leave
 the saved config in place and print the commands to restore the baseline.

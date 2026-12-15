@@ -427,7 +427,7 @@ exit 17
             $clean.ExitCode | Should -Be 17 -Because $clean.Stderr
             $clean.Stdout | Should -Match ('Updating ' + [regex]::Escape("$branch from origin/$branch"))
             $arguments = [IO.File]::ReadAllText($log).TrimEnd().Replace('"', '').Replace([Environment]::NewLine, ' ')
-            $arguments | Should -BeExactly "--config=$config --source=$checkout update --init"
+            $arguments | Should -BeExactly "--config=$config --source=$checkout update"
         } finally {
             [IO.File]::WriteAllBytes($readme, $original)
             [IO.File]::Delete($stub)
