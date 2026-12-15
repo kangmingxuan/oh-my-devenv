@@ -111,19 +111,20 @@ Describe 'Windows check report' {
             $fixtureEnvironment = [IO.Directory]::CreateDirectory((Join-Path $fixtureRoot 'dot_config/oh-my-devenv/powershell')).FullName
             $fixtureHome = [IO.Directory]::CreateDirectory((Join-Path $fixtureRoot 'destination')).FullName
             $checker = Join-Path $fixtureWindows 'check.ps1'
-            foreach ($file in 'check.ps1', 'check-report.ps1', 'common.ps1', 'system-packages.ps1') {
+            foreach ($file in 'check.ps1', 'check-report.ps1', 'common.ps1', 'local-overlays.ps1', 'system-packages.ps1') {
                 [IO.File]::Copy((Join-Path $helpers $file), (Join-Path $fixtureWindows $file))
             }
+            [IO.File]::Copy((Join-Path $helpers 'bootstrap-env.ps1'), (Join-Path $fixtureWindows 'bootstrap-env-fixture.ps1'))
             [IO.File]::Copy($manifest, (Join-Path $fixtureManifests 'checks.tsv'))
-            [IO.File]::Copy((Join-Path $source 'dot_config/oh-my-devenv/powershell/environment.ps1'),
-                (Join-Path $fixtureEnvironment 'environment.ps1'))
+            foreach ($file in 'environment.ps1', 'overlay-audit.ps1') {
+                [IO.File]::Copy((Join-Path $source "dot_config/oh-my-devenv/powershell/$file"),
+                    (Join-Path $fixtureEnvironment $file))
+            }
             foreach ($file in 'backup.ps1', 'profile.ps1', 'desktop.ps1', 'git-version.ps1',
                 'user-path.ps1', 'mise.ps1', 'check-user-path.ps1', 'ecosystem.ps1', 'completions.ps1') {
                 [IO.File]::WriteAllText((Join-Path $fixtureWindows $file), '')
             }
-            foreach ($file in 'init-cache.ps1', 'overlay-audit.ps1') {
-                [IO.File]::WriteAllText((Join-Path $fixtureEnvironment $file), '')
-            }
+            [IO.File]::WriteAllText((Join-Path $fixtureEnvironment 'init-cache.ps1'), '')
             $packageFixture = @{ Sources = @(@{
                 SourceDetails = @{
                     Name = 'winget'; Type = 'Microsoft.PreIndexed.Package'; Identifier = 'Microsoft.Winget.Source_8wekyb3d8bbwe'
@@ -137,17 +138,20 @@ Describe 'Windows check report' {
             $packageFixture.Sources[0].Packages[0].PackageIdentifier = 'Example.Desktop'
             [IO.File]::WriteAllText((Join-Path $desktopDirectory 'winget-packages.json'), (ConvertTo-Json -InputObject $packageFixture -Depth 6))
             [IO.File]::WriteAllText((Join-Path $fixtureWindows 'bootstrap-env.ps1'), @'
-function Get-BootstrapEnvironment {}
+. (Join-Path $PSScriptRoot 'bootstrap-env-fixture.ps1')
 function Read-LocalOverlay {
-    if ($env:CHECK_FIXTURE_CASE -ceq 'warn') {
-        @{ Id = 'fixture'; Location = 'fixture.env'; Match = 'exact'; Platform = 'windows'; Sensitivity = 'standard' }
-    } elseif ($env:CHECK_FIXTURE_CASE -ceq 'glob') {
-        @{ Id = 'fixture'; Location = '*.hook'; Match = 'glob'; Platform = 'windows'; Sensitivity = 'standard' }
+    if ($env:CHECK_FIXTURE_CASE -cne 'missing-bootstrap') {
+        @{ Id = 'bootstrap_env'; Location = '$HOME/bootstrap-data/bootstrap.env'; Match = 'exact'; Platform = 'both'; Sensitivity = 'standard' }
+    }
+    switch -CaseSensitive ($env:CHECK_FIXTURE_CASE) {
+        'warn' { @{ Id = 'fixture'; Location = '$HOME/fixture.env'; Match = 'exact'; Platform = 'windows'; Sensitivity = 'standard' } }
+        'glob' { @{ Id = 'fixture'; Location = '$HOME/*.hook'; Match = 'glob'; Platform = 'windows'; Sensitivity = 'standard' } }
+        'clean-link' { @{ Id = 'clean'; Location = '$HOME/clean.env'; Match = 'exact'; Platform = 'windows'; Sensitivity = 'standard' } }
+        'dangling-link' { @{ Id = 'fixture'; Location = '$HOME/dangling.env'; Match = 'exact'; Platform = 'windows'; Sensitivity = 'standard' } }
+        'directory-link' { @{ Id = 'fixture'; Location = '$HOME/links/*.env'; Match = 'glob'; Platform = 'windows'; Sensitivity = 'standard' } }
+        'secret-link' { @{ Id = 'fixture'; Location = '$HOME/secret.env'; Match = 'exact'; Platform = 'windows'; Sensitivity = 'secret' } }
     }
 }
-function Expand-LocalOverlayLocation { param($Location) $Location }
-function Get-OverlayFileAudit { @{ BroadGrant = $null } }
-function Test-LocalOverlayPlaceholderLine { param($Line) $Line.Contains('<fixture-value>') }
 function Get-CompletionLocalData { param($Destination) $Destination }
 function Get-OwnedInitCacheFile {
     if ($env:CHECK_FIXTURE_CASE -ceq 'cache-conflict') { throw 'Unsafe fixture cache path: private sentinel' }
@@ -163,7 +167,10 @@ function Get-PathApplication {
     }
     @{ Source = $Name }
 }
-function Get-FileAttribute { param($Path) [IO.File]::GetAttributes($Path) }
+function Get-FileAttribute {
+    param([string]$Path)
+    try { [IO.File]::GetAttributes($Path) } catch [IO.FileNotFoundException], [IO.DirectoryNotFoundException] { $null }
+}
 function Assert-EnabledStack {}
 function Confirm-GitVersion { 'git version fixture' }
 function Resolve-RegularFile {
@@ -201,10 +208,20 @@ function Invoke-NativeCommand {
 '@)
             $fixtureConfig = Join-Path $fixtureRoot 'config.json'
             [IO.File]::WriteAllText($fixtureConfig, '{}')
-            [IO.File]::WriteAllText((Join-Path $fixtureHome 'fixture.env'), 'FIXTURE=<fixture-value>')
+            $warningTarget = Join-Path $fixtureRoot 'warning-target'
+            [IO.File]::WriteAllLines($warningTarget, @('# <comment-canary>', 'FIXTURE=<fixture-value>'))
+            $null = [IO.File]::CreateSymbolicLink((Join-Path $fixtureHome 'fixture.env'), $warningTarget)
             foreach ($member in 'first hook.hook', 'first%20hook.hook') {
-                [IO.File]::WriteAllLines((Join-Path $fixtureHome $member), @('# fixture', 'FIXTURE=<fixture-value>'))
+                $null = [IO.File]::CreateSymbolicLink((Join-Path $fixtureHome $member), $warningTarget)
             }
+            $cleanTarget = Join-Path $fixtureRoot 'clean-target'
+            [IO.File]::WriteAllText($cleanTarget, 'FIXTURE=value')
+            $null = [IO.File]::CreateSymbolicLink((Join-Path $fixtureHome 'clean.env'), $cleanTarget)
+            $null = [IO.File]::CreateSymbolicLink((Join-Path $fixtureHome 'dangling.env'), (Join-Path $fixtureRoot 'missing-target'))
+            $null = [IO.File]::CreateSymbolicLink((Join-Path $fixtureHome 'secret.env'), $cleanTarget)
+            $linkDirectory = [IO.Directory]::CreateDirectory((Join-Path $fixtureHome 'links')).FullName
+            $folderTarget = [IO.Directory]::CreateDirectory((Join-Path $fixtureRoot 'directory-target')).FullName
+            $null = [IO.Directory]::CreateSymbolicLink((Join-Path $linkDirectory 'directory.env'), $folderTarget)
             $exportLog = Join-Path $fixtureRoot 'winget.log'
             $pwsh = Join-Path $PSHOME 'pwsh.exe'
 
@@ -232,16 +249,19 @@ function Invoke-NativeCommand {
             $text = Invoke-CheckFixture -Case healthy -Format ''
             $text.ExitCode | Should -Be 0 -Because $text.Stderr
             $text.Stdout | Should -Match 'All checks passed\.'
-            foreach ($case in 'healthy', 'warn', 'managed-path') {
+            foreach ($case in 'healthy', 'warn', 'managed-path', 'clean-link') {
                 $result = Invoke-CheckFixture -Case $case
                 $result.ExitCode | Should -Be 0 -Because $result.Stderr
                 $result.Stderr | Should -Match 'All checks passed\.'
-                $result.Stdout | Should -Not -Match 'All checks passed\.|<fixture-value>'
+                $result.Stdout | Should -Not -Match 'All checks passed\.'
+                ($result.Stdout + $result.Stderr) | Should -Not -Match '<fixture-value>|<comment-canary>'
                 $report = Read-CheckReport -Document $result.Stdout -Catalog $catalog -ExitCode $result.ExitCode -Required @(
                     'config.selection', 'shell.profile', 'shell.completion-probe', 'system.version'
                 )
                 $overlay = $report.checks | Where-Object id -CEQ overlay.audit
-                $overlay.status | Should -BeExactly $(if ($case -ceq 'warn') { 'warn' } else { 'skip' })
+                $status = switch ($case) { 'warn' { 'warn' } 'clean-link' { 'ok' } default { 'skip' } }
+                $overlay.status | Should -BeExactly $status
+                if ($status -ceq 'warn') { $result.Stderr | Should -Match '\[warn\] overlay fixture:.* on line 2\.' }
             }
         }
 
@@ -254,6 +274,28 @@ function Invoke-NativeCommand {
             $finding.id | Should -BeExactly 'managed.files'
             $finding.detail | Should -Match '\.gitconfig'
             $finding.repair | Should -Match '^chezmoi apply '
+        }
+
+        It 'stops at an unsafe synthetic <Case> overlay and reports an overlay error' -ForEach @(
+            @{ Case = 'dangling-link'; Leaf = 'dangling.env'; Subject = 'overlay fixture' }
+            @{ Case = 'directory-link'; Leaf = 'links/directory.env'; Subject = 'overlay fixture/directory.env' }
+            @{ Case = 'secret-link'; Leaf = 'secret.env'; Subject = 'overlay fixture' }
+        ) {
+            $path = [IO.Path]::GetFullPath((Join-Path $fixtureHome $Leaf))
+            $result = Invoke-CheckFixture -Case $Case
+            $result.ExitCode | Should -Be 1
+            $result.Stderr | Should -Match ([regex]::Escape("[error] Expected a regular file at '$path'."))
+            $report = Read-CheckReport -Document $result.Stdout -Catalog $catalog -ExitCode 1 -RequiredError overlay.audit
+            @($report.checks).Count | Should -Be 1
+            $report.checks[0].detail | Should -BeExactly "$($Subject): check failed. See diagnostics."
+        }
+
+        It 'requires the bootstrap_env inventory entry even when no overlays exist' {
+            $result = Invoke-CheckFixture -Case missing-bootstrap
+            $result.ExitCode | Should -Be 1
+            $result.Stderr | Should -Match 'must define bootstrap_env as an exact Windows overlay'
+            $report = Read-CheckReport -Document $result.Stdout -Catalog $catalog -ExitCode 1 -RequiredError overlay.audit
+            @($report.checks).Count | Should -Be 1
         }
 
         It 'leaves stdout empty on usage and unavailable configuration' {
@@ -283,7 +325,7 @@ function Invoke-NativeCommand {
             $warnings.Count | Should -Be 2
             $warnings.detail | Should -Contain 'overlay fixture/first%20hook.hook: unresolved placeholder on line 2.'
             $warnings.detail | Should -Contain 'overlay fixture/first%2520hook.hook: unresolved placeholder on line 2.'
-            $result.Stdout | Should -Not -Match 'fixture-value'
+            ($result.Stdout + $result.Stderr) | Should -Not -Match 'fixture-value|comment-canary'
         }
 
         It 'reports a missing desktop registration under its own ID after one export' {

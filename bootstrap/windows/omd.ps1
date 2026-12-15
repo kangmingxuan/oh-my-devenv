@@ -110,23 +110,26 @@ function Get-OmdOverlayState {
     param([hashtable]$Overlay, [string]$RelativePath, [string]$Target)
 
     try {
-        $null = @(Get-OmdOverlayParent -RelativePath $RelativePath)
-        if ($Overlay.Match -ceq 'exact') {
-            $audit = Get-OverlayFileAudit -Path $Target -Secrets:($Overlay.Sensitivity -ceq 'secret')
-            if ($null -eq $audit) { return 'absent' }
-            if ($audit.BroadGrant) { return 'unsafe' }
-            return 'present'
+        if (-not (Test-LocalOverlayParent -Destination $HOME -RelativePath $RelativePath)) { return 'absent' }
+        $allowSymlink = Test-LocalOverlayAllowsSymlink -Id $Overlay.Id -Sensitivity $Overlay.Sensitivity
+        $isSecrets = $Overlay.Sensitivity -ceq 'secret'
+        $isExact = $Overlay.Match -ceq 'exact'
+        $entries = @($Target)
+        if (-not $isExact) {
+            $parent = [IO.Path]::GetDirectoryName($Target)
+            if (-not [IO.Directory]::Exists($parent)) { return 'absent' }
+            $pattern = [IO.Path]::GetFileName($Target)
+            $entries = [IO.Directory]::EnumerateFileSystemEntries($parent)
         }
-        $parent = [IO.Path]::GetDirectoryName($Target)
-        if (-not [IO.Directory]::Exists($parent)) { return 'absent' }
-        $pattern = [IO.Path]::GetFileName($Target)
         $count = 0
-        foreach ($entry in [IO.Directory]::EnumerateFileSystemEntries($parent)) {
-            if ([IO.Path]::GetFileName($entry) -like $pattern) {
-                $audit = Get-OverlayFileAudit -Path $entry -Secrets:($Overlay.Sensitivity -ceq 'secret')
-                if ($audit.BroadGrant) { return 'unsafe' }
-                $count++
-            }
+        foreach ($entry in $entries) {
+            if (-not $isExact -and [IO.Path]::GetFileName($entry) -notlike $pattern) { continue }
+            $audit = Get-OverlayFileAudit -Path $entry -Secrets:$isSecrets -AllowSymlink:$allowSymlink
+            if ($null -eq $audit) { continue }
+            if ($audit.BroadGrant) { return 'unsafe' }
+            [IO.File]::OpenRead($entry).Dispose()
+            if ($isExact) { return 'present' }
+            $count++
         }
         if ($count) { return "$count active" }
         'absent'

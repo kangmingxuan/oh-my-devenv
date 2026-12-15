@@ -448,9 +448,15 @@ STUB
   omd_expect 1 overlay init ssh_config --name dangling
   [[ -L "$dangling" && ! -e "$omd_fixture/never-created" ]] || fail_test 'omd followed a dangling overlay'
   omd_expect 0 overlay list
-  assert_file_contains "$omd_fixture/stdout" $'\tunsafe'
+  assert_overlay_state() {
+    awk -F '\t' -v id="$1" -v state="$2" '$1 == id && $NF == state { found = 1 } END { exit !found }' "$omd_fixture/stdout" \
+      || fail_test "Expected overlay $1 to be $2"
+  }
+  assert_overlay_state ssh_config unsafe
   mv "$omd_home/.ssh" "$omd_fixture/ssh"
   ln -s "$omd_fixture/ssh" "$omd_home/.ssh"
+  omd_expect 0 overlay list
+  assert_overlay_state ssh_config unsafe
   omd_expect 1 overlay init ssh_config --name blocked
   [[ ! -e "$omd_fixture/ssh/config.d/blocked.conf" ]] || fail_test 'omd followed a symlink ancestor'
   cp "$repo_root/bootstrap/scripts/overlay-import.sh" "$omd_source/bootstrap/scripts/"
@@ -465,6 +471,47 @@ STUB
   rm "$omd_home/.ssh"
   mv "$omd_fixture/ssh" "$omd_home/.ssh"
   rm "$dangling"
+
+  linked_fragment="$omd_home/.ssh/config.d/linked.conf"
+  ln -s "$omd_fixture/link-target" "$linked_fragment"
+  omd_expect 0 overlay list
+  assert_overlay_state ssh_config unsafe
+  rm "$linked_fragment"
+
+  mv "$fixture_overlay" "$omd_fixture/overlay-target"
+  chmod 600 "$omd_fixture/overlay-target"
+  ln -s "$omd_fixture/overlay-target" "$fixture_overlay"
+  ln -s "$omd_fixture/overlay-target" "$linked_fragment"
+  bootstrap_overlay="$(HOME="$omd_home" XDG_CONFIG_HOME="$omd_xdg_config" \
+    local_overlay_expand "$(local_overlay_location bootstrap_env)" exact)"
+  awk -F '\t' '$1 == "bootstrap_env"' "$omd_fixture/manifest.original" >>"$manifest"
+  mkdir -p "${bootstrap_overlay%/*}"
+  ln -s "$omd_fixture/overlay-target" "$bootstrap_overlay"
+  secret_overlay="$omd_xdg_config/oh-my-devenv/secrets.sh"
+  mv "$secret_overlay" "$omd_fixture/secret-original"
+  ln -s "$omd_fixture/overlay-target" "$secret_overlay"
+  omd_expect 0 overlay list
+  assert_overlay_state fixture present
+  assert_overlay_state ssh_config '3 active'
+  assert_overlay_state bootstrap_env unsafe
+  assert_overlay_state secrets unsafe
+  chmod 000 "$omd_fixture/overlay-target"
+  if [[ ! -r "$fixture_overlay" ]]; then
+    omd_expect 0 overlay list
+    assert_overlay_state fixture unsafe
+    assert_overlay_state ssh_config unsafe
+  fi
+  chmod 600 "$omd_fixture/overlay-target"
+  omd_expect 1 overlay init fixture
+  omd_expect 1 overlay init ssh_config --name linked
+  omd_expect 1 overlay import "$pack" --apply
+  assert_file_contains "$omd_fixture/stderr" 'reject'
+  [[ -L "$fixture_overlay" && -L "$linked_fragment" && ! -e "$team" ]] || fail_test 'Overlay import changed linked fixture state'
+  grep -Fxq 'operator value' "$omd_fixture/overlay-target" || fail_test 'Overlay write changed a symlink target'
+  rm "$fixture_overlay" "$linked_fragment" "$bootstrap_overlay" "$secret_overlay"
+  mv "$omd_fixture/overlay-target" "$fixture_overlay"
+  mv "$omd_fixture/secret-original" "$secret_overlay"
+
   ln -s "$pack" "$omd_fixture/linked-pack"
   omd_expect 1 overlay import "$omd_fixture/linked-pack/." --apply
   assert_file_contains "$omd_fixture/stderr" 'non-linked local pack'

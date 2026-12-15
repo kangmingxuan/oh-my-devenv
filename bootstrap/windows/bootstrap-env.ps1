@@ -70,15 +70,24 @@ function Read-BootstrapEnvironment {
     return ,$values
 }
 
-function Get-BootstrapEnvironment {
-    param([string]$Destination = $HOME)
+function Get-BootstrapOverlay {
+    param([hashtable[]]$Overlays)
 
-    $manifests = Join-Path $PSScriptRoot '../manifests'
-    $overlay = Read-LocalOverlay -Manifest (Join-Path $manifests 'local-overlays.tsv') |
-        Where-Object { $_.Id -ceq 'bootstrap_env' }
+    $overlay = $Overlays | Where-Object Id -CEQ 'bootstrap_env'
     if (-not $overlay -or $overlay.Match -cne 'exact' -or $overlay.Platform -cnotin 'windows', 'both') {
         throw 'The local overlay inventory must define bootstrap_env as an exact Windows overlay. Restore local-overlays.tsv from the checkout.'
     }
+    $overlay
+}
+
+function Get-BootstrapEnvironment {
+    param([string]$Destination = $HOME, [hashtable[]]$Overlays)
+
+    $manifests = Join-Path $PSScriptRoot '../manifests'
+    if (-not $PSBoundParameters.ContainsKey('Overlays')) {
+        $Overlays = @(Read-LocalOverlay -Manifest (Join-Path $manifests 'local-overlays.tsv'))
+    }
+    $overlay = Get-BootstrapOverlay -Overlays $Overlays
     $path = Join-Path $Destination (Expand-LocalOverlayLocation -Location $overlay.Location)
     Read-BootstrapEnvironment -Path $path -Manifest (Join-Path $manifests 'bootstrap-env.tsv')
 }

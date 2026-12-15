@@ -141,8 +141,16 @@ For cache settings, see [Dev Drive caches](../05-windows-dev-setup.md#dev-drive-
    meaningful for you (e.g. `~/.ssh/config.d/work.conf`).
 3. Fill in the `<placeholder>` tokens. The environment check warns about
    unresolved tokens in active lines. Each warning includes the overlay ID,
-   path, and line number. The check fails on symlinks, directories, and unsafe
-   permissions on secrets files.
+   path, and line number. The check fails on entries that are not readable
+   regular files and on unsafe permissions on secrets files. On Unix and
+   Windows, `omd check` and `omd overlay list` accept symlinks to readable
+   regular files for `standard` overlays other than `bootstrap.env`. Both
+   commands reject symlinks for `secret` overlays, `bootstrap.env`, and overlay
+   parent directories. `omd overlay init` and `omd overlay import` reject
+   linked destinations. `omd restore` and uninstall protect all overlay paths,
+   including symlinks. Unix bootstrap checks the parent directories before it
+   reads `bootstrap.env`. Move a symlink or non-directory parent aside, or
+   restore search permission on an inaccessible directory, before you retry.
 4. For SSH config, the baseline-managed `~/.ssh/config` already includes
    `~/.ssh/config.d/*.conf` before its `Host *` catch-all. If you adapt these
    examples outside this baseline or keep a hand-managed top-level config, add

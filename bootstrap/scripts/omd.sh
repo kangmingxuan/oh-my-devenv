@@ -190,27 +190,28 @@ omd_home_parent() {
 }
 
 overlay_file_safe() {
-  local mode
-  [[ "$2" == secret ]] || return 0
+  local path="$1" id="$2" sensitivity="$3" mode
+  [[ -f "$path" && -r "$path" ]] || return 1
+  if [[ -L "$path" ]]; then local_overlay_allows_symlink "$id" "$sensitivity" || return 1; fi
+  [[ "$sensitivity" == secret ]] || return 0
   case "$(command -p uname -s)" in
-    Darwin) mode="$(/usr/bin/stat -f '%Lp' "$1")" || return 1 ;;
-    *) mode="$(stat -c '%a' "$1")" || return 1 ;;
+    Darwin) mode="$(/usr/bin/stat -f '%Lp' "$path")" || return 1 ;;
+    *) mode="$(stat -c '%a' "$path")" || return 1 ;;
   esac
   [[ "$mode" == 600 ]]
 }
 
 overlay_state() {
-  local target="$1" match="$2" sensitivity="$3" candidate parent="${1%/*}" count=0
+  local id="$1" target="$2" match="$3" sensitivity="$4" candidate parent="${2%/*}" count=0
   if ! omd_home_parent "$parent" false overlay 2>/dev/null; then
     printf 'unsafe\n'
   elif [[ "$match" == exact ]]; then
-    if [[ -L "$target" || ( -e "$target" && ( ! -f "$target" || ! -r "$target" ) ) ]]; then
-      printf 'unsafe\n'
-    elif [[ -f "$target" ]]; then
-      overlay_file_safe "$target" "$sensitivity" || { printf 'unsafe\n'; return 0; }
+    if [[ ! -e "$target" && ! -L "$target" ]]; then
+      printf 'absent\n'
+    elif overlay_file_safe "$target" "$id" "$sensitivity"; then
       printf 'present\n'
     else
-      printf 'absent\n'
+      printf 'unsafe\n'
     fi
   elif [[ -d "$parent" && ! -r "$parent" ]]; then
     printf 'unsafe\n'
@@ -220,7 +221,7 @@ overlay_state() {
       # shellcheck disable=SC2053
       [[ "${candidate##*/}" == ${target##*/} ]] || continue
       [[ -e "$candidate" || -L "$candidate" ]] || continue
-      if [[ -L "$candidate" || ! -f "$candidate" || ! -r "$candidate" ]] || ! overlay_file_safe "$candidate" "$sensitivity"; then
+      if ! overlay_file_safe "$candidate" "$id" "$sensitivity"; then
         printf 'unsafe\n'
         return 0
       fi
@@ -251,7 +252,7 @@ list_overlays() {
   while IFS=$'\t' read -r id example location match platform sensitivity; do
     target="$(local_overlay_expand "$location" exact)" || exit 1
     if local_overlay_platform_matches "$platform" unix; then
-      state="$(overlay_state "$target" "$match" "$sensitivity")" || exit 1
+      state="$(overlay_state "$id" "$target" "$match" "$sensitivity")" || exit 1
     else
       state="unavailable ($platform)"
     fi

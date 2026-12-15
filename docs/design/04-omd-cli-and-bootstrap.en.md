@@ -31,10 +31,18 @@ command reaches the same dispatcher after the deployed launchers are removed.
 | --- | --- | --- |
 | D1 | Deploy `omd.ps1` and `omd.cmd` together in the Windows user bin directory. PowerShell can invoke the script directly. The batch shim supports command prompt and process callers and preserves the dispatcher exit code when uninstall removes it. Unix deploys one executable launcher. | A PowerShell-only script limits other process callers. A native executable adds a release and installation obligation and is deferred. |
 | D2 | Plain launchers resolve the current checkout with `chezmoi [--config=…] source-path`. Require the overlay inventory and platform dispatcher as regular files. | A rendered launcher pins the source and config at apply time. Dynamic lookup preserves relocation and lets linters check the deployed launchers as plain source. |
-| D3 | [The overlay inventory](../../bootstrap/manifests/local-overlays.tsv) requires a fifth column with `unix`, `windows`, or `both`. Init and audit select their platform. Uninstall and restore protect the union. Init accepts explicit `--name` for `ssh_config` and `git_hooks`. | Rejecting all glob IDs requires manual setup. Guessing a default filename makes placement implicit. |
+| D3 | [The overlay inventory](../../bootstrap/manifests/local-overlays.tsv) requires `unix`, `windows`, or `both` in column five, and `standard` or `secret` in column six. Init and audit select their platform. Uninstall and restore protect the union. Init accepts explicit `--name` for `ssh_config` and `git_hooks`. | Rejecting all glob IDs requires manual setup. Guessing a default filename makes placement implicit. |
 | D4 | Restore fills missing files. Matching bytes produce `unchanged`. Different bytes and occupied non-file paths produce `conflict`. Multiple snapshots require an explicit selection for apply. Windows uninstall keeps the verified profile rollback backup. Unix supports `--no-backup` for the pre-delete archive. | Overwriting with a third rollback tree adds another recovery dependency. Modification times cannot determine user intent. A Windows backup bypass would remove the verified profile rollback. |
 | D5 | Load the Windows secrets overlay before the local profile in real interactive sessions with unredirected input and output. Skip loading during prompt probes. Warn on active placeholders with path and line only. Fail the environment check for unsafe overlay types or secrets permissions. | Manual dot-sourcing loses automatic loading in interactive sessions. Failing on every placeholder can stop apply for user-owned text that resembles a placeholder. |
 | D6 | PR 4.4 owns `bootstrap/manifests/presets.tsv` and `bootstrap/install.{sh,ps1}`. Workstation enables all choices. Server disables the desktop baseline and enables Go, Node, Python tools, and agents. Minimal disables all choices. Presets seed init prompts and require a fresh config. Installers preview without writes, install only missing bootstrap prerequisites, and delegate the baseline to `chezmoi init --apply`. The completion inventory includes verified native adapters for `gh` and `codex`. | A server seed with agents disabled omits the headless agents stack. Prerequisite instructions alone omit the one-command setup. Static token lists for `claude`, `agy`, and `herdr-core` can drift from their CLI syntax. |
+
+## Overlay symlinks
+
+On Unix and Windows, `omd check` and `omd overlay list` accept symlinks to
+readable regular files for user-owned `standard` overlays other than
+`bootstrap.env`. Both commands reject symlinks for `secret` overlays,
+`bootstrap.env`, and overlay parent directories. Init and import reject linked
+destinations. Restore and uninstall protect all overlay paths, including symlinks.
 
 ## Restore safety
 
@@ -68,7 +76,9 @@ restored. The apply exit status is `1` if any conflicts remain.
   for inspection. Recovery supports the current format and the two-pass
   containment rules.
 - P2 assigns the root to the platform hook helpers and overlay membership to
-  the five-column inventory. The snapshot writers own the filename formats.
+  the six-column inventory. Both read-only commands on each platform use the
+  platform overlay helper to decide which entries may be symlinks.
+  The snapshot writers own the filename formats.
   The dispatchers enforce those formats at the restore interface. The
   integration checks exercise the actual writers and retained source.
 
