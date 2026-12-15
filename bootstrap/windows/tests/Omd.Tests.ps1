@@ -587,6 +587,7 @@ exit 19
         $text.Stderr | Should -Match 'boolean desktopBaseline'
         ($text.Stdout + $text.Stderr) | Should -Match 'Checks failed\.'
         ($text.Stdout + $text.Stderr) | Should -Match ("chezmoi edit-config .*" + [regex]::Escape("--source=$checkout") + ".*" + [regex]::Escape("--config=$invalidConfig"))
+        ($text.Stdout + $text.Stderr) | Should -Match ("chezmoi apply .*" + [regex]::Escape("--source=$checkout") + ".*" + [regex]::Escape("--config=$invalidConfig"))
         $json = Invoke-TestOmd -Command @('--config', $invalidConfig, 'check', '--format', 'json')
         $json.ExitCode | Should -Be 1
         $json.Stdout | Should -BeNullOrEmpty

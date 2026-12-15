@@ -244,8 +244,9 @@ if [[ -n "$config_file" && ! -f "$config_file" ]]; then
 fi
 
 print_selection_recovery() {
-  log_next "For a reported boolean, use the following command to set it, then run 'chezmoi apply'."
+  log_next 'For a reported boolean, set it with the first command, then apply with the second.'
   log_next "$chezmoi_repair_bin edit-config$chezmoi_target_args"
+  log_next "$apply_repair"
   log_next "Save a private config copy before using 'chezmoi init' as described in docs/03-maintenance.md#release--rollout."
   log_next 'Re-run the environment check after repairing.'
 }

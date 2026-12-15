@@ -495,9 +495,9 @@ class ChezmoiStub {
 
         It 'prints the <Action> command with the source, destination and quoted config when <Failure>' -ForEach @(
             @{ Action = 'apply'; Failure = 'a managed file is missing'; Diagnostic = 'Missing managed file' }
-            @{ Action = 'init'; Failure = 'the saved desktop choice is invalid'; Diagnostic = 'requires a boolean desktopBaseline' }
+            @{ Action = 'edit-config'; Failure = 'the saved desktop choice is invalid'; Diagnostic = 'requires a boolean desktopBaseline' }
         ) {
-            if ($Action -ceq 'init') {
+            if ($Action -ceq 'edit-config') {
                 $inputConfig = Get-Content -LiteralPath $config -Raw | ConvertFrom-Json -AsHashtable
                 $inputConfig.data.desktopBaseline = 'invalid'
                 $inputConfig | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $config
@@ -508,11 +508,21 @@ class ChezmoiStub {
             $result.Stderr | Should -Match ([regex]::Escape($Diagnostic))
             $root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..'))
             $quotedConfig = $config.Replace("'", "''")
-            $commandLine = "  $nextLabel chezmoi $Action '--source=$root' '--config=$quotedConfig' '--destination=$destination'"
+            $targetArgs = "'--source=$root' '--config=$quotedConfig' '--destination=$destination'"
+            $commandLine = "  $nextLabel chezmoi $Action $targetArgs"
+            $applyLine = "  $nextLabel chezmoi apply $targetArgs"
             $nextLines = @($result.Stdout -split '\r?\n' | Where-Object { $_.StartsWith("  $nextLabel ") })
-            $nextLines.Count | Should -Be 2
-            $nextLines[0] | Should -BeExactly $commandLine
-            $nextLines[1] | Should -BeExactly "  $nextLabel Re-run the environment check after repairing."
+            if ($Action -ceq 'apply') {
+                $nextLines.Count | Should -Be 2
+                $nextLines[0] | Should -BeExactly $commandLine
+            } else {
+                # Edit the saved boolean, then apply with the same target.
+                $nextLines.Count | Should -Be 6
+                $nextLines[1] | Should -BeExactly $commandLine
+                $nextLines[2] | Should -BeExactly $applyLine
+                $nextLines[3] | Should -BeExactly "  $nextLabel If the config is missing, run chezmoi init $targetArgs."
+            }
+            $nextLines[-1] | Should -BeExactly "  $nextLabel Re-run the environment check after repairing."
             (Join-Path $destination '.gitconfig') | Should -Not -Exist
         }
 

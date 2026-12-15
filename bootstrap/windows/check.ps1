@@ -216,8 +216,9 @@ function Invoke-EnvironmentCheck {
         $chezmoiArgs = @(if ($Config) { "--config=$Config" })
         $checkName = 'Stack configuration'
         $checkRepair = @(
-            "For a reported boolean, use the following command to set it, then run 'chezmoi apply'."
+            'For a reported boolean, set it with the first command, then apply with the second.'
             "chezmoi edit-config$chezmoiTargetArgs"
+            $applyRepair
             "If the config is missing, run chezmoi init$chezmoiTargetArgs."
             "Save a private config copy before using 'chezmoi init' as described in docs/03-maintenance.md#release--rollout."
         )

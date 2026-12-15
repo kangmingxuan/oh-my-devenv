@@ -962,15 +962,17 @@ fi
 # with default config discovery and with an explicit config path.
 mv "$check_config" "$check_config.saved"
 assert_direct_check_config_failure() {
-  local case_name="$1" diagnostic="$2" mode="" error_file="" output_file="" command="" action=edit-config
+  local case_name="$1" diagnostic="$2" mode="" error_file="" output_file="" command="" apply_command="" action=edit-config
   [[ "$case_name" != missing ]] || action=init
   local config_args=()
   for mode in default explicit; do
     config_args=()
     printf -v command '%q %s %q' "$check_stub_bin/chezmoi" "$action" "--source=$check_root"
+    printf -v apply_command '%q apply %q' "$check_stub_bin/chezmoi" "--source=$check_root"
     if [[ "$mode" == explicit ]]; then
       config_args=("$check_config")
       printf -v command '%s %q' "$command" "--config=$check_config"
+      printf -v apply_command '%s %q' "$apply_command" "--config=$check_config"
     fi
     error_file="$check_root/$case_name-$mode.err"
     output_file="$check_root/$case_name-$mode.out"
@@ -985,6 +987,7 @@ assert_direct_check_config_failure() {
       assert_checker_repair "$output_file" 1 "$command"
     else
       assert_file_contains "$output_file" "$plain_next_label $command"
+      assert_file_contains "$output_file" "$plain_next_label $apply_command"
       assert_file_contains "$output_file" "Save a private config copy before using 'chezmoi init'"
       assert_file_not_contains "$error_file" "Run 'chezmoi init' first."
     fi

@@ -589,8 +589,9 @@ try {
                     "'$([Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($_))'"
                 }
                 $targetArgs = $targetOptions -join ' '
-                Write-LogNext -Message "For a reported boolean, use the following command to set it, then run 'chezmoi apply'."
+                Write-LogNext -Message 'For a reported boolean, set it with the first command, then apply with the second.'
                 Write-LogNext -Message "chezmoi edit-config $targetArgs"
+                Write-LogNext -Message "chezmoi apply $targetArgs"
                 Write-LogNext -Message "If the config is missing, run chezmoi init $targetArgs."
                 Write-LogNext -Message "Save a private config copy before using 'chezmoi init' as described in docs/03-maintenance.md#release--rollout."
                 Write-LogNext -Message 'Re-run the environment check after repairing.'
