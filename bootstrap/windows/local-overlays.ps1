@@ -1,6 +1,12 @@
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
+function Test-LocalOverlayAllowsSymlink {
+    param([string]$Id, [string]$Sensitivity)
+
+    $Sensitivity -ceq 'standard' -and $Id -cne 'bootstrap_env'
+}
+
 function Test-LocalOverlayPlaceholderLine {
     param([string]$Line)
 
@@ -54,6 +60,27 @@ function Expand-LocalOverlayLocation {
     param([string]$Location)
 
     $Location -creplace '^\$HOME/', '' -creplace '^\$XDG_CONFIG_HOME/', '.config/'
+}
+
+function Test-LocalOverlayParent {
+    param([string]$Destination, [string]$RelativePath)
+
+    $parent = [IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetFullPath($Destination))
+    $segments = $RelativePath -split '[\\/]'
+    for ($i = 0; $i -lt $segments.Count; $i++) {
+        $attributes = Get-FileAttribute -Path $parent
+        if ($null -eq $attributes) { return $false }
+        if (-not ($attributes -band [IO.FileAttributes]::Directory) -or
+            (($attributes -band [IO.FileAttributes]::ReparsePoint) -and
+                $null -ne [IO.Directory]::ResolveLinkTarget($parent, $false))) {
+            throw "Expected a regular directory at '$parent'. Move it aside before retrying."
+        }
+        if ($i -eq $segments.Count - 1) { return $true }
+
+        $segment = $segments[$i]
+        if ($segment -match '^\s*$|:|[. ]$') { throw "Unsafe overlay path '$RelativePath'." }
+        $parent = Join-Path $parent $segment
+    }
 }
 
 function Test-LocalOverlay {

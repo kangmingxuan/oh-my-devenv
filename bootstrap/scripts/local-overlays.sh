@@ -3,6 +3,10 @@
 declare -a OH_MY_DEVENV_LOCAL_OVERLAY_ROWS=()
 OH_MY_DEVENV_LOCAL_OVERLAY_MANIFEST=""
 
+local_overlay_allows_symlink() {
+  [[ "$2" == standard && "$1" != bootstrap_env ]]
+}
+
 local_overlay_placeholder_line_numbers() {
   LC_ALL=C awk '
     !/^[[:space:]]*[#;]/ && /<[a-z][a-z0-9-][a-z0-9-][a-z0-9-]*>/ { print NR }

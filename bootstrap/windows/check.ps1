@@ -87,17 +87,11 @@ function Format-RepairArgument {
 function Get-LocalOverlayAuditPath {
     param([string]$Destination, [hashtable]$Overlay)
 
-    $path = Join-Path $Destination (Expand-LocalOverlayLocation -Location $Overlay.Location)
+    $relative = Expand-LocalOverlayLocation -Location $Overlay.Location
+    if (-not (Test-LocalOverlayParent -Destination $Destination -RelativePath $relative)) { return }
+    $path = Join-Path ([IO.Path]::GetFullPath($Destination)) $relative
     if ($Overlay.Match -ceq 'exact') { return $path }
-
     $directory = [IO.Path]::GetDirectoryName($path)
-    $attributes = Get-FileAttribute -Path $directory
-    if ($null -eq $attributes) { return }
-    if (-not ($attributes -band [IO.FileAttributes]::Directory) -or
-        (($attributes -band [IO.FileAttributes]::ReparsePoint) -and
-            $null -ne [IO.Directory]::ResolveLinkTarget($directory, $false))) {
-        throw "Expected a regular directory at '$directory'. Move it aside before retrying."
-    }
     $pattern = [IO.Path]::GetFileName($path)
     Get-ChildItem -LiteralPath $directory -Force |
         Where-Object { $_.Name -like $pattern } | Sort-Object Name | ForEach-Object FullName
@@ -153,20 +147,25 @@ function Invoke-EnvironmentCheck {
         }
     }
     Write-LogPhase -Message 'Running environment checks...'
-    $checkName = 'overlay bootstrap_env'
+    $checkName = 'Local overlay inventory'
     $checkId = 'overlay.audit'
     $checkRepair = $null
     $checkDetail = $null
     try {
-        $null = Get-BootstrapEnvironment -Destination $Destination
-        $checkName = 'Local overlay inventory'
+        $overlays = @(Read-LocalOverlay -Manifest (Join-Path $manifestRoot 'local-overlays.tsv'))
+        $checkName = 'overlay bootstrap_env'
+        $bootstrap = Get-BootstrapOverlay -Overlays $overlays
+        $bootstrapRelative = Expand-LocalOverlayLocation -Location $bootstrap.Location
+        if (Test-LocalOverlayParent -Destination $Destination -RelativePath $bootstrapRelative) {
+            $null = Get-BootstrapEnvironment -Destination $Destination -Overlays $overlays
+        }
         $secretsOverlayState = 'absent'
         $overlayFound = $false
-        $overlays = @(Read-LocalOverlay -Manifest (Join-Path $manifestRoot 'local-overlays.tsv'))
         foreach ($overlay in $overlays) {
             if ($overlay.Platform -cnotin 'windows', 'both') { continue }
             $checkName = "overlay $($overlay.Id)"
             $isSecrets = $overlay.Sensitivity -ceq 'secret'
+            $allowSymlink = Test-LocalOverlayAllowsSymlink -Id $overlay.Id -Sensitivity $overlay.Sensitivity
             foreach ($path in Get-LocalOverlayAuditPath -Destination $Destination -Overlay $overlay) {
                 $subject = $checkName
                 if ($overlay.Match -ceq 'glob') {
@@ -174,7 +173,7 @@ function Invoke-EnvironmentCheck {
                     $subject += "/$leaf"
                 }
                 $checkDetail = "${subject}: check failed. See diagnostics."
-                $audit = Get-OverlayFileAudit -Path $path -Secrets:$isSecrets
+                $audit = Get-OverlayFileAudit -Path $path -Secrets:$isSecrets -AllowSymlink:$allowSymlink
                 if ($null -eq $audit) { continue }
                 $overlayFound = $true
                 if ($audit.BroadGrant) {

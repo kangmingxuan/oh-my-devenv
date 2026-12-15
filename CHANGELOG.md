@@ -7,6 +7,15 @@ versioning and release policy lives in
 
 ## [Unreleased]
 
+### Fixed
+
+- On Unix and Windows, `omd check` and `omd overlay list` accept symlinks to
+  readable regular files for user-owned `standard` overlays other than
+  `bootstrap.env`. Both commands reject symlinks for `secret` overlays,
+  `bootstrap.env`, and overlay parent directories. Overlay init and import
+  reject linked destinations. Restore and uninstall protect all overlay paths,
+  including symlinks.
+
 ## [0.18.0] - 2026-12-15
 
 ### Changed

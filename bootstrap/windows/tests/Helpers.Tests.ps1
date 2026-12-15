@@ -13,7 +13,76 @@ BeforeAll {
     . (Join-Path $helpers 'backup.ps1')
     . (Join-Path $helpers 'profile.ps1')
     . (Join-Path $helpers 'local-overlays.ps1')
+    . (Join-Path $helpers '../../dot_config/oh-my-devenv/powershell/overlay-audit.ps1')
     . (Join-Path $PSScriptRoot 'fixtures/go-profile-path.ps1')
+}
+
+Describe 'Local overlay symlinks' {
+    It 'allows only standard overlays other than bootstrap_env' {
+        Test-LocalOverlayAllowsSymlink -Id fixture -Sensitivity standard | Should -BeTrue
+        Test-LocalOverlayAllowsSymlink -Id fixture -Sensitivity secret | Should -BeFalse
+        Test-LocalOverlayAllowsSymlink -Id bootstrap_env -Sensitivity standard | Should -BeFalse
+    }
+
+    It 'preserves the DOS or UNC syntax in extended Windows link paths' -ForEach @(
+        @{ LinkPath = 'C:\overlay\slot'; Extended = '\\?\C:\overlay\slot' }
+        @{ LinkPath = '\\server\share\overlay\slot'; Extended = '\\?\UNC\server\share\overlay\slot' }
+        @{ LinkPath = '\\?\C:\overlay\slot'; Extended = '\\?\C:\overlay\slot' }
+        @{ LinkPath = '\\?\UNC\server\share\overlay\slot'; Extended = '\\?\UNC\server\share\overlay\slot' }
+        @{ LinkPath = '\\.\C:\overlay\slot'; Extended = '\\?\C:\overlay\slot' }
+    ) {
+        ConvertTo-OverlayExtendedPath -FullPath $LinkPath | Should -BeExactly $Extended
+    }
+
+    It 'accepts a non-link directory reparse point for read-only overlay inspection' {
+        $cloud = [IO.Directory]::CreateDirectory((Join-Path $TestDrive 'cloud/subdir')).Parent.FullName
+        Mock Get-FileAttribute { [IO.FileAttributes]::Directory -bor [IO.FileAttributes]::ReparsePoint } -ParameterFilter { $Path -eq $cloud }
+        Test-LocalOverlayParent -Destination $TestDrive -RelativePath 'cloud/subdir/overlay' | Should -BeTrue
+    }
+
+    It 'stops the parent walk at a missing directory' {
+        $missing = Join-Path $TestDrive 'missing-parent'
+        $deeper = Join-Path $missing 'subdir'
+        Mock Get-FileAttribute { throw 'Inspected below a missing parent.' } -ParameterFilter { $Path -eq $deeper }
+        Test-LocalOverlayParent -Destination $TestDrive -RelativePath 'missing-parent/subdir/overlay' | Should -BeFalse
+    }
+
+    It 'rejects a junction before inspecting children' -Skip:(-not $IsWindows) {
+        $outside = [IO.Directory]::CreateDirectory((Join-Path $TestDrive 'junction-target')).FullName
+        $link = Join-Path $TestDrive 'junction-parent'
+        $deeper = Join-Path $link 'subdir'
+        $null = New-Item -ItemType Junction -Path $link -Target $outside
+        try {
+            Mock Get-FileAttribute { throw 'Inspected below a linked parent.' } -ParameterFilter { $Path -eq $deeper }
+            { Test-LocalOverlayParent -Destination $TestDrive -RelativePath 'junction-parent/subdir/overlay' } |
+                Should -Throw '*Expected a regular directory*'
+        } finally { [IO.Directory]::Delete($link) }
+    }
+
+    It 'accepts a file link chain only with AllowSymlink and without Secrets' {
+        $target = Join-Path $TestDrive 'target'
+        $middle = Join-Path $TestDrive 'middle'
+        $link = Join-Path $TestDrive 'link'
+        [IO.File]::WriteAllText($target, 'fixture')
+        $null = [IO.File]::CreateSymbolicLink($middle, $target)
+        $null = [IO.File]::CreateSymbolicLink($link, $middle)
+        Get-OverlayFileAudit -Path $link -AllowSymlink | Should -Not -BeNullOrEmpty
+        { Get-OverlayFileAudit -Path $link } | Should -Throw '*Expected a regular file*'
+        { Get-OverlayFileAudit -Path $link -AllowSymlink -Secrets } | Should -Throw '*Expected a regular file*'
+    }
+
+    It 'rejects dangling links, directory links, and cycles even with AllowSymlink' {
+        $dangling = Join-Path $TestDrive 'dangling'
+        $directory = Join-Path $TestDrive 'directory-link'
+        $cycle = Join-Path $TestDrive 'cycle'
+        $folder = [IO.Directory]::CreateDirectory((Join-Path $TestDrive 'folder')).FullName
+        $null = [IO.File]::CreateSymbolicLink($dangling, (Join-Path $TestDrive 'missing'))
+        $null = [IO.Directory]::CreateSymbolicLink($directory, $folder)
+        $null = [IO.File]::CreateSymbolicLink($cycle, $cycle)
+        foreach ($link in $dangling, $directory, $cycle) {
+            { Get-OverlayFileAudit -Path $link -AllowSymlink } | Should -Throw '*Expected a regular file*'
+        }
+    }
 }
 
 Describe 'Windows prerequisites' {

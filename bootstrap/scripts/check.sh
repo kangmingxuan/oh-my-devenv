@@ -114,7 +114,7 @@ check_overlay_file() {
 
   [[ -L "$path" || -e "$path" ]] || return 0
   overlay_probe_ran=true
-  if [[ -L "$path" || ! -f "$path" ]]; then
+  if [[ ! -f "$path" ]] || { [[ -L "$path" ]] && ! local_overlay_allows_symlink "$id" "$sensitivity"; }; then
     report_check overlay.audit error "$subject: move the entry aside. Expected a regular file."
     log_error "overlay $id: expected a regular file at '$path'. Move it aside before retrying."
     errors=$((errors + 1))
@@ -156,6 +156,29 @@ check_overlay_file() {
   if [[ -z "$lines" ]]; then report_check overlay.audit ok "$subject: verified."; fi
 }
 
+check_local_overlay_parents() {
+  local id="$1" parent="$2" home="${HOME%/}"
+
+  while [[ "$parent/" == "$home/"* ]]; do
+    if [[ -L "$parent" || ( -e "$parent" && ! -d "$parent" ) ]]; then
+      report_check overlay.audit error "Overlay $id: expected a regular directory."
+      overlay_probe_ran=true
+      log_error "overlay $id: expected a directory at '$parent'. Move it aside before retrying."
+      errors=$((errors + 1))
+      return 1
+    fi
+    if [[ -d "$parent" && ! -x "$parent" ]]; then
+      report_check overlay.audit error "Overlay $id: could not access the directory."
+      overlay_probe_ran=true
+      log_error "overlay $id: could not access '$parent'. Check directory search permissions."
+      errors=$((errors + 1))
+      return 1
+    fi
+    [[ "$parent" != "$home" ]] || break
+    parent="${parent%/*}"
+  done
+}
+
 check_local_overlays() {
   local row="" id="" location="" match="" platform="" sensitivity="" path="" directory="" candidate=""
 
@@ -164,17 +187,13 @@ check_local_overlays() {
     local_overlay_platform_matches "$platform" unix || continue
     # Treat the directory literally. Only the last path component is a glob.
     path="$(local_overlay_expand "$location" exact)"
+    directory="${path%/*}"
+    check_local_overlay_parents "$id" "$directory" || continue
     if [[ "$match" == exact ]]; then
       check_overlay_file "$id" "$path" "$sensitivity" "Overlay $id"
       continue
     fi
-    directory="${path%/*}"
-    if [[ -L "$directory" || ( -e "$directory" && ! -d "$directory" ) ]]; then
-      report_check overlay.audit error "Overlay $id: expected a regular directory."
-      overlay_probe_ran=true
-      log_error "overlay $id: expected a directory at '$directory'. Move it aside before retrying."
-      errors=$((errors + 1))
-    elif [[ -d "$directory" ]]; then
+    if [[ -d "$directory" ]]; then
       if [[ ! -r "$directory" || ! -x "$directory" ]]; then
         report_check overlay.audit error "Overlay $id: could not list the directory."
         overlay_probe_ran=true

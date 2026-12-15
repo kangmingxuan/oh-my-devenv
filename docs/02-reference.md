@@ -558,10 +558,16 @@ common slots:
 - `$XDG_CONFIG_HOME/mise/config.local.toml` — machine-only mise tools and settings merged with the managed global baseline; overriding baseline keys requires mise 2026.8.5 or newer.
 - `$XDG_CONFIG_HOME/ghostty/config.local.ghostty` — machine-only Ghostty overrides loaded after the managed baseline.
 
-The platform checker audits applicable overlay files. It fails on symlinks,
-directories, a Unix secrets file with a mode other than `0600`, or a Windows
-secrets file with a broad NTFS access grant. An unresolved `<placeholder>` on
-an active line produces a warning with the overlay ID, path, and line number.
+On Unix and Windows, `omd check` and `omd overlay list` accept symlinks to
+readable regular files for user-owned `standard` overlays other than
+`bootstrap.env`. Both commands reject symlinks for `secret` overlays,
+`bootstrap.env`, and overlay parent directories. `omd overlay init`
+and `omd overlay import` reject linked destinations. `omd restore` and
+uninstall protect all overlay paths, including symlinks.
+
+The checker requires mode `0600` on Unix secrets files and rejects broad NTFS
+access grants on Windows secrets files. An unresolved `<placeholder>` on an
+active line produces a warning with the overlay ID, path, and line number.
 See [automation tokens](local-overlay-examples/README.md#automation-tokens)
 for permission setup and explicit loading.
 

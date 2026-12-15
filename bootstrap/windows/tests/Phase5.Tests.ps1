@@ -576,6 +576,50 @@ class ChezmoiStub {
             $result.Stderr | Should -Match 'Missing managed file'
         }
 
+        It 'rejects a bootstrap_env leaf symlink with the real loader' {
+            $manifest = Join-Path $helpers '../manifests/local-overlays.tsv'
+            $overlay = Read-LocalOverlay -Manifest $manifest | Where-Object Id -CEQ 'bootstrap_env'
+            $relative = Expand-LocalOverlayLocation -Location $overlay.Location
+            $path = Join-Path $destination $relative
+            [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($path))
+            $target = Join-Path $localData 'linked overlay target'
+            [IO.File]::WriteAllText($target, '# fixture')
+            $null = [IO.File]::CreateSymbolicLink($path, $target)
+            try {
+                $check = @('-NoProfile', '-File', (Join-Path $helpers 'check.ps1'), '-Destination', $destination, '-Config', $config)
+                $result = Invoke-NativeCommand @options -Arguments $check -Environment @{ NO_COLOR = '1' } -AllowFailure
+                $result.ExitCode | Should -Be 1
+                $result.Stderr | Should -Match ([regex]::Escape("expected a regular file at '$path'."))
+                $result.Stderr | Should -Not -Match 'Missing managed file'
+            } finally { [IO.File]::Delete($path) }
+        }
+
+        It 'rejects a linked bootstrap_env ancestor before the real loader parses the file' {
+            $manifest = Join-Path $helpers '../manifests/local-overlays.tsv'
+            $overlay = Read-LocalOverlay -Manifest $manifest | Where-Object Id -CEQ 'bootstrap_env'
+            $relative = Expand-LocalOverlayLocation -Location $overlay.Location
+            $first, $rest = $relative -split '/', 2
+            $linkedDestination = [IO.Directory]::CreateDirectory((Join-Path $localData 'bootstrap checker destination')).FullName
+            $outside = [IO.Directory]::CreateDirectory((Join-Path $localData 'outside bootstrap config')).FullName
+            $linkedParent = Join-Path $linkedDestination $first
+            $target = Join-Path $outside $rest
+            [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($target))
+            [IO.File]::WriteAllText($target, 'invalid bootstrap input')
+            $null = New-Item -ItemType Junction -Path $linkedParent -Target $outside
+            try {
+                $check = @('-NoProfile', '-File', (Join-Path $helpers 'check.ps1'), '-Destination', $linkedDestination,
+                    '-Config', $config, '-Format', 'Json')
+                $result = Invoke-NativeCommand @options -Arguments $check -Environment @{ NO_COLOR = '1' } -AllowFailure
+                $result.ExitCode | Should -Be 1
+                $result.Stderr | Should -Match ([regex]::Escape("[error] Expected a regular directory at '$linkedParent'."))
+                $result.Stderr | Should -Not -Match 'Invalid bootstrap.env'
+                $report = ConvertFrom-Json -InputObject $result.Stdout
+                $report.checks.Count | Should -Be 1
+                $report.checks[0].id | Should -BeExactly 'overlay.audit'
+                $report.checks[0].status | Should -BeExactly 'error'
+            } finally { [IO.Directory]::Delete($linkedParent) }
+        }
+
         It 'prints only the applicable repair for <Failure>' -ForEach @(
             @{ Failure = 'missing agent'; ExpectedExit = 1 }
             @{ Failure = 'broken agent'; ExpectedExit = 29 }

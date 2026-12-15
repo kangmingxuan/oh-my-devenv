@@ -106,6 +106,9 @@ exit $status
             $original = [IO.File]::ReadAllBytes($manifest)
             $overlayHelper = Join-Path $checkout 'bootstrap/windows/local-overlays.ps1'
             $originalHelper = [IO.File]::ReadAllBytes($overlayHelper)
+            $auditRelative = 'dot_config/oh-my-devenv/powershell/overlay-audit.ps1'
+            $auditHelper = Join-Path $checkout $auditRelative
+            $originalAudit = [IO.File]::ReadAllBytes($auditHelper)
             $rows = @(
                 "fixture`tomd-test-exact.example`t`$HOME/.omd-fixture/fixture.env`texact`twindows`tstandard"
                 "ssh_config`tomd-test-ssh.example`t`$HOME/.omd-fixture/ssh/*.conf`tglob`tboth`tstandard"
@@ -120,6 +123,7 @@ exit $status
             $examples = [Collections.Generic.List[string]]::new()
             try {
                 [IO.File]::Copy((Join-Path $source 'bootstrap/windows/local-overlays.ps1'), $overlayHelper, $true)
+                [IO.File]::Copy((Join-Path $source $auditRelative), $auditHelper, $true)
                 foreach ($row in $rows) {
                     $name = ($row -split "`t")[1]
                     $example = Join-Path $checkout "docs/local-overlay-examples/$name"
@@ -137,6 +141,7 @@ exit $status
             } finally {
                 [IO.File]::WriteAllBytes($manifest, $original)
                 [IO.File]::WriteAllBytes($overlayHelper, $originalHelper)
+                [IO.File]::WriteAllBytes($auditHelper, $originalAudit)
                 foreach ($example in $examples) { [IO.File]::Delete($example) }
             }
         }
@@ -856,6 +861,7 @@ if ($path -eq 'fixture') { $oid = '0' * 40 }
                 $result.ExitCode | Should -Be 1 -Because $result.Stderr
                 $result.Stderr | Should -Match 'non-linked directory'
                 @(Get-ChildItem -LiteralPath $elsewhere).Count | Should -Be 0
+                (Invoke-TestOmd -Command @('overlay', 'list')).Stdout | Should -Match '(?m)^link_parent.*\tunsafe\r?$'
             } finally { [IO.Directory]::Delete($gitParent) }
             $target = Join-Path $homeDirectory '.omd-dangling'
             $missing = Join-Path $elsewhere 'never-created'
@@ -865,6 +871,54 @@ if ($path -eq 'fixture') { $oid = '0' * 40 }
                 $missing | Should -Not -Exist
                 (Invoke-TestOmd -Command @('overlay', 'list')).Stdout | Should -Match '(?m)^link_leaf.*unsafe'
             } finally { [IO.File]::Delete($target) }
+        }
+    }
+
+    It 'lists file links only for standard overlays and refuses writes to them' {
+        Invoke-TestOverlayFixture {
+            $manifest = Join-Path $checkout 'bootstrap/manifests/local-overlays.tsv'
+            [IO.File]::AppendAllLines($manifest, [string[]]@(
+                "bootstrap_env`tbootstrap.env.example`t`$HOME/.omd-fixture/bootstrap.env`texact`tboth`tstandard"
+            ))
+            $linkedHome = [IO.Directory]::CreateDirectory((Join-Path $TestDrive 'linked overlay home')).FullName
+            $environment = @{ HOME = $linkedHome; USERPROFILE = $linkedHome; NO_COLOR = '1' }
+            $target = Join-Path $TestDrive 'linked overlay target'
+            [IO.File]::WriteAllText($target, 'operator value')
+            $exact = Join-Path $linkedHome '.omd-fixture/fixture.env'
+            $glob = Join-Path $linkedHome '.omd-fixture/ssh/linked.conf'
+            $bootstrap = Join-Path $linkedHome '.omd-fixture/bootstrap.env'
+            $secret = Join-Path $linkedHome '.omd-secrets/local.ps1'
+            foreach ($link in $exact, $glob, $bootstrap, $secret) {
+                [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($link))
+                $null = [IO.File]::CreateSymbolicLink($link, $target)
+            }
+            $directoryLink = Join-Path $linkedHome '.omd-dangling'
+            $null = [IO.Directory]::CreateSymbolicLink($directoryLink, $linkedHome)
+            try {
+                $result = Invoke-TestOmd -Command @('overlay', 'list') -Environment $environment
+                $result.ExitCode | Should -Be 0 -Because $result.Stderr
+                $result.Stdout | Should -Match '(?m)^fixture\t.*\tpresent\r?$'
+                $result.Stdout | Should -Match '(?m)^ssh_config\t.*\t1 active\r?$'
+                foreach ($id in 'bootstrap_env', 'netrc', 'link_leaf') {
+                    $result.Stdout | Should -Match "(?m)^$id\t.*\tunsafe\r?$"
+                }
+                $pack = [IO.Directory]::CreateDirectory((Join-Path $TestDrive 'linked overlay pack')).FullName
+                [IO.File]::WriteAllText((Join-Path $pack 'fixture'), 'replacement')
+                foreach ($command in @(
+                    @{ Arguments = @('overlay', 'init', 'fixture') }
+                    @{ Arguments = @('overlay', 'init', 'ssh_config', '--name', 'linked') }
+                    @{ Arguments = @('overlay', 'import', $pack, '--apply') }
+                )) {
+                    (Invoke-TestOmd -Command $command.Arguments -Environment $environment).ExitCode | Should -Be 1
+                }
+                [IO.File]::ReadAllText($target) | Should -BeExactly 'operator value'
+                foreach ($link in $exact, $glob) {
+                    [IO.File]::ResolveLinkTarget($link, $false).FullName | Should -BeExactly $target
+                }
+            } finally {
+                [IO.Directory]::Delete($directoryLink)
+                foreach ($link in $exact, $glob, $bootstrap, $secret) { [IO.File]::Delete($link) }
+            }
         }
     }
 

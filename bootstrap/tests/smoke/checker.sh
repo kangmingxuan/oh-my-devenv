@@ -454,22 +454,31 @@ assert_file_contains "$check_root/check-subjects.tsv" $'agents.cli\tok\tAgent CL
 
 overlay_catalog="$check_root/bootstrap/manifests/local-overlays.tsv"
 cp "$overlay_catalog" "$check_root/local-overlays.original"
-printf '%s\n' $'report_fixture\treport-fixture.example\t$HOME/.fixture-report/*.env\tglob\tunix\tstandard' >>"$overlay_catalog"
+printf '%s\n' \
+  $'report_fixture\treport-fixture.example\t$HOME/.fixture-report/*.env\tglob\tunix\tstandard' \
+  $'report_exact\treport-exact.example\t$HOME/.fixture-report/exact\texact\tunix\tstandard' >>"$overlay_catalog"
 json_overlay="$check_root/home/.fixture-report"
 mkdir "$json_overlay"
+printf '# fixture\nFIXTURE=<secret-sentinel>\n' >"$check_root/report-warning-target"
 for member in 'first hook.env' 'first%20hook.env' $'caf\303\251.env'; do
-  printf '# fixture\nFIXTURE=<secret-sentinel>\n' >"$json_overlay/$member"
+  ln -s "$check_root/report-warning-target" "$json_overlay/$member"
 done
+printf '# fixture\n' >"$check_root/report-target"
+ln -s "$check_root/report-target" "$json_overlay/exact"
 run_json_check "$check_config"
 validate_check_fixture_rows || fail_test 'Warning report did not match the catalog'
-cut -f1,4 "$check_root/check.tsv" >"$check_root/check-status.tsv"
-assert_file_contains "$check_root/check-status.tsv" $'overlay.audit\twarn'
+# shellcheck disable=SC2016
+chezmoi --config="$check_config" execute-template --with-stdin \
+  '{{ range (mustFromJson .chezmoi.stdin).checks }}{{ if eq .id "overlay.audit" }}{{ printf "%s\t%s\n" .status .detail }}{{ end }}{{ end }}' \
+  <"$check_json" >"$check_root/check-status.tsv"
+assert_file_contains "$check_root/check-status.tsv" $'ok\tOverlay report_exact: verified.'
+assert_file_contains "$check_root/check-status.tsv" $'warn\tOverlay report_fixture/first%20hook.env:'
 assert_file_contains "$check_json" 'Overlay report_fixture/first%20hook.env: unresolved placeholder on line 2.'
 assert_file_contains "$check_json" 'Overlay report_fixture/first%2520hook.env: unresolved placeholder on line 2.'
 # Each non-ASCII byte becomes one two-digit escape on every Bash version.
 assert_file_contains "$check_json" 'Overlay report_fixture/caf%C3%A9.env: unresolved placeholder on line 2.'
 assert_file_not_contains "$check_json" '<secret-sentinel>'
-rm "$json_overlay/"*.env
+rm "$json_overlay/"*.env "$json_overlay/exact"
 rmdir "$json_overlay"
 mv "$check_root/local-overlays.original" "$overlay_catalog"
 
@@ -1232,6 +1241,7 @@ rm "$check_stub_bin/apt-get" "$check_stub_bin/sudo"
 
 printf '%s\n' \
   $'netrc\tprivate.example\t$HOME/.private\texact\tunix\tsecret' \
+  $'fixture_exact\tfixture-exact.example\t$HOME/.fixture-exact/nested/value\texact\tunix\tstandard' \
   $'foreign_test\tforeign.example\t$HOME/.foreign\texact\twindows\tsecret' \
   >>"$check_root/bootstrap/manifests/local-overlays.tsv"
 checker_secrets_path="$check_root/home/.private"
@@ -1247,6 +1257,34 @@ assert_file_contains "$check_root/overlay.log" "$plain_failed_label Checks faile
 rm "$checker_secrets_path"
 rmdir "$checker_glob_directory_match"
 
+checker_exact="$check_root/home/.fixture-exact/nested/value"
+checker_link_target="$check_root/linked-overlay-data"
+mkdir -p "${checker_exact%/*}" "$checker_link_target"
+printf '%s\n' 'private fixture' >"$checker_link_target/secret"
+chmod 600 "$checker_link_target/secret"
+ln -s "$checker_link_target/secret" "$checker_secrets_path"
+ln -s "$checker_link_target/missing" "$checker_exact"
+ln -s "$checker_link_target" "$checker_glob_directory_match"
+expect_overlay_check_failure
+for rejected in "netrc:$checker_secrets_path" "fixture_exact:$checker_exact" "ssh_config:$checker_glob_directory_match"; do
+  assert_file_contains "$check_root/overlay.log" "[error] overlay ${rejected%%:*}: expected a regular file at '${rejected#*:}'"
+done
+rm "$checker_secrets_path" "$checker_exact" "$checker_glob_directory_match"
+
+mv "$check_root/home/.fixture-exact" "$checker_link_target/parent"
+ln -s "$checker_link_target/parent" "$check_root/home/.fixture-exact"
+expect_overlay_check_failure
+assert_file_contains "$check_root/overlay.log" "[error] overlay fixture_exact: expected a directory at '$check_root/home/.fixture-exact'"
+rm "$check_root/home/.fixture-exact"
+mv "$checker_link_target/parent" "$check_root/home/.fixture-exact"
+
+chmod 000 "$check_root/home/.fixture-exact"
+if [[ ! -x "$check_root/home/.fixture-exact" ]]; then
+  expect_overlay_check_failure
+  assert_file_contains "$check_root/overlay.log" "[error] overlay fixture_exact: could not access '$check_root/home/.fixture-exact'"
+fi
+chmod 700 "$check_root/home/.fixture-exact"
+
 printf '%s\n' '  # <comment-canary>' ' ; <ini-canary>' 'export FIXTURE="canary-secret <your-token>"' >"$checker_secrets_path"
 chmod 644 "$checker_secrets_path"
 expect_overlay_check_failure
@@ -1260,20 +1298,30 @@ checker_foreign_path="$check_root/home/.foreign"
 mkdir -p "$checker_foreign_path"
 checker_glob_match="$checker_glob_directory/${checker_glob##*/}"
 checker_glob_match="${checker_glob_match/\*/.hidden}"
-printf '%s\n' 'Host <your-host>' >"$checker_glob_match"
+printf '%s\n' 'FIXTURE="canary-exact <your-value>"' >"$checker_link_target/exact"
+printf '%s\n' 'Host <your-host>' >"$checker_link_target/ssh"
+ln -s "$checker_link_target/exact" "$checker_exact"
+ln -s "$checker_link_target/ssh" "$checker_glob_match"
+chmod 000 "$checker_link_target/exact"
+if [[ ! -r "$checker_exact" ]]; then
+  expect_overlay_check_failure
+  assert_file_contains "$check_root/overlay.log" "[error] overlay fixture_exact: could not read '$checker_exact'"
+fi
+chmod 600 "$checker_link_target/exact"
 run_overlay_check >"$check_root/overlay.stdout" 2>"$check_root/overlay.stderr"
 assert_file_contains "$check_root/overlay.stdout" 'All checks passed.'
 assert_file_contains "$check_root/overlay.stdout" 'Agent launchers verified (sign-in untested). Optional secrets overlay: present.'
 assert_file_contains "$check_root/overlay.stderr" "overlay netrc: unresolved placeholder in '$checker_secrets_path' on line 3."
-assert_file_contains "$check_root/overlay.stderr" "overlay ssh_config: unresolved placeholder in '$checker_glob_match' on line 1."
+assert_file_contains "$check_root/overlay.stderr" "[warn] overlay fixture_exact: unresolved placeholder in '$checker_exact' on line 1."
+assert_file_contains "$check_root/overlay.stderr" "[warn] overlay ssh_config: unresolved placeholder in '$checker_glob_match' on line 1."
 for checker_stream in "$check_root/overlay.stdout" "$check_root/overlay.stderr"; do
-  for checker_hidden_text in canary-secret '<your-token>' '<comment-canary>' '<ini-canary>' 'on line 2.' foreign_test; do
+  for checker_hidden_text in canary-secret canary-exact '<your-token>' '<your-value>' '<your-host>' '<comment-canary>' '<ini-canary>' 'on line 2.' foreign_test; do
     assert_file_not_contains "$checker_stream" "$checker_hidden_text"
   done
 done
 [[ "$(grep -Fc 'overlay netrc:' "$check_root/overlay.stderr")" == 1 ]] \
   || fail_test 'Checker warned about a secrets comment'
-rm "$checker_secrets_path" "$checker_glob_match"
+rm "$checker_secrets_path" "$checker_exact" "$checker_glob_match"
 rmdir "$checker_foreign_path"
 
 # Use the vendor command in an adapter-specific fixture. Even an executable
