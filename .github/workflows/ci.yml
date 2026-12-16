@@ -324,7 +324,6 @@ jobs:
           ./bootstrap/windows/tests/ci-configuration.ps1 -Mode '${{ matrix.mode }}' -Agents:('${{ needs.changes.outputs.agents }}' -ceq 'true')
       - name: Verify recovery evidence
         if: always() && matrix.name == 'apply'
-        shell: bash
         env:
           HEALTHY: ${{ steps.roundtrip.outputs.healthy }}
           UNINSTALL: ${{ steps.roundtrip.outputs.uninstall }}
@@ -333,7 +332,28 @@ jobs:
           RESTORE: ${{ steps.roundtrip.outputs.restore }}
           REAPPLY: ${{ steps.roundtrip.outputs.reapply }}
           FINAL: ${{ steps.roundtrip.outputs.final }}
-        run: bash bootstrap/scripts/ci-recovery-summary.sh apply-windows
+        run: |
+          # Prepare the Windows tools prepends WindowsApps to GITHUB_PATH for winget,
+          # which can shadow Git Bash with the WSL bash.EXE stub when shell: bash is used.
+          $gitSources = @((Get-Command -Name git.exe -CommandType Application).Source)
+          $gitBash = $null
+          foreach ($git in $gitSources) {
+            $parent = Split-Path -Parent (Split-Path -Parent $git)
+            foreach ($root in @($parent, (Split-Path -Parent $parent))) {
+              if (-not $root) { continue }
+              $candidate = Join-Path $root 'bin/bash.exe'
+              if ([IO.File]::Exists($candidate)) {
+                $gitBash = $candidate
+                break
+              }
+            }
+            if ($gitBash) { break }
+          }
+          if (-not $gitBash) {
+            throw "Expected Git Bash under Git root (searched from: $($gitSources -join ', '))."
+          }
+          & $gitBash bootstrap/scripts/ci-recovery-summary.sh apply-windows
+          exit $LASTEXITCODE
 
   # The one required status check on main. A job skipped by a condition reports
   # success, and a skipped matrix job reports its unexpanded name, so branch
