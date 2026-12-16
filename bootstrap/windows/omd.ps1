@@ -13,7 +13,7 @@ $help.Add('update', '  omd update')
 $help.Add('check', '  omd check [--format json]')
 $help.Add('doctor', '  omd doctor')
 $help.Add('overlay', "  omd overlay list`n  omd overlay init <id> [--name <stem>]`n  omd overlay import <dir|https-git-url> [--apply] [--commit <full-sha>]")
-$help.Add('uninstall', '  omd uninstall [--confirm] [--no-backup]')
+$help.Add('uninstall', '  omd uninstall [--confirm]')
 $help.Add('restore', '  omd restore [<timestamp>] [--apply]')
 
 function Get-OmdUsage {
@@ -647,7 +647,6 @@ try {
                 if (-not $flags.Add($flag)) { Write-OmdUsageError -Message "Duplicate flag '$flag'." }
             }
             if ($flags.Contains('--no-backup')) {
-                if (-not $flags.Contains('--confirm')) { Write-OmdUsageError -Message '--no-backup requires --confirm.' }
                 Write-OmdUsageError -Message "--no-backup is not supported on Windows because uninstall preserves a verified PowerShell profile backup for safe rollback. Run 'omd uninstall --confirm' instead."
             }
             $configured = Get-OmdConfiguredDestination
