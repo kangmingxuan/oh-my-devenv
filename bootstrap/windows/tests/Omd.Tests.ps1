@@ -160,9 +160,14 @@ exit $status
             $result.Stdout | Should -Match 'omd restore'
             $result.Stdout | Should -Match 'omd doctor'
             $result.Stdout | Should -Match 'omd check \[--format json\]'
+            $result.Stdout | Should -Match 'omd uninstall \[--confirm\]'
+            $result.Stdout | Should -Not -Match '--no-backup'
         }
         $topic = Invoke-TestOmd -Command @('help', 'update')
         $topic.Stdout.Trim() | Should -BeExactly 'omd update'
+        $uninstallTopic = Invoke-TestOmd -Command @('help', 'uninstall')
+        $uninstallTopic.ExitCode | Should -Be 0
+        $uninstallTopic.Stdout.Trim() | Should -BeExactly 'omd uninstall [--confirm]'
         foreach ($command in @(@{ Args = @('help', 'restore') }, @{ Args = @('restore', '-h') })) {
             $result = Invoke-TestOmd -Command $command.Args
             $result.ExitCode | Should -Be 0
@@ -348,12 +353,22 @@ exit 0
         @{ Label = 'check format unknown'; Command = @('check', '--format', 'text') }
         @{ Label = 'check extra operand'; Command = @('check', '--format', 'json', 'extra') }
         @{ Label = 'overlay case'; Command = @('overlay', 'Init', 'mise') }
-        @{ Label = 'no backup alone'; Command = @('uninstall', '--no-backup') }
-        @{ Label = 'no Windows rollback'; Command = @('uninstall', '--confirm', '--no-backup') }
         @{ Label = 'duplicate confirmation'; Command = @('uninstall', '--confirm', '--confirm') }
     ) {
         $result = Invoke-TestOmd -Command $Command
         $result.ExitCode | Should -Be 2 -Because $result.Stderr
+        $result.Stderr | Should -Match 'Usage: omd'
+    }
+
+    It 'explains that Windows uninstall rejects --no-backup (<Label>)' -ForEach @(
+        @{ Label = 'without confirm'; Command = @('uninstall', '--no-backup') }
+        @{ Label = 'with confirm'; Command = @('uninstall', '--confirm', '--no-backup') }
+        @{ Label = 'before confirm'; Command = @('uninstall', '--no-backup', '--confirm') }
+    ) {
+        $result = Invoke-TestOmd -Command $Command
+        $result.ExitCode | Should -Be 2 -Because $result.Stderr
+        $result.Stderr | Should -Match 'not supported on Windows'
+        $result.Stderr | Should -Not -Match 'requires --confirm'
         $result.Stderr | Should -Match 'Usage: omd'
     }
 

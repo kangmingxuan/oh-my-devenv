@@ -358,8 +358,9 @@ launcher whose `--version` fails, repair the resolved copy with its own installe
 
 Confirmed uninstall keeps the source checkout, local overlays, first-run
 backups, and `~/.oh-my-zsh`. See [disposable environment reset](03-maintenance.md#disposable-environment-reset)
-for manual Oh My Zsh removal. Uninstall backs up
-removed files, including dangling symlinks, unless `--no-backup` is passed.
+for manual Oh My Zsh removal. On Unix, uninstall archives removed files,
+including dangling symlinks, unless you pass `--no-backup`. Windows rejects
+`--no-backup` and stops before deletion on a dangling link.
 It clears the main chezmoi `scriptState` and `entryState` buckets after removal
 so a later `chezmoi apply` or `chezmoi init --apply` can rerun the bootstrap hooks.
 The dry run reports these state resets without performing them.

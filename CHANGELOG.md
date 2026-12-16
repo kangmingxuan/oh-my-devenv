@@ -7,6 +7,12 @@ versioning and release policy lives in
 
 ## [Unreleased]
 
+### Fixed
+
+- On Windows, `omd uninstall --no-backup` now reports directly that
+  `--no-backup` is unsupported without first asking for `--confirm`. Windows
+  `omd --help` and `omd help uninstall` omit `[--no-backup]`.
+
 ## [0.18.2] - 2026-12-16
 
 ### Fixed
