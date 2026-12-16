@@ -335,7 +335,7 @@ jobs:
         run: |
           # Prepare the Windows tools prepends WindowsApps to GITHUB_PATH for winget,
           # which can shadow Git Bash with the WSL bash.EXE stub when shell: bash is used.
-          $gitSources = @((Get-Command -Name git.exe -CommandType Application).Source)
+          $gitSources = @((Get-Command -Name git.exe -CommandType Application -All).Source)
           $gitBash = $null
           foreach ($git in $gitSources) {
             $parent = Split-Path -Parent (Split-Path -Parent $git)
