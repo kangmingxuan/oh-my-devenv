@@ -33,7 +33,13 @@ cat >"$package_sudo_bin/sudo" <<'STUB'
   printf 'sudo %d\n' "$#"
   printf '[%s]\n' "$@"
 } >>"$PACKAGE_TEST_LOG"
-[ "$1" = -v ] || exec "$@"
+if [ "${1:-}" = -n ] && [ "${2:-}" = true ] && [ "$#" -eq 2 ]; then
+  exit "${PACKAGE_SUDO_N_EXIT:-1}"
+fi
+if [ "${1:-}" = -v ] && [ "$#" -eq 1 ]; then
+  exit "${PACKAGE_SUDO_V_EXIT:-0}"
+fi
+exec "$@"
 STUB
 cat >"$package_bin/package-manager" <<'STUB'
 #!/bin/sh
@@ -51,10 +57,11 @@ chmod +x "$package_sudo_bin/sudo" "$package_bin/package-manager"
 ln -s package-manager "$package_bin/apt-get"
 ln -s package-manager "$package_bin/pacman"
 run_package_installer() {
-  local uid="$1" installer="$2" test_path="$package_bin"
+  local uid="$1" installer="$2" sudo_n_exit="${3:-1}" sudo_v_exit="${4:-0}" test_path="$package_bin"
   if [[ "$uid" != 0 ]]; then test_path="$package_sudo_bin:$test_path"; fi
   env -i PATH="$test_path" HOME="$package_home" NO_COLOR=1 FIXTURE_EUID="$uid" \
     PACKAGE_TEST_LOG="$package_log" PACKAGE_TEST_EXIT="${PACKAGE_TEST_EXIT:-0}" \
+    PACKAGE_SUDO_N_EXIT="$sudo_n_exit" PACKAGE_SUDO_V_EXIT="$sudo_v_exit" \
     bash "$package_source/bootstrap/scripts/install-$installer-packages.sh" "$package_manifest"
 }
 record_expected_package_call() {
@@ -71,7 +78,10 @@ for package_manager in apt pacman; do
     : >"$package_log"
     run_package_installer "$package_uid" "$package_manager"
     {
-      if [[ "$package_uid" != 0 ]]; then record_expected_package_call sudo -v; fi
+      if [[ "$package_uid" != 0 ]]; then
+        record_expected_package_call sudo -n true
+        record_expected_package_call sudo -v
+      fi
       case "$package_manager" in
         apt)
           apt_install_args=(install -y --no-install-recommends example-one example-two)
@@ -94,7 +104,40 @@ for package_manager in apt pacman; do
     cmp -s "$tmp_dir/package-expected" "$package_log" \
       || fail_test "$package_manager installer passed unexpected arguments as UID $package_uid: $(<"$package_log")"
   done
+  # Passwordless sudo (e.g. NOPASSWD: ALL alongside a password-gated %sudo rule
+  # where sudo -v still fails non-interactively) must short-circuit on sudo -n true.
+  : >"$package_log"
+  run_package_installer 1000 "$package_manager" 0 1
+  {
+    record_expected_package_call sudo -n true
+    case "$package_manager" in
+      apt)
+        apt_install_args=(install -y --no-install-recommends example-one example-two)
+        record_expected_package_call sudo env DEBIAN_FRONTEND=noninteractive apt-get update -qq
+        record_expected_package_call apt-get update -qq
+        record_expected_package_call sudo env DEBIAN_FRONTEND=noninteractive apt-get "${apt_install_args[@]}"
+        record_expected_package_call apt-get "${apt_install_args[@]}"
+        ;;
+      pacman)
+        pacman_args=(pacman -S --needed --noconfirm -- example-one example-two)
+        record_expected_package_call sudo "${pacman_args[@]}"
+        record_expected_package_call "${pacman_args[@]}"
+        ;;
+    esac
+  } >"$tmp_dir/package-expected"
+  cmp -s "$tmp_dir/package-expected" "$package_log" \
+    || fail_test "$package_manager installer did not short-circuit passwordless sudo: $(<"$package_log")"
 done
+: >"$package_log"
+printf '# test inventory\nexample-one\n\nexample-two\n' >"$package_manifest"
+expect_failure "$tmp_dir/sudo.err" run_package_installer 1000 apt 1 1
+assert_file_contains "$tmp_dir/sudo.err" "failed to acquire sudo credentials to install apt packages"
+{
+  record_expected_package_call sudo -n true
+  record_expected_package_call sudo -v
+} >"$tmp_dir/package-expected"
+cmp -s "$tmp_dir/package-expected" "$package_log" \
+  || fail_test "apt installer ran past failed sudo preflight: $(<"$package_log")"
 package_status=0
 PACKAGE_TEST_EXIT=42 run_package_installer 1000 pacman >/dev/null 2>&1 || package_status=$?
 [[ "$package_status" == 42 ]] || fail_test "pacman installer must propagate package manager failures"

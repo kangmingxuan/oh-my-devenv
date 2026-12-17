@@ -127,6 +127,10 @@ require_sudo() {
     return 1
   fi
 
+  if sudo -n true 2>/dev/null; then
+    return 0
+  fi
+
   if ! sudo -v; then
     log_error "failed to acquire sudo credentials to $purpose"
     return 1

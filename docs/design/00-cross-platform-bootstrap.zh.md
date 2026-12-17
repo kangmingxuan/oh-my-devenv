@@ -206,7 +206,7 @@ PowerShell 文件参见 [Windows 目录结构](02-native-windows.zh.md#4-仓库�
 - bootstrap 的 manifest 与脚本都放在 source 根目录下的 `bootstrap/`，并通过 `.chezmoiignore` 保持 source-only；运行时由 `.chezmoiscripts` 基于 `{{ .chezmoi.sourceDir }}` 调用
 - 所有脚本必须幂等
 - 使用 `bash` 和 `set -euo pipefail`
-- 避免不必要的交互式提示（如 apt 或 pacman 询问）；Linux 的 apt 与 pacman 路径应先统一执行 `sudo -v`，并以非交互模式运行安装命令
+- 避免不必要的交互式提示（如 apt 或 pacman 询问）；Linux 的 apt 与 pacman 路径应先执行 `sudo -n true`，成功时跳过 `sudo -v`，未通过时再统一执行 `sudo -v`，并以非交互模式运行安装命令
 - 失败时输出清晰错误信息
 
 ## 7. 平台策略
@@ -320,14 +320,14 @@ bat
 
 - 仅在 Ubuntu / Debian 中运行
 - 从 `bootstrap/manifests/` 中的 source-only manifest 路径读取 `apt-packages.txt`
-- 通过 shared helper 统一预热 `sudo -v`，在权限不足时给出明确错误提示
+- 通过 shared helper 先检测 `sudo -n true`，未通过时再预热 `sudo -v`，在权限不足时给出明确错误提示
 - 使用非交互模式执行 `apt-get update` 与批量安装
 
 ### `install-pacman-packages`
 
 - 仅在 Arch Linux 家族中运行
 - 从 `bootstrap/manifests/` 中的 source-only manifest 路径读取 `pacman-packages.txt`
-- 调用 pacman 前校验每个包名，并通过 shared helper 预热 `sudo -v`
+- 调用 pacman 前校验每个包名，并通过 shared helper 预检 sudo（先 `sudo -n true`，未通过再 `sudo -v`）
 - 基于已有数据库执行一次批量的 `pacman -S --needed --noconfirm`，并传递其失败状态
 
 ### `install-brew-packages`

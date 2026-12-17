@@ -207,7 +207,7 @@ Requirements:
 - Keep bootstrap manifests and scripts in a root-level `bootstrap/` directory, exclude that directory from the target state via `.chezmoiignore`, and call them from `.chezmoiscripts` via absolute paths built from `{{ .chezmoi.sourceDir }}`
 - All scripts must be idempotent
 - Use `bash` with `set -euo pipefail`
-- Avoid unnecessary interactive prompts (such as apt or pacman confirmation); the Linux apt and pacman paths should preflight `sudo -v` once and run installs in noninteractive mode
+- Avoid unnecessary interactive prompts (such as apt or pacman confirmation); the Linux apt and pacman paths should preflight non-interactive `sudo -n true` before falling back to `sudo -v` once, and run installs in noninteractive mode
 - Print clear error messages on failure
 
 ## 7. Platform Strategy
@@ -322,14 +322,14 @@ Notes:
 
 - Run only on Ubuntu / Debian
 - Read `apt-packages.txt` from a source-only manifest path under `bootstrap/manifests/`
-- Use a shared helper to preflight `sudo -v` and fail with an explicit error when credentials cannot be acquired
+- Use a shared helper to check `sudo -n true` before falling back to `sudo -v` and fail with an explicit error when credentials cannot be acquired
 - Run `apt-get update` and batch installs in noninteractive mode
 
 ### `install-pacman-packages`
 
 - Run only on the Arch Linux family
 - Read `pacman-packages.txt` from a source-only manifest path under `bootstrap/manifests/`
-- Validate every package name before calling pacman, and preflight `sudo -v` through the shared helper
+- Validate every package name before calling pacman, and preflight sudo (`sudo -n true`, falling back to `sudo -v`) through the shared helper
 - Run one batched `pacman -S --needed --noconfirm` against the existing databases and propagate its failure
 
 ### `install-brew-packages`

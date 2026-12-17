@@ -7,6 +7,15 @@ versioning and release policy lives in
 
 ## [Unreleased]
 
+### Fixed
+
+- On Linux, `require_sudo` now runs `sudo -n true` and skips `sudo -v` when it
+  succeeds, instead of calling `sudo -v` unconditionally. This avoids
+  unnecessary prompts and non-interactive SSH failures when `sudo -n true`
+  already passes, such as on hosts with both `NOPASSWD: ALL` and a
+  password-gated sudo rule. Because `common.sh` changed, enabled Unix
+  `run_onchange_` hooks rerun once on the next apply.
+
 ## [0.18.3] - 2026-12-17
 
 ### Fixed
