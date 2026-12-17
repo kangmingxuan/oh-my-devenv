@@ -7,6 +7,8 @@ versioning and release policy lives in
 
 ## [Unreleased]
 
+## [0.18.3] - 2026-12-17
+
 ### Fixed
 
 - On Windows, `omd uninstall --no-backup` now reports directly that
@@ -1136,7 +1138,8 @@ Before the next apply, migrate manually:
   again when the mise configuration changes, and the environment check reports
   stale uv tool environments.
 
-[Unreleased]: https://github.com/kangmingxuan/oh-my-devenv/compare/v0.18.2...HEAD
+[Unreleased]: https://github.com/kangmingxuan/oh-my-devenv/compare/v0.18.3...HEAD
+[0.18.3]: https://github.com/kangmingxuan/oh-my-devenv/compare/v0.18.2...v0.18.3
 [0.18.2]: https://github.com/kangmingxuan/oh-my-devenv/compare/v0.18.1...v0.18.2
 [0.18.1]: https://github.com/kangmingxuan/oh-my-devenv/compare/v0.18.0...v0.18.1
 [0.18.0]: https://github.com/kangmingxuan/oh-my-devenv/compare/v0.17.0...v0.18.0
