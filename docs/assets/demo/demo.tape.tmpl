@@ -14,7 +14,7 @@
 Output "/out/demo.gif"
 
 Set Shell bash
-Set FontFamily "Maple Mono NF CN"
+Set FontFamily {{ includeTemplate "desktop-font-family" . | quote }}
 Set FontSize 20
 Set Width 1280
 Set Height 720

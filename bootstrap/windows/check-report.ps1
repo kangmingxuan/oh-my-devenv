@@ -23,9 +23,10 @@ function Read-CheckCatalog {
     $catalog = [Collections.Generic.Dictionary[string, object]]::new([StringComparer]::Ordinal)
     for ($i = 2; $i -lt $lines.Count; $i++) {
         $fields = $lines[$i].Split("`t")
-        $id, $layer, $owner, $platform = $fields
-        if ($fields.Count -ne 4 -or $id -cnotmatch '\A[a-z][a-z0-9-]*\.[a-z][a-z0-9-]*\z' -or
-            -not $vocabulary.layers.Contains($layer) -or -not $id.StartsWith("$layer.", [StringComparison]::Ordinal) -or
+        $id, $owner, $platform = $fields
+        $layer = $id.Split('.')[0]
+        if ($fields.Count -ne 3 -or $id -cnotmatch '\A[a-z][a-z0-9-]*\.[a-z][a-z0-9-]*\z' -or
+            -not $vocabulary.layers.Contains($layer) -or
             -not $vocabulary.owners.Contains($owner) -or $platform -cnotin 'both', 'unix', 'windows' -or
             -not $catalog.TryAdd($id, @{ Layer = $layer; Owner = $owner; Platform = $platform })) {
             throw "Invalid check catalog row $($i + 1)."

@@ -1,6 +1,6 @@
 # Restricted networks and overlay packs
 
-Status: accepted design; implementation pending.
+Status: implemented in v0.16.0.
 
 The owner approved the six-wave roadmap on 2026-12-12 and locked E1–E4 on
 2026-12-14. The Tech Lead adopted the mirror scope described below. The design

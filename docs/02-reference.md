@@ -318,8 +318,9 @@ pass `-Format Json` to `bootstrap/windows/check.ps1`.
 {"schemaVersion":1,"checks":[{"id":"managed.omd","layer":"managed","owner":"baseline","status":"ok","detail":"Managed omd launcher: verified.","repair":null}]}
 ```
 
-The [check catalog](../bootstrap/manifests/checks.tsv) defines each ID's
-layer, owner, and platform. An ID can repeat for different subjects. The
+Each check row in the [check catalog](../bootstrap/manifests/checks.tsv)
+stores the ID, owner, and platform. The checker derives `layer` from the ID
+prefix before the first `.`. An ID can repeat for different subjects. The
 `detail` field names the subject and carries any manual steps. The status
 is `ok`, `warn`, `error`, or `skip`. A skip includes the reason a probe did
 not run. When `repair` is present, it contains one exact runnable command.

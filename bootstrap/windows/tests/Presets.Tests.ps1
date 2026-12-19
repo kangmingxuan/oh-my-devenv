@@ -93,6 +93,53 @@ Describe 'Bootstrap preset reader' {
     }
 }
 
+Describe 'Bootstrap inventory references' {
+    BeforeAll {
+        $root = Join-Path $PSScriptRoot '../../..'
+        $windows = Join-Path $root 'bootstrap/windows'
+        $manifests = Join-Path $root 'bootstrap/manifests'
+        . (Join-Path $windows 'local-overlays.ps1')
+    }
+
+    It 'uses the manifest Git package and scope before checkout and in both READMEs' {
+        $installer = [IO.File]::ReadAllText((Join-Path $root 'bootstrap/install.ps1'))
+        $gitBranch = 'if \(\$tool -eq ''git''\) \{ '
+        $package = [regex]::Match($installer, ('\$package = ' + $gitBranch + '''([^'']+)'''))
+        $scope = [regex]::Match($installer, ($gitBranch + '\$installArgs \+= @\(''--scope'', ''([^'']+)''\)'))
+        $package.Success | Should -BeTrue
+        $scope.Success | Should -BeTrue
+        $installer.Contains('''--id'', $package,') | Should -BeTrue
+        $manifest = Get-Content -LiteralPath (Join-Path $manifests 'system/winget-packages.json') -Raw | ConvertFrom-Json
+        $git = @($manifest.Sources[0].Packages | Where-Object { $_.PackageIdentifier -ceq $package.Groups[1].Value })
+        $git.Count | Should -Be 1
+        $scope.Groups[1].Value | Should -BeExactly $git[0].Scope
+        $command = "winget install --id $($git[0].PackageIdentifier) --exact --source winget --scope $($git[0].Scope)"
+        foreach ($readme in 'README.md', 'README.zh.md') {
+            $lines = [IO.File]::ReadAllLines((Join-Path $root $readme))
+            ($lines -ccontains $command) | Should -BeTrue -Because "$readme must match the WinGet manifest"
+        }
+    }
+
+    It 'references existing Windows overlay slots in both adapters and the bootstrap loader' {
+        $overlays = Read-LocalOverlay -Manifest (Join-Path $manifests 'local-overlays.tsv')
+        $ids = [string[]]@($overlays | Where-Object { $_.Platform -cin 'both', 'windows' } | ForEach-Object { $_.Id })
+        $sites = @{
+            'omd.ps1' = '\$Id -ceq ''([^'']+)'''
+            'local-overlays.ps1' = '\$Id -cne ''([^'']+)'''
+            'bootstrap-env.ps1' = 'Where-Object Id -CEQ ''([^'']+)'''
+        }
+        foreach ($site in $sites.Keys) {
+            $text = [IO.File]::ReadAllText((Join-Path $windows $site))
+            $references = [regex]::Matches($text, $sites[$site])
+            $references.Count | Should -BeGreaterThan 0
+            foreach ($reference in $references) {
+                $id = $reference.Groups[1].Value
+                ($ids -ccontains $id) | Should -BeTrue -Because "$site references overlay '$id'"
+            }
+        }
+    }
+}
+
 Describe 'Bootstrap installer argument validation' {
     BeforeAll { $installer = Join-Path $PSScriptRoot '../../install.ps1' }
     It 'rejects invalid arguments before preflight' -ForEach @(

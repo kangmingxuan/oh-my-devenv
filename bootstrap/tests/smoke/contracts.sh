@@ -18,6 +18,84 @@ for git_minimum_doc in README.md README.zh.md docs/01-onboarding.md \
   done <<<"$documented_git_versions"
 done
 
+smoke_phase "Checking manual bootstrap prerequisites..."
+# installers.sh checks the XDG resolver's standard prefixes and PATH fallback.
+prerequisites="$(sed -n 's/^for tool in \([^"]*\); do command -v .*/\1/p' "$bootstrap_dir/install.sh" | sort -u)"
+[[ -n "$owner_brew_order" && -n "$prerequisites" && "$prerequisites" != *$'\n'* ]] ||
+  fail_test 'Cannot identify the Homebrew order or a single bootstrap prerequisite list'
+for setup_doc in README.md README.zh.md; do
+  setup_path="$repo_root/$setup_doc"
+  brew_tests="$(sed -En 's@^(if|elif) \[\[ -x ([^ ]+) \]\]; then$@\2@p' "$setup_path")"
+  brew_calls="$(sed -n 's@^  eval "[$](\([^ ]*\) shellenv)"$@\1@p' "$setup_path")"
+  [[ "$brew_tests" == "$owner_brew_order" && "$brew_calls" == "$owner_brew_order" ]] ||
+    fail_test "$setup_doc Homebrew probes or shellenv calls differ from $xdg_resolver"
+  # The apt instructions install chezmoi separately from the distribution packages.
+  [[ "$(sed -n 's/^brew install //p' "$setup_path")" == "$prerequisites" &&
+     "$(sed -n 's/^sudo pacman -Syu --needed //p' "$setup_path")" == "$prerequisites" &&
+     "$(sed -n 's/^sudo apt-get install -y //p' "$setup_path") chezmoi" == "$prerequisites" &&
+     "$(sed -n 's/^command -v //p' "$setup_path")" == "$(printf '%s\n' "$prerequisites" "$prerequisites" "$prerequisites")" ]] ||
+    fail_test "$setup_doc manual installation or command probes differ from bootstrap/install.sh"
+  assert_file_contains "$setup_path" "sh -c \"\$(curl -fsLS get.chezmoi.io)\""
+done
+
+smoke_phase "Checking documented PowerShell and Ubuntu desktop minimums..."
+ps_floor="$(sed -En "s/.*[$]PSVersionTable\\.PSVersion -lt \\[version\\]'([0-9.]+)'.*/\\1/p" \
+  "$repo_root/.chezmoiscripts/run_before_00-banner.ps1.tmpl")"
+ubuntu_floor="$(awk -F '"' '/semverCompare ">=[0-9]+\.[0-9]+\.0"/ {
+  split(substr($2, 3), version, "[.]")
+  printf "%d.%02d\n", version[1], version[2]
+}' "$repo_root/.chezmoitemplates/desktop-platform-supported")"
+[[ -n "$ps_floor" && -n "$ubuntu_floor" ]] || fail_test 'Cannot read the PowerShell or Ubuntu desktop minimum'
+for floor_doc in README.md README.zh.md docs/01-onboarding.md docs/02-reference.md; do
+  documented_floor="$(awk '/PowerShell [0-9]|PowerShell.*pwsh/ && match($0, /[0-9]+\.[0-9]+(\.[0-9]+)*/) {
+    print substr($0, RSTART, RLENGTH)
+  }' "$repo_root/$floor_doc" | sort -u)"
+  [[ "$documented_floor" == "$ps_floor" ]] || fail_test "$floor_doc must require PowerShell $ps_floor"
+done
+for floor_doc in docs/01-onboarding.md docs/02-reference.md docs/03-maintenance.md bootstrap/manifests/desktop/apt-packages.txt; do
+  # Onboarding also names Ubuntu releases that satisfy the Git prerequisite.
+  documented_floor="$(awk '!/satisfied by/ && match($0, /Ubuntu [0-9]+\.[0-9]+(\.[0-9]+)*/) {
+    print substr($0, RSTART + 7, RLENGTH - 7)
+  }' "$repo_root/$floor_doc" | sort -u)"
+  [[ "$documented_floor" == "$ubuntu_floor" ]] || fail_test "$floor_doc must require Ubuntu $ubuntu_floor for desktop"
+done
+[[ "$(awk '/- platform: ubuntu-desktop$/ { desktop = 1; next }
+  /- platform:/ { desktop = 0 }
+  desktop && $1 == "container:" { print $2 }' "$repo_root/.github/workflows/ci.yml")" == "ubuntu:$ubuntu_floor" &&
+   "$(grep -oE 'ubuntu:[[:alnum:]_.-]+' "$repo_root/docs/03-maintenance.md")" == "ubuntu:$ubuntu_floor" ]] ||
+  fail_test "CI and the maintenance guide must use ubuntu:$ubuntu_floor for the desktop job"
+
+smoke_phase "Checking documented backup roots..."
+first_root="$(sed -n 's@.*XDG_STATE_HOME:.*}/\([^/"]*\)"$@\1@p' "$bootstrap_dir/scripts/common.sh")"
+uninstall_root="$(sed -n 's@.*backup_root=.*}/\([^/]*\)/[$]ts"$@\1@p' "$bootstrap_dir/scripts/uninstall.sh")"
+[[ -n "$first_root" && -n "$uninstall_root" &&
+   "$(sed -n "s/.*Get-LocalBackupRoot -Name '\\([^']*\\)'$/\\1/p" "$bootstrap_dir/windows/common.ps1")" == "$first_root" &&
+   "$(sed -n "s/.*Get-LocalBackupRoot -Name '\\([^']*\\)'$/\\1/p" "$bootstrap_dir/windows/uninstall.ps1")" == "$uninstall_root" ]] ||
+  fail_test 'Unix and Windows first-run or uninstall backup roots differ'
+for backup_doc in README.md README.zh.md docs/01-onboarding.md docs/02-reference.md docs/03-maintenance.md; do
+  expected_roots="$first_root"
+  case "$backup_doc" in
+    docs/01-*|docs/02-*) expected_roots+=$'\n'"$first_root" ;; # Windows first-run path
+  esac
+  case "$backup_doc" in
+    docs/01-*|docs/03-*) expected_roots+=$'\n'"$uninstall_root" ;;
+  esac
+  [[ "$(grep -oE 'chezmoi-[[:alnum:]_-]*backup[[:alnum:]_-]*' "$repo_root/$backup_doc")" == "$expected_roots" ]] ||
+    fail_test "$backup_doc backup roots differ from the bootstrap helpers"
+done
+
+smoke_phase "Checking Unix overlay slot references..."
+hook_slot="$(sed -n 's/.*"[$]1" == \([a-z0-9_]*\) && "[$]2" == standard.*/\1/p' "$bootstrap_dir/scripts/omd.sh")"
+env_slot="$(sed -n 's/.*"[$]1" != \([a-z0-9_]*\) \]\]$/\1/p' "$bootstrap_dir/scripts/local-overlays.sh")"
+[[ -n "$env_slot" && "$env_slot" == "$(sed -n 's/.*local_overlay_location \([^ ]*\) exact unix.*/\1/p' "$bootstrap_dir/scripts/common.sh")" ]] ||
+  fail_test 'Unix bootstrap environment overlay references differ'
+[[ "$env_slot" == "$(sed -n 's/.*"[$]id" != \([a-z0-9_]*\) || "[$]bootstrap_status" == 0.*/\1/p' "$bootstrap_dir/scripts/check.sh")" ]] ||
+  fail_test 'check.sh must reference the same bootstrap environment overlay as local-overlays.sh'
+for slot in "$hook_slot" "$env_slot"; do
+  awk -F '\t' -v id="$slot" '$1 == id && ($5 == "unix" || $5 == "both") { found = 1 } END { exit !found }' \
+    "$bootstrap_dir/manifests/local-overlays.tsv" || fail_test "Missing Unix overlay slot '$slot' in local-overlays.tsv"
+done
+
 smoke_phase "Checking bootstrap checkout defaults..."
 # The Unix installer owns these defaults. The standalone Windows installer
 # and the copyable init commands need their values before a checkout exists.

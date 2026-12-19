@@ -91,7 +91,7 @@ installers, or machine upgrades as part of a source refresh.
   resulting commit. After an authorized push, verify that the remote branch
   points to the intended commit.
 - When opening a PR is authorized, use the
-  [PR template](../../../.github/pull_request_template.md). Reuse a relevant PR
+  [PR template](../../../.github/PULL_REQUEST_TEMPLATE.md). Reuse a relevant PR
   only when its ownership and scope permit. Read back the PR URL, base, and
   head. Check CI for that head. Report pending, failed, and unavailable checks
   accurately. Keep the PR in draft when required validation or a migration
