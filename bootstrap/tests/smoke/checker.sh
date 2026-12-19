@@ -1382,12 +1382,15 @@ fi
 chmod 700 "$check_root/home/.fixture-exact"
 
 printf '%s\n' '  # <comment-canary>' ' ; <ini-canary>' 'export FIXTURE="canary-secret <your-token>"' >"$checker_secrets_path"
-chmod 644 "$checker_secrets_path"
-expect_overlay_check_failure
-assert_file_contains "$check_root/overlay.log" "'$checker_secrets_path' has mode 644. Expected 600."
-assert_file_contains "$check_root/overlay.log" "$plain_failed_label Checks failed. (1 failed overlay check)"
-assert_checker_repair "$check_root/overlay.log" 1 "chmod 600 $(printf '%q' "$checker_secrets_path")"
-[[ "$(file_mode "$checker_secrets_path")" == 644 ]] || fail_test 'Checker changed the secrets file mode'
+for unsafe_mode in 644 1600; do
+  chmod "$unsafe_mode" "$checker_secrets_path"
+  expect_overlay_check_failure
+  assert_file_contains "$check_root/overlay.log" "'$checker_secrets_path' has mode $unsafe_mode. Expected 600."
+  assert_file_contains "$check_root/overlay.log" "$plain_failed_label Checks failed. (1 failed overlay check)"
+  assert_checker_repair "$check_root/overlay.log" 1 "chmod 600 $(printf '%q' "$checker_secrets_path")"
+  [[ "$(oh_my_devenv_regular_file_mode "$checker_secrets_path")" == "$unsafe_mode" ]] \
+    || fail_test 'Checker changed the secrets file mode'
+done
 
 chmod 600 "$checker_secrets_path"
 checker_foreign_path="$check_root/home/.foreign"

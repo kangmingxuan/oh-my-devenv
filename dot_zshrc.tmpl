@@ -26,7 +26,9 @@
 [[ -f "$HOME/.zsh/env.zsh" ]] && source "$HOME/.zsh/env.zsh"
 
 # Load local secrets that are intentionally not tracked.
-[[ -f "$XDG_CONFIG_HOME/oh-my-devenv/secrets.sh" ]] && source "$XDG_CONFIG_HOME/oh-my-devenv/secrets.sh"
+if oh_my_devenv_can_source_overlay "$XDG_CONFIG_HOME/oh-my-devenv/secrets.sh" secret; then
+  source "$XDG_CONFIG_HOME/oh-my-devenv/secrets.sh"
+fi
 
 typeset -U fpath
 fpath=("$XDG_DATA_HOME/zsh/site-functions" $fpath)
@@ -88,6 +90,6 @@ fi
 # Keep the trailing command's exit status at 0 when the overlay is absent,
 # so a fresh shell does not inherit $? = 1 (which leaks into the shell's
 # exit code on Ctrl+D / exit).
-if [[ -f "$XDG_CONFIG_HOME/oh-my-devenv/zshrc.zsh" ]]; then
+if oh_my_devenv_can_source_overlay "$XDG_CONFIG_HOME/oh-my-devenv/zshrc.zsh" standard; then
   source "$XDG_CONFIG_HOME/oh-my-devenv/zshrc.zsh"
 fi

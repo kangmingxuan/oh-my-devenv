@@ -120,7 +120,7 @@ overlay_leaf_subject() {
 }
 
 check_overlay_file() {
-  local id="$1" path="$2" sensitivity="$3" subject="$4" mode="" lines="" line_number="" repair=""
+  local id="$1" path="$2" sensitivity="$3" subject="$4" mode="" expected_mode="" lines="" line_number="" repair=""
 
   [[ -L "$path" || -e "$path" ]] || return 0
   overlay_probe_ran=true
@@ -131,20 +131,17 @@ check_overlay_file() {
     return 0
   fi
   if [[ "$sensitivity" == secret ]]; then
-    case "$(command -p uname -s)" in
-      Darwin) mode="$(/usr/bin/stat -f '%Lp' "$path" 2>/dev/null)" || mode="" ;;
-      *) mode="$(stat -c '%a' "$path" 2>/dev/null)" || mode="" ;;
-    esac
-    if [[ -z "$mode" ]]; then
+    expected_mode="$(oh_my_devenv_required_secret_mode)"
+    if ! mode="$(oh_my_devenv_regular_file_mode "$path")"; then
       report_check overlay.audit error "$subject: could not read file mode."
       log_error "overlay $id: could not read file mode for '$path'."
       errors=$((errors + 1))
       return 0
     fi
-    if [[ "$mode" != 600 ]]; then
-      log_error "overlay $id: '$path' has mode $mode. Expected 600."
-      printf -v repair 'chmod 600 %q' "$path"
-      report_check overlay.audit error "$subject: expected file mode 600." "$repair"
+    if [[ "$mode" != "$expected_mode" ]]; then
+      log_error "overlay $id: '$path' has mode $mode. Expected $expected_mode."
+      printf -v repair 'chmod %s %q' "$expected_mode" "$path"
+      report_check overlay.audit error "$subject: expected file mode $expected_mode." "$repair"
       record_repair "$repair"
       errors=$((errors + 1))
       return 0
