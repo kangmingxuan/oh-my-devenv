@@ -464,10 +464,16 @@ STUB
   omd_expect 0 overlay list
   assert_file_contains "$omd_fixture/stdout" '2 active'
   assert_file_contains "$omd_fixture/stdout" $'\tpresent'
-  chmod 0644 "$omd_xdg_config/oh-my-devenv/secrets.sh"
-  omd_expect 0 overlay list
-  awk -F '\t' '$1 == "secrets" && $6 == "unsafe" { found=1 } END { exit !found }' "$omd_fixture/stdout" ||
-    fail_test 'omd did not mark a mode-0644 secrets overlay unsafe'
+  assert_overlay_state() {
+    awk -F '\t' -v id="$1" -v state="$2" '$1 == id && $NF == state { found = 1 } END { exit !found }' "$omd_fixture/stdout" \
+      || fail_test "Expected overlay $1 to be $2"
+  }
+  assert_overlay_state secrets present
+  for unsafe_mode in 0644 1600; do
+    chmod "$unsafe_mode" "$omd_xdg_config/oh-my-devenv/secrets.sh"
+    omd_expect 0 overlay list
+    assert_overlay_state secrets unsafe
+  done
   chmod 0600 "$omd_xdg_config/oh-my-devenv/secrets.sh"
 
   hook_to_swap="$omd_home/.oh-my-devenv-test/hooks/swap"
@@ -492,10 +498,6 @@ STUB
   omd_expect 1 overlay init ssh_config --name dangling
   [[ -L "$dangling" && ! -e "$omd_fixture/never-created" ]] || fail_test 'omd followed a dangling overlay'
   omd_expect 0 overlay list
-  assert_overlay_state() {
-    awk -F '\t' -v id="$1" -v state="$2" '$1 == id && $NF == state { found = 1 } END { exit !found }' "$omd_fixture/stdout" \
-      || fail_test "Expected overlay $1 to be $2"
-  }
   assert_overlay_state ssh_config unsafe
   mv "$omd_home/.ssh" "$omd_fixture/ssh"
   ln -s "$omd_fixture/ssh" "$omd_home/.ssh"

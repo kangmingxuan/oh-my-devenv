@@ -15,7 +15,9 @@ esac
 
 # Load local secrets that are intentionally not tracked.
 # shellcheck disable=SC1091
-[[ -f "$XDG_CONFIG_HOME/oh-my-devenv/secrets.sh" ]] && source "$XDG_CONFIG_HOME/oh-my-devenv/secrets.sh"
+if oh_my_devenv_can_source_overlay "$XDG_CONFIG_HOME/oh-my-devenv/secrets.sh" secret; then
+  source "$XDG_CONFIG_HOME/oh-my-devenv/secrets.sh"
+fi
 
 # --- History Settings ---
 # Do not store duplicate lines or lines starting with spaces in history.
@@ -108,6 +110,6 @@ fi
 # Keep the trailing command's exit status at 0 when the overlay is absent,
 # so a fresh shell does not inherit $? = 1 (which leaks into the shell's
 # exit code on Ctrl+D / exit).
-if [[ -f "$XDG_CONFIG_HOME/oh-my-devenv/bashrc.bash" ]]; then
+if oh_my_devenv_can_source_overlay "$XDG_CONFIG_HOME/oh-my-devenv/bashrc.bash" standard; then
   source "$XDG_CONFIG_HOME/oh-my-devenv/bashrc.bash"
 fi

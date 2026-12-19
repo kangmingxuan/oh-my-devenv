@@ -168,6 +168,23 @@ for font_source in default mirror exact; do
     || fail_test "$font_source checksum mismatch left a corrupt cached archive"
 
   if [[ "$font_source" == default ]]; then
+    printf 'personal font\n' >"$font_install_dir/personal"
+    mv "$font_marker" "$font_case/marker"
+    ln -s "$font_case/marker" "$font_marker"
+    : >"$font_case/curl.urls"
+    expect_failure "$font_case/link.err" run_font_installer "$font_fixture/manifest.env"
+    assert_file_contains "$font_case/link.err" "$font_marker"
+    [[ ! -s "$font_case/curl.urls" && -L "$font_marker" && "$(<"$font_install_dir/personal")" == 'personal font' ]] \
+      || fail_test 'A linked font marker allowed a download or replacement'
+    rm "$font_marker" "$font_install_dir/personal"
+    mv "$font_case/marker" "$font_marker"
+    mv "$font_install_dir" "$font_case/linked-fonts"
+    ln -s "$font_case/linked-fonts" "$font_install_dir"
+    expect_failure "$font_case/link.err" run_font_installer "$font_fixture/manifest.env"
+    assert_file_contains "$font_case/link.err" "$font_install_dir"
+    [[ ! -s "$font_case/curl.urls" && -L "$font_install_dir" ]] || fail_test 'Installer accepted a linked font directory'
+    rm "$font_install_dir"
+    mv "$font_case/linked-fonts" "$font_install_dir"
     FAIL_FONT_CACHE=1 expect_failure "$font_case/cache-failure.err" run_font_installer "$font_fixture/manifest.env"
     diff -r "$font_case/previous" "$font_install_dir" \
       || fail_test "failed Fontconfig refresh did not restore the previous installation"

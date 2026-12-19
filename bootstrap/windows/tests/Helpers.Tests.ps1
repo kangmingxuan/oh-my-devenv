@@ -424,7 +424,23 @@ Describe 'First-run backup' {
             Should -Throw '*Fixture denied read*'
     }
 
-    It 'allocates a distinct run directory for each backup' {
+    It 'rejects a junction at or above the backup root before copying' -Skip:(-not $IsWindows) {
+        $source = Join-Path $TestDrive 'backup-source'
+        [IO.File]::WriteAllText($source, 'original')
+        $outside = [IO.Directory]::CreateDirectory((Join-Path $TestDrive 'backup-target')).FullName
+        $link = Join-Path $TestDrive 'backup-link'
+        $null = New-Item -ItemType Junction -Path $link -Target $outside
+        try {
+            foreach ($root in @($link, (Join-Path $link 'nested'))) {
+                { Backup-ExistingFile -Paths @($source) -BackupRoot $root } |
+                    Should -Throw "*non-linked directory at '$link'*Move it aside*"
+            }
+            [IO.Directory]::GetFileSystemEntries($outside).Length | Should -Be 0
+            [IO.File]::ReadAllText($source) | Should -BeExactly 'original'
+        } finally { [IO.Directory]::Delete($link) }
+    }
+
+    It 'allocates a distinct run directory for each backup' -Skip:(-not $IsWindows) {
         $root = Join-Path $TestDrive 'backups [literal]'
         $first = New-BackupRun -BackupRoot $root
         $second = New-BackupRun -BackupRoot $root
@@ -433,7 +449,7 @@ Describe 'First-run backup' {
         [IO.Directory]::Exists($second) | Should -BeTrue
     }
 
-    It 'rejects a run directory collision' {
+    It 'rejects a run directory collision' -Skip:(-not $IsWindows) {
         $date = Get-Date -AsUTC
         $guid = New-Guid
         Mock Get-Date { $date }

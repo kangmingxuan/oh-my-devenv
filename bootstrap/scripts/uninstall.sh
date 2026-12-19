@@ -72,6 +72,14 @@ report_uninstall_skip() {
   fi
 }
 
+require_safe_uninstall_parent() {
+  local parent=""
+  if parent="$(local_overlay_first_unsafe_parent "$1")"; then
+    log_error "Unsafe parent '$parent' for '$1'. Restore a real directory before retrying."
+    return 1
+  fi
+}
+
 is_whitelist_dir() {
   local marker
   marker="$(maple_mono_font_marker)"
@@ -179,6 +187,7 @@ while IFS= read -r p; do
     continue
   fi
 
+  require_safe_uninstall_parent "$p"
   if [[ -d "$p" ]]; then
     if can_remove_whitelist_dir "$p"; then
       if (( CONFIRM == 0 )); then log_would remove "directory (whitelist): $p"; fi
@@ -263,6 +272,7 @@ for p in ${rem_files[@]+"${rem_files[@]}"}; do
     fi
   fi
   if [[ -f "$p" || -L "$p" ]]; then
+    require_safe_uninstall_parent "$p"
     rm -f "$p"
     log_ok removed "$p"
   fi
@@ -270,6 +280,7 @@ done
 
 for d in ${rem_dirs[@]+"${rem_dirs[@]}"}; do
   if can_remove_whitelist_dir "$d"; then
+    require_safe_uninstall_parent "$d"
     rm -rf "$d"
     log_ok removed "$d"
   fi

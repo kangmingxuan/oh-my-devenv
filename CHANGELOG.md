@@ -7,6 +7,34 @@ versioning and release policy lives in
 
 ## [Unreleased]
 
+### Fixed
+
+- Bash and Zsh warn and skip shell overlays with linked parents or unreadable
+  files. Use a regular, non-linked `secrets.sh` with mode `0600`. Other shell
+  overlays can still link to readable regular files.
+- Unix uninstall stops before backup or removal if a managed path has a
+  linked parent. Restore a real directory before retrying.
+- Unix first-run backups reject linked backup directories and existing
+  snapshot names. Retry if another snapshot already uses the same timestamp.
+- Windows first-run, profile, and pre-uninstall backups reject a linked
+  backup root or ancestor. Move the link aside and restore a real directory.
+- The Linux font installer rejects a linked font directory or ownership
+  marker. Inspect the link and move it aside before retrying.
+- Unix completion management accepts a second-line ownership marker only
+  after a `#compdef` directive. Checks reject unowned files, links, and empty
+  completion bodies. Move conflicting files aside and run `chezmoi apply`.
+- Windows bootstrap rejects linked parents before reading `bootstrap.env`.
+  Move the link aside and restore a real directory.
+
+The next apply reruns Unix hook 10 once because its body changed. If managed
+files already exist, it creates one extra first-run backup directory. If the
+backup root or an ancestor under `$HOME` is a link, the hook stops before
+writing the backup. Move the link aside and restore a real directory before
+retrying.
+
+The next apply also reruns enabled Unix `run_onchange_` hooks, the Windows
+ecosystem hook, and the Windows desktop hook when enabled.
+
 ## [0.18.4] - 2026-12-19
 
 ### Fixed

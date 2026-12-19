@@ -320,8 +320,8 @@ rm "$bootstrap_env_fixture"
 smoke_phase "Rendering and checking shell templates..."
 render_template dot_zshrc.tmpl "$tmp_dir/dot_zshrc"
 syntax_check zsh "$tmp_dir/dot_zshrc"
-assert_file_contains "$tmp_dir/dot_zshrc" "[[ -f \"$shared_secrets_literal\" ]] && source \"$shared_secrets_literal\""
-assert_file_contains "$tmp_dir/dot_zshrc" "if [[ -f \"$zsh_overlay_literal\" ]]; then"
+assert_file_contains "$tmp_dir/dot_zshrc" "if oh_my_devenv_can_source_overlay \"$shared_secrets_literal\" secret; then"
+assert_file_contains "$tmp_dir/dot_zshrc" "if oh_my_devenv_can_source_overlay \"$zsh_overlay_literal\" standard; then"
 assert_file_contains "$tmp_dir/dot_zshrc" "source \"$zsh_overlay_literal\""
 synthetic_macos_zshrc="$tmp_dir/dot_zshrc.macos"
 chezmoi --source="$repo_root" \
@@ -405,8 +405,8 @@ if [[ "$(uname -s)" == Darwin ]]; then
 fi
 cp "$tmp_dir/bash-$bash_startup_platform-dot_bashrc" "$tmp_dir/dot_bashrc"
 cp "$tmp_dir/bash-$bash_startup_platform-env.bash" "$tmp_dir/env.bash"
-assert_file_contains "$tmp_dir/dot_bashrc" "[[ -f \"$shared_secrets_literal\" ]] && source \"$shared_secrets_literal\""
-assert_file_contains "$tmp_dir/dot_bashrc" "if [[ -f \"$bash_overlay_literal\" ]]; then"
+assert_file_contains "$tmp_dir/dot_bashrc" "if oh_my_devenv_can_source_overlay \"$shared_secrets_literal\" secret; then"
+assert_file_contains "$tmp_dir/dot_bashrc" "if oh_my_devenv_can_source_overlay \"$bash_overlay_literal\" standard; then"
 assert_file_contains "$tmp_dir/dot_bashrc" "source \"$bash_overlay_literal\""
 
 # Exercise guarded zoxide initialization in both interactive shells with a stub.
@@ -479,19 +479,62 @@ secrets_home="$tmp_dir/secrets-home"
 secrets_fixture="$(HOME="$secrets_home" XDG_CONFIG_HOME="$secrets_home/.config" \
   local_overlay_expand "$shared_secrets_literal" exact)"
 mkdir -p "${secrets_fixture%/*}" "$secrets_home"/{.bash,.zsh,.local/share/oh-my-devenv,bin}
-printf 'export SECRETS_SMOKE_MARKER=loaded\n' >"$secrets_fixture"
 stage_smoke_shell_resolver "$secrets_home" "$xdg_resolver"
+shell_overlay_log="$tmp_dir/shell-overlay.err"
+check_shell_overlays() {
+  local markers=""
+  # shellcheck disable=SC2016
+  markers="$(run_smoke_shell "$secrets_home" env -i HOME="$secrets_home" PATH="$secrets_home/bin" TERM=dumb \
+    "$(command -v "$shell_name")" "${shell_flags[@]}" -c \
+    '. "$1" && printf "%s:%s:%s\n" "${SECRET_PROBE:-}" "${ENV_PROBE:-}" "${RC_PROBE:-}"' \
+    _ "$tmp_dir/dot_${shell_name}rc" </dev/null 2>"$shell_overlay_log")"
+  [[ "$markers" == "$1" ]] || fail_test "$shell_name loaded '$markers', expected '$1'"
+  assert_file_not_contains "$shell_overlay_log" 'private-sentinel'
+}
 for shell_name in bash zsh; do
   cp "$tmp_dir/env.$shell_name" "$secrets_home/.$shell_name/env.$shell_name"
   shell_flags=(-fi)
   if [[ "$shell_name" == bash ]]; then
     shell_flags=(--noprofile --norc -i)
   fi
-  # shellcheck disable=SC2016
-  secrets_marker="$(run_smoke_shell "$secrets_home" env -i HOME="$secrets_home" PATH="$secrets_home/bin" TERM=dumb \
-    "$(command -v "$shell_name")" "${shell_flags[@]}" -c \
-    '. "$1"; printf "%s\n" "${SECRETS_SMOKE_MARKER:-}"' _ "$tmp_dir/dot_${shell_name}rc" </dev/null)"
-  [[ "$secrets_marker" == loaded ]] || fail_test "$shell_name interactive rc did not load secrets from $secrets_fixture"
+  shell_env="$(HOME="$secrets_home" XDG_CONFIG_HOME="$secrets_home/.config" local_overlay_expand "$env_overlay_literal" exact)"
+  shell_rc="$(HOME="$secrets_home" XDG_CONFIG_HOME="$secrets_home/.config" local_overlay_expand "$(local_overlay_location "${shell_name}rc")" exact)"
+  mkdir -p "${shell_env%/*}" "${shell_rc%/*}"
+  printf 'ENV_PROBE=loaded\n' >"$secrets_home/env-target"
+  printf 'RC_PROBE=loaded\n' >"$secrets_home/rc-target"
+  ln -s "$secrets_home/env-target" "$shell_env"
+  ln -s "$secrets_home/rc-target" "$shell_rc"
+  printf 'SECRET_PROBE=private-sentinel\n' >"$secrets_fixture"
+  chmod 0600 "$secrets_fixture"
+  check_shell_overlays 'private-sentinel:loaded:loaded'
+  for unsafe_mode in 0644 1600; do
+    chmod "$unsafe_mode" "$secrets_fixture"
+    check_shell_overlays ':loaded:loaded'
+    assert_file_contains "$shell_overlay_log" "$secrets_fixture"
+  done
+  chmod 0600 "$secrets_fixture"
+  mv "$secrets_fixture" "$secrets_home/secret-target"
+  ln -s "$secrets_home/secret-target" "$secrets_fixture"
+  check_shell_overlays ':loaded:loaded'
+  assert_file_contains "$shell_overlay_log" "$secrets_fixture"
+  rm "$secrets_fixture"
+  mv "$secrets_home/secret-target" "$secrets_fixture"
+  mv "$secrets_home/.config" "$secrets_home/linked-config"
+  ln -s "$secrets_home/linked-config" "$secrets_home/.config"
+  check_shell_overlays '::'
+  for overlay_path in "$secrets_fixture" "$shell_env" "$shell_rc"; do
+    assert_file_contains "$shell_overlay_log" "$overlay_path"
+  done
+  rm "$secrets_home/.config"
+  mv "$secrets_home/linked-config" "$secrets_home/.config"
+  rm "$shell_env" "$shell_rc" "$secrets_fixture"
+  mkdir "$secrets_fixture"
+  ln -s "$secrets_home/missing" "$shell_rc"
+  check_shell_overlays '::'
+  assert_file_contains "$shell_overlay_log" "$secrets_fixture"
+  assert_file_contains "$shell_overlay_log" "$shell_rc"
+  rmdir "$secrets_fixture"
+  rm "$shell_rc"
 done
 
 smoke_phase "Checking shared Unix shell choices..."

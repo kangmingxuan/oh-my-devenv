@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 
 set -euo pipefail
+# Never fold case when matching ownership markers or directives.
+shopt -u nocasematch
 
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck disable=SC1091
@@ -214,19 +216,28 @@ completion_targets() {
   done <<<"$entries"
 }
 
-# A regular, non-symlink file carrying the ownership marker in its first two
-# lines. Unmarked files and symlinks are never treated as owned.
+# Both the writer and the ownership check require a complete directive.
+is_compdef_line() {
+  [[ "$1" == '#compdef' || "$1" == '#compdef'[[:space:]]* ]]
+}
+
 completion_file_owned() {
-  local file_path="$1"
-  local first_line=""
-  local second_line=""
+  local file_path="$1" line=""
 
   [[ -f "$file_path" && ! -L "$file_path" ]] || return 1
   {
-    IFS= read -r first_line || true
-    IFS= read -r second_line || true
+    IFS= read -r line || [[ -n "$line" ]] || return 1
+    if is_compdef_line "$line"; then
+      IFS= read -r line || [[ -n "$line" ]] || return 1
+    fi
+    [[ "$line" == "$completion_marker" ]] || return 1
+    if [[ "${2:-}" == require-body ]]; then
+      while IFS= read -r line || [[ -n "$line" ]]; do
+        [[ "$line" == *[![:space:]]* ]] && return 0
+      done
+      return 1
+    fi
   } <"$file_path"
-  [[ "$first_line" == "$completion_marker" || "$second_line" == "$completion_marker" ]]
 }
 
 require_writable_completion_target() {
@@ -248,7 +259,7 @@ add_completion_marker() {
   IFS= read -r first_line <"$file_path" || true
   marked="$(mktemp "$file_path.XXXXXX")"
   register_completion_temp_file "$marked"
-  if [[ "$first_line" == '#compdef'* ]]; then
+  if is_compdef_line "$first_line"; then
     {
       printf '%s\n%s\n' "$first_line" "$completion_marker"
       tail -n +2 "$file_path"
@@ -505,8 +516,11 @@ check_all() {
   entries="$(completion_entries)"
   if [[ -n "$entries" ]]; then
     while IFS=$'\t' read -r command_name shell_name target; do
-      if [[ -s "$target" ]]; then
+      if completion_file_owned "$target" require-body; then
         log_ok "$command_name" "shell completion: $target"
+      elif [[ -e "$target" || -L "$target" ]]; then
+        log_error "Unowned or empty shell completion: $target. Move it aside and rerun chezmoi apply."
+        errors=$((errors + 1))
       else
         log_missing "$command_name" "shell completion: $target"
         errors=$((errors + 1))
