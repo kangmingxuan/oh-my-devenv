@@ -7,6 +7,8 @@ versioning and release policy lives in
 
 ## [Unreleased]
 
+## [0.18.4] - 2026-12-19
+
 ### Fixed
 
 - On Linux, `require_sudo` now runs `sudo -n true` and skips `sudo -v` when it
@@ -1147,7 +1149,8 @@ Before the next apply, migrate manually:
   again when the mise configuration changes, and the environment check reports
   stale uv tool environments.
 
-[Unreleased]: https://github.com/kangmingxuan/oh-my-devenv/compare/v0.18.3...HEAD
+[Unreleased]: https://github.com/kangmingxuan/oh-my-devenv/compare/v0.18.4...HEAD
+[0.18.4]: https://github.com/kangmingxuan/oh-my-devenv/compare/v0.18.3...v0.18.4
 [0.18.3]: https://github.com/kangmingxuan/oh-my-devenv/compare/v0.18.2...v0.18.3
 [0.18.2]: https://github.com/kangmingxuan/oh-my-devenv/compare/v0.18.1...v0.18.2
 [0.18.1]: https://github.com/kangmingxuan/oh-my-devenv/compare/v0.18.0...v0.18.1
