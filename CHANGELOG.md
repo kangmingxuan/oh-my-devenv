@@ -7,7 +7,7 @@ versioning and release policy lives in
 
 ## [Unreleased]
 
-## [0.18.4] - 2026-12-17
+## [0.18.4] - 2026-12-19
 
 ### Fixed
 
