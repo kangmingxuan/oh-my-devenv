@@ -195,11 +195,8 @@ overlay_file_safe() {
   [[ -f "$path" && -r "$path" ]] || return 1
   if [[ -L "$path" ]]; then local_overlay_allows_symlink "$id" "$sensitivity" || return 1; fi
   [[ "$sensitivity" == secret ]] || return 0
-  case "$(command -p uname -s)" in
-    Darwin) mode="$(/usr/bin/stat -f '%Lp' "$path")" || return 1 ;;
-    *) mode="$(stat -c '%a' "$path")" || return 1 ;;
-  esac
-  [[ "$mode" == 600 ]]
+  mode="$(oh_my_devenv_regular_file_mode "$path")" || return 1
+  [[ "$mode" == "$(oh_my_devenv_required_secret_mode)" ]]
 }
 
 overlay_state() {

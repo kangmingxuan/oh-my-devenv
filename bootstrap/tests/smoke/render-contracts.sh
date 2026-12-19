@@ -315,7 +315,7 @@ render_windows_env_hash_hook() {
   chezmoi --source="$smoke_source" --override-data "$(desktop_override_data "$windows_chezmoi_data")" \
     execute-template --file "$smoke_source/.chezmoiscripts/$1"
 }
-for hash_input in bootstrap/windows/{bootstrap-env,local-overlays}.ps1 bootstrap/manifests/{bootstrap-env,local-overlays}.tsv; do
+for hash_input in bootstrap/windows/{bootstrap-env,backup,local-overlays}.ps1 bootstrap/manifests/{bootstrap-env,local-overlays}.tsv; do
   for hash_hook in "${windows_env_hash_hooks[@]}"; do
     render_windows_env_hash_hook "$hash_hook" >"$tmp_dir/$hash_hook.before"
   done

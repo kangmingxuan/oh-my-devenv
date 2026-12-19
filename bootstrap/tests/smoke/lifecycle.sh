@@ -360,6 +360,39 @@ while IFS= read -r backup_target; do
   cmp -s "$backup_expected" "$backup_target" || fail_test "hook 10 changed the original $backup_target"
 done <<<"$backup_listing"
 
+# Force the next backup to collide with an occupied timestamp.
+backup_root_fixture="$(HOME="$backup_home" XDG_STATE_HOME="" first_run_backup_root)"
+backup_stamp=20260101T010203Z
+cat >"$tmp_dir/backup-bin/date" <<'STUB'
+#!/bin/sh
+if [ "$*" = '-u +%Y%m%dT%H%M%SZ' ]; then
+  printf '%s\n' "$BACKUP_STAMP"
+else
+  exec /usr/bin/env PATH=/usr/bin:/bin date "$@"
+fi
+STUB
+chmod +x "$tmp_dir/backup-bin/date"
+backup_sentinel="$backup_root_fixture/$backup_stamp$backup_target"
+mkdir -p "${backup_sentinel%/*}"
+printf 'preserve previous bytes\n' >"$backup_sentinel"
+expect_backup_refusal() {
+  expect_failure "$tmp_dir/backup-refusal.err" env -i HOME="$backup_home" PATH="$tmp_dir/backup-bin:/usr/bin:/bin" \
+    BACKUP_STAMP="$backup_stamp" bash "$tmp_dir/backup-hook.sh"
+  assert_file_contains "$tmp_dir/backup-refusal.err" "$1"
+}
+expect_backup_refusal "$backup_root_fixture/$backup_stamp"
+[[ "$(<"$backup_sentinel")" == 'preserve previous bytes' ]] || fail_test 'Hook 10 overwrote an existing snapshot'
+for backup_link in "$backup_root_fixture" "${backup_root_fixture%/*}"; do
+  mv "$backup_link" "$tmp_dir/real-backup"
+  mkdir "$tmp_dir/linked-backup"
+  ln -s "$tmp_dir/linked-backup" "$backup_link"
+  expect_backup_refusal "$backup_link"
+  assert_file_contains "$tmp_dir/backup-refusal.err" 'Move it aside'
+  rmdir "$tmp_dir/linked-backup" || fail_test 'Hook 10 wrote through a linked directory'
+  rm "$backup_link"
+  mv "$tmp_dir/real-backup" "$backup_link"
+done
+
 smoke_phase "Testing uninstall previews, backups, deletion, and state reset..."
 uninstall_home="$tmp_dir/uninstall home"
 uninstall_config_home="$uninstall_home/.config"
@@ -478,6 +511,21 @@ create_uninstall_overlays() {
   done < <(local_overlay_inventory "$overlay_manifest")
 }
 overlay_fixture_listing="$(with_uninstall_fixture create_uninstall_overlays)"
+
+# The managed SSH config must not alias a protected Git overlay.
+uninstall_git_overlay="$(with_uninstall_fixture local_overlay_expand "$gitconfig_overlay_literal" exact)"
+uninstall_ssh="$uninstall_home/.ssh"
+mv "$uninstall_ssh" "$tmp_dir/uninstall-real-ssh"
+ln -s "${uninstall_git_overlay%/*}" "$uninstall_ssh"
+[[ "$uninstall_ssh/config" -ef "$uninstall_git_overlay" ]] || fail_test 'Expected a cross-overlay alias'
+expect_failure "$tmp_dir/uninstall-alias.err" with_uninstall_fixture bash "$script_dir/uninstall.sh" --confirm
+assert_file_contains "$tmp_dir/uninstall-alias.err" "$uninstall_ssh"
+assert_file_contains "$tmp_dir/uninstall-alias.err" 'Restore a real directory'
+assert_file_contains "$uninstall_git_overlay" '# keep overlay'
+cmp "$uninstall_main_file" "$tmp_dir/uninstall-file.expected"
+[[ -z "$(find "$uninstall_state_home" -name '*.tgz')" ]] || fail_test 'Uninstall archived an unsafe inventory'
+rm "$uninstall_ssh"
+mv "$tmp_dir/uninstall-real-ssh" "$uninstall_ssh"
 
 assert_uninstall_selection_rejected() {
   local expected="$1"

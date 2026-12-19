@@ -95,6 +95,19 @@ function New-BackupRun {
         Justification = 'Internal backup allocation must succeed before any target change.')]
     param([string]$BackupRoot)
 
+    # Inspect from the drive root down before creating any missing directories.
+    $BackupRoot = [IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetFullPath($BackupRoot))
+    $parents = [Collections.Generic.Stack[string]]::new()
+    for ($current = $BackupRoot; $current; $current = [IO.Path]::GetDirectoryName($current)) {
+        $parents.Push($current)
+    }
+    foreach ($current in $parents) {
+        $attributes = Get-FileAttribute -Path $current
+        if ($null -eq $attributes) { break }
+        if (-not ($attributes -band [IO.FileAttributes]::Directory) -or ($attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw "Expected a non-linked directory at '$current'. Move it aside before retrying."
+        }
+    }
     [void][IO.Directory]::CreateDirectory($BackupRoot)
     $name = '{0:yyyyMMddTHHmmssfffZ}-{1}' -f (Get-Date -AsUTC), (New-Guid)
     $directory = Join-Path $BackupRoot $name
