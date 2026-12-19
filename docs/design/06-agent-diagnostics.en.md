@@ -1,6 +1,6 @@
 # Agent diagnostics
 
-Status: accepted design; implementation pending.
+Status: implemented in v0.17.0.
 
 The owner approved the six-wave roadmap on 2026-12-12 and locked S1–S3 on
 2026-12-14. Design consultations supplied input, not decisions. This document

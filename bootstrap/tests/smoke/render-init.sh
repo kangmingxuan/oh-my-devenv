@@ -361,7 +361,7 @@ while IFS=$'\t' read -r fixture expected; do
   fi
 done <"$stack_fixtures/cases.tsv"
 
-# Verify the README demo tape template derives its prompt sequence from stacks.txt.
+# Verify the README demo tape uses the stack and desktop font manifests.
 demo_tape_template="$repo_root/docs/assets/demo/demo.tape.tmpl"
 rendered_demo_tape="$tmp_dir/demo-real.tape"
 chezmoi --source="$repo_root" execute-template --file "$demo_tape_template" >"$rendered_demo_tape"
@@ -385,7 +385,10 @@ actual_demo_prompts="$(awk '
 
 printf 'alpha\tInstall Alpha.js + C++ (v1/v2) stack\nagents\tInstall AI agent CLI stack\nbeta\tInstall Beta stack\n' >"$fixture_inventory"
 rendered_synthetic_tape="$tmp_dir/demo-synthetic.tape"
+printf 'MAPLE_MONO_FAMILY="Fixture Demo Font"\n' >"$partial_source/bootstrap/manifests/desktop/maple-mono-nf-cn.env"
 partial_chezmoi "$partial_config" execute-template --file "$demo_tape_template" >"$rendered_synthetic_tape"
+[[ "$(grep '^Set FontFamily ' "$rendered_synthetic_tape")" == 'Set FontFamily "Fixture Demo Font"' ]] ||
+  fail_test 'demo.tape.tmpl font family did not follow the desktop font manifest'
 expected_synthetic_prompts=$'Wait+Screen /Install Alpha\\.js \\+ C\\+\\+ \\(v1\\/v2\\) stack/\nSleep 300ms\nEnter\n\nWait+Screen /Install AI agent CLI stack/\nSleep 350ms\nType "n" Enter\n\nWait+Screen /Install Beta stack/\nSleep 300ms\nEnter'
 actual_synthetic_prompts="$(awk '
   /^Wait\+Screen \/Install desktop baseline\// { after_desktop = 1; skip = 2; next }

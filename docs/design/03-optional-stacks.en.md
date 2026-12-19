@@ -82,6 +82,9 @@ For an unattended first init, pass `--promptBool '<prompt text>=false'` together
 
 ### D3. A missing key is an error, not a default
 
+> **Historical phase 1 procedure.** The [maintenance guide](../03-maintenance.md#release--rollout) supersedes the upgrade and recovery instructions below.
+> For routine updates, run `omd update` or plain `chezmoi update`. If a required boolean is missing or invalid, correct it with `chezmoi edit-config` first, then run `chezmoi apply`.
+
 A configuration without `stacks.go` fails with a message that says to run `chezmoi init`. The repository rule against fallback loaders favors this. A runtime default would also let an existing machine apply without answering the new question until its configuration is next regenerated.
 
 When reading saved configuration, `check.sh` and `check.ps1` both reject a missing or non-boolean `desktopBaseline` and direct the operator to `chezmoi init`. `.chezmoiignore` and templates that read `desktopBaseline` call the shared `desktop-baseline` partial, which rejects a present non-boolean value before managed writes or hooks run regardless of `stacks.agents`. An omitted desktop key renders `false` so `chezmoi managed` can list targets. An explicit desktop argument to the checker takes precedence over its saved value.
@@ -95,7 +98,7 @@ Commands that evaluate `.chezmoiignore`, including `apply` and `managed`, run th
 This paragraph describes the phase 1 guard. Phase 2 requires all three stack
 values to be booleans. See [P7](#p7-upgrade).
 
-The upgrade path for an existing machine is one command: `chezmoi update --init`. It pulls the new source, regenerates the configuration (the prompt defaults to keeping Go), and applies. A plain `chezmoi update` updates the source checkout first, then fails with the `chezmoi init` message before it changes any destination file. Phase 1 documents this step in the CHANGELOG and the maintenance doc. Phase 2 adds keys and repeats this step once.
+**Historical upgrade.** The upgrade path for an existing machine is one command: `chezmoi update --init`. It pulls the new source, regenerates the configuration (the prompt defaults to keeping Go), and applies. A plain `chezmoi update` updates the source checkout first, then fails with the `chezmoi init` message before it changes any destination file. Phase 1 documents this step in the CHANGELOG and the maintenance doc. Phase 2 adds keys and repeats this step once.
 
 ### D4. Declare membership where each item lives
 
@@ -243,7 +246,7 @@ Assert effects, not words. Hash comments may still name Go inputs.
 ## 8. Docs to Update
 
 - `docs/01-onboarding.md`: the new prompt, how to change it, and the manual cleanup after opt-out.
-- `docs/03-maintenance.md`: the `chezmoi update --init` upgrade step.
+- `docs/03-maintenance.md`: the historical `chezmoi update --init` upgrade step.
 - `docs/04-macos-preflight.md`: the preflight asks a fixed set of prompt answers and runs every Go tool. Add the Go prompt and declare Go on as a prerequisite for the full-stack signoff.
 - `docs/02-reference.md` and the README where they list installed tools.
 - `CHANGELOG.md`: the new option and the upgrade step.
@@ -324,6 +327,9 @@ A `python-tools` toggle does not change the mise tool table. Hook 50 hashes only
 - The smoke suite's manifest-hash contract check learns the new partial.
 
 ### P7. Upgrade
+
+> **Historical phase 2 procedure.** The [maintenance guide](../03-maintenance.md#release--rollout) supersedes the upgrade and recovery instructions below.
+> For routine updates, run `omd update` or plain `chezmoi update`. If a required boolean is missing or invalid, correct it with `chezmoi edit-config` first, then run `chezmoi apply`.
 
 - Existing v0.6.0 machines run `chezmoi update --init` once more. It keeps the saved `stacks.go` and asks the two new prompts, which default to yes.
 - A plain `chezmoi update` pulls the source and stops in `.chezmoiignore`. Until the active config holds all three booleans, `chezmoi managed` and the uninstallers stop too. Recover with `chezmoi init`, then `chezmoi apply`.

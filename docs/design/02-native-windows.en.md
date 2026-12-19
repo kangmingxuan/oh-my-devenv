@@ -363,6 +363,7 @@ The [system manifest](../../bootstrap/manifests/system/winget-packages.json) hol
 | `GitHub.cli` | Portable in a ZIP archive |
 | `BurntSushi.ripgrep.MSVC` | Portable in a ZIP archive |
 | `jqlang.jq` | Portable |
+| `sharkdp.bat`, `sharkdp.fd` | Portable in a ZIP archive |
 | `JanDeDobbeleer.OhMyPosh` | MSIX, declared as `appx` in the [catalog](https://github.com/microsoft/winget-pkgs/blob/master/manifests/j/JanDeDobbeleer/OhMyPosh/33.0.0/JanDeDobbeleer.OhMyPosh.installer.yaml) |
 | `junegunn.fzf` | Portable in a ZIP archive. User scope selects it over the machine-scope MSI. [Catalog](https://github.com/microsoft/winget-pkgs/blob/master/manifests/j/junegunn/fzf/0.75.0/junegunn.fzf.installer.yaml) |
 | `ajeetdsouza.zoxide` | Portable in a ZIP archive. [Catalog](https://github.com/microsoft/winget-pkgs/blob/master/manifests/a/ajeetdsouza/zoxide/0.10.0/ajeetdsouza.zoxide.installer.yaml) |
@@ -373,7 +374,6 @@ WinGet applies the manifest's user scope to the Oh My Posh MSIX.
 
 | Excluded or deferred tools | Reason |
 | --- | --- |
-| `fd`, `bat` | `Get-ChildItem` and `Get-Content` cover routine file lookup and reading. |
 | `yq`, `shellcheck`, `shfmt` | YAML editing and Unix shell maintenance have limited use in this Windows baseline. |
 | Everything | Fast NTFS indexing without elevation uses a service that requires administrator rights to install. [Everything Service](https://www.voidtools.com/support/everything/everything_service/) |
 | 7-Zip | Windows 11 24H2 extracts ordinary 7z and RAR archives in File Explorer. [Microsoft Support](https://support.microsoft.com/en-gb/windows/experience/storage-filemanagement/zip-and-unzip-files) |
