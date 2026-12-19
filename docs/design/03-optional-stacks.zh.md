@@ -82,6 +82,9 @@ chezmoi 也有 `promptMultichoiceOnce`。阶段 1 只有一个栈，所以 yes/n
 
 ### D3. 缺少 key 是错误，不取默认值
 
+> **阶段 1 的历史流程。** 下文的升级和恢复步骤已由[维护指南](../03-maintenance.md#release--rollout)取代。
+> 日常更新请运行 `omd update` 或 `chezmoi update`。如果必需的布尔值缺失或无效，先用 `chezmoi edit-config` 修正，再运行 `chezmoi apply`。
+
 没有 `stacks.go` 的配置会失败，并提示运行 `chezmoi init`。仓库不允许回退加载器的规则支持这样做。运行时默认值还会让已有机器在不回答新问题的情况下继续 apply，直到它的配置下次重新生成。
 
 读取已保存的配置时，`check.sh` 和 `check.ps1` 都会拒绝缺失或非布尔值的 `desktopBaseline`，并提示运行 `chezmoi init`。`.chezmoiignore` 和读取 `desktopBaseline` 的模板统一调用共享的 `desktop-baseline` partial；无论 `stacks.agents` 是否开启，只要配置含有该键但值不是布尔值，就会在写入托管目标或运行 hook 之前报错。省略该键时输出 `false`，因此 `chezmoi managed` 仍能列出目标。调用检查器时显式传入的桌面选项优先于已保存的值。
@@ -94,7 +97,7 @@ chezmoi 逐个 apply 条目，并在 apply 某个条目时才渲染它。所以�
 
 上段描述的是阶段 1 的检查。阶段 2 要求三个工具栈的值都是布尔值。参见 [P7](#p7-升级)。
 
-已有机器的升级只需一条命令：`chezmoi update --init`。它拉取新源码，重新生成配置（提问默认保留 Go），然后 apply。普通的 `chezmoi update` 会先更新源码检出目录，然后在改动任何目标文件之前以 `chezmoi init` 提示失败。阶段 1 在 CHANGELOG 和维护文档中写明这一步。阶段 2 会新增 key，并再重复一次这一步。
+**历史升级步骤。** 已有机器的升级只需一条命令：`chezmoi update --init`。它拉取新源码，重新生成配置（提问默认保留 Go），然后 apply。普通的 `chezmoi update` 会先更新源码检出目录，然后在改动任何目标文件之前以 `chezmoi init` 提示失败。阶段 1 在 CHANGELOG 和维护文档中写明这一步。阶段 2 会新增 key，并再重复一次这一步。
 
 ### D4. 在各条目所在之处声明归属
 
@@ -240,7 +243,7 @@ mise 只为 `idiomatic_version_file_enable_tools` 中列出的工具读取原生
 ## 8. 需要更新的文档
 
 - `docs/01-onboarding.md`：新提问、如何修改，以及关闭后的手动清理。
-- `docs/03-maintenance.md`：`chezmoi update --init` 升级步骤。
+- `docs/03-maintenance.md`：当时的 `chezmoi update --init` 升级步骤。
 - `docs/04-macos-preflight.md`：preflight 要求回答一组固定的提问，并运行每个 Go 工具。加入 Go 提问，并把启用 Go 栈列为覆盖全部工具链栈的签收前提。
 - `docs/02-reference.md` 和 README 中列出已安装工具的地方。
 - `CHANGELOG.md`：新选项和升级步骤。
@@ -319,6 +322,9 @@ hash 变化只会让 hook 被调度，hook 运行的命令仍然需要拿到选�
 - smoke 套件的清单 hash 约定检查要识别新的 partial。
 
 ### P7. 升级
+
+> **阶段 2 的历史流程。** 下文的升级和恢复步骤已由[维护指南](../03-maintenance.md#release--rollout)取代。
+> 日常更新请运行 `omd update` 或 `chezmoi update`。如果必需的布尔值缺失或无效，先用 `chezmoi edit-config` 修正，再运行 `chezmoi apply`。
 
 - 已有的 v0.6.0 机器需要再运行一次 `chezmoi update --init`。它保留已保存的 `stacks.go`，并询问两个新的提示，默认都是“是”。
 - 普通的 `chezmoi update` 拉取源码后会在 `.chezmoiignore` 处停止。在当前配置包含全部三个布尔值之前，`chezmoi managed` 和卸载器也会停止。恢复方法是先运行 `chezmoi init`，再运行 `chezmoi apply`。

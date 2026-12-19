@@ -11,11 +11,13 @@ read_check_catalog() {
       }
       next
     }
-    NF != 4 || index($1, $2 ".") != 1 ||
-      $1 !~ /^[a-z][a-z0-9-]*\.[a-z][a-z0-9-]*$/ ||
-      !vocabulary["layers", $2] || !vocabulary["owners", $3] ||
-      $4 !~ /^(both|unix|windows)$/ || seen[$1]++ { exit 1 }
-    { print }
+    {
+      if (NF != 3 || $1 !~ /^[a-z][a-z0-9-]*\.[a-z][a-z0-9-]*$/) exit 1
+      layer = substr($1, 1, index($1, ".") - 1)
+      if (!vocabulary["layers", layer] || !vocabulary["owners", $2] ||
+          $3 !~ /^(both|unix|windows)$/ || seen[$1]++) exit 1
+      print $1 FS layer FS $2 FS $3
+    }
     END { if (NR < 3) exit 1 }
   ' "$1"
 }

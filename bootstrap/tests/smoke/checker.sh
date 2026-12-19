@@ -438,11 +438,15 @@ smoke_phase "Checking Unix JSON report encoding and streams..."
 (
   # shellcheck source=check-report.sh
   source "$script_dir/check-report.sh"
-  catalog="$check_root/bootstrap/manifests/checks.tsv"
-  for bad_row in $'system.version\tsystem\tbaseline\tboth' $'system.invalid\tsystem\tunknown\tboth' \
-      $'unknown.probe\tunknown\tbaseline\tboth'; do
+  catalog="$check_root/fixture-catalog.tsv"
+  printf 'layers\tfixture\nowners\tteam\nfixture.probe\tteam\tboth\n' >"$catalog"
+  [[ "$(read_check_catalog "$catalog")" == $'fixture.probe\tfixture\tteam\tboth' ]] ||
+    fail_test 'Check catalog did not derive the layer from the ID'
+  for bad_row in $'fixture.probe\tteam\tboth' $'fixture.other\tunknown\tboth' \
+      $'unknown.probe\tteam\tboth' $'fixture\tteam\tboth' $'fixture.other\tteam\tinvalid' \
+      $'fixture.other\tteam' $'fixture.other\tfixture\tteam\tboth'; do
     { cat "$catalog"; printf '%s\n' "$bad_row"; } >"$check_root/invalid-catalog.tsv"
-    if read_check_catalog "$check_root/invalid-catalog.tsv" >/dev/null; then fail_test 'Invalid catalog was accepted'; fi
+    if read_check_catalog "$check_root/invalid-catalog.tsv" >/dev/null; then fail_test "Invalid catalog row was accepted: $bad_row"; fi
   done
 )
 

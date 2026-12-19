@@ -111,7 +111,7 @@ Inspect the `created` lines and preview again before retrying.
 
 ## Why `.example`?
 
-Every file in this directory ends in `.example` on purpose:
+Every overlay template in this directory ends in `.example` on purpose.
 
 - The `docs/**` rule in `.chezmoiignore` keeps these files out of `$HOME`.
   The `.example` suffix keeps their names from matching live overlay slots.
@@ -363,13 +363,16 @@ chezmoi ownership.
 
 ## Automation Tokens
 
+Replace `<agent-command>` with an installed command from the first column of
+the [agent CLI manifest](../../bootstrap/manifests/ecosystem/agent-clis.txt).
+
 On Unix, keep local automation tokens in `secrets.sh`. Set its file mode to
 `0600` before adding tokens. Interactive shells source it automatically. To
 start a tool with tokens in a non-interactive shell, source the file first.
 
 ```bash
 source "$XDG_CONFIG_HOME/oh-my-devenv/secrets.sh"
-codex
+<agent-command>
 ```
 
 On Windows, keep tokens in `secrets.local.ps1`. Follow the SID-based NTFS
@@ -381,7 +384,7 @@ in a non-interactive session, dot-source the file before starting the tool.
 
 ```powershell
 . "$HOME/.config/oh-my-devenv/powershell/secrets.local.ps1"
-codex
+<agent-command>
 ```
 
 ## What Belongs Here vs. Upstream

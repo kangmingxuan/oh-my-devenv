@@ -19,9 +19,9 @@ Need the broader docs map first? Start at [`docs/README.md`](../README.md).
 | [`03-optional-stacks.zh.md`](03-optional-stacks.zh.md) | Same document in Chinese. Treat the English version as the source of truth when they diverge. |
 | [`04-omd-cli-and-bootstrap.en.md`](04-omd-cli-and-bootstrap.en.md) | You need the launcher, overlay, restore, and bootstrap decisions for Wave 4. English. |
 | [`04-omd-cli-and-bootstrap.zh.md`](04-omd-cli-and-bootstrap.zh.md) | Same document in Chinese. Treat the English version as the source of truth when they diverge. |
-| [`05-restricted-networks-and-overlay-packs.en.md`](05-restricted-networks-and-overlay-packs.en.md) | You need the accepted Wave 5 design for bootstrap settings, mirrors, and overlay packs. Implementation pending. English. |
+| [`05-restricted-networks-and-overlay-packs.en.md`](05-restricted-networks-and-overlay-packs.en.md) | You need the accepted Wave 5 design for bootstrap settings, mirrors, and overlay packs. Implemented in v0.16.0. English. |
 | [`05-restricted-networks-and-overlay-packs.zh.md`](05-restricted-networks-and-overlay-packs.zh.md) | Same document in Chinese. Treat the English version as the source of truth when they diverge. |
-| [`06-agent-diagnostics.en.md`](06-agent-diagnostics.en.md) | You need the accepted Wave 6 design for structured checks, the doctor skill, and recovery evidence. Implementation pending. English. |
+| [`06-agent-diagnostics.en.md`](06-agent-diagnostics.en.md) | You need the accepted Wave 6 design for structured checks, the doctor skill, and recovery evidence. Implemented in v0.17.0. English. |
 | [`06-agent-diagnostics.zh.md`](06-agent-diagnostics.zh.md) | Same document in Chinese. Treat the English version as the source of truth when they diverge. |
 
 ## When to add a design doc here

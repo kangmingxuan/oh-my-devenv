@@ -94,12 +94,19 @@ Describe 'Windows check report' {
         }
     }
 
-    It 'rejects a duplicate ID or a row with an invalid vocabulary member' {
-        foreach ($row in "system.version`tsystem`tbaseline`tboth", "system.fixture`tsystem`tbad`tboth",
-            "unknown.fixture`tunknown`tbaseline`tboth", "system.fixture`tsystem`tbaseline`tbad") {
-            $invalidCatalog = Join-Path $TestDrive 'invalid.tsv'
-            [IO.File]::WriteAllLines($invalidCatalog, @([IO.File]::ReadAllLines($manifest)) + @($row))
-            { Read-CheckCatalog -Path $invalidCatalog } | Should -Throw '*Invalid check catalog row*'
+    It 'derives the layer from the ID and rejects duplicate, unknown or malformed rows' {
+        $path = Join-Path $TestDrive 'catalog.tsv'
+        $rows = [string[]]@("layers`tfixture", "owners`tteam", "fixture.probe`tteam`tboth")
+        [IO.File]::WriteAllLines($path, $rows)
+        $entry = (Read-CheckCatalog -Path $path)['fixture.probe']
+        $entry.Layer | Should -BeExactly 'fixture'
+        $entry.Owner | Should -BeExactly 'team'
+        $entry.Platform | Should -BeExactly 'both'
+        foreach ($row in "fixture.probe`tteam`tboth", "fixture.other`tunknown`tboth",
+            "unknown.probe`tteam`tboth", "fixture`tteam`tboth", "fixture.other`tteam`tinvalid",
+            "fixture.other`tteam", "fixture.other`tfixture`tteam`tboth") {
+            [IO.File]::WriteAllLines($path, [string[]]($rows + $row))
+            { Read-CheckCatalog -Path $path } | Should -Throw '*Invalid check catalog row*'
         }
     }
 
