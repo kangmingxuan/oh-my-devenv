@@ -7,13 +7,18 @@ versioning and release policy lives in
 
 ## [Unreleased]
 
+## [0.18.5] - 2026-12-20
+
 ### Fixed
 
 - Bash and Zsh warn and skip shell overlays with linked parents or unreadable
-  files. Use a regular, non-linked `secrets.sh` with mode `0600`. Other shell
-  overlays can still link to readable regular files.
-- Unix uninstall stops before backup or removal if a managed path has a
-  linked parent. Restore a real directory before retrying.
+  files. Use a regular, non-linked `secrets.sh` with mode `0600`. On macOS,
+  `omd check` and `omd overlay list` now flag special permission bits on
+  `secrets.sh`, including mode `1600`. Other shell overlays can still link to
+  readable regular files.
+- Unix uninstall stops before backup or removal if a removal candidate under
+  `$HOME` has a linked parent at or below `$HOME`. Restore a real directory
+  before retrying.
 - Unix first-run backups reject linked backup directories and existing
   snapshot names. Retry if another snapshot already uses the same timestamp.
 - Windows first-run, profile, and pre-uninstall backups reject a linked
@@ -30,8 +35,8 @@ versioning and release policy lives in
 - Windows apply and uninstall reject empty or duplicate entries in the user
   `Path` record before changing it or the registry. Back up the record and
   keep only unique, fully qualified paths that the baseline added.
-- Direct Unix bootstrap installers and uninstall reject unsupported
-  `XDG_CONFIG_HOME` values. Unset it or set it to `$HOME/.config`.
+- Direct Unix bootstrap installers, `uninstall.sh`, and `omd where` reject
+  unsupported `XDG_CONFIG_HOME` values. Unset it or set it to `$HOME/.config`.
 - Go tool installation and checks validate each complete pinned entry on both
   platforms. Oh My Zsh installation validates all plugin rows before Git runs.
   The Zsh template also rejects rows with more or fewer than two fields.
@@ -1193,7 +1198,8 @@ Before the next apply, migrate manually:
   again when the mise configuration changes, and the environment check reports
   stale uv tool environments.
 
-[Unreleased]: https://github.com/kangmingxuan/oh-my-devenv/compare/v0.18.4...HEAD
+[Unreleased]: https://github.com/kangmingxuan/oh-my-devenv/compare/v0.18.5...HEAD
+[0.18.5]: https://github.com/kangmingxuan/oh-my-devenv/compare/v0.18.4...v0.18.5
 [0.18.4]: https://github.com/kangmingxuan/oh-my-devenv/compare/v0.18.3...v0.18.4
 [0.18.3]: https://github.com/kangmingxuan/oh-my-devenv/compare/v0.18.2...v0.18.3
 [0.18.2]: https://github.com/kangmingxuan/oh-my-devenv/compare/v0.18.1...v0.18.2
