@@ -19,6 +19,9 @@ function Read-DesktopFontManifest {
         if ($key -cnotin $keys) {
             throw "Unknown key $key in desktop font manifest '$Path'."
         }
+        if ($key -ceq 'MAPLE_MONO_FAMILY' -and -not $Matches.ContainsKey(2)) {
+            throw "$key must be double-quoted in desktop font manifest '$Path'."
+        }
         $value = if ($Matches.ContainsKey(2)) { $Matches[2] } else { $Matches[3] }
         if (-not $values.TryAdd($key, $value)) {
             throw "Duplicate assignment '$key' in desktop font manifest '$Path'."

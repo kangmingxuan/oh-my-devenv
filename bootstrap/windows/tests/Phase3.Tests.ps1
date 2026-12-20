@@ -162,7 +162,9 @@ MAPLE_MONO_SHA256=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcd
 
     # Keep these cases in sync with the font manifest cases in bootstrap/tests/smoke/render-contracts.sh.
     It 'rejects <assignment>' -ForEach @(
-        @{ Assignment = 'MAPLE_MONO_FAMILY='; Pattern = '*does not define MAPLE_MONO_FAMILY*' }
+        @{ Assignment = 'MAPLE_MONO_FAMILY=""'; Pattern = '*does not define MAPLE_MONO_FAMILY*' }
+        @{ Assignment = 'MAPLE_MONO_FAMILY=Fixture'; Pattern = '*must be double-quoted*' }
+        @{ Assignment = 'MAPLE_MONO_POSTSCRIPT_NAMES="Fixture-Regular Fixture-Regular"'; Pattern = '*duplicate PostScript names*' }
         @{ Assignment = 'MAPLE_MONO_FAMILY="Bad; Family"'; Pattern = '*must contain only letters, digits, spaces, and hyphens*' }
         @{ Assignment = 'MAPLE_MONO_POSTSCRIPT_NAMES="Good-Face bad.face"'; Pattern = '*invalid PostScript name*' }
         @{ Assignment = 'MAPLE_MONO_SHA256=ABC'; Pattern = '*not a lowercase SHA-256 digest*' }

@@ -63,15 +63,22 @@ function Get-MissingUserPathEntry {
 function Read-UserPathRecord {
     param([Parameter(Mandatory)][string]$StatePath)
 
+    $invalid = "Invalid managed user Path record '$StatePath'. Repair the JSON array manually. Keep only unique, fully qualified paths added by the baseline."
     try {
         $record = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($StatePath)) -NoEnumerate
     } catch [IO.FileNotFoundException], [IO.DirectoryNotFoundException] {
         return
+    } catch [ArgumentException] {
+        throw $invalid
     }
-    if ($record -isnot [array] -or ($record | Where-Object {
-        $_ -isnot [string] -or -not [IO.Path]::IsPathFullyQualified($_) -or (Test-PathEntryHasSeparator -Entry $_)
-    })) {
-        throw "Invalid managed user Path record '$StatePath'."
+    if ($record -isnot [array]) { throw $invalid }
+    $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    foreach ($entry in $record) {
+        if ($entry -isnot [string] -or [string]::IsNullOrWhiteSpace($entry) -or
+            -not [IO.Path]::IsPathFullyQualified($entry) -or (Test-PathEntryHasSeparator -Entry $entry) -or
+            -not $seen.Add($entry)) {
+            throw $invalid
+        }
     }
     $record
 }
@@ -111,10 +118,10 @@ function Add-ManagedUserPath {
     )
 
     $before = Read-UserPath -RegistryPath $RegistryPath
+    $record = @(Read-UserPathRecord -StatePath $StatePath)
     $missing = @(Get-MissingUserPathEntry -PathValue $before -Entries $Entries)
     if (-not $missing.Count) { return }
 
-    $record = @(Read-UserPathRecord -StatePath $StatePath)
     $record += @($missing | Where-Object { $_ -cnotin $record })
     $directory = [IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($StatePath))
     [void][IO.Directory]::CreateDirectory($directory)

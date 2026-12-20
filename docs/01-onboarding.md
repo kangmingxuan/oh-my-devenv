@@ -482,13 +482,17 @@ Apply adds the mise shims directory, `~/.local/bin`, and, when the Go stack is e
 to the user `Path`. Restart an already running app if it still sees the old
 `Path`. Apply records missing entries in
 `%LOCALAPPDATA%\oh-my-devenv\user-path.json` before it adds them. If the registry
-write fails, reapply to add the entries that are still missing.
+write fails, reapply to add the entries that are still missing. If apply or
+uninstall rejects the record, back it up and repair the JSON array manually.
+Keep only fully qualified paths that the baseline added. Remove empty entries
+and exact duplicates.
 
 ### Check and uninstall
 
 Apply prints `All checks passed.` after
 the configuration, packages, runtimes, tools, user `Path`, PowerShell
-completions, and any enabled desktop assets pass inspection. The check lists
+completions, and any enabled desktop assets pass inspection. The check verifies
+the files listed by `chezmoi managed` for the selected configuration. It lists
 core tool versions before the summary. Apply then prints the steps to load the
 managed profile and find local settings.
 

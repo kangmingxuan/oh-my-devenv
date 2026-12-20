@@ -127,6 +127,21 @@ list_owned_completions() {
     "$repo_root/bootstrap/manifests/shell/completions.txt"
 }
 
+# Only the final fail message of a single .chezmoiignore diagnostic can authorize a retry.
+is_selection_failure() {
+  local diagnostic="$1" known="$2" key
+  local prefix='error calling fail: chezmoi configuration requires a boolean '
+  local suffix=". Set it with 'chezmoi edit-config', then run 'chezmoi apply'. Save a private config copy before using 'chezmoi init' as described in docs/03-maintenance.md#release--rollout."
+
+  [[ "$diagnostic" == 'chezmoi: template: .chezmoiignore:'*">: $prefix"*"$suffix" &&
+    "${diagnostic%%"$prefix"*}" != *'error calling fail:'* &&
+    "$diagnostic" != *$'\n'* && "$diagnostic" != *$'\r'* ]] || return 1
+  key="${diagnostic#*"$prefix"}"
+  key="${key%"$suffix"}"
+  [[ "$key" == desktopBaseline ||
+    ( "$key" == stacks.?* && $'\n'"$known"$'\n' == *$'\n'"${key#stacks.}"$'\n'* ) ]]
+}
+
 list_managed_files() {
   local diagnostic diagnostic_file stack known_stacks stack_json
   local -a managed=(managed '--include=files,symlinks' --path-style=absolute --format=)
@@ -140,15 +155,11 @@ list_managed_files() {
   fi
   diagnostic="$(cat "$diagnostic_file")"
   rm -f "$diagnostic_file"
-  case "$diagnostic" in
-    *"error calling fail: chezmoi configuration requires a boolean stacks."* | \
-      *"error calling fail: chezmoi configuration requires a boolean desktopBaseline."*) ;;
-    *)
-      log_error "chezmoi managed failed." "$diagnostic"
-      return 1
-      ;;
-  esac
   known_stacks="$(read_known_stacks)" || return 1
+  if [[ -n "$candidates" ]] || ! is_selection_failure "$diagnostic" "$known_stacks"; then
+    log_error "chezmoi managed failed." "$diagnostic"
+    return 1
+  fi
   while IFS= read -r stack; do
     [[ -n "$stack" ]] || continue
     selections+=("\"$stack\":true")

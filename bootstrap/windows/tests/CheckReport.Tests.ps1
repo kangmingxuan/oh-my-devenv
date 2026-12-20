@@ -179,9 +179,11 @@ function Get-FileAttribute {
     try { [IO.File]::GetAttributes($Path) } catch [IO.FileNotFoundException], [IO.DirectoryNotFoundException] { $null }
 }
 function Assert-EnabledStack {}
+function Get-KnownStack { 'fixture' }
 function Confirm-GitVersion { 'git version fixture' }
 function Resolve-RegularFile {
     param($Path)
+    if ($env:CHECK_FIXTURE_CASE -ceq 'missing-new' -and $Path -like '*new file.txt') { return }
     if ($env:CHECK_FIXTURE_CASE -cne 'error' -or $Path -notlike '*.gitconfig') { [IO.FileInfo]::new($Path) }
 }
 function Read-ProfileFile { @{ Content = 'fixture profile' } }
@@ -208,6 +210,21 @@ function Invoke-GlobalMise {
 function Invoke-NativeCommand {
     param($Executable, $Arguments)
     if ($Arguments[0] -ceq 'execute-template') { return @{ Stdout = $env:CHECK_FIXTURE_CONFIG } }
+    if ($Executable -ceq 'chezmoi' -and 'managed' -cin $Arguments) {
+        $override = $Arguments | Where-Object { $_ -clike '--override-data=*' }
+        $selection = ConvertFrom-Json -InputObject ($override -creplace '^--override-data=', '')
+        if ($selection.stacks.fixture -isnot [bool] -or $selection.stacks.fixture -or
+            $selection.desktopBaseline -ne ($env:CHECK_FIXTURE_CASE -ceq 'desktop-package')) {
+            throw 'The managed listing did not reflect the effective selection.'
+        }
+        if ($env:CHECK_FIXTURE_CASE -ceq 'empty-managed') { return @{ Stdout = '' } }
+        $paths = @(
+            Join-Path $env:CHECK_FIXTURE_HOME '.gitconfig'
+            Join-Path $env:CHECK_FIXTURE_HOME 'nested/new file.txt'
+            Join-Path $env:CHECK_FIXTURE_HOME 'AppData/Local/Microsoft/Windows Terminal/Fragments/oh-my-devenv/desktop.json'
+        )
+        return @{ Stdout = $paths -join "`r`n" }
+    }
     if ($Arguments[0] -ceq 'var') { return @{ Stdout = Join-Path $env:CHECK_FIXTURE_HOME '.gitconfig' } }
     if ($Executable -ceq 'winget.exe' -and $Arguments[0] -ceq 'export') {
         [IO.File]::Copy($env:CHECK_FIXTURE_WINGET_MANIFEST, $Arguments[2])
@@ -290,6 +307,25 @@ function Invoke-NativeCommand {
             ($report.checks | Where-Object id -CEQ overlay.audit).status | Should -BeExactly 'warn'
             $result.Stderr | Should -Match '\A  \[warn\] overlay fixture:[^\r\n]* on line 2\.\r?\n\z'
             ($result.Stdout + $result.Stderr) | Should -Not -Match '<fixture-value>|<comment-canary>'
+        }
+
+        It 'reports each selected file from the managed listing with a relative path' {
+            $result = Invoke-CheckFixture -Case healthy
+            $result.ExitCode | Should -Be 0 -Because $result.Stderr
+            $report = Read-CheckReport -Document $result.Stdout -Catalog $catalog -ExitCode 0 -Required managed.files
+            @($report.checks | Where-Object id -CEQ managed.files).detail | Should -BeExactly @(
+                'Managed file .gitconfig: verified.', 'Managed file nested/new file.txt: verified.'
+            )
+        }
+
+        It 'fails managed.files for <Case>' -ForEach @(
+            @{ Case = 'missing-new'; Pattern = "Missing managed file '.*new file\.txt'\. Run chezmoi apply\." }
+            @{ Case = 'empty-managed'; Pattern = 'No managed files' }
+        ) {
+            $result = Invoke-CheckFixture -Case $Case
+            $result.ExitCode | Should -Be 1
+            $result.Stderr | Should -Match $Pattern
+            $null = Read-CheckReport -Document $result.Stdout -Catalog $catalog -ExitCode 1 -RequiredError managed.files
         }
 
         It 'reports a missing managed file before resolving profile and registry inputs' {

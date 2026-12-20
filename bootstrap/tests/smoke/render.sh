@@ -107,6 +107,32 @@ for unsupported_xdg in "$tmp_dir/custom-config" "relative/config" "" "$tmp_dir/h
   done
 done
 
+xdg_guard="$tmp_dir/xdg-guard"
+mkdir -p "$xdg_guard/home" "$xdg_guard/bin"
+for xdg_command in chezmoi mise uv; do
+  cat >"$xdg_guard/bin/$xdg_command" <<'STUB'
+#!/bin/sh
+echo "$0" >>"$GUARD_CALLS"
+exit 1
+STUB
+  chmod +x "$xdg_guard/bin/$xdg_command"
+done
+for unsupported_xdg in "" ".config" "/other"; do
+  for xdg_entrypoint in install-uv-tools.sh uninstall.sh; do
+    xdg_args=()
+    if [[ "$xdg_entrypoint" == install-uv-tools.sh ]]; then
+      xdg_args=("$repo_root/bootstrap/manifests/ecosystem/uv-tools.txt")
+    fi
+    expect_failure "$xdg_guard/error" env -i PATH="$xdg_guard/bin:$PATH" HOME="$xdg_guard/home" \
+      XDG_CONFIG_HOME="$unsupported_xdg" GUARD_CALLS="$xdg_guard/calls" \
+      bash "$script_dir/$xdg_entrypoint" ${xdg_args[@]+"${xdg_args[@]}"}
+    assert_file_contains "$xdg_guard/error" "unsupported XDG_CONFIG_HOME='$unsupported_xdg'"
+    assert_file_contains "$xdg_guard/error" "unset it or set it to $xdg_guard/home/.config"
+    [[ ! -e "$xdg_guard/calls" && -z "$(ls -A "$xdg_guard/home")" ]] \
+      || fail_test "$xdg_entrypoint used an unsupported XDG_CONFIG_HOME"
+  done
+done
+
 # Exercise chezmoi's actual before-script boundary, including a later hook.
 # All files, state, and script outputs remain under the fixture HOME.
 banner_source="$tmp_dir/banner-source"
@@ -225,6 +251,19 @@ default_xdg="$(env -i PATH="/usr/bin:/bin" HOME="$tmp_dir/home" \
 if [[ "$default_xdg" != "$tmp_dir/home/.config" ]]; then
   fail_test "unset XDG_CONFIG_HOME resolved to '$default_xdg'"
 fi
+
+# A trailing slash in HOME must survive the resolver-to-bootstrap handoff.
+trailing_home="$tmp_dir/xdg-trailing-home/"
+mkdir -p "$trailing_home"
+# shellcheck disable=SC2016
+env -i PATH="$PATH" HOME="$trailing_home" bash -euc '
+  source "$1"
+  oh_my_devenv_setup_xdg_config_home
+  source "$2"
+  [[ "$XDG_CONFIG_HOME" == "$HOME/.config" ]]
+' _ "$smoke_xdg_resolver" "$script_dir/common.sh"
+env -i PATH="$PATH" HOME="$trailing_home" bash "$script_dir/omd.sh" restore >"$tmp_dir/xdg-restore.out"
+assert_file_contains "$tmp_dir/xdg-restore.out" 'No first-run backups found at '
 
 empty_xdg="$(env -i PATH="/usr/bin:/bin" HOME="$tmp_dir/home" XDG_CONFIG_HOME="" \
   bash -c "$resolve_xdg_command" \
@@ -1733,7 +1772,7 @@ esac
 EOF
 chmod +x "$installer_fixture/bin/mise" \
   "$installer_fixture/old-go/bin/go" "$installer_fixture/selected-go/bin/go"
-printf 'example.com/fixture@v1.2.3\n' >"$installer_fixture/go.txt"
+printf '  example.com/fixture@v1.2.3  # pinned\n' >"$installer_fixture/go.txt"
 for path_go in old-go selected-go; do
   : >"$installer_fixture/home/go.calls"
   env -i PATH="$installer_fixture/$path_go/bin:$installer_fixture/bin" HOME="$installer_fixture/home" \

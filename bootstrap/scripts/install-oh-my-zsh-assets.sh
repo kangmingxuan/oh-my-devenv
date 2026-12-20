@@ -55,32 +55,34 @@ clone_or_update_repo() {
   git -C "$target_dir" pull --ff-only --quiet
 }
 
+entries="$(manifest_entries "$MANIFEST")"
+repos=()
+paths=()
+while IFS= read -r plugin; do
+  [[ -n "$plugin" ]] || continue
+  read -r repo path extra <<<"$plugin"
+  if [[ -z "$repo" || -z "$path" || -n "$extra" ]]; then
+    log_error "invalid plugin entry '$plugin' in $MANIFEST"
+    exit 1
+  fi
+  repos+=("$repo")
+  paths+=("$path")
+done <<<"$entries"
+
 log_info "Ensuring oh-my-zsh is installed in $ZSH_DIR"
 clone_or_update_repo "$OH_MY_ZSH_REPO" "$ZSH_DIR"
-
 mkdir -p "$ZSH_CUSTOM_DIR"
 
-plugins=()
-while IFS= read -r plugin; do
-  plugins+=("$plugin")
-done < <(manifest_entries "$MANIFEST")
-
-if [[ ${#plugins[@]} -eq 0 ]]; then
+if [[ ${#repos[@]} -eq 0 ]]; then
   log_skip "No oh-my-zsh plugins to install."
   exit 0
 fi
 
 log_info "Ensuring oh-my-zsh plugins from $MANIFEST"
-for plugin in "${plugins[@]}"; do
-  read -r repo path extra <<<"$plugin"
-
-  if [[ -z "$repo" || -z "$path" || -n "$extra" ]]; then
-    log_error "invalid plugin entry '$plugin' in $MANIFEST"
-    exit 1
-  fi
-
+for index in "${!repos[@]}"; do
+  repo="${repos[index]}"
   log_info "Syncing $repo"
-  clone_or_update_repo "$(github_asset_url "https://github.com/$repo.git")" "$ZSH_CUSTOM_DIR/$path"
+  clone_or_update_repo "$(github_asset_url "https://github.com/$repo.git")" "$ZSH_CUSTOM_DIR/${paths[index]}"
 done
 
 log_ok oh-my-zsh "Assets ready."

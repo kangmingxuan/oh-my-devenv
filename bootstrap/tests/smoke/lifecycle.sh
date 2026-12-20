@@ -569,12 +569,22 @@ uninstall_inventory_calls="$tmp_dir/uninstall-inventory-calls"
 uninstall_failure_log="$tmp_dir/uninstall-inventory-failure"
 uninstall_inventory_warning="Uninstall is enumerating managed targets from the current repository inventory."
 uninstall_recovery_hint="Save a private config copy, run 'chezmoi init', restore your local settings, then run 'chezmoi apply'. See docs/03-maintenance.md#release--rollout."
-for uninstall_failure in unrelated retry; do
+sed '/^desktopBaseline = /d' "$tmp_dir/uninstall-valid.toml" >"$uninstall_config"
+assert_uninstall_selection_rejected desktopBaseline managed
+uninstall_selection_error="$(cat "$tmp_dir/uninstall-strict.log")"
+cp "$tmp_dir/uninstall-valid.toml" "$uninstall_config"
+uninstall_unknown=unknown-fixture
+while [[ " $full_stacks " == *" $uninstall_unknown "* ]]; do uninstall_unknown+=x; done
+for uninstall_failure in unrelated unknown suffix mixed prefixed retry; do
   : >"$uninstall_inventory_calls"
-  uninstall_diagnostic='chezmoi: fixture inventory failed'
-  if [[ "$uninstall_failure" == retry ]]; then
-    uninstall_diagnostic='error calling fail: chezmoi configuration requires a boolean desktopBaseline.'
-  fi
+  case "$uninstall_failure" in
+    unrelated) uninstall_diagnostic='chezmoi: fixture inventory failed' ;;
+    unknown) uninstall_diagnostic="${uninstall_selection_error//desktopBaseline/stacks.$uninstall_unknown}" ;;
+    suffix) uninstall_diagnostic="${uninstall_selection_error//desktopBaseline/desktopBaseline.extra}" ;;
+    mixed) uninstall_diagnostic="$uninstall_selection_error"$'\nchezmoi: fixture inventory failed' ;;
+    prefixed) uninstall_diagnostic=$'chezmoi: fixture inventory failed\n'"$uninstall_selection_error" ;;
+    retry) uninstall_diagnostic="$uninstall_selection_error" ;;
+  esac
   if with_uninstall_fixture env PATH="$uninstall_inventory_stub_bin:$PATH" \
     UNINSTALL_TEST_CALLS="$uninstall_inventory_calls" UNINSTALL_TEST_TARGET="$uninstall_main_file" \
     UNINSTALL_TEST_DIAGNOSTIC="$uninstall_diagnostic" \

@@ -138,6 +138,7 @@ binary cannot pass the preflight:
 
 ```bash
 /bin/bash -c '
+  set -o pipefail
   source bootstrap/scripts/common.sh
   source bootstrap/scripts/go-tools.sh
   source bootstrap/scripts/stack-selection.sh
@@ -145,7 +146,7 @@ binary cannot pass the preflight:
   enabled_stacks="$(read_configured_stacks chezmoi "$PWD" "")" || exit 1
   go_entries=""
   if [[ " $enabled_stacks " == *" go "* ]]; then
-    go_entries="$(manifest_entries bootstrap/manifests/ecosystem/go-tools.txt)" || exit 1
+    go_entries="$(read_go_tool_manifest bootstrap/manifests/ecosystem/go-tools.txt)" || exit 1
     setup_go_tool_path || exit 1
   else
     export_tool_path

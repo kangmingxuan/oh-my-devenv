@@ -379,7 +379,7 @@ For a one-off setting not persisted in `bootstrap.env`, export it before
 
 | Variable | Default | Effect |
 |----------|---------|--------|
-| `XDG_CONFIG_HOME` | `$HOME/.config` | Fixed root for managed configuration and the local overlays under it. Leave it unset or set it to exactly `$HOME/.config`. Apply and `check.sh` reject all other values, including empty and relative values. Managed shells warn once and use `$HOME/.config`. Local env files must not change it. |
+| `XDG_CONFIG_HOME` | `$HOME/.config` | Fixed root for managed configuration and the local overlays under it. Leave it unset or set it to exactly `$HOME/.config`. Apply, direct bootstrap installers, `check.sh`, and `uninstall.sh` reject all other values, including empty and relative values. Managed shells warn once and use `$HOME/.config`. Local env files must not change it. |
 | `XDG_DATA_HOME` | `$HOME/.local/share` | Absolute root for generated Bash and Zsh completion assets, the default mise data directory, and other user data. Export it before starting the shell or running `chezmoi`; local env files must not change it. Relative values are ignored with a warning. |
 
 ### Shell completion contract

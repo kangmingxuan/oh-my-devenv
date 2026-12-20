@@ -578,10 +578,10 @@ function Initialize-FixtureMiseInventory {
 
 function Assert-FixtureAgentDesktopChoice {
     $probeSource = [IO.Directory]::CreateDirectory((Join-Path $fixture "agent checker's source")).FullName
-    foreach ($directory in 'bootstrap', '.chezmoitemplates', 'dot_config') {
+    foreach ($directory in '.chezmoiignore', 'bootstrap', '.chezmoitemplates', 'dot_config') {
         Copy-Item -LiteralPath (Join-Path $source $directory) -Destination $probeSource -Recurse
     }
-    $probeBin = Join-Path $probeSource 'bin'
+    $probeBin = Join-Path $fixture 'agent checker bin'
     Set-FixtureText -Path (Join-Path $probeBin 'fixture-core.cmd') -Content "@echo fixture core version`r`n@exit /b 0"
     Set-FixtureText -Path (Join-Path $probeBin 'fixture-ui.cmd') -Content '@exit /b 29'
     Set-FixtureText -Path (Join-Path $probeSource 'bootstrap/manifests/ecosystem/agent-clis.txt') -Content (@(
@@ -2012,7 +2012,7 @@ if ($env:OH_MY_DEVENV_PROFILE_LOADED -cne '1' -or $env:OH_MY_DEVENV_POSH_CONFIG 
     $fragmentBytes = [IO.File]::ReadAllBytes($terminalFragment)
     try {
         [IO.File]::Delete($terminalFragment)
-        Assert-FixtureCheckFailure -Pattern 'Missing Windows Terminal fragment'
+        Assert-FixtureCheckFailure -Pattern "Missing managed file '.*[\\/]desktop\.json'\. Run chezmoi apply\."
         Set-FixtureText -Path $terminalFragment -Content '{ "profiles": ['
         Assert-FixtureCheckFailure -Pattern 'Invalid JSON in Windows Terminal fragment'
     } finally {

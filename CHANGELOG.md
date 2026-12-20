@@ -25,6 +25,20 @@ versioning and release policy lives in
   completion bodies. Move conflicting files aside and run `chezmoi apply`.
 - Windows bootstrap rejects linked parents before reading `bootstrap.env`.
   Move the link aside and restore a real directory.
+- The Windows checker verifies the selected files from `chezmoi managed`.
+  It fails if the list is empty or a required file is missing.
+- Windows apply and uninstall reject empty or duplicate entries in the user
+  `Path` record before changing it or the registry. Back up the record and
+  keep only unique, fully qualified paths that the baseline added.
+- Direct Unix bootstrap installers and uninstall reject unsupported
+  `XDG_CONFIG_HOME` values. Unset it or set it to `$HOME/.config`.
+- Go tool installation and checks validate each complete pinned entry on both
+  platforms. Oh My Zsh installation validates all plugin rows before Git runs.
+  The Zsh template also rejects rows with more or fewer than two fields.
+- Both uninstallers limit inventory retries to a single selection error for
+  `desktopBaseline` or a stack in the current inventory.
+- The Linux and Windows font readers require a quoted family and reject
+  duplicate PostScript names.
 
 The next apply reruns Unix hook 10 once because its body changed. If managed
 files already exist, it creates one extra first-run backup directory. If the
@@ -32,8 +46,10 @@ backup root or an ancestor under `$HOME` is a link, the hook stops before
 writing the backup. Move the link aside and restore a real directory before
 retrying.
 
-The next apply also reruns enabled Unix `run_onchange_` hooks, the Windows
-ecosystem hook, and the Windows desktop hook when enabled.
+The shared bootstrap helpers changed on both platforms. The next apply reruns
+`run_onchange_` hooks 20, 30, 40, and 50 on Unix and Windows, hook 22 when
+the desktop baseline is enabled, and hook 51 when the agent stack is enabled.
+Unix also reruns hook 25 for the Oh My Zsh manifest and installer.
 
 ## [0.18.4] - 2026-12-19
 
