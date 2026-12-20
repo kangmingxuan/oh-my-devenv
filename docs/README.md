@@ -7,7 +7,7 @@ The repository is a single-maintainer, best-effort, opinionated baseline publish
 ## Start here — find your path
 
 | I want to… | Start here | Then |
-|------------|-----------|------|
+| --- | --- | --- |
 | **Set up a new machine** | [`README.md`](../README.md) → Quick Start | [`01-onboarding.md`](01-onboarding.md) for prompts, hook order, success signals, and troubleshooting |
 | **Add private machine facts** without publishing them | [`local-overlay-examples/README.md`](local-overlay-examples/README.md) | [`02-reference.md`](02-reference.md) to look up the flag or overlay slot you need |
 | **Look up** a flag, command, or what gets installed | [`02-reference.md`](02-reference.md) | The manifest it links to for package names and any version pins |
