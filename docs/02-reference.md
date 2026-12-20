@@ -86,7 +86,7 @@ is the source of truth for exact packages and pinned versions.
 | System packages | `apt` (Debian / Ubuntu) | [`bootstrap/manifests/system/apt-packages.txt`](../bootstrap/manifests/system/apt-packages.txt) | git, curl, wget, zsh, tmux, jq, ripgrep, fzf, zoxide, gh, nano, direnv, fd-find, bat, tree, zip, unzip, shellcheck, shfmt, build-essential, pkg-config |
 | System packages | Homebrew (macOS) | [`bootstrap/manifests/system/Brewfile`](../bootstrap/manifests/system/Brewfile) | CLI tools including gh and zoxide, plus yq, gnupg, and pinentry-mac |
 | System packages | `pacman` (Arch families) | [`bootstrap/manifests/system/pacman-packages.txt`](../bootstrap/manifests/system/pacman-packages.txt) | CLI tools including github-cli, zoxide, and nano; Arch names include base-devel, pkgconf, and fd |
-| System packages | WinGet (native Windows) | [`bootstrap/manifests/system/winget-packages.json`](../bootstrap/manifests/system/winget-packages.json) | Git, GitHub CLI, ripgrep, jq, bat, fd, Oh My Posh, fzf, and zoxide |
+| System packages | WinGet (native Windows) | [`bootstrap/manifests/system/winget-packages.json`](../bootstrap/manifests/system/winget-packages.json) | Git, GitHub CLI, ripgrep, jq, bat, fd, shfmt, Oh My Posh, fzf, and zoxide |
 | Desktop assets | Homebrew (macOS) | [`bootstrap/manifests/desktop/Brewfile`](../bootstrap/manifests/desktop/Brewfile) | Ghostty and Maple Mono NF CN |
 | Desktop packages | `pacman` (Arch Linux outside WSL) | [`bootstrap/manifests/desktop/pacman-packages.txt`](../bootstrap/manifests/desktop/pacman-packages.txt) | Ghostty and Fontconfig |
 | Desktop packages | WinGet (native Windows) | [`bootstrap/manifests/desktop/winget-packages.json`](../bootstrap/manifests/desktop/winget-packages.json) | PowerToys |

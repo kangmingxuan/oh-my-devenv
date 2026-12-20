@@ -9,6 +9,7 @@ versioning and release policy lives in
 
 ### Added
 
+- Install shfmt for the current user on native Windows through WinGet.
 - Check Bash and POSIX shell formatting in pre-commit and Linux CI using the
   repository's `.editorconfig`.
 
