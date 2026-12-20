@@ -440,8 +440,12 @@ The installers use the manifest for `install`, `check`, and `list`. When a
 command is no longer selected or a Unix native completion replaces a generated
 asset, the next `install` prunes its marked files after the current entries
 install. Windows also prunes obsolete owned PowerShell completions.
-`check` reports obsolete owned files as missing with a `stale:` detail. Unix
-`list` uses all stacks in the manifest. It prints existing owned files at those
+`check` reports obsolete owned files as missing with a `stale:` detail.
+On Unix, `check` rejects symlinks at selected generated completion paths.
+Each file must be a regular file with a valid ownership marker and a nonblank
+body after the marker. Move conflicting files aside and rerun `chezmoi apply`.
+
+Unix `list` uses all stacks in the manifest. It prints existing owned files at those
 targets first, followed by other existing owned files. Windows `list` includes existing owned PowerShell files. Uninstall
 enumerates the assets through `list`. Uninstall and obsolete-file cleanup
 recheck ownership before deletion. Cleanup skips symlink entries at generated
@@ -568,6 +572,12 @@ common slots:
 - `~/.ssh/config.d/*.conf` — extra SSH hosts.
 - `$XDG_CONFIG_HOME/mise/config.local.toml` — machine-only mise tools and settings merged with the managed global baseline; overriding baseline keys requires mise 2026.8.5 or newer.
 - `$XDG_CONFIG_HOME/ghostty/config.local.ghostty` — machine-only Ghostty overrides loaded after the managed baseline.
+
+Bash and Zsh warn and skip a shell overlay if a directory from `$HOME` to
+its parent is a symlink. Each overlay must be a readable regular file.
+Interactive shells also warn and skip `secrets.sh` if it is a symlink or its
+mode differs from `0600`. Other shell overlays can link to readable regular
+files. Shell startup continues when an overlay is skipped.
 
 On Unix and Windows, `omd check` and `omd overlay list` accept symlinks to
 readable regular files for user-owned `standard` overlays other than

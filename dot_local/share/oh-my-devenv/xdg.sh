@@ -98,12 +98,61 @@ oh_my_devenv_managed_tool_path() {
   printf '%s\n' "$tool_path"
 }
 
+# Read all permission bits, including setuid, setgid, and sticky.
+oh_my_devenv_regular_file_mode() {
+  local mode=""
+  # Bash can inherit OSTYPE. Select stat syntax for the actual host.
+  case "$(command -p uname -s)" in
+    Darwin)
+      # %Lp omits special bits. Remove only the file type from the full mode.
+      mode="$(/usr/bin/stat -f '%p' "$1" 2>/dev/null)" || return 1
+      printf '%o\n' "$((8#$mode & 8#7777))"
+      ;;
+    *) /usr/bin/stat -c '%a' "$1" 2>/dev/null ;;
+  esac
+}
+
+oh_my_devenv_required_secret_mode() {
+  printf '600\n'
+}
+
+# Keep sourcing at the call site so interactive overlays retain global scope.
+oh_my_devenv_can_source_overlay() {
+  local file="$1" parent="${HOME%/}" remaining="" mode="" expected_mode=""
+  remaining="${file#"$parent/"}"
+  if [ "$remaining" = "$file" ]; then
+    printf 'WARNING: skipping overlay outside HOME: %s\n' "$file" >&2
+    return 1
+  fi
+  while :; do
+    if [[ -L "$parent" ]]; then
+      printf 'WARNING: skipping %s. Restore a real directory at %s.\n' "$file" "$parent" >&2
+      return 1
+    fi
+    [[ "$remaining" == */* ]] || break
+    parent="$parent/${remaining%%/*}"
+    remaining="${remaining#*/}"
+  done
+  [[ -e "$file" || -L "$file" ]] || return 1
+  if [[ ! -f "$file" || ! -r "$file" ]]; then
+    printf 'WARNING: skipping %s. Expected a readable regular file.\n' "$file" >&2
+    return 1
+  fi
+  if [[ "$2" == secret ]]; then
+    expected_mode="$(oh_my_devenv_required_secret_mode)"
+    if [[ -L "$file" ]] || ! mode="$(oh_my_devenv_regular_file_mode "$file")" || [[ "$mode" != "$expected_mode" ]]; then
+      printf 'WARNING: skipping %s. Expected a non-linked file with mode 0%s.\n' "$file" "$expected_mode" >&2
+      return 1
+    fi
+  fi
+}
+
 oh_my_devenv_source_env_file() {
   local env_file="$1"
   local expected_xdg_config_home="$XDG_CONFIG_HOME"
   local expected_xdg_data_home="$XDG_DATA_HOME"
 
-  if [[ -f "$env_file" ]]; then
+  if oh_my_devenv_can_source_overlay "$env_file" standard; then
     # shellcheck disable=SC1090
     source "$env_file"
   fi

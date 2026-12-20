@@ -1,6 +1,7 @@
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
+. (Join-Path $PSScriptRoot 'backup.ps1')
 . (Join-Path $PSScriptRoot 'local-overlays.ps1')
 
 function Read-BootstrapEnvironment {
@@ -88,7 +89,11 @@ function Get-BootstrapEnvironment {
         $Overlays = @(Read-LocalOverlay -Manifest (Join-Path $manifests 'local-overlays.tsv'))
     }
     $overlay = Get-BootstrapOverlay -Overlays $Overlays
-    $path = Join-Path $Destination (Expand-LocalOverlayLocation -Location $overlay.Location)
+    $relative = Expand-LocalOverlayLocation -Location $overlay.Location
+    if (-not (Test-LocalOverlayParent -Destination $Destination -RelativePath $relative)) {
+        return ,([Collections.Generic.Dictionary[string,string]]::new([StringComparer]::Ordinal))
+    }
+    $path = Join-Path $Destination $relative
     Read-BootstrapEnvironment -Path $path -Manifest (Join-Path $manifests 'bootstrap-env.tsv')
 }
 

@@ -57,6 +57,22 @@ fonts_root="$(dirname "$font_dir")"
 managed_marker="$(maple_mono_font_marker)"
 expected_marker="version=$MAPLE_MONO_VERSION sha256=$MAPLE_MONO_SHA256"
 
+require_font_ownership() {
+  local directory="$1" marker="$1/${managed_marker##*/}" conflict="$1"
+  if [[ -d "$directory" && ! -L "$directory" && -f "$marker" && ! -L "$marker" ]]; then
+    return 0
+  fi
+  if [[ -d "$directory" && ! -L "$directory" ]]; then
+    conflict="$marker"
+  fi
+  log_error "Cannot verify font ownership at '$conflict'. Inspect it and move the conflicting path aside before retrying."
+  return 1
+}
+
+if [[ -L "$font_dir" || -L "$managed_marker" ]]; then
+  require_font_ownership "$font_dir"
+fi
+
 if [[ -f "$managed_marker" ]] && \
   grep -Fxq "$expected_marker" "$managed_marker" && \
   font_family_complete; then
@@ -149,11 +165,6 @@ for postscript_name in "${required_postscript_names[@]}"; do
   fi
 done
 
-if [[ -d "$font_dir" && ! -f "$managed_marker" ]]; then
-  log_error "refusing to replace unowned font directory: $font_dir"
-  exit 1
-fi
-
 mkdir -p "$fonts_root"
 stage_dir="$(mktemp -d "$fonts_root/.$(basename "$font_dir").XXXXXX")"
 for font_file in "${font_files[@]}"; do
@@ -163,7 +174,8 @@ printf '%s\n' "$expected_marker" >"$stage_dir/$(basename "$managed_marker")"
 
 # Swap the staged directory into place, keeping the previous managed copy
 # beside it until Fontconfig confirms the new faces.
-if [[ -d "$font_dir" ]]; then
+if [[ -e "$font_dir" || -L "$font_dir" ]]; then
+  require_font_ownership "$font_dir"
   previous_dir="$stage_dir.previous"
   mv "$font_dir" "$previous_dir"
 fi
@@ -177,6 +189,9 @@ if ! font_family_complete; then
   exit 1
 fi
 committed=1
-rm -rf "$previous_dir"
+if [[ -n "$previous_dir" ]]; then
+  require_font_ownership "$previous_dir"
+  rm -rf "$previous_dir"
+fi
 
 log_ok "$MAPLE_MONO_FAMILY" "$MAPLE_MONO_VERSION installed."

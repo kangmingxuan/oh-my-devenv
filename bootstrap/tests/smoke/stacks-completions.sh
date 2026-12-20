@@ -718,9 +718,35 @@ printf 'uv\n' >"$completion_conflict_manifest"
 completion_conflict_target="$completion_conflict_data/zsh/site-functions/_uv"
 completion_marked_target="$synthetic_completion_data/zsh/site-functions/_uv"
 cp "$completion_marked_target" "$tmp_dir/completion-marked.original"
+expect_invalid_completion_check() {
+  local error_file="$tmp_dir/completion-check.err"
+  expect_failure "$error_file" run_completion_installer "$completion_conflict_data" check darwin "$completion_conflict_manifest"
+  assert_file_contains "$error_file" "$completion_conflict_target"
+  assert_file_contains "$error_file" 'Move it aside'
+}
+expect_invalid_completion_check
+for completion_header in '# personal comment' '#compdefSuffix' '#COMPDEF uv'; do
+  {
+    printf '%s\n' "$completion_header"
+    tail -n +2 "$completion_marked_target"
+  } >"$completion_conflict_target"
+  cp "$completion_conflict_target" "$tmp_dir/completion-personal"
+  expect_invalid_completion_check
+  expect_completion_refusal "$completion_conflict_target"
+  personal_listing="$(HOMEBREW_PREFIX="$completion_brew_prefix" XDG_DATA_HOME="$completion_conflict_data" \
+    "$BASH" -O nocasematch "$completion_installer" list darwin "$completion_conflict_manifest")"
+  [[ -z "$personal_listing" ]] || fail_test "uninstall listed a personal completion with $completion_header"
+  run_completion_installer "$completion_conflict_data" install darwin "$native_only_manifest" >/dev/null
+  cmp "$tmp_dir/completion-personal" "$completion_conflict_target"
+done
+sed -n '2p' "$completion_marked_target" >"$completion_conflict_target"
+expect_invalid_completion_check
+head -n 2 "$completion_marked_target" >"$completion_conflict_target"
+expect_invalid_completion_check
 for completion_link_destination in "$completion_marked_target" "$tmp_dir/missing-completion"; do
   rm "$completion_conflict_target"
   ln -s "$completion_link_destination" "$completion_conflict_target"
+  expect_invalid_completion_check
   expect_completion_refusal "$completion_conflict_target"
   [[ -L "$completion_conflict_target" && "$(readlink "$completion_conflict_target")" == "$completion_link_destination" ]] \
     || fail_test "Install changed a symlink at a generated target: $completion_conflict_target"

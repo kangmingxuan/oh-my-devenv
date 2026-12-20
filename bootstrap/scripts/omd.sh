@@ -195,11 +195,8 @@ overlay_file_safe() {
   [[ -f "$path" && -r "$path" ]] || return 1
   if [[ -L "$path" ]]; then local_overlay_allows_symlink "$id" "$sensitivity" || return 1; fi
   [[ "$sensitivity" == secret ]] || return 0
-  case "$(command -p uname -s)" in
-    Darwin) mode="$(/usr/bin/stat -f '%Lp' "$path")" || return 1 ;;
-    *) mode="$(stat -c '%a' "$path")" || return 1 ;;
-  esac
-  [[ "$mode" == 600 ]]
+  mode="$(oh_my_devenv_regular_file_mode "$path")" || return 1
+  [[ "$mode" == "$(oh_my_devenv_required_secret_mode)" ]]
 }
 
 overlay_state() {
@@ -261,8 +258,18 @@ list_overlays() {
   done <<<"$1"
 }
 
+overlay_is_standard_git_hook() {
+  [[ "$1" == git_hooks && "$2" == standard ]]
+}
+
 overlay_file_mode() {
-  if [[ "$1" == git_hooks && "$2" == standard ]]; then printf '0755\n'; else printf '0600\n'; fi
+  if overlay_is_standard_git_hook "$1" "$2"; then
+    printf '0755\n'
+  elif [[ "$2" == secret ]]; then
+    oh_my_devenv_required_secret_mode
+  else
+    printf '0600\n'
+  fi
 }
 
 init_overlay() {
@@ -306,15 +313,19 @@ init_overlay() {
   omd_home_parent "$parent" false overlay || exit 1
   [[ -d "$parent" ]] || fail "Overlay directory disappeared: '$parent'."
   [[ ! -e "$target" && ! -L "$target" ]] || fail "Overlay appeared at '$target' during initialization."
-  mode="$(overlay_file_mode "$id" "$sensitivity")"
+  mode="$(overlay_file_mode "$id" "$sensitivity")" || exit 1
   (umask 077; set -C; cat <"$source_file" >"$target") || fail "Could not create overlay '$target' exclusively."
-  if [[ "$mode" != 0600 ]]; then
+  if [[ "$mode" != 0600 && "$mode" != 600 ]]; then
     omd_home_parent "$parent" false overlay || exit 1
-    [[ -f "$target" && ! -L "$target" ]] || fail "Expected a non-linked hook file at '$target'."
+    if overlay_is_standard_git_hook "$id" "$sensitivity"; then
+      [[ -f "$target" && ! -L "$target" ]] || fail "Expected a non-linked hook file at '$target'."
+    else
+      [[ -f "$target" && ! -L "$target" ]] || fail "Expected a non-linked overlay file at '$target'."
+    fi
     chmod "$mode" "$target" || exit 1
   fi
   printf 'Created %s\n' "$target"
-  if [[ "$mode" != 0600 ]]; then
+  if overlay_is_standard_git_hook "$id" "$sensitivity"; then
     printf '[next] Review the hook and register it with the managed Git dispatcher. See docs/local-overlay-examples/README.md.\n'
   fi
   if placeholder_lines="$(local_overlay_placeholder_line_numbers "$source_file")" && [[ -n "$placeholder_lines" ]]; then

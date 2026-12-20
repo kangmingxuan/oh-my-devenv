@@ -130,6 +130,24 @@ Describe 'Data-only bootstrap settings' {
             Should -Throw '*Invalid or duplicate bootstrap environment rule*on line 2*'
     }
 
+    It 'rejects a junction above valid bootstrap data before invoking the action' -Skip:(-not $IsWindows) {
+        $destination = Join-Path $TestDrive 'linked-destination'
+        $manifestPath = Join-Path $PSScriptRoot '../../manifests/local-overlays.tsv'
+        $overlay = Get-BootstrapOverlay -Overlays @(Read-LocalOverlay -Manifest $manifestPath)
+        $data = Join-Path $destination (Expand-LocalOverlayLocation -Location $overlay.Location)
+        $link = Split-Path -Parent $data
+        [void][IO.Directory]::CreateDirectory((Split-Path -Parent $link))
+        $outside = [IO.Directory]::CreateDirectory((Join-Path $TestDrive 'bootstrap-target')).FullName
+        $sentinel = Join-Path $TestDrive 'action-ran'
+        $null = New-Item -ItemType Junction -Path $link -Target $outside
+        try {
+            [IO.File]::WriteAllText($data, '# Valid settings')
+            { Invoke-WithBootstrapEnvironment -Destination $destination -Action { [IO.File]::WriteAllText($sentinel, 'ran') } } |
+                Should -Throw "*regular directory at '$link'*Move it aside*"
+            $sentinel | Should -Not -Exist
+        } finally { [IO.Directory]::Delete($link) }
+    }
+
     It 'validates the whole file before applying any values and restores its process settings on exit' {
         $manifests = Join-Path $PSScriptRoot '../../manifests'
         $destination = Join-Path $TestDrive 'destination'
@@ -182,7 +200,7 @@ Describe 'Rendered Windows bootstrap hooks' {
         [void][IO.Directory]::CreateDirectory($environmentDir)
         Copy-Item -LiteralPath (Join-Path $repository 'dot_config/oh-my-devenv/powershell/environment.ps1') -Destination $environmentDir
         Copy-Item -LiteralPath (Join-Path $repository 'bootstrap/manifests') -Destination (Split-Path $manifests) -Recurse
-        foreach ($name in @('bootstrap-env', 'local-overlays', 'desktop', 'stack-selection', 'ecosystem', 'mise', 'install-uv-tools', 'install-go-tools')) {
+        foreach ($name in @('bootstrap-env', 'backup', 'local-overlays', 'desktop', 'stack-selection', 'ecosystem', 'mise', 'install-uv-tools', 'install-go-tools')) {
             Copy-Item -LiteralPath (Join-Path $repository "bootstrap/windows/$name.ps1") -Destination $helpers
         }
         Copy-Item -LiteralPath (Join-Path $repository '.chezmoiscripts/run_before_00-banner.ps1.tmpl') -Destination $hookDir
