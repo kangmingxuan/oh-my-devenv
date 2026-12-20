@@ -47,7 +47,7 @@ bootstrap_env_path=""
 bootstrap_status=0
 # shellcheck disable=SC1091
 source "$scripts_dir/common.sh" 3>&- || bootstrap_status=$?
-if (( bootstrap_status != 0 )); then
+if ((bootstrap_status != 0)); then
   # The overlay audit can still report an unsafe bootstrap parent. The loader
   # resolved the inventory and paths before it rejected the parent.
   if [[ -z "${bootstrap_env_path:-}" ]] || ! local_overlay_first_unsafe_parent "$bootstrap_env_path" >/dev/null; then
@@ -97,7 +97,7 @@ print_repairs() {
 
 report_result() {
   local id="$1" before="$2" subject="$3" repair="${4:-}"
-  if (( errors == before )); then
+  if ((errors == before)); then
     report_check "$id" ok "$subject: verified."
   else
     report_check "$id" error "$subject: check failed. See diagnostics." "$repair"
@@ -106,14 +106,14 @@ report_result() {
 
 overlay_leaf_subject() {
   local LC_ALL=C leaf="$1" character index byte
-  for (( index=0; index<${#leaf}; index++ )); do
+  for ((index = 0; index < ${#leaf}; index++)); do
     character="${leaf:index:1}"
     case "$character" in
       [A-Za-z0-9._~-]) printf '%s' "$character" ;;
       *)
         # Bash 3.2 sign-extends bytes above 0x7F; keep one octet.
         printf -v byte '%d' "'$character"
-        printf '%%%02X' "$(( byte & 255 ))"
+        printf '%%%02X' "$((byte & 255))"
         ;;
     esac
   done
@@ -221,9 +221,9 @@ secrets_overlay_state=absent
 log_phase "Running environment checks..."
 check_local_overlays 3>&-
 if [[ "$overlay_probe_ran" == false ]]; then report_check overlay.audit skip 'No local overlay files to audit.'; fi
-if (( errors > 0 )); then
+if ((errors > 0)); then
   check_complete=true
-  if (( errors == 1 )); then
+  if ((errors == 1)); then
     log_summary_failed "Checks failed." "1 failed overlay check"
   else
     log_summary_failed "Checks failed." "$errors failed overlay checks"
@@ -231,7 +231,7 @@ if (( errors > 0 )); then
   print_repairs
   exit 1
 fi
-(( bootstrap_status == 0 )) || exit "$bootstrap_status"
+((bootstrap_status == 0)) || exit "$bootstrap_status"
 
 inherited_path="$PATH"
 export_tool_path 3>&-
@@ -254,7 +254,7 @@ printf -v chezmoi_repair_bin '%q' "$chezmoi_bin"
 init_repair="$chezmoi_repair_bin init$chezmoi_target_args"
 apply_repair="$chezmoi_repair_bin apply$chezmoi_target_args"
 
-if [[ -z "$config_file" && ( "$check_format" == json || $# -lt 3 ) ]]; then
+if [[ -z "$config_file" && ("$check_format" == json || $# -lt 3) ]]; then
   config_file="$(capture_probe "$chezmoi_bin" execute-template '{{ .chezmoi.configFile }}' 3>&-)" || {
     log_error 'Could not resolve the chezmoi configuration.' "$config_file"
     exit 1
@@ -319,8 +319,8 @@ if [[ "$desktop_baseline" == true && "$desktop_platform_supported" == true ]]; t
 report_check config.selection ok 'Enabled stacks and desktop selection verified.'
 go_executable=""
 go_bin_dir=""
-if [[ " $enabled_stacks " == *" go "* ]] &&
-  go_executable="$(resolve_mise_go 3>&-)" && go_bin_dir="$(resolve_go_bin_dir "$go_executable" 3>&-)"; then
+if [[ " $enabled_stacks " == *" go "* ]] \
+  && go_executable="$(resolve_mise_go 3>&-)" && go_bin_dir="$(resolve_go_bin_dir "$go_executable" 3>&-)"; then
   PATH="$inherited_path"
   export_tool_path "$go_bin_dir" 3>&-
 fi
@@ -453,7 +453,7 @@ check_mise_toolchain() {
   fi
   log_ok "mise"
   check_path "$XDG_CONFIG_HOME/mise/config.toml" "mise config"
-  if (( errors != before )); then
+  if ((errors != before)); then
     report_check runtime.mise error 'mise toolchain: managed mise config is missing.' "$apply_repair"
     return 0
   fi
@@ -629,7 +629,7 @@ check_uv_tools() {
 
   [[ -n "$entries" ]] || return 0
   snapshot="$(capture_probe "$uv_bin" tool list)" || snapshot_status=$?
-  if (( snapshot_status )); then
+  if ((snapshot_status)); then
     log_error "could not list installed uv tools (exit $snapshot_status)." "$snapshot"
     errors=$((errors + 1))
   fi
@@ -637,7 +637,7 @@ check_uv_tools() {
   while IFS= read -r tool_spec; do
     name="$(uv_tool_binary_name "$tool_spec")"
     check_cmd "$name" "$uv_bin_dir" "$repair" || continue
-    (( snapshot_status == 0 )) || continue
+    ((snapshot_status == 0)) || continue
 
     # uv lists normalized package names as '<name> v<version>'.
     if ! installed="$(LC_ALL=C awk -v name="$name" '
@@ -733,9 +733,21 @@ check_oh_my_zsh_plugins() {
 # System packages
 before="$errors"
 case "$package_manager" in
-  pacman) check_packages=check_pacman_packages; package_file=pacman-packages.txt; package_installer=install-pacman-packages.sh ;;
-  apt) check_packages=check_apt_packages; package_file=apt-packages.txt; package_installer=install-apt-packages.sh ;;
-  brew) check_packages=check_brewfile; package_file=Brewfile; package_installer=install-brew-packages.sh ;;
+  pacman)
+    check_packages=check_pacman_packages
+    package_file=pacman-packages.txt
+    package_installer=install-pacman-packages.sh
+    ;;
+  apt)
+    check_packages=check_apt_packages
+    package_file=apt-packages.txt
+    package_installer=install-apt-packages.sh
+    ;;
+  brew)
+    check_packages=check_brewfile
+    package_file=Brewfile
+    package_installer=install-brew-packages.sh
+    ;;
   *)
     check_packages=""
     log_warn "Unsupported system package manager: $package_manager"
@@ -843,7 +855,7 @@ if [[ " $enabled_stacks " == *" agents "* ]]; then
     report_check agents.cli error 'Agent CLI inventory could not be read.'
     errors=$((errors + 1))
   fi
-  if (( errors == errors_before_agents )); then
+  if ((errors == errors_before_agents)); then
     log_info "Agent launchers verified (sign-in untested). Optional secrets overlay: $secrets_overlay_state."
   fi
 else
@@ -856,7 +868,7 @@ oh_my_zsh_dir="$(oh_my_devenv_oh_my_zsh_dir 3>&-)"
 zsh_manifest="$manifests_dir/shell/oh-my-zsh-plugins.txt"
 zsh_repair="$(installer_command install-oh-my-zsh-assets.sh "$zsh_manifest")"
 zsh_entrypoint="$oh_my_zsh_dir/oh-my-zsh.sh"
-if [[ -e "$zsh_entrypoint" || ( ! -e "$oh_my_zsh_dir" && ! -L "$oh_my_zsh_dir" ) ]]; then
+if [[ -e "$zsh_entrypoint" || (! -e "$oh_my_zsh_dir" && ! -L "$oh_my_zsh_dir") ]]; then
   check_path "$zsh_entrypoint" "oh-my-zsh" "$zsh_repair"
   check_oh_my_zsh_plugins "$zsh_manifest" "$oh_my_zsh_dir/custom" "$zsh_repair" 3>&-
   report_result shell.assets "$before" 'Oh My Zsh assets'
@@ -920,7 +932,7 @@ print_version_line() {
   if output="$(capture_probe "$executable" --version)"; then
     case "$name" in
       chezmoi) version="$(awk 'NR==1 {gsub(/,/, "", $3); print $3}' <<<"$output")" ;;
-      mise)    version="$(awk 'NR==1 {print $1}' <<<"$output")" ;;
+      mise) version="$(awk 'NR==1 {print $1}' <<<"$output")" ;;
       ghostty) version="$(awk 'NR==1 {print $2}' <<<"$output")" ;;
     esac
     log_ok "$name" "${version:-installed}"
@@ -977,8 +989,8 @@ fi
 
 log_phase_done
 check_complete=true
-if (( errors > 0 )); then
-  if (( errors == 1 )); then
+if ((errors > 0)); then
+  if ((errors == 1)); then
     log_summary_failed "Checks failed." "1 failed check"
   else
     log_summary_failed "Checks failed." "$errors failed checks"

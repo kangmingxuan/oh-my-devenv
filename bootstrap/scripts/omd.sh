@@ -82,10 +82,10 @@ read_script_environment() {
   done < <(
     exec 2>&"$diagnostic_fd"
     # shellcheck disable=SC2016
-    "$chezmoi_bin" ${config_args[@]+"${config_args[@]}"} dump-config --format=json |
-      "$chezmoi_bin" ${config_args[@]+"${config_args[@]}"} execute-template --with-stdin \
-        '{{ range $key, $value := (mustFromJson .chezmoi.stdin).scriptEnv }}{{ if contains "\x00" (printf "%s=%s" $key $value) }}{{ fail "NUL in scriptEnv" }}{{ end }}{{ printf "%s=%s%c" $key $value 0 }}{{ end }}' &&
-      printf '\0'
+    "$chezmoi_bin" ${config_args[@]+"${config_args[@]}"} dump-config --format=json \
+      | "$chezmoi_bin" ${config_args[@]+"${config_args[@]}"} execute-template --with-stdin \
+        '{{ range $key, $value := (mustFromJson .chezmoi.stdin).scriptEnv }}{{ if contains "\x00" (printf "%s=%s" $key $value) }}{{ fail "NUL in scriptEnv" }}{{ end }}{{ printf "%s=%s%c" $key $value 0 }}{{ end }}' \
+      && printf '\0'
   )
   return 1
 }
@@ -113,8 +113,12 @@ show_location() {
   resolve_chezmoi
   location="$("$chezmoi_bin" ${config_args[@]+"${config_args[@]}"} execute-template \
     '{{ .chezmoi.sourceDir }}{{ "\n" }}{{ .chezmoi.configFile }}{{ "\n" }}{{ .chezmoi.destDir }}')" || exit 1
-  { IFS= read -r source_path; IFS= read -r config_path; IFS= read -r destination; } <<<"$location" ||
-    fail 'Could not read the source, config, and destination from chezmoi.'
+  {
+    IFS= read -r source_path
+    IFS= read -r config_path
+    IFS= read -r destination
+  } <<<"$location" \
+    || fail 'Could not read the source, config, and destination from chezmoi.'
   if [[ -f "$config_path" ]]; then config_exists=true; fi
   backup="$(
     load_backup_state_home || exit 1
@@ -138,10 +142,10 @@ update_source() {
   require_git_root || fail "Expected a Git checkout at '$repo_root'. See $release_docs."
   status="$(git_source status --porcelain --untracked-files=no)" || exit 1
   [[ -z "$status" ]] || fail "Commit or set aside tracked changes in '$repo_root' before updating. See $release_docs."
-  branch="$(git_source symbolic-ref --quiet --short HEAD)" ||
-    fail "Switch '$repo_root' to a release channel branch before updating. See $release_docs."
-  upstream="$(git_source rev-parse --abbrev-ref --symbolic-full-name '@{u}' 2>/dev/null)" ||
-    fail "Set the upstream for '$branch' in '$repo_root' before updating. See $release_docs."
+  branch="$(git_source symbolic-ref --quiet --short HEAD)" \
+    || fail "Switch '$repo_root' to a release channel branch before updating. See $release_docs."
+  upstream="$(git_source rev-parse --abbrev-ref --symbolic-full-name '@{u}' 2>/dev/null)" \
+    || fail "Set the upstream for '$branch' in '$repo_root' before updating. See $release_docs."
 
   resolve_chezmoi
   printf 'Updating %s from %s\n' "$branch" "$upstream"
@@ -152,8 +156,10 @@ update_source() {
 # time so an existing symlink can never satisfy a directory check.
 omd_home_parent() {
   local directory="$1" create="$2" operation="$3" protected="${4:-}" current="${HOME%/}" rest component
-  [[ -n "$current" && "$directory/" == "$current/"* && -d "$current" && ! -L "$current" ]] ||
-    { log_error "Expected a non-linked home directory at '$current'."; return 1; }
+  [[ -n "$current" && "$directory/" == "$current/"* && -d "$current" && ! -L "$current" ]] \
+    || {
+      log_error "Expected a non-linked home directory at '$current'."; return 1
+    }
   if [[ -n "$protected" && "$current" -ef "$protected" ]]; then
     log_error "Restore directory '$current' overlaps the first-run backup root."
     return 1
@@ -163,10 +169,12 @@ omd_home_parent() {
   while [[ -n "$rest" ]]; do
     component="${rest%%/*}"
     case "$component" in
-      '' | . | ..) log_error "Unsafe $operation directory '$directory'."; return 1 ;;
+      '' | . | ..)
+        log_error "Unsafe $operation directory '$directory'."; return 1
+        ;;
     esac
     current="$current/$component"
-    if [[ -L "$current" || ( -e "$current" && ! -d "$current" ) ]]; then
+    if [[ -L "$current" || (-e "$current" && ! -d "$current") ]]; then
       log_error "Expected a non-linked directory at '$current'."
       return 1
     fi
@@ -175,7 +183,10 @@ omd_home_parent() {
       return 1
     fi
     if [[ ! -d "$current" && "$create" == true ]]; then
-      (umask 077; mkdir -- "$current") || return 1
+      (
+        umask 077
+        mkdir -- "$current"
+      ) || return 1
       if [[ -L "$current" || ! -d "$current" ]]; then
         log_error "Expected a non-linked directory at '$current'."
         return 1
@@ -225,7 +236,7 @@ overlay_state() {
       fi
       count=$((count + 1))
     done
-    if (( count )); then printf '%s active\n' "$count"; else printf 'absent\n'; fi
+    if ((count)); then printf '%s active\n' "$count"; else printf 'absent\n'; fi
   fi
 }
 
@@ -240,8 +251,8 @@ prepare_overlay_environment() {
   # shellcheck source=../../dot_local/share/oh-my-devenv/xdg.sh
   source "$repo_root/dot_local/share/oh-my-devenv/xdg.sh"
   oh_my_devenv_setup_xdg_config_home
-  [[ ! -L "$repo_root/bootstrap/manifests/local-overlays.tsv" ]] ||
-    fail "Expected a regular inventory in '$repo_root/bootstrap/manifests/local-overlays.tsv'."
+  [[ ! -L "$repo_root/bootstrap/manifests/local-overlays.tsv" ]] \
+    || fail "Expected a regular inventory in '$repo_root/bootstrap/manifests/local-overlays.tsv'."
 }
 
 list_overlays() {
@@ -289,20 +300,20 @@ init_overlay() {
     [[ -z "$name" ]] || usage_error "Overlay '$id' does not accept --name."
   else
     [[ -n "$name" ]] || usage_error "Overlay '$id' requires --name <stem>."
-    [[ "$name" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ && "$name" != *..* && "$name" != *. ]] ||
-      usage_error "Invalid overlay name '$name'."
+    [[ "$name" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ && "$name" != *..* && "$name" != *. ]] \
+      || usage_error "Invalid overlay name '$name'."
     pattern="${target##*/}"
     suffix="${pattern#\*}"
-    [[ "$pattern" == '*' || ( "$pattern" == '*.'* && "$suffix" =~ ^\.[A-Za-z0-9._-]+$ ) ]] ||
-      fail "Unsupported overlay pattern '$pattern'."
+    [[ "$pattern" == '*' || ("$pattern" == '*.'* && "$suffix" =~ ^\.[A-Za-z0-9._-]+$) ]] \
+      || fail "Unsupported overlay pattern '$pattern'."
     if [[ "$name" != *"$suffix" ]]; then name="$name$suffix"; fi
     target="${target%/*}/$name"
   fi
 
   [[ "$example" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*\.example$ ]] || fail "Unsafe overlay example '$example'."
   source_file="$repo_root/docs/local-overlay-examples/$example"
-  [[ -f "$source_file" && ! -L "$source_file" && -r "$source_file" ]] ||
-    fail "Expected a readable, non-linked example at '$source_file'."
+  [[ -f "$source_file" && ! -L "$source_file" && -r "$source_file" ]] \
+    || fail "Expected a readable, non-linked example at '$source_file'."
   parent="${target%/*}"
   case "${target##*/}" in
     '' | . | ..) fail "Unsafe overlay target '$target'." ;;
@@ -314,7 +325,11 @@ init_overlay() {
   [[ -d "$parent" ]] || fail "Overlay directory disappeared: '$parent'."
   [[ ! -e "$target" && ! -L "$target" ]] || fail "Overlay appeared at '$target' during initialization."
   mode="$(overlay_file_mode "$id" "$sensitivity")" || exit 1
-  (umask 077; set -C; cat <"$source_file" >"$target") || fail "Could not create overlay '$target' exclusively."
+  (
+    umask 077
+    set -C
+    cat <"$source_file" >"$target"
+  ) || fail "Could not create overlay '$target' exclusively."
   if [[ "$mode" != 0600 && "$mode" != 600 ]]; then
     omd_home_parent "$parent" false overlay || exit 1
     if overlay_is_standard_git_hook "$id" "$sensitivity"; then
@@ -338,8 +353,14 @@ run_uninstall() {
   local -a flags=()
   for arg in "$@"; do
     case "$arg" in
-      --confirm) [[ "$confirm" == false ]] || usage_error "Duplicate flag '$arg'."; confirm=true ;;
-      --no-backup) [[ "$no_backup" == false ]] || usage_error "Duplicate flag '$arg'."; no_backup=true ;;
+      --confirm)
+        [[ "$confirm" == false ]] || usage_error "Duplicate flag '$arg'."
+        confirm=true
+        ;;
+      --no-backup)
+        [[ "$no_backup" == false ]] || usage_error "Duplicate flag '$arg'."
+        no_backup=true
+        ;;
       *) usage_error "Unknown uninstall argument '$arg'." ;;
     esac
     flags+=("$arg")
@@ -353,12 +374,12 @@ run_uninstall() {
     # Match the tool resolution and configuration inside uninstall.sh.
     # shellcheck source=common.sh
     source "$omd_script_dir/common.sh" >&2 || exit 1
-    [[ "${HOME%/}" == "$invocation_home" && "$(command -v chezmoi)" -ef "$chezmoi_bin" ]] ||
-      fail 'Uninstall uses the default chezmoi executable and HOME. Correct PATH and retry.'
+    [[ "${HOME%/}" == "$invocation_home" && "$(command -v chezmoi)" -ef "$chezmoi_bin" ]] \
+      || fail 'Uninstall uses the default chezmoi executable and HOME. Correct PATH and retry.'
     chezmoi --source="$repo_root" execute-template "$context"
   )" || exit 1
-  [[ "$explicit_context" == "$default_context" ]] ||
-    fail 'Uninstall requires the default chezmoi config and destination. Preview again with the default config.'
+  [[ "$explicit_context" == "$default_context" ]] \
+    || fail 'Uninstall requires the default chezmoi config and destination. Preview again with the default config.'
   # The wrapped uninstaller removes bootstrap-owned assets under HOME too.
   [[ "$default_context" == *" true" ]] || fail 'Uninstall requires the chezmoi destination to be HOME.'
 
@@ -378,7 +399,11 @@ publish_omd_file() (
   stage="$(mktemp -d ".omd-$operation.XXXXXXXX")" || return 1
   staged="$stage/${target##*/}"
   trap 'rm -f -- "$staged"; rmdir -- "$stage"' EXIT
-  (umask 077; set -C; cat <"$backup" >"$staged") || return 1
+  (
+    umask 077
+    set -C
+    cat <"$backup" >"$staged"
+  ) || return 1
   chmod "$mode" "$staged" || return 1
   omd_home_parent "$parent" false "$operation" "$backup_root" || return 1
   [[ . -ef "$parent" ]] || return 1
@@ -417,7 +442,9 @@ run_restore() {
   local total=0 count restored=0 unchanged=0 conflict=0 complete=false state comparison
   local -a snapshots=() sources=() targets=() actions=() modes=() required_directories=()
   export LC_ALL
-  if [[ $# -eq 1 && ( "$1" == -h || "$1" == --help ) ]]; then usage restore; return; fi
+  if [[ $# -eq 1 && ("$1" == -h || "$1" == --help) ]]; then
+    usage restore; return
+  fi
   for arg in "$@"; do
     if [[ "$arg" == --apply ]]; then
       [[ "$apply" == false ]] || usage_error "Duplicate flag '$arg'."
@@ -436,8 +463,8 @@ run_restore() {
   if [[ -n "$config" ]]; then
     configured="$("$chezmoi_bin" "--config=$config" --source="$repo_root" execute-template \
       '{{ .chezmoi.destDir }}')" || exit 1
-    [[ "$configured" == /* && -d "$configured" && "$configured" -ef "$home" ]] ||
-      fail "Chezmoi destination '$configured' differs from HOME '$home'."
+    [[ "$configured" == /* && -d "$configured" && "$configured" -ef "$home" ]] \
+      || fail "Chezmoi destination '$configured' differs from HOME '$home'."
   fi
   backup_root="$(
     load_backup_state_home || exit 1
@@ -447,8 +474,8 @@ run_restore() {
   )" || exit 1
   [[ ! -L "$backup_root" ]] || fail "First-run backup root is a link: '$backup_root'."
   if [[ -e "$backup_root" ]]; then
-    [[ -d "$backup_root" && -r "$backup_root" && -x "$backup_root" ]] ||
-      fail "Expected a readable first-run backup directory at '$backup_root'."
+    [[ -d "$backup_root" && -r "$backup_root" && -x "$backup_root" ]] \
+      || fail "Expected a readable first-run backup directory at '$backup_root'."
     backup_root="$(cd -P -- "$backup_root" && pwd -P)" || exit 1
     if [[ -n "$stamp" ]]; then
       snapshots=("$backup_root/$stamp")
@@ -465,8 +492,8 @@ run_restore() {
     return
   fi
   for candidate in "${snapshots[@]}"; do
-    [[ -d "$candidate" && ! -L "$candidate" && -r "$candidate" && -x "$candidate" ]] ||
-      fail "Expected a readable, non-linked snapshot directory at '$candidate'."
+    [[ -d "$candidate" && ! -L "$candidate" && -r "$candidate" && -x "$candidate" ]] \
+      || fail "Expected a readable, non-linked snapshot directory at '$candidate'."
   done
   if [[ ${#snapshots[@]} -gt 1 ]]; then
     for candidate in "${snapshots[@]}"; do
@@ -489,22 +516,24 @@ run_restore() {
   # Pass 1. A NUL sentinel distinguishes a completed traversal from a find
   # error. No target is changed until every entry has been checked.
   while IFS= read -r -d '' file; do
-    if [[ -z "$file" ]]; then complete=true; break; fi
+    if [[ -z "$file" ]]; then
+      complete=true; break
+    fi
     [[ ! -L "$file" && -r "$file" ]] || fail "Unsafe or unreadable snapshot entry '$file'."
     if [[ -d "$file" && -x "$file" ]]; then continue; fi
     [[ -f "$file" ]] || fail "Expected a regular snapshot file at '$file'."
     target="${file#"$snapshot"}"
     if [[ "$target" == "$home/"* ]]; then target="$HOME/${target#"$home/"}"; fi
     [[ "$target" == "$HOME/"* ]] || fail "Snapshot target is outside HOME: '$target'."
-    [[ "$target" != "$backup_root" && "$target" != "$backup_root/"* &&
-      ( -L "$target" || ! "$target" -ef "$backup_root" ) ]] ||
-      fail "Snapshot target overlaps the first-run backup root: '$target'."
+    [[ "$target" != "$backup_root" && "$target" != "$backup_root/"*
+      && (-L "$target" || ! "$target" -ef "$backup_root") ]] \
+      || fail "Snapshot target overlaps the first-run backup root: '$target'."
     parent="${target%/*}"
     omd_home_parent "$parent" false restore "$backup_root" || exit 1
     check_restore_plan_path "$target"
 
     mode=''
-    if [[ -L "$target" || ( -e "$target" && ! -f "$target" ) ]]; then
+    if [[ -L "$target" || (-e "$target" && ! -f "$target") ]]; then
       state=conflict
     elif [[ -f "$target" ]]; then
       comparison=0
@@ -527,7 +556,7 @@ run_restore() {
     total=$((total + 1))
   done < <(find -P "$snapshot" -mindepth 1 -print0 && printf '\0')
   [[ "$complete" == true ]] || fail "Could not read all of snapshot '$snapshot'."
-  (( total )) || fail "No regular files in snapshot '$snapshot'."
+  ((total)) || fail "No regular files in snapshot '$snapshot'."
 
   # Pass 2. A concurrent creation cannot authorize replacing an existing file.
   local index restore_count=0
@@ -539,8 +568,8 @@ run_restore() {
       restore)
         restore_count=$((restore_count + 1))
         if [[ "$apply" == true ]]; then
-          publish_omd_file "${sources[index]}" "$target" "${modes[index]}" "$backup_root" restore ||
-            fail "Could not restore '$target' exclusively. Review the error and preview again."
+          publish_omd_file "${sources[index]}" "$target" "${modes[index]}" "$backup_root" restore \
+            || fail "Could not restore '$target' exclusively. Review the error and preview again."
           restored=$((restored + 1))
           state=restored
         fi
@@ -552,7 +581,7 @@ run_restore() {
   done
   if [[ "$apply" == true ]]; then
     printf 'Summary: restored=%s unchanged=%s conflict=%s\n' "$restored" "$unchanged" "$conflict"
-    (( conflict == 0 ))
+    ((conflict == 0))
   else
     printf 'Summary: restore=%s unchanged=%s conflict=%s\n' "$restore_count" "$unchanged" "$conflict"
     printf 'After review, run: bash %q' "$omd_script_dir/omd.sh"
@@ -593,7 +622,7 @@ case "${1:-}" in
     ;;
   check)
     shift
-    if [[ $# -ne 0 && ( $# -ne 2 || "$1" != --format || "$2" != json ) ]]; then
+    if [[ $# -ne 0 && ($# -ne 2 || "$1" != --format || "$2" != json) ]]; then
       usage_error 'Expected check [--format json].'
     fi
     # Use the checker's tool lookup without changing its inherited PATH.
@@ -651,7 +680,7 @@ case "${1:-}" in
         list_overlays "$inventory"
         ;;
       init)
-        if [[ $# -ne 3 && ( $# -ne 5 || "$4" != --name || -z "$5" ) ]]; then
+        if [[ $# -ne 3 && ($# -ne 5 || "$4" != --name || -z "$5") ]]; then
           usage_error 'Expected overlay init <id> [--name <stem>].'
         fi
         [[ -n "$3" && "$3" != -* ]] || usage_error 'overlay init requires an ID.'

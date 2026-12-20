@@ -94,7 +94,7 @@ jobs:
             setup: |
               sudo apt-get update
               sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-                curl git zsh bash-completion bat ca-certificates xz-utils shellcheck fontconfig zip unzip util-linux
+                curl git zsh bash-completion bat ca-certificates xz-utils shellcheck fontconfig zip unzip util-linux python3-venv
               mkdir -p "$HOME/.local/bin"
               sh -c "$(curl -fsLS get.chezmoi.io)" -- -b "$HOME/.local/bin"
               echo "$HOME/.local/bin" >> "$GITHUB_PATH"
@@ -120,6 +120,48 @@ jobs:
       - name: Prepare the platform
         run: ${{ matrix.setup }}
       - uses: actions/checkout@v7
+      - name: Check shell formatting
+        if: matrix.platform == 'linux'
+        shell: bash
+        run: |
+          # The inventory readers only need an error logger here.
+          log_error() { printf 'ERROR: %s\n' "$*" >&2; }
+          source bootstrap/scripts/stack-selection.sh
+          source bootstrap/scripts/uv-tools.sh
+          requirements="$(read_uv_tool_requirements bootstrap/manifests/ecosystem/uv-tools.txt '')"
+          requirement="$(awk -F '==' '{
+            name = tolower($1)
+            gsub(/[._-]+/, "-", name)
+            if (name == "pre-commit") print
+          }' <<<"$requirements")"
+          if [[ -z "$requirement" ]]; then
+            echo "ERROR: expected a core pre-commit requirement in uv-tools.txt" >&2
+            exit 1
+          fi
+          python3 -m venv "$RUNNER_TEMP/format-check"
+          "$RUNNER_TEMP/format-check/bin/pip" install "$requirement"
+          pre_commit="$RUNNER_TEMP/format-check/bin/pre-commit"
+
+          # Use a tracked path to verify that the hook reports formatting drift.
+          # The same input at an excluded path must produce no diff.
+          probe="$RUNNER_TEMP/format-check-probe"
+          mkdir -p "$probe/bootstrap"
+          git -C "$probe" init -q
+          cp .editorconfig .pre-commit-config.yaml "$probe/"
+          printf '%s' 'printf ok' >"$probe/bootstrap/install.sh"
+          cp "$probe/bootstrap/install.sh" "$probe/README.md"
+          status=0
+          (cd "$probe" && "$pre_commit" run shfmt --files bootstrap/install.sh README.md) >"$probe/output" 2>&1 || status=$?
+          if [[ "$status" != 1 ]] \
+            || ! grep -Fxq '+++ bootstrap/install.sh' "$probe/output" \
+            || grep -Fxq '+++ README.md' "$probe/output"; then
+            cat "$probe/output" >&2
+            echo "ERROR: expected the shfmt probe to report a diff only for bootstrap/install.sh" >&2
+            exit 1
+          fi
+          echo "shfmt probe passed for bootstrap/install.sh and README.md"
+
+          "$pre_commit" run shfmt --all-files
       - name: Run smoke tests
         run: bash bootstrap/scripts/run-smoke-tests.sh
 

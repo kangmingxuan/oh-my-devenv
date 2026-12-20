@@ -4,8 +4,8 @@
 # Resolve the global Go toolchain outside any project directory.
 resolve_mise_go() {
   local go_executable=""
-  if ! go_executable="$(cd / 2>&1 && capture_probe mise which go)" ||
-    [[ "$go_executable" != /* || ! -f "$go_executable" || ! -x "$go_executable" ]]; then
+  if ! go_executable="$(cd / 2>&1 && capture_probe mise which go)" \
+    || [[ "$go_executable" != /* || ! -f "$go_executable" || ! -x "$go_executable" ]]; then
     log_error "could not resolve the mise-selected Go with 'mise which go' from /" "$go_executable"
     return 1
   fi
@@ -18,14 +18,14 @@ resolve_go_bin_dir() (
   export GOTOOLCHAIN=local
   cd / || return 1
 
-  if ! go_bin_dir="$(capture_probe "$go_executable" env GOBIN)" ||
-    [[ -n "$go_bin_dir" && ( "$go_bin_dir" != /* || "$go_bin_dir" == *$'\n'* ) ]]; then
+  if ! go_bin_dir="$(capture_probe "$go_executable" env GOBIN)" \
+    || [[ -n "$go_bin_dir" && ("$go_bin_dir" != /* || "$go_bin_dir" == *$'\n'*) ]]; then
     log_error "could not resolve the Go install directory with 'go env GOBIN'" "$go_bin_dir"
     return 1
   fi
   if [[ -z "$go_bin_dir" ]]; then
-    if ! go_path="$(capture_probe "$go_executable" env GOPATH)" ||
-      [[ "$go_path" != /* || "$go_path" == *$'\n'* ]]; then
+    if ! go_path="$(capture_probe "$go_executable" env GOPATH)" \
+      || [[ "$go_path" != /* || "$go_path" == *$'\n'* ]]; then
       log_error "could not resolve the Go install directory with 'go env GOPATH'" "$go_path"
       return 1
     fi
@@ -40,8 +40,8 @@ resolve_go_env_var() (
   unset GOFLAGS GOROOT
   cd / || return 1
 
-  if ! value="$(GOTOOLCHAIN=local capture_probe "$go_executable" env "$env_var")" ||
-    [[ "$value" != *[![:space:]]* || "$value" == *$'\n'* || "$value" == *$'\r'* ]]; then
+  if ! value="$(GOTOOLCHAIN=local capture_probe "$go_executable" env "$env_var")" \
+    || [[ "$value" != *[![:space:]]* || "$value" == *$'\n'* || "$value" == *$'\r'* ]]; then
     log_error "could not resolve a single value with 'go env $env_var'" "$value"
     return 1
   fi

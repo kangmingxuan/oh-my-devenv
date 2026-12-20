@@ -30,7 +30,7 @@ check_zsh_completions_fpath_order() {
   fallback_fpath_line="$(grep -nF "$fallback_path" "$rendered_zshrc" | cut -d: -f1)"
   # shellcheck disable=SC2016
   omz_source_line="$(grep -nF 'source "$ZSH/oh-my-zsh.sh"' "$rendered_zshrc" | cut -d: -f1)"
-  if [[ -z "$user_fpath_line" || -z "$fallback_fpath_line" || -z "$omz_source_line" \
+  if [[ -z "$user_fpath_line" || -z "$fallback_fpath_line" || -z "$omz_source_line"
     || "$user_fpath_line" -ge "$fallback_fpath_line" || "$fallback_fpath_line" -ge "$omz_source_line" ]]; then
     fail_test "Zsh completion fpath precedence must be user, system/oh-my-zsh, then zsh-completions fallback"
   fi

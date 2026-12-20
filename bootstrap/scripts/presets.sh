@@ -25,7 +25,9 @@ preset_answers() (
       return 1
     fi
   } <"$path" || return 1
-  [[ "$content" != *$'\r'* ]] || { log_error "$path: unexpected CR byte"; return 1; }
+  [[ "$content" != *$'\r'* ]] || {
+    log_error "$path: unexpected CR byte"; return 1
+  }
   while IFS= read -r row; do
     case "$row" in \#*) continue ;; esac
     if [[ "$header_seen" == false ]]; then
@@ -49,23 +51,31 @@ preset_answers() (
     values=()
     while :; do
       value="${rest%%$'\t'*}"
-      [[ "$value" == true || "$value" == false ]] || { log_error "$path: invalid boolean in $id"; return 1; }
+      [[ "$value" == true || "$value" == false ]] || {
+        log_error "$path: invalid boolean in $id"; return 1
+      }
       values+=("$value")
       fields=$((fields + 1))
       [[ "$rest" == *$'\t'* ]] || break
       rest="${rest#*$'\t'}"
     done
-    [[ "$fields" -eq "${#preset_prompts[@]}" ]] || { log_error "$path: wrong column count in $id"; return 1; }
+    [[ "$fields" -eq "${#preset_prompts[@]}" ]] || {
+      log_error "$path: wrong column count in $id"; return 1
+    }
     count=$((count + 1))
     if [[ "$id" == "$requested" ]]; then
       result=''
-      for ((fields=0; fields<${#preset_prompts[@]}; fields++)); do
+      for ((fields = 0; fields < ${#preset_prompts[@]}; fields++)); do
         result+="${result:+,}${preset_prompts[$fields]}=${values[$fields]}"
       done
       selected="$result"
     fi
   done <<<"${content%$'\n'}"
-  [[ "$header_seen" == true && "$count" -gt 0 ]] || { log_error "$path: missing header or presets"; return 1; }
-  [[ -n "$selected" ]] || { log_error "Unknown preset '$requested'. Valid presets: $ids"; return 2; }
+  [[ "$header_seen" == true && "$count" -gt 0 ]] || {
+    log_error "$path: missing header or presets"; return 1
+  }
+  [[ -n "$selected" ]] || {
+    log_error "Unknown preset '$requested'. Valid presets: $ids"; return 2
+  }
   printf '%s\n' "$selected"
 )

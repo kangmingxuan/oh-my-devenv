@@ -7,6 +7,18 @@ versioning and release policy lives in
 
 ## [Unreleased]
 
+### Added
+
+- Install shfmt for the current user on native Windows through WinGet. On the
+  next apply, Windows hook 20 reruns once because its WinGet manifest changed.
+- Check Bash and POSIX shell formatting in pre-commit and Linux CI using the
+  repository's `.editorconfig`.
+
+### Changed
+
+- Formatting changes the shared Unix bootstrap hashes. Enabled Unix hooks 20,
+  22, 25, 30, 40, 50, and 51 rerun once on the next apply.
+
 ## [0.18.5] - 2026-12-20
 
 ### Fixed

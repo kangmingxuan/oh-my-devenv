@@ -11,26 +11,85 @@ _log_render() {
   local detail_style='' reset=$'\033[0m' esc=$'\033['
 
   case "$level" in
-    phase)          indent=''; plain='==>'; rich='❯'; style='1;36' ;;
-    done)           plain='[done]'; rich='✓ done'; style=2 ;;
-    ok)             plain='[ok]'; rich='✓'; style=32; detail_style=2 ;;
-    skip)           plain='[skip]'; rich='›'; style=2 ;;
-    info)           plain='[info]'; rich='›' ;;
-    missing)        fd=2; plain='[missing]'; rich='✗'; style=31 ;;
-    warn)           fd=2; plain='[warn]'; rich='!'; style='1;33' ;;
-    error)          fd=2; plain='[error]'; rich='✗'; style='1;31' ;;
-    detail)         fd=2; indent='    ' ;;
-    would)          plain='[would]'; rich='▸'; style=36 ;;
-    next)           plain='[next]'; rich='next'; style=36 ;;
-    summary)        indent=''; rich='✓'; style='1;32'; detail_style=2 ;;
-    summary_failed) fd=2; indent=''; plain='[failed]'; rich='✗'; style='1;31'; detail_style=2 ;;
+    phase)
+      indent=''
+      plain='==>'
+      rich='❯'
+      style='1;36'
+      ;;
+    done)
+      plain='[done]'
+      rich='✓ done'
+      style=2
+      ;;
+    ok)
+      plain='[ok]'
+      rich='✓'
+      style=32
+      detail_style=2
+      ;;
+    skip)
+      plain='[skip]'
+      rich='›'
+      style=2
+      ;;
+    info)
+      plain='[info]'
+      rich='›'
+      ;;
+    missing)
+      fd=2
+      plain='[missing]'
+      rich='✗'
+      style=31
+      ;;
+    warn)
+      fd=2
+      plain='[warn]'
+      rich='!'
+      style='1;33'
+      ;;
+    error)
+      fd=2
+      plain='[error]'
+      rich='✗'
+      style='1;31'
+      ;;
+    detail)
+      fd=2
+      indent='    '
+      ;;
+    would)
+      plain='[would]'
+      rich='▸'
+      style=36
+      ;;
+    next)
+      plain='[next]'
+      rich='next'
+      style=36
+      ;;
+    summary)
+      indent=''
+      rich='✓'
+      style='1;32'
+      detail_style=2
+      ;;
+    summary_failed)
+      fd=2
+      indent=''
+      plain='[failed]'
+      rich='✗'
+      style='1;31'
+      detail_style=2
+      ;;
   esac
 
   if _log_rich "$fd"; then
     rich_mode=1
     if [[ -n "$style" ]]; then
       case "$level" in
-        phase|done|error|summary|summary_failed)
+        phase | done | error | summary | summary_failed)
           message="$esc${style}m$rich $message$reset"
           rich=''
           ;;
@@ -41,14 +100,14 @@ _log_render() {
   fi
   if [[ -n "$detail" ]]; then
     case "$level" in
-      ok|missing)
-        if (( rich_mode )); then
+      ok | missing)
+        if ((rich_mode)); then
           message="$(printf '%-16s' "$message")"
         fi
         ;;
-      summary|summary_failed) detail="($detail)" ;;
+      summary | summary_failed) detail="($detail)" ;;
     esac
-    if (( rich_mode )) && [[ -n "$detail_style" ]]; then
+    if ((rich_mode)) && [[ -n "$detail_style" ]]; then
       detail="$esc${detail_style}m$detail$reset"
     fi
   fi
@@ -62,20 +121,20 @@ log_phase() {
 
 log_phase_done() {
   local duration="${1:-$((SECONDS - log_phase_started))}"
-  if (( duration >= 1 )); then
+  if ((duration >= 1)); then
     _log_render 'done' "in ${duration}s"
   fi
   printf '\n'
 }
 
-log_ok()             { _log_render ok "$1" "${2:-}"; }
-log_skip()           { _log_render skip "$*"; }
-log_info()           { _log_render info "$*"; }
-log_missing()        { _log_render missing "$1" "${2:-}"; }
-log_warn()           { _log_render warn "$*"; }
-log_would()          { _log_render would "$1" "$2"; }
-log_next()           { _log_render next "$*"; }
-log_summary()        { _log_render summary "$1" "${2:-}"; }
+log_ok() { _log_render ok "$1" "${2:-}"; }
+log_skip() { _log_render skip "$*"; }
+log_info() { _log_render info "$*"; }
+log_missing() { _log_render missing "$1" "${2:-}"; }
+log_warn() { _log_render warn "$*"; }
+log_would() { _log_render would "$1" "$2"; }
+log_next() { _log_render next "$*"; }
+log_summary() { _log_render summary "$1" "${2:-}"; }
 log_summary_failed() { _log_render summary_failed "$1" "${2:-}"; }
 
 log_detail() {
@@ -108,7 +167,7 @@ capture_probe() {
   if [[ -n "$output" ]]; then
     printf '%s\n' "$output"
   fi
-  if (( status )) && [[ -s "$error_file" ]]; then
+  if ((status)) && [[ -s "$error_file" ]]; then
     printf '%s\n' "$(<"$error_file")"
   fi
   rm -f "$error_file"
@@ -259,7 +318,7 @@ read_bootstrap_env() {
   local proxy_item="(direct|off|$url)"
   local url_pattern="^$url$" goproxy_pattern="^$proxy_item([,|]$proxy_item)*$"
 
-  if [[ -L "$path" || ( -e "$path" && ! -f "$path" ) ]]; then
+  if [[ -L "$path" || (-e "$path" && ! -f "$path") ]]; then
     log_error "overlay bootstrap_env: expected a regular file at '$path'. Move it aside before retrying."
     return 1
   fi
@@ -272,7 +331,7 @@ read_bootstrap_env() {
       IFS= read -r -d '' content <&3 || read_status=$?
     } 2>/dev/null 3<"$manifest" || read_status=2
   fi
-  if (( read_status != 1 )); then
+  if ((read_status != 1)); then
     log_error "Cannot read bootstrap environment rules from '$manifest'. Restore the manifest from the checkout."
     return 1
   fi
@@ -299,13 +358,13 @@ read_bootstrap_env() {
       IFS= read -r -d '' content <&3 || read_status=$?
     } 2>/dev/null 3<"$path" || read_status=2
   fi
-  if (( read_status == 1 )) && [[ ! "$content" =~ $utf8_pattern ]]; then
+  if ((read_status == 1)) && [[ ! "$content" =~ $utf8_pattern ]]; then
     log_error "Invalid UTF-8 in bootstrap.env '$path'. Save it as UTF-8 or move it aside before retrying."
     return 1
   fi
   content="${content#$'\357\273\277'}"
-  if (( read_status != 1 )); then
-    if (( read_status == 0 )); then
+  if ((read_status != 1)); then
+    if ((read_status == 0)); then
       newlines="${content//[!$'\n']/}"
       line="${content##*$'\n'}"
       key='<assignment>'

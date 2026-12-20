@@ -55,15 +55,15 @@ prepend_path "$HOME/.local/bin"
 export PATH
 
 source_dir=
-if chezmoi_bin="$(type -P -- "${CHEZMOI_EXECUTABLE:-chezmoi}")" &&
-  source_dir="$("$chezmoi_bin" ${config_args[@]+"${config_args[@]}"} source-path 2>/dev/null)" &&
-  [[ -n "$source_dir" && -f "$source_dir/bootstrap/manifests/local-overlays.tsv" &&
-  ! -L "$source_dir/bootstrap/manifests/local-overlays.tsv" &&
-  -f "$source_dir/bootstrap/scripts/omd.sh" && ! -L "$source_dir/bootstrap/scripts/omd.sh" ]]; then
+if chezmoi_bin="$(type -P -- "${CHEZMOI_EXECUTABLE:-chezmoi}")" \
+  && source_dir="$("$chezmoi_bin" ${config_args[@]+"${config_args[@]}"} source-path 2>/dev/null)" \
+  && [[ -n "$source_dir" && -f "$source_dir/bootstrap/manifests/local-overlays.tsv"
+    && ! -L "$source_dir/bootstrap/manifests/local-overlays.tsv"
+    && -f "$source_dir/bootstrap/scripts/omd.sh" && ! -L "$source_dir/bootstrap/scripts/omd.sh" ]]; then
   exec bash "$source_dir/bootstrap/scripts/omd.sh" "$@"
 fi
 
-if [[ "$arg_count" -eq 1 && ( "$head_arg" == -h || "$head_arg" == --help ) ]]; then
+if [[ "$arg_count" -eq 1 && ("$head_arg" == -h || "$head_arg" == --help) ]]; then
   printf 'Usage: omd [--config <path>] <command>\n'
   printf 'Initialize the oh-my-devenv source with chezmoi to see command help.\n'
   exit 0

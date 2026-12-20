@@ -421,8 +421,8 @@ smoke_phase "Checking Unix JSON report encoding and streams..."
   [[ "$decoded" == "$synthetic_repair" && "$check_has_error" == true ]] || fail_test 'Unix repair command or error status changed'
   assert_file_contains "$check_root/synthetic.json" '"repair":null'
   check_report_rows "$check_config" <"$check_root/synthetic.json" >"$check_root/synthetic.tsv"
-  [[ "$(cut -f4 "$check_root/synthetic.tsv")" == $'ok\nwarn\nerror\nskip' ]] ||
-    fail_test 'Synthetic JSON report did not retain each status'
+  [[ "$(cut -f4 "$check_root/synthetic.tsv")" == $'ok\nwarn\nerror\nskip' ]] \
+    || fail_test 'Synthetic JSON report did not retain each status'
   check_records=()
   report_check overlay.audit warn $'caf\xe9 and \xe2\x82 truncated, valid 日本語'
   report_check managed.omd error 'Fixture error.' $'chmod 600 /fixture/caf\xe9'
@@ -430,8 +430,8 @@ smoke_phase "Checking Unix JSON report encoding and streams..."
   assert_file_contains "$check_root/invalid-bytes.json" 'caf\ufffd and \ufffd truncated, valid 日本語'
   assert_file_contains "$check_root/invalid-bytes.json" 'perform the repair manually.'
   [[ "$(chezmoi --config="$check_config" execute-template --with-stdin \
-    '{{ (index (mustFromJson .chezmoi.stdin).checks 1).repair | mustToJson }}' <"$check_root/invalid-bytes.json")" == null ]] ||
-    fail_test 'An invalid UTF-8 repair was not replaced with null'
+    '{{ (index (mustFromJson .chezmoi.stdin).checks 1).repair | mustToJson }}' <"$check_root/invalid-bytes.json")" == null ]] \
+    || fail_test 'An invalid UTF-8 repair was not replaced with null'
   if (report_check unknown.id ok 'Unexpected') 2>"$check_root/unknown.err"; then fail_test 'Unknown check ID was accepted'; fi
 ) || fail_test 'Unix JSON report serializer fixture failed'
 
@@ -440,12 +440,15 @@ smoke_phase "Checking Unix JSON report encoding and streams..."
   source "$script_dir/check-report.sh"
   catalog="$check_root/fixture-catalog.tsv"
   printf 'layers\tfixture\nowners\tteam\nfixture.probe\tteam\tboth\n' >"$catalog"
-  [[ "$(read_check_catalog "$catalog")" == $'fixture.probe\tfixture\tteam\tboth' ]] ||
-    fail_test 'Check catalog did not derive the layer from the ID'
+  [[ "$(read_check_catalog "$catalog")" == $'fixture.probe\tfixture\tteam\tboth' ]] \
+    || fail_test 'Check catalog did not derive the layer from the ID'
   for bad_row in $'fixture.probe\tteam\tboth' $'fixture.other\tunknown\tboth' \
-      $'unknown.probe\tteam\tboth' $'fixture\tteam\tboth' $'fixture.other\tteam\tinvalid' \
-      $'fixture.other\tteam' $'fixture.other\tfixture\tteam\tboth'; do
-    { cat "$catalog"; printf '%s\n' "$bad_row"; } >"$check_root/invalid-catalog.tsv"
+    $'unknown.probe\tteam\tboth' $'fixture\tteam\tboth' $'fixture.other\tteam\tinvalid' \
+    $'fixture.other\tteam' $'fixture.other\tfixture\tteam\tboth'; do
+    {
+      cat "$catalog"
+      printf '%s\n' "$bad_row"
+    } >"$check_root/invalid-catalog.tsv"
     if read_check_catalog "$check_root/invalid-catalog.tsv" >/dev/null; then fail_test "Invalid catalog row was accepted: $bad_row"; fi
   done
 )
@@ -484,7 +487,7 @@ mkdir -p "$check_root/brew-prefix/share/zsh/site-functions"
 printf '# native fixture completion\n' >"$check_root/brew-prefix/share/zsh/site-functions/_uv"
 printf 'uv\n' >"$check_root/native-completions.txt"
 run_check_fixture "$darwin_chezmoi_data" bash "$script_dir/install-shell-completions.sh" \
-  check darwin "$check_root/native-completions.txt" "$full_stacks" > /dev/null 2>"$check_stderr"
+  check darwin "$check_root/native-completions.txt" "$full_stacks" >/dev/null 2>"$check_stderr"
 [[ ! -s "$check_stderr" ]] || fail_test 'Successful Homebrew prefix probe wrote to stderr'
 prefix_exit=0
 FAIL_CHECK=brew-prefix run_check_fixture "$darwin_chezmoi_data" bash "$script_dir/install-shell-completions.sh" \
@@ -557,8 +560,8 @@ for json_case in usage unavailable; do
     run_json_check "$darwin_chezmoi_data" "$check_root/missing-config.toml" || json_exit=$?
     expected_exit=1
   fi
-  [[ "$json_exit" == "$expected_exit" && ! -s "$check_json" && -s "$check_stderr" ]] ||
-    fail_test "Wrong checker streams or exit for $json_case"
+  [[ "$json_exit" == "$expected_exit" && ! -s "$check_json" && -s "$check_stderr" ]] \
+    || fail_test "Wrong checker streams or exit for $json_case"
 done
 
 cp "$check_go_manifest" "$check_go_manifest.valid"
@@ -694,9 +697,18 @@ for check_platform in "${hook_platforms[@]}"; do
   assert_file_contains "$check_root/calls" "--config=$check_config"
   assert_file_contains "$check_root/calls" "completion stacks=$full_stacks"
   case "$check_platform_name" in
-    macos) assert_file_contains "$check_root/calls" 'brew bundle check'; completion_platform=darwin ;;
-    arch) assert_file_contains "$check_root/calls" 'pacman -Q'; completion_platform=linux ;;
-    *) assert_file_contains "$check_root/calls" 'dpkg-query -W'; completion_platform=linux ;;
+    macos)
+      assert_file_contains "$check_root/calls" 'brew bundle check'
+      completion_platform=darwin
+      ;;
+    arch)
+      assert_file_contains "$check_root/calls" 'pacman -Q'
+      completion_platform=linux
+      ;;
+    *)
+      assert_file_contains "$check_root/calls" 'dpkg-query -W'
+      completion_platform=linux
+      ;;
   esac
   assert_file_contains "$check_root/calls" "completions $completion_platform"
   case "$check_platform_name" in
@@ -720,9 +732,18 @@ for package_manager in apt pacman; do
 done
 for check_platform in "${hook_platforms[@]}"; do
   case "${check_platform%%|*}" in
-    macos) package_manager=brew; package_file=Brewfile ;;
-    ubuntu) package_manager=apt; package_file=apt-packages.txt ;;
-    arch) package_manager=pacman; package_file=pacman-packages.txt ;;
+    macos)
+      package_manager=brew
+      package_file=Brewfile
+      ;;
+    ubuntu)
+      package_manager=apt
+      package_file=apt-packages.txt
+      ;;
+    arch)
+      package_manager=pacman
+      package_file=pacman-packages.txt
+      ;;
     *) continue ;;
   esac
   check_log="$check_root/$package_manager-repairs.log"
@@ -877,7 +898,10 @@ mv "$checker_omd" "$checker_omd.saved"
 for invalid_omd in missing symlink non-executable; do
   case "$invalid_omd" in
     symlink) ln -s "$checker_omd.saved" "$checker_omd" ;;
-    non-executable) cp "$checker_omd.saved" "$checker_omd"; chmod 0644 "$checker_omd" ;;
+    non-executable)
+      cp "$checker_omd.saved" "$checker_omd"
+      chmod 0644 "$checker_omd"
+      ;;
   esac
   expect_completed_check_failure "$check_root/omd-$invalid_omd.log" '1 failed check'
   assert_file_contains "$check_root/omd-$invalid_omd.log" "Expected an executable omd launcher at '$checker_omd'."

@@ -324,8 +324,8 @@ printf '\n# Go-only installer change\n' >>"$stack_source/bootstrap/scripts/insta
 apply_stack_fixture false >"$tmp_dir/stack-off-updated-go.log" 2>&1
 assert_unchanged_tool_calls 'Go-only source updates with Go off'
 apply_stack_fixture true >"$tmp_dir/stack-on-again.log" 2>&1
-[[ "$(grep -Fxc 'go tools' "$stack_calls")" == 2 && "$(grep -Fxc 'uv tools' "$stack_calls")" == 4 &&
-  "$(grep -Fxc 'mise install' "$stack_calls")" == 4 ]] \
+[[ "$(grep -Fxc 'go tools' "$stack_calls")" == 2 && "$(grep -Fxc 'uv tools' "$stack_calls")" == 4
+  && "$(grep -Fxc 'mise install' "$stack_calls")" == 4 ]] \
   || fail_test "Unexpected hook calls after Go stack transitions: $(cat "$stack_calls")"
 while IFS=$'\t' read -r stack_command stack_owner; do
   [[ "$stack_owner" != go || -s "$stack_completion_dir/_$stack_command" ]] \
@@ -531,10 +531,10 @@ stack_completion_inode="$(ls -id "$stack_generated_completion")"
 apply_stack_fixture true true true >"$tmp_dir/stack-completion-unchanged.log" 2>&1
 assert_file_contains "$tmp_dir/stack-completion-unchanged.log" \
   "$stack_native_command shell completion up to date: $stack_generated_completion"
-[[ "$(ls -id "$stack_generated_completion")" == "$stack_completion_inode" &&
-   ! "$stack_generated_completion" -nt "$tmp_dir/completion-marker" &&
-   ! "$stack_generated_completion" -ot "$tmp_dir/completion-marker" ]] ||
-  fail_test 'An unchanged apply rewrote the generated completion'
+[[ "$(ls -id "$stack_generated_completion")" == "$stack_completion_inode"
+  && ! "$stack_generated_completion" -nt "$tmp_dir/completion-marker"
+  && ! "$stack_generated_completion" -ot "$tmp_dir/completion-marker" ]] \
+  || fail_test 'An unchanged apply rewrote the generated completion'
 mv -f "$stack_generator.before" "$stack_generator"
 
 smoke_phase "Testing completion reconciliation after a system inventory change..."

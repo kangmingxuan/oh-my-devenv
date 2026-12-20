@@ -12,8 +12,7 @@ smoke_phase "Testing data-only bootstrap settings..."
   printf '\357\273\277%s\r\n\r\n \t# comment\r\nFIXTURE_URL=https://file.example.invalid:8443/a/b\r\nFIXTURE_UNIX=1' "$example_comment" >"$env_path"
   load_bootstrap_env "$env_path" "$manifest"
   # shellcheck disable=SC2016
-  [[ "$(bash -c 'printf "%s %s %s" "$FIXTURE_URL" "$FIXTURE_UNIX" "$FIXTURE_WINDOWS"')" \
-    == 'https://file.example.invalid:8443/a/b 1 process' ]] || fail_test 'Bootstrap settings did not override or preserve the expected process values'
+  [[ "$(bash -c 'printf "%s %s %s" "$FIXTURE_URL" "$FIXTURE_UNIX" "$FIXTURE_WINDOWS"')" == 'https://file.example.invalid:8443/a/b 1 process' ]] || fail_test 'Bootstrap settings did not override or preserve the expected process values'
 
   printf '# café 中文 😀\nFIXTURE_UNIX=1\n' >"$env_path"
   export FIXTURE_UNIX=0

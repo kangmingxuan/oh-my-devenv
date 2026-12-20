@@ -48,7 +48,10 @@ for bad_row in "$(row extra setup desktop)"$'\textra' "$(row blank setup '')" "$
   "$(row FIXTURE-AGENT install desktop)" $'insecure\thttp://installer.invalid/unix\thttps://installer.invalid/windows\tdesktop' \
   $'insecure\thttps://installer.invalid/unix\thttp://installer.invalid/windows\tdesktop' \
   "$(row --invalid install)"; do
-  { row fixture-agent install; printf '%s\n' "$bad_row"; } >"$manifest"
+  {
+    row fixture-agent install
+    printf '%s\n' "$bad_row"
+  } >"$manifest"
   expect_failure 'agent manifest' run_installer
   [[ ! -e "$root/installer-ran" ]]
 done
@@ -69,8 +72,15 @@ done
 source "${helper%/*}/common.sh"
 # shellcheck source=bootstrap/scripts/install-agent-clis.sh
 source "$helper"
-{ printf '# fixture\r\n\r\n'; printf ' %s  # first\r\n' "$(row fixture-core core)"; printf '%s\r\n' "$(row fixture-ui ui desktop)"; } >"$manifest"
-[[ "$(read_agent_manifest "$manifest")" == "$(row fixture-core core; row fixture-ui ui desktop)" ]]
+{
+  printf '# fixture\r\n\r\n'
+  printf ' %s  # first\r\n' "$(row fixture-core core)"
+  printf '%s\r\n' "$(row fixture-ui ui desktop)"
+} >"$manifest"
+[[ "$(read_agent_manifest "$manifest")" == "$(
+  row fixture-core core
+  row fixture-ui ui desktop
+)" ]]
 for entry in core ui; do
   cat >"$root/$entry" <<EOF
 printf '%s\n' '$entry' >>"\$FIXTURE/order"
@@ -96,7 +106,11 @@ case "$2" in hw.optional.arm64) echo "$TEST_HW" ;; sysctl.proc_translated) echo 
 STUB
 chmod +x "$root/stubs/"{uname,sysctl}
 export TEST_OS=Darwin TEST_ARCH=x86_64 TEST_HW=0 TEST_TRANSLATED=0
-{ row herdr-core unavailable; row herdr-app unavailable desktop; row fixture-core core; } >"$manifest"
+{
+  row herdr-core unavailable
+  row herdr-app unavailable desktop
+  row fixture-core core
+} >"$manifest"
 for entry in hc herdr-core herdr-app; do cp "$HOME/.local/bin/fixture-core" "$HOME/.local/bin/$entry"; done
 for TEST_HW in 0 unavailable; do
   run_installer false >"$root/intel-desktop-off.log" 2>&1
@@ -156,11 +170,17 @@ expect_failure 'download' run_installer
 row fixture-other noop >"$manifest"
 expect_failure 'did not put fixture-other on PATH' run_installer
 rm "$HOME/.local/bin/fixture-agent"
-{ row fixture-agent install; row fixture-ui broken desktop; } >"$manifest"
+{
+  row fixture-agent install
+  row fixture-ui broken desktop
+} >"$manifest"
 rm "$HOME/.local/bin/fixture-ui"
 expect_failure 'exit 29' run_installer true
 [[ -x "$HOME/.local/bin/fixture-agent" ]]
-{ row fixture-agent install; row fixture-ui ui desktop; } >"$manifest"
+{
+  row fixture-agent install
+  row fixture-ui ui desktop
+} >"$manifest"
 run_installer true >"$root/retry.log"
 grep -Fq 'Agent CLI fixture-agent: skipped installer' "$root/retry.log"
 grep -Fq 'Agent CLI fixture-ui: installed; launcher' "$root/retry.log"

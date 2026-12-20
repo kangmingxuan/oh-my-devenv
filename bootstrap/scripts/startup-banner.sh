@@ -7,7 +7,7 @@ terminal_columns() {
     cols="$(tput cols 2>/dev/null || true)"
   fi
   if [[ ! "$cols" =~ ^[1-9][0-9]*$ ]]; then
-    cols="$( { stty size </dev/tty; } 2>/dev/null | awk '{print $2}' || true)"
+    cols="$({ stty size </dev/tty; } 2>/dev/null | awk '{print $2}' || true)"
   fi
   if [[ "$cols" =~ ^[1-9][0-9]*$ ]]; then
     printf '%s\n' "$cols"
@@ -43,7 +43,7 @@ print_startup_banner() {
   local colored=0 truecolor=0 dim='' reset=''
   local subtitle='bootstrap your dev env at lightning speed'
 
-  if (( $# >= 2 )); then
+  if (($# >= 2)); then
     version="$2"
   else
     version="$(_banner_version "$common_repo_root")"
@@ -51,16 +51,16 @@ print_startup_banner() {
 
   width="$(_banner_width "$art")"
   cols="$(terminal_columns)"
-  if (( cols < width + 2 )); then
+  if ((cols < width + 2)); then
     art="$assets_dir/banner-narrow.txt"
     width="$(_banner_width "$art")"
   fi
   span=$((width - 1))
   max_width=$width
-  if (( cols < max_width )); then max_width=$cols; fi
+  if ((cols < max_width)); then max_width=$cols; fi
   if [[ -n "$version" ]]; then
     candidate="$version | $1"
-    if (( ${#candidate} <= max_width )); then footer="$candidate"; fi
+    if ((${#candidate} <= max_width)); then footer="$candidate"; fi
   fi
 
   if _log_rich 1; then
@@ -73,18 +73,18 @@ print_startup_banner() {
   fi
 
   while IFS= read -r line; do
-    if (( ! colored )); then
+    if ((! colored)); then
       printf '%s\n' "$line"
       continue
     fi
-    for (( i=0; i<${#line}; i++ )); do
+    for ((i = 0; i < ${#line}; i++)); do
       ch="${line:i:1}"
       if [[ "$ch" == ' ' ]]; then
         printf ' '
         continue
       fi
       style=35
-      if (( truecolor )); then
+      if ((truecolor)); then
         r=$((255 - 80 * i / span))
         g=$((95 + 40 * i / span))
         b=$((175 + 80 * i / span))
@@ -95,9 +95,9 @@ print_startup_banner() {
     printf '\n'
   done <"$art"
 
-  pad=$(( width > ${#subtitle} ? width - ${#subtitle} : 0 ))
+  pad=$((width > ${#subtitle} ? width - ${#subtitle} : 0))
   printf '%*s%s%s%s\n' "$pad" '' "$dim" "$subtitle" "$reset"
-  pad=$(( max_width > ${#footer} ? max_width - ${#footer} : 0 ))
+  pad=$((max_width > ${#footer} ? max_width - ${#footer} : 0))
   printf '%*s%s%s%s\n' "$pad" '' "$dim" "$footer" "$reset"
   printf '\n'
 }

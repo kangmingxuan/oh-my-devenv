@@ -10,7 +10,7 @@ if [[ $# -eq 1 && "$1" == --minimal ]]; then
   minimal=true
   desktop_baseline=false
   agents=false
-elif [[ $# -eq 2 && ( "$1" == true || "$1" == false ) && ( "$2" == true || "$2" == false ) ]]; then
+elif [[ $# -eq 2 && ("$1" == true || "$1" == false) && ("$2" == true || "$2" == false) ]]; then
   desktop_baseline="$1"
   agents="$2"
 else
@@ -106,9 +106,9 @@ assert_healthy_check() {
 assert_uninstalled_check() {
   local status=0
   bash "$script_dir/omd.sh" --config "$config_file" check --format json >"$work_dir/uninstalled.json" || status=$?
-  if [[ "$status" != 1 ]] ||
-    ! check_report_rows "$config_file" <"$work_dir/uninstalled.json" >"$work_dir/uninstalled.tsv" ||
-    ! awk -F '\t' '
+  if [[ "$status" != 1 ]] \
+    || ! check_report_rows "$config_file" <"$work_dir/uninstalled.json" >"$work_dir/uninstalled.tsv" \
+    || ! awk -F '\t' '
       NR == FNR {
         if ($4 == "unix" || $4 == "both") metadata[$1] = $2 FS $3
         next
@@ -137,8 +137,8 @@ destination_inventory() {
 
   # Keep empty directories and link targets. Never traverse links.
   "${walk[@]}" -type d -print0 | LC_ALL=C sort -z
-  "${walk[@]}" ! -type d ! -type f -print0 | LC_ALL=C sort -z |
-    while IFS= read -r -d '' path; do
+  "${walk[@]}" ! -type d ! -type f -print0 | LC_ALL=C sort -z \
+    | while IFS= read -r -d '' path; do
       printf '%s\0' "$path"
       if [[ -L "$path" ]]; then
         printf 'link\0'
@@ -186,8 +186,8 @@ verify_restore() {
 }
 
 assert_desktop_hook_ran() {
-  if [[ "$desktop_baseline" == true ]] &&
-    ! grep -Eq '^==> Installing the (Linux desktop baseline|desktop baseline via Homebrew)\.\.\.$' "$1"; then
+  if [[ "$desktop_baseline" == true ]] \
+    && ! grep -Eq '^==> Installing the (Linux desktop baseline|desktop baseline via Homebrew)\.\.\.$' "$1"; then
     log_error "the desktop baseline was requested, but the desktop installation branch did not run in $1."
     exit 1
   fi
@@ -265,7 +265,10 @@ if [[ "$agents" == true ]]; then
   # Homebrew, and unrelated runner directories available to its startup files.
   managed_paths=(
     "$HOME/bin" "$HOME/.local/bin" "$(oh_my_devenv_go_path_entry)"
-    "$(unset GOPATH GOBIN; oh_my_devenv_go_path_entry)"
+    "$(
+      unset GOPATH GOBIN
+      oh_my_devenv_go_path_entry
+    )"
     "$HOME/.local/share/mise/shims" "$(oh_my_devenv_mise_shims_dir)"
     "${CODEX_INSTALL_DIR:-}" "${HC_INSTALL_DIR:-}"
   )
@@ -294,21 +297,21 @@ if [[ "$agents" == true ]]; then
     ' "$work_dir/check.tsv")"
     if [[ "$decision" != eligible ]]; then
       if [[ "$decision" == desktop-off ]]; then
-        if [[ "$desktop_baseline" == true || "$scope" != desktop ]] ||
-          grep -Fq "Agent CLI $name:" "$work_dir/agent-install.log"; then
+        if [[ "$desktop_baseline" == true || "$scope" != desktop ]] \
+          || grep -Fq "Agent CLI $name:" "$work_dir/agent-install.log"; then
           log_error "Unexpected desktop exclusion or activity for $name."
           exit 1
         fi
       else
         notice="$(log_skip "Agent CLI $name: skipped (unsupported architecture: $decision).")"
-        if [[ "$runner_os" == Linux || ( "$runner_os" == Darwin && "$runner_arch" == arm64 ) ]] ||
-          ! grep -Fxq "$notice" "$work_dir/agent-install.log" || [[ "$checked" != skip ]]; then
+        if [[ "$runner_os" == Linux || ("$runner_os" == Darwin && "$runner_arch" == arm64) ]] \
+          || ! grep -Fxq "$notice" "$work_dir/agent-install.log" || [[ "$checked" != skip ]]; then
           log_error "Unexpected or unconfirmed architecture exclusion for $name on $runner_os $runner_arch."
           exit 1
         fi
       fi
-      if grep -F "Agent CLI $name:" "$work_dir/agent-install.log" | grep -Fv 'skipped (unsupported architecture:' >/dev/null ||
-        [[ "$checked" != skip ]]; then
+      if grep -F "Agent CLI $name:" "$work_dir/agent-install.log" | grep -Fv 'skipped (unsupported architecture:' >/dev/null \
+        || [[ "$checked" != skip ]]; then
         log_error "The installer or standalone check processed the excluded agent $name."
         exit 1
       fi

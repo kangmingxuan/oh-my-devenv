@@ -53,7 +53,7 @@ while [[ $# -gt 0 ]]; do
 done
 
 install_error_trap "$0"
-if (( CONFIRM )); then
+if ((CONFIRM)); then
   log_phase "Uninstalling the baseline..."
 else
   log_phase "Uninstall preview"
@@ -65,7 +65,7 @@ if ! command -v chezmoi >/dev/null 2>&1; then
 fi
 
 report_uninstall_skip() {
-  if (( CONFIRM )); then
+  if ((CONFIRM)); then
     log_skip "$1"
   else
     log_would skip "$1"
@@ -93,13 +93,13 @@ can_remove_whitelist_dir() {
     return 1
   fi
   if [[ ! -d "$first_run_backups" ]]; then return 0; fi
-  if ! font_path="$(cd -P -- "$1" && pwd -P)" ||
-    ! backup_path="$(cd -P -- "$first_run_backups" && pwd -P)"; then
+  if ! font_path="$(cd -P -- "$1" && pwd -P)" \
+    || ! backup_path="$(cd -P -- "$first_run_backups" && pwd -P)"; then
     report_uninstall_skip "cannot resolve the font directory and first-run backup root: $1"
     return 1
   fi
-  if [[ "$backup_path" == "$font_path" || "$backup_path" == "$font_path/"* ||
-    "$first_run_backups" == "$1/"* ]]; then
+  if [[ "$backup_path" == "$font_path" || "$backup_path" == "$font_path/"*
+    || "$first_run_backups" == "$1/"* ]]; then
     report_uninstall_skip "font directory contains the first-run backup root $first_run_backups: $1"
     return 1
   fi
@@ -133,13 +133,13 @@ is_selection_failure() {
   local prefix='error calling fail: chezmoi configuration requires a boolean '
   local suffix=". Set it with 'chezmoi edit-config', then run 'chezmoi apply'. Save a private config copy before using 'chezmoi init' as described in docs/03-maintenance.md#release--rollout."
 
-  [[ "$diagnostic" == 'chezmoi: template: .chezmoiignore:'*">: $prefix"*"$suffix" &&
-    "${diagnostic%%"$prefix"*}" != *'error calling fail:'* &&
-    "$diagnostic" != *$'\n'* && "$diagnostic" != *$'\r'* ]] || return 1
+  [[ "$diagnostic" == 'chezmoi: template: .chezmoiignore:'*">: $prefix"*"$suffix"
+    && "${diagnostic%%"$prefix"*}" != *'error calling fail:'*
+    && "$diagnostic" != *$'\n'* && "$diagnostic" != *$'\r'* ]] || return 1
   key="${diagnostic#*"$prefix"}"
   key="${key%"$suffix"}"
-  [[ "$key" == desktopBaseline ||
-    ( "$key" == stacks.?* && $'\n'"$known"$'\n' == *$'\n'"${key#stacks.}"$'\n'* ) ]]
+  [[ "$key" == desktopBaseline
+    || ("$key" == stacks.?* && $'\n'"$known"$'\n' == *$'\n'"${key#stacks.}"$'\n'*) ]]
 }
 
 list_managed_files() {
@@ -164,7 +164,10 @@ list_managed_files() {
     [[ -n "$stack" ]] || continue
     selections+=("\"$stack\":true")
   done <<<"$known_stacks"
-  stack_json="$(IFS=,; printf '%s' "${selections[*]-}")"
+  stack_json="$(
+    IFS=,
+    printf '%s' "${selections[*]-}"
+  )"
   log_warn "The saved chezmoi configuration has missing or invalid selection keys. Uninstall is enumerating managed targets from the current repository inventory."
   candidates="$(chezmoi --source="$repo_root" --override-data="{\"desktopBaseline\":true,\"stacks\":{$stack_json}}" "${managed[@]}")" || {
     log_error "chezmoi managed failed with the current repository inventory."
@@ -201,14 +204,14 @@ while IFS= read -r p; do
   require_safe_uninstall_parent "$p"
   if [[ -d "$p" ]]; then
     if can_remove_whitelist_dir "$p"; then
-      if (( CONFIRM == 0 )); then log_would remove "directory (whitelist): $p"; fi
+      if ((CONFIRM == 0)); then log_would remove "directory (whitelist): $p"; fi
       rem_dirs+=("$p")
     fi
     continue
   fi
 
   if [[ -f "$p" || -L "$p" ]]; then
-    if (( CONFIRM == 0 )); then log_would remove "file: $p"; fi
+    if ((CONFIRM == 0)); then log_would remove "file: $p"; fi
     rem_files+=("$p")
     continue
   fi
@@ -230,7 +233,7 @@ if [[ -e "$first_run_backups" || -L "$first_run_backups" ]]; then
   log_info "First-run backups stay in $(printf '%q' "$first_run_backups")."
 fi
 
-if (( CONFIRM == 0 )); then
+if ((CONFIRM == 0)); then
   for bucket in scriptState entryState; do
     log_would reset "main chezmoi state bucket: $bucket"
   done
@@ -241,7 +244,7 @@ fi
 
 # --- Backup ---------------------------------------------------------------
 
-if (( NO_BACKUP == 0 )); then
+if ((NO_BACKUP == 0)); then
   ts="$(date -u +%Y%m%dT%H%M%SZ)"
   backup_root="${XDG_STATE_HOME:-$HOME/.local/state}/chezmoi-uninstall-backup/$ts"
   mkdir -p "$backup_root"
@@ -313,7 +316,7 @@ done
 
 log_phase_done
 log_summary "Uninstall finished (--confirm). Source checkout kept."
-if (( selection_recovered )); then
+if ((selection_recovered)); then
   log_next "Save a private config copy, run 'chezmoi init', restore your local settings, then run 'chezmoi apply'. See docs/03-maintenance.md#release--rollout."
 else
   log_next "Re-run chezmoi apply to restore the baseline."

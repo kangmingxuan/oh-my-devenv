@@ -29,7 +29,7 @@ sample_output() {
 }
 
 case "$OUTPUT_CASE" in
-  plain|rich) sample_output ;;
+  plain | rich) sample_output ;;
   stdout_redirected) sample_output >"$OUTPUT_REDIRECTED" ;;
   stderr_redirected) sample_output 2>"$OUTPUT_REDIRECTED" ;;
   banner)

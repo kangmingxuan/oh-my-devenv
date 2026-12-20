@@ -65,7 +65,7 @@ desktop_font_manifest_load() {
     for ((index = 0; index < ${#keys[@]}; index++)); do
       [[ "$key" == "${keys[index]}" ]] && break
     done
-    if (( index == ${#keys[@]} )); then
+    if ((index == ${#keys[@]})); then
       log_error "Unknown key $key in desktop font manifest: $manifest:$line_number"
       return 1
     fi
@@ -96,7 +96,7 @@ desktop_font_manifest_load() {
         ;;
       MAPLE_MONO_POSTSCRIPT_NAMES)
         IFS=' ' read -r -a postscript_names <<<"$value"
-        if (( ${#postscript_names[@]} == 0 )); then
+        if ((${#postscript_names[@]} == 0)); then
           log_error "$manifest: $key must contain at least one name"
           return 1
         fi
@@ -118,7 +118,7 @@ desktop_font_manifest_load() {
           return 1
         fi
         ;;
-      MAPLE_MONO_VERSION|MAPLE_MONO_ARCHIVE)
+      MAPLE_MONO_VERSION | MAPLE_MONO_ARCHIVE)
         if [[ ! "$value" =~ $release_segment_pattern ]]; then
           log_error "$key must be a single release path segment: $manifest"
           return 1

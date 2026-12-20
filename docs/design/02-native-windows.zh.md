@@ -346,6 +346,7 @@ hook 00 的 XDG 根目录检查仍只用于 Unix。Windows 不导出 `XDG_*` 变
 | `BurntSushi.ripgrep.MSVC` | ZIP 归档中的便携包 |
 | `jqlang.jq` | 便携包 |
 | `sharkdp.bat`、`sharkdp.fd` | ZIP 归档中的便携包 |
+| `mvdan.shfmt` | 便携包 |
 | `JanDeDobbeleer.OhMyPosh` | MSIX，在[目录](https://github.com/microsoft/winget-pkgs/blob/master/manifests/j/JanDeDobbeleer/OhMyPosh/33.0.0/JanDeDobbeleer.OhMyPosh.installer.yaml)中声明为 `appx` |
 | `junegunn.fzf` | ZIP 归档中的便携包。用户范围会选用此包，机器范围的 MSI 不匹配。[目录](https://github.com/microsoft/winget-pkgs/blob/master/manifests/j/junegunn/fzf/0.75.0/junegunn.fzf.installer.yaml) |
 | `ajeetdsouza.zoxide` | ZIP 归档中的便携包。[目录](https://github.com/microsoft/winget-pkgs/blob/master/manifests/a/ajeetdsouza/zoxide/0.10.0/ajeetdsouza.zoxide.installer.yaml) |
@@ -356,7 +357,7 @@ WinGet 将清单要求的用户范围应用到 Oh My Posh MSIX。
 
 | 未纳入或待讨论的工具 | 原因 |
 | --- | --- |
-| `yq`、`shellcheck`、`shfmt` | YAML 编辑和 Unix shell 维护在此 Windows 基线中的使用较少。 |
+| `yq`、`shellcheck` | 此 Windows 基线较少需要编辑 YAML 或检查 Shell 脚本。 |
 | Everything | 非提升权限下的 NTFS 快速索引依赖一项需要管理员权限才能安装的服务。[Everything 服务](https://www.voidtools.com/support/everything/everything_service/) |
 | 7-Zip | Windows 11 24H2 的文件资源管理器可解压普通 7z 和 RAR 归档。[Microsoft 支持](https://support.microsoft.com/en-gb/windows/experience/storage-filemanagement/zip-and-unzip-files) |
 | DevToys | 当前 DevToys 应用的目录条目是 2.0 预览版。[WinGet 目录](https://github.com/microsoft/winget-pkgs/tree/master/manifests/d/DevToys-app/DevToys) |

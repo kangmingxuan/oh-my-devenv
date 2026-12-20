@@ -32,7 +32,7 @@ for output_mode in plain rich; do
   cat "$tmp_dir/$output_mode.stdout" "$tmp_dir/$output_mode.stderr" >"$tmp_dir/$output_mode.merged"
 done
 
-OUTPUT_CASE=plain OUTPUT_COMMON="$script_dir/common.sh" NO_COLOR='' CI='' TERM=xterm   bash "$output_fixtures/cli-output.sh" >"$tmp_dir/output.stdout" 2>"$tmp_dir/output.stderr"
+OUTPUT_CASE=plain OUTPUT_COMMON="$script_dir/common.sh" NO_COLOR='' CI='' TERM=xterm bash "$output_fixtures/cli-output.sh" >"$tmp_dir/output.stdout" 2>"$tmp_dir/output.stderr"
 assert_output_exact "$tmp_dir/plain.stdout" "$tmp_dir/output.stdout"
 assert_output_exact "$tmp_dir/plain.stderr" "$tmp_dir/output.stderr"
 output_pty rich >"$tmp_dir/output.terminal"
@@ -160,7 +160,7 @@ OUTPUT_CASE=banner OUTPUT_COMMON="$probe_common" PATH="$tmp_dir/banner-git-bin:$
 )
 
 output_status=0
-OUTPUT_CASE=failure OUTPUT_COMMON="$script_dir/common.sh"   bash "$output_fixtures/cli-output.sh" >"$tmp_dir/output.stdout" 2>"$tmp_dir/output.stderr" || output_status=$?
+OUTPUT_CASE=failure OUTPUT_COMMON="$script_dir/common.sh" bash "$output_fixtures/cli-output.sh" >"$tmp_dir/output.stdout" 2>"$tmp_dir/output.stderr" || output_status=$?
 [[ "$output_status" == 7 && ! -s "$tmp_dir/output.stdout" ]] || fail_test "error trap did not preserve child exit 7"
 assert_file_contains "$tmp_dir/output.stderr" "$plain_error_label Bootstrap step failed (exit 7)."
 assert_file_contains "$tmp_dir/output.stderr" '    script: fixture, line '

@@ -82,10 +82,10 @@ for init_doc in README.md README.zh.md; do
   bool_answers="$(printf '%s\n' "$init_example" | sed -n "s/^  --promptBool '\([^']*\)' \\\\$/\1/p")"
   documented_string_keys="$(printf '%s\n' "$string_answers" | tr ',' '\n' | sed 's/=.*//' | LC_ALL=C sort)"
   documented_bool_keys="$(printf '%s\n' "$bool_answers" | tr ',' '\n' | sed 's/=false$//' | LC_ALL=C sort)"
-  [[ "$documented_string_keys" == "$expected_string_keys" ]] ||
-    fail_test "$init_doc unattended --promptString keys differ from $init_template"
-  [[ "$documented_bool_keys" == "$expected_bool_keys" ]] ||
-    fail_test "$init_doc must answer false for the desktop and each stack prompt"
+  [[ "$documented_string_keys" == "$expected_string_keys" ]] \
+    || fail_test "$init_doc unattended --promptString keys differ from $init_template"
+  [[ "$documented_bool_keys" == "$expected_bool_keys" ]] \
+    || fail_test "$init_doc must answer false for the desktop and each stack prompt"
 
   init_home="$tmp_dir/unattended-$init_doc"
   init_config="$init_home/.config/chezmoi/chezmoi.toml"
@@ -96,8 +96,8 @@ for init_doc in README.md README.zh.md; do
   HOME="$init_home" XDG_CONFIG_HOME="$init_home/.config" XDG_DATA_HOME="$init_home/.local/share" \
     XDG_STATE_HOME="$init_home/.local/state" XDG_CACHE_HOME="$init_home/.cache" \
     chezmoi --source="$repo_root" --destination="$init_home" init --no-tty \
-      --promptString "$string_answers" --promptBool "$bool_answers" </dev/null ||
-    fail_test "Could not initialize from $init_doc with stdin closed"
+    --promptString "$string_answers" --promptBool "$bool_answers" </dev/null \
+    || fail_test "Could not initialize from $init_doc with stdin closed"
   assert_toml_section_contains "$init_config" "data" 'name = "Smoke Tests"'
   assert_toml_section_contains "$init_config" "data" 'email = "smoke@example.com"'
   assert_init_choices "$init_config" false false
@@ -140,7 +140,7 @@ source "$script_dir/presets.sh"
 desktop_prompt="$(sed -n 's/.*[$]desktopPrompt := "\([^"]*\)".*/\1/p' "$init_template")"
 [[ "$(preset_answers "$(awk -F '\t' '!/^#/ && NR > 1 && $1 != "preset" { print $1; exit }' "$bootstrap_dir/manifests/presets.tsv")")" == "$desktop_prompt="* ]] || fail_test 'Preset desktop prompt differs from the init template'
 while IFS= read -r preset_row; do
-  case "$preset_row" in \#*|preset$'\t'*) continue ;; esac
+  case "$preset_row" in \#* | preset$'\t'*) continue ;; esac
   preset_id="${preset_row%%$'\t'*}"
   answers="$(preset_answers "$preset_id")" || fail_test "Cannot read preset $preset_id"
   preset_values="${preset_row#*$'\t'}"
@@ -168,7 +168,10 @@ preset_answers invalid-preset >/dev/null 2>&1 || preset_status=$?
 [[ "$preset_status" -eq 2 ]] || fail_test 'Unknown preset must return status 2'
 preset_status=0
 uppercase_preset="$(awk -F '\t' '!/^#/ && $1 != "preset" { print toupper($1); exit }' "$bootstrap_dir/manifests/presets.tsv")"
-( shopt -s nocasematch nocaseglob; preset_answers "$uppercase_preset" ) >/dev/null 2>&1 || preset_status=$?
+(
+  shopt -s nocasematch nocaseglob
+  preset_answers "$uppercase_preset"
+) >/dev/null 2>&1 || preset_status=$?
 [[ "$preset_status" -eq 2 ]] || fail_test 'Preset reader accepted a case-insensitive ID'
 preset_fixture="$tmp_dir/preset-source"
 mkdir -p "$preset_fixture/bootstrap/scripts" "$preset_fixture/bootstrap/manifests"
@@ -176,7 +179,10 @@ cp "$script_dir/presets.sh" "$script_dir/stack-selection.sh" "$preset_fixture/bo
 cp "$bootstrap_dir/manifests/presets.tsv" "$preset_fixture/bootstrap/manifests/"
 for drift in added removed reordered; do
   case "$drift" in
-    added) { cat "$bootstrap_dir/manifests/stacks.txt"; printf 'fixture-stack\tInstall fixture stack\n'; } >"$preset_fixture/bootstrap/manifests/stacks.txt" ;;
+    added) {
+      cat "$bootstrap_dir/manifests/stacks.txt"
+      printf 'fixture-stack\tInstall fixture stack\n'
+    } >"$preset_fixture/bootstrap/manifests/stacks.txt" ;;
     removed) sed '$d' "$bootstrap_dir/manifests/stacks.txt" >"$preset_fixture/bootstrap/manifests/stacks.txt" ;;
     reordered) awk 'NR==1 { first=$0; next } NR==2 { print; print first; next } { print }' "$bootstrap_dir/manifests/stacks.txt" >"$preset_fixture/bootstrap/manifests/stacks.txt" ;;
   esac
@@ -187,7 +193,7 @@ for drift in added removed reordered; do
     # shellcheck source=presets.sh
     source "$preset_fixture/bootstrap/scripts/presets.sh"
     preset_answers invalid-preset
-  ) > /dev/null 2>"$tmp_dir/preset-drift.err" || preset_status=$?
+  ) >/dev/null 2>"$tmp_dir/preset-drift.err" || preset_status=$?
   [[ "$preset_status" -eq 1 ]] || fail_test "Preset reader did not reject $drift stack inventory as invalid"
   assert_file_contains "$tmp_dir/preset-drift.err" 'header does not match'
 done
@@ -342,8 +348,8 @@ read_fixture_bash() {
       exit 2
     fi
     exit "$result"
-  ' _ "$script_dir/common.sh" "$partial_source/bootstrap/scripts/stack-selection.sh" |
-    paste -sd ',' -
+  ' _ "$script_dir/common.sh" "$partial_source/bootstrap/scripts/stack-selection.sh" \
+    | paste -sd ',' -
 }
 while IFS=$'\t' read -r fixture expected; do
   cp "$stack_fixtures/$fixture" "$fixture_inventory"
@@ -380,15 +386,15 @@ actual_demo_prompts="$(awk '
   after_desktop && /^# Pause briefly/ { exit }
   after_desktop && /^Wait\+Screen \// { print }
 ' "$rendered_demo_tape")"
-[[ "$actual_demo_prompts" == "$expected_demo_prompts" ]] ||
-  fail_test "demo.tape.tmpl stack prompt sequence did not match bootstrap/manifests/stacks.txt"
+[[ "$actual_demo_prompts" == "$expected_demo_prompts" ]] \
+  || fail_test "demo.tape.tmpl stack prompt sequence did not match bootstrap/manifests/stacks.txt"
 
 printf 'alpha\tInstall Alpha.js + C++ (v1/v2) stack\nagents\tInstall AI agent CLI stack\nbeta\tInstall Beta stack\n' >"$fixture_inventory"
 rendered_synthetic_tape="$tmp_dir/demo-synthetic.tape"
 printf 'MAPLE_MONO_FAMILY="Fixture Demo Font"\n' >"$partial_source/bootstrap/manifests/desktop/maple-mono-nf-cn.env"
 partial_chezmoi "$partial_config" execute-template --file "$demo_tape_template" >"$rendered_synthetic_tape"
-[[ "$(grep '^Set FontFamily ' "$rendered_synthetic_tape")" == 'Set FontFamily "Fixture Demo Font"' ]] ||
-  fail_test 'demo.tape.tmpl font family did not follow the desktop font manifest'
+[[ "$(grep '^Set FontFamily ' "$rendered_synthetic_tape")" == 'Set FontFamily "Fixture Demo Font"' ]] \
+  || fail_test 'demo.tape.tmpl font family did not follow the desktop font manifest'
 expected_synthetic_prompts=$'Wait+Screen /Install Alpha\\.js \\+ C\\+\\+ \\(v1\\/v2\\) stack/\nSleep 300ms\nEnter\n\nWait+Screen /Install AI agent CLI stack/\nSleep 350ms\nType "n" Enter\n\nWait+Screen /Install Beta stack/\nSleep 300ms\nEnter'
 actual_synthetic_prompts="$(awk '
   /^Wait\+Screen \/Install desktop baseline\// { after_desktop = 1; skip = 2; next }
@@ -402,8 +408,8 @@ actual_synthetic_prompts="$(awk '
     for (; i <= n; i++) print lines[i]
   }
 ' "$rendered_synthetic_tape")"
-[[ "$actual_synthetic_prompts" == "$expected_synthetic_prompts" ]] ||
-  fail_test "demo.tape.tmpl synthetic stack sequence mismatch:\n$actual_synthetic_prompts"
+[[ "$actual_synthetic_prompts" == "$expected_synthetic_prompts" ]] \
+  || fail_test "demo.tape.tmpl synthetic stack sequence mismatch:\n$actual_synthetic_prompts"
 assert_file_contains "$rendered_synthetic_tape" 'Type "python --version"'
 assert_file_not_contains "$rendered_synthetic_tape" 'node --version'
 assert_file_not_contains "$rendered_synthetic_tape" 'go version'

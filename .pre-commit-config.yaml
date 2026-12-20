@@ -20,3 +20,13 @@ repos:
           bash -c 'bash bootstrap/tests/check-smoke-phase-registration.sh &&
           shellcheck -x -a bootstrap/scripts/run-smoke-tests.sh'
         pass_filenames: false
+  - repo: local
+    hooks:
+      - id: shfmt
+        name: shfmt
+        entry: shfmt
+        language: python
+        additional_dependencies: [shfmt-py==4.3.0]
+        # Pass tracked files to shfmt so .editorconfig selects the shell sources.
+        types: [file]
+        args: [--apply-ignore, --diff, --]
