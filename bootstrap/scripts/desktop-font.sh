@@ -30,7 +30,7 @@ desktop_font_manifest_load() {
   local contents="" line="" key="" value=""
   local line_number=0 index=0
   local assignment_pattern='^([A-Z0-9_]+)=("([A-Za-z0-9 ._:/-]*)"|([A-Za-z0-9._:/-]+))$'
-  local postscript_name=""
+  local postscript_name="" seen_names=" "
   local family_pattern='^[A-Za-z0-9][A-Za-z0-9 -]*$'
   local postscript_pattern='^[A-Za-z0-9-]+$'
   local release_segment_pattern='^[A-Za-z0-9][A-Za-z0-9._-]*$'
@@ -105,6 +105,11 @@ desktop_font_manifest_load() {
             log_error "$key contains an invalid PostScript name: $postscript_name"
             return 1
           fi
+          if [[ "$seen_names" == *" $postscript_name "* ]]; then
+            log_error "$manifest: $key contains a duplicate PostScript name: $postscript_name"
+            return 1
+          fi
+          seen_names+="$postscript_name "
         done
         ;;
       MAPLE_MONO_SHA256)

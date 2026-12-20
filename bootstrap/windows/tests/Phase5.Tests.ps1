@@ -327,8 +327,12 @@ Describe 'PowerShell completion lifecycle' {
         }
 
         It 'stops before backup, removal, and state reset on <Failure>' -ForEach @(
-            @{ Failure = 'an unrelated inventory error'; SelectionError = $false }
-            @{ Failure = 'a retry error with partial output'; SelectionError = $true }
+            @{ Failure = 'an unrelated inventory error'; Case = 'unrelated' }
+            @{ Failure = 'an unknown stack'; Case = 'unknown' }
+            @{ Failure = 'a desktop key with a suffix'; Case = 'suffix' }
+            @{ Failure = 'mixed diagnostics'; Case = 'mixed' }
+            @{ Failure = 'a preceding error'; Case = 'prefixed' }
+            @{ Failure = 'a retry error with partial output'; Case = 'retry' }
         ) {
             $bin = Join-Path $localData 'stub-bin'
             [void][IO.Directory]::CreateDirectory($bin)
@@ -352,10 +356,8 @@ class ChezmoiStub {
             Console.OutputEncoding = new UTF8Encoding(false);
             Console.WriteLine(Environment.GetEnvironmentVariable("FIXTURE_TARGET"));
             Console.Error.WriteLine("chezmoi: fixture inventory retry failed");
-        } else if (Environment.GetEnvironmentVariable("FIXTURE_SELECTION_ERROR") == "1") {
-            Console.Error.WriteLine("error calling fail: chezmoi configuration requires a boolean desktopBaseline.");
         } else {
-            Console.Error.WriteLine("chezmoi: fixture inventory failed");
+            Console.Error.WriteLine(Environment.GetEnvironmentVariable("FIXTURE_DIAGNOSTIC"));
         }
         return 1;
     }
@@ -364,15 +366,34 @@ class ChezmoiStub {
             $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
             $null = Invoke-NativeCommand -Executable $compiler -Arguments @('/nologo', "/out:$stub", $stubSource)
             $stateBefore = (Invoke-NativeCommand -Executable $chezmoi -Arguments ($stateArgs + 'data')).Stdout
+            $source = [IO.Path]::GetFullPath((Join-Path $helpers '../..'))
+            $strict = Invoke-NativeCommand -Executable $chezmoi -AllowFailure -Arguments @(
+                "--config=$config", "--source=$source", "--destination=$destination"
+                '--override-data={"desktopBaseline":"invalid"}', 'managed'
+            )
+            $strict.ExitCode | Should -Not -Be 0
+            $diagnostic = $strict.Stderr.TrimEnd("`r", "`n")
+            $diagnostic | Should -Match 'requires a boolean desktopBaseline\.'
+            switch ($Case) {
+                'unrelated' { $diagnostic = 'chezmoi: fixture inventory failed' }
+                'unknown' {
+                    $unknown = 'unknown-fixture'
+                    while ($unknown -cin @(Get-KnownStack)) { $unknown += 'x' }
+                    $diagnostic = $diagnostic.Replace('desktopBaseline', "stacks.$unknown")
+                }
+                'suffix' { $diagnostic = $diagnostic.Replace('desktopBaseline', 'desktopBaseline.extra') }
+                'mixed' { $diagnostic += "`nchezmoi: fixture inventory failed" }
+                'prefixed' { $diagnostic = "chezmoi: fixture inventory failed`n$diagnostic" }
+            }
             $environment = @{
                 PATH = "$bin;$env:PATH"
                 FIXTURE_CALLS = $calls
                 FIXTURE_TARGET = $target
-                FIXTURE_SELECTION_ERROR = if ($SelectionError) { '1' } else { '0' }
+                FIXTURE_DIAGNOSTIC = $diagnostic
             }
             $failed = Invoke-NativeCommand @options -Arguments ($command + $arguments + '-Apply') -Environment $environment -AllowFailure
             $failed.ExitCode | Should -Not -Be 0
-            if ($SelectionError) {
+            if ($Case -ceq 'retry') {
                 [IO.File]::ReadAllText($calls) | Should -BeExactly "managed`nretry`n"
                 $failed.Stderr | Should -Match 'fixture inventory retry failed'
             } else {
@@ -632,7 +653,7 @@ class ChezmoiStub {
             . (Join-Path $helpers 'profile.ps1')
             $source = [IO.Path]::GetFullPath((Join-Path $helpers '../..'))
             $probeSource = [IO.Directory]::CreateDirectory((Join-Path $localData "checker's source")).FullName
-            foreach ($directory in 'bootstrap', '.chezmoitemplates', 'dot_config') {
+            foreach ($directory in '.chezmoiignore', 'bootstrap', '.chezmoitemplates', 'dot_config') {
                 Copy-Item -LiteralPath (Join-Path $source $directory) -Destination $probeSource -Recurse
             }
             $probeHelpers = [IO.Path]::Combine($probeSource, 'bootstrap', 'windows')

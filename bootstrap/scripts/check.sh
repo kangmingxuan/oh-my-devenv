@@ -578,7 +578,7 @@ check_go_tools() {
   local tool_spec="" name="" expected_path="" expected_version=""
   local build_info="" metadata="" actual_path="" actual_version="" problem=""
 
-  if ! entries="$(manifest_entries "$manifest")"; then
+  if ! entries="$(read_go_tool_manifest "$manifest")"; then
     errors=$((errors + 1))
     return 0
   fi
@@ -593,10 +593,7 @@ check_go_tools() {
       continue
     fi
     check_cmd "$name" "$go_bin_dir" "$repair" || continue
-    if ! expected_version="$(go_tool_version "$tool_spec")"; then
-      errors=$((errors + 1))
-      continue
-    fi
+    expected_version="${tool_spec#*@}"
     expected_path="${tool_spec%%@*}"
 
     if ! build_info="$(read_go_tool_build_info "$go_executable" "$go_bin_dir/$name")"; then

@@ -89,7 +89,7 @@ for font_face in $MAPLE_MONO_POSTSCRIPT_NAMES; do
   touch "$check_root/home/Library/Fonts/$font_face.ttf"
 done
 # Derive shell directories and ecosystem command names from the current manifests.
-check_omz_dir="$(HOME="$check_root/home" XDG_DATA_HOME="$check_root/data" \
+check_omz_dir="$(HOME="$check_root/home" XDG_CONFIG_HOME="$check_root/home/.config" XDG_DATA_HOME="$check_root/data" \
   bash -c 'source "$1"; oh_my_devenv_oh_my_zsh_dir' _ "$script_dir/common.sh")"
 mkdir -p "$check_omz_dir"
 touch "$check_omz_dir/oh-my-zsh.sh"
@@ -279,7 +279,7 @@ printf '#!/bin/sh\necho 3.13.16\n' >"$check_root/python"
 chmod +x "$check_root/python"
 checker_tool_specs() {
   case "$1" in
-    go) manifest_entries "$check_go_manifest" ;;
+    go) read_go_tool_manifest "$check_go_manifest" ;;
     uv) read_uv_tool_requirements "$check_uv_manifest" "$full_stacks" ;;
   esac
 }
@@ -300,7 +300,7 @@ for tool_manifest_kind in go uv; do
     cp "$check_stub_bin/check-tool" "$check_owned_bin/$command_name"
     case "$tool_manifest_kind" in
       go)
-        write_go_build_info "$check_owned_bin/$command_name" "${tool_spec%%@*}" "$(go_tool_version "$tool_spec")" \
+        write_go_build_info "$check_owned_bin/$command_name" "${tool_spec%%@*}" "${tool_spec#*@}" \
           >"$check_root/go-build-info/$command_name"
         ;;
       uv)
@@ -561,12 +561,29 @@ for json_case in usage unavailable; do
     fail_test "Wrong checker streams or exit for $json_case"
 done
 
+cp "$check_go_manifest" "$check_go_manifest.valid"
+for invalid_go_row in '@v1.2.3' 'a@b@v1.2.3' 'a/b@v1.2.3 garbage'; do
+  printf '%s\n' 'example.invalid/first@v1.2.3' "$invalid_go_row" >"$check_go_manifest"
+  : >"$check_root/calls"
+  for go_consumer in install-go-tools.sh check.sh; do
+    go_argument="$check_go_manifest"
+    if [[ "$go_consumer" == check.sh ]]; then go_argument="$check_config"; fi
+    expect_failure "$check_root/go-row.err" run_check_fixture "$darwin_chezmoi_data" \
+      bash "$check_root/bootstrap/scripts/$go_consumer" "$go_argument"
+    assert_file_contains "$check_root/go-row.err" "$check_go_manifest"
+    assert_file_contains "$check_root/go-row.err" "must pin an exact module version"
+    assert_file_contains "$check_root/go-row.err" "$invalid_go_row"
+    assert_file_not_contains "$check_root/calls" 'selected-go install '
+  done
+done
+mv "$check_go_manifest.valid" "$check_go_manifest"
+
 # Keep each binary in its installer-owned directory while corrupting its metadata.
 pin_failures=0
 go_spec="$(checker_tool_specs go | sed -n '2p')"
 go_name="$(go_tool_binary_name "$go_spec")"
 go_path="${go_spec%%@*}"
-go_version="$(go_tool_version "$go_spec")"
+go_version="${go_spec#*@}"
 go_owned_binary="$check_go_bin_dir/$go_name"
 go_build_info="$check_root/go-build-info/$go_name"
 cp "$go_build_info" "$go_build_info.valid"

@@ -348,10 +348,11 @@ for font_template in "$font_template_source"/dot_config/ghostty/*.tmpl "$font_te
   assert_file_contains "$tmp_dir/font-template-rendered" 'Smoke Font Family'
   assert_file_not_contains "$tmp_dir/font-template-rendered" "$MAPLE_MONO_FAMILY"
 done
-for invalid_template_family in missing duplicate malformed; do
+for invalid_template_family in missing duplicate malformed unquoted; do
   case "$invalid_template_family" in
     missing) : >"$font_template_manifest" ;;
     duplicate) printf 'MAPLE_MONO_FAMILY="Smoke One"\nMAPLE_MONO_FAMILY="Smoke Two"\n' >"$font_template_manifest" ;;
+    unquoted) printf 'MAPLE_MONO_FAMILY=Fixture\n' >"$font_template_manifest" ;;
     malformed) printf 'MAPLE_MONO_FAMILY="<invalid>"\n' >"$font_template_manifest" ;;
   esac
   expect_failure "$tmp_dir/font-template.err" chezmoi --source="$font_template_source" \
@@ -426,14 +427,12 @@ done
 if grep -Eq '^macos-' "$synthetic_linux_ghostty"; then
   fail_test "Linux Ghostty render must not contain macOS-only options"
 fi
-go_requirements="$(manifest_entries "$repo_root/bootstrap/manifests/ecosystem/go-tools.txt")" \
+go_requirements="$(read_go_tool_manifest "$repo_root/bootstrap/manifests/ecosystem/go-tools.txt")" \
   || fail_test 'Could not read the Go tool manifest'
 if [[ -n "$go_requirements" ]]; then
   while IFS= read -r go_requirement; do
     [[ -n "$(go_tool_binary_name "$go_requirement")" ]] \
       || fail_test "Could not derive a command name from Go tool entry: $go_requirement"
-    go_tool_version "$go_requirement" >/dev/null \
-      || fail_test "Invalid pin in the Go tool manifest: $go_requirement"
   done <<<"$go_requirements"
 fi
 uv_requirements="$(read_uv_tool_requirements "$repo_root/bootstrap/manifests/ecosystem/uv-tools.txt" "$full_stacks")" \
@@ -450,12 +449,14 @@ done <<'EOF'
 Bare.Tool|Bare.Tool
 Fixture_Name==1.0|Fixture_Name
 EOF
+go_pin_manifest="$tmp_dir/go-pin.txt"
 for valid_go_pin in \
   'example.com/tool/cmd/tool@v1.2.3' \
   'example.com/tool@v1.2.3-rc.1' \
   'example.com/tool@v0.0.0-20240101000000-abcdef123456'; do
-  if [[ "$(go_tool_version "$valid_go_pin")" != "${valid_go_pin##*@}" ]]; then
-    fail_test "go_tool_version rejected a valid pin: $valid_go_pin"
+  printf '%s\n' "$valid_go_pin" >"$go_pin_manifest"
+  if [[ "$(read_go_tool_manifest "$go_pin_manifest")" != "$valid_go_pin" ]]; then
+    fail_test "read_go_tool_manifest rejected a valid pin: $valid_go_pin"
   fi
   if [[ "$(go_tool_binary_name "$valid_go_pin")" != tool ]]; then
     fail_test "go_tool_binary_name derived the wrong binary for $valid_go_pin"
@@ -473,7 +474,8 @@ example.com/foo/v2tool@v1.2.3|v2tool
 EOF
 go_pin_errors="$tmp_dir/go-pin.err"
 for invalid_go_pin in 'example.com/tool@latest' 'example.com/tool' 'example.com/tool@v1.2' 'example.com/tool@1.2.3'; do
-  expect_failure "$go_pin_errors" go_tool_version "$invalid_go_pin"
+  printf '%s\n' "$invalid_go_pin" >"$go_pin_manifest"
+  expect_failure "$go_pin_errors" read_go_tool_manifest "$go_pin_manifest"
   assert_file_contains "$go_pin_errors" "must pin an exact module version"
 done
 
@@ -491,10 +493,24 @@ while IFS='|' read -r omz_contract_case omz_contract_rows; do
   syntax_check zsh "$tmp_dir/dot_zshrc.$omz_contract_case"
   check_oh_my_zsh_manifest_contract "$omz_contract_manifest" "$tmp_dir/dot_zshrc.$omz_contract_case"
 done <<'OMZ_CASES'
-without-completions|example/one plugins/one
+without-completions|  # comment\n example/one\tplugins/one # inline comment
 vendor-completions|example/one plugins/one\nzsh-users/zsh-completions vendor/zsh-completions
 OMZ_CASES
 assert_file_not_contains "$tmp_dir/dot_zshrc.without-completions" '/src")'
+omz_invalid_home="$tmp_dir/omz-invalid-home"
+mkdir -p "$omz_invalid_home"
+for invalid_plugin in 'example/one' 'example/one plugins/one extra'; do
+  printf '%s\n' 'example/valid plugins/valid' "$invalid_plugin" >"$omz_contract_manifest"
+  expect_failure "$tmp_dir/omz-render.err" chezmoi --source="$omz_contract_source" execute-template \
+    --file "$omz_contract_source/dot_zshrc.tmpl"
+  assert_file_contains "$tmp_dir/omz-render.err" "$invalid_plugin"
+  expect_failure "$tmp_dir/omz-install.err" env -i HOME="$omz_invalid_home" PATH="$omz_stub_bin:/usr/bin:/bin" \
+    OMZ_GIT_LOG="$tmp_dir/omz-invalid.calls" bash "$script_dir/install-oh-my-zsh-assets.sh" "$omz_contract_manifest"
+  assert_file_contains "$tmp_dir/omz-install.err" "invalid plugin entry '$invalid_plugin'"
+  [[ ! -e "$tmp_dir/omz-invalid.calls" && -z "$(ls -A "$omz_invalid_home")" ]] \
+    || fail_test 'Invalid plugin manifest started Git or changed the fixture home'
+done
+
 # The desktop font manifest already passed schema validation while loading the
 # smoke data; the loader must reject missing and malformed manifests.
 font_manifest_errors="$tmp_dir/font-manifest.err"
@@ -565,8 +581,9 @@ while IFS='|' read -r invalid_assignment expected_error; do
   assert_file_contains "$font_manifest_errors" "$expected_error"
 done <<'EOF'
 MAPLE_MONO_FAMILY=""|does not define MAPLE_MONO_FAMILY
-MAPLE_MONO_FAMILY=Unquoted|must be double-quoted
+MAPLE_MONO_FAMILY=Fixture|must be double-quoted
 MAPLE_MONO_FAMILY="Bad.Family"|must contain only letters, digits, spaces, and hyphens
+MAPLE_MONO_POSTSCRIPT_NAMES="Fixture-Regular Fixture-Regular"|duplicate PostScript name
 MAPLE_MONO_POSTSCRIPT_NAMES="Good-Face bad.face"|invalid PostScript name
 MAPLE_MONO_POSTSCRIPT_NAMES="  "|MAPLE_MONO_POSTSCRIPT_NAMES must contain at least one name
 MAPLE_MONO_SHA256=ABC|not a lowercase SHA-256 digest

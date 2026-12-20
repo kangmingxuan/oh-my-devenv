@@ -415,7 +415,7 @@ run_restore() {
   local stamp='' apply=false arg configured home backup_root snapshot candidate file target parent mode
   local stamp_pattern='^[0-9]{8}T[0-9]{6}Z$'
   local total=0 count restored=0 unchanged=0 conflict=0 complete=false state comparison
-  local -a snapshots=() sources=() targets=() actions=() modes=() required_directories=() stat_mode
+  local -a snapshots=() sources=() targets=() actions=() modes=() required_directories=()
   export LC_ALL
   if [[ $# -eq 1 && ( "$1" == -h || "$1" == --help ) ]]; then usage restore; return; fi
   for arg in "$@"; do
@@ -485,10 +485,6 @@ run_restore() {
   unset XDG_CONFIG_HOME
   oh_my_devenv_setup_xdg_config_home
   local_overlay_load || exit 1
-  case "$(command -p uname -s)" in
-    Darwin) stat_mode=(/usr/bin/stat -f %Lp) ;;
-    *) stat_mode=(stat -c %a) ;;
-  esac
 
   # Pass 1. A NUL sentinel distinguishes a completed traversal from a find
   # error. No target is changed until every entry has been checked.
@@ -520,7 +516,7 @@ run_restore() {
       esac
     else
       state=restore
-      mode="$("${stat_mode[@]}" "$file")" || exit 1
+      mode="$(oh_my_devenv_regular_file_mode "$file")" || fail "Could not determine safe permissions for '$file'."
       [[ "$mode" =~ ^[0-7]{1,4}$ ]] || fail "Could not determine safe permissions for '$file'."
       mode="$(printf '%03o' "$((8#$mode & 0777))")"
     fi

@@ -443,9 +443,16 @@ Describe 'Windows phase 4 helpers' -Skip:(-not $IsWindows) {
             }
         }
 
-        It 'validates the entire Go manifest before installing any entry' {
-            [IO.File]::WriteAllLines($manifest, @('example.com/first@v1.2.3', 'example.com/second@latest'))
-            { Install-GoTool -ManifestPath $manifest } | Should -Throw '*must pin an exact module version*'
+        It 'rejects a malformed Go row before installing or checking tools: <Spec>' -ForEach @(
+            @{ Spec = 'example.com/second@latest' }
+            @{ Spec = '@v1.2.3' }
+            @{ Spec = 'a@b@v1.2.3' }
+            @{ Spec = 'a/b@v1.2.3 garbage' }
+        ) {
+            [IO.File]::WriteAllLines($manifest, @('example.com/first@v1.2.3', $Spec))
+            $expected = "*tools.txt*must pin an exact module version*$Spec*"
+            { Install-GoTool -ManifestPath $manifest } | Should -Throw $expected
+            { Confirm-EcosystemTool -GoManifest $manifest -EnabledStacks @() } | Should -Throw $expected
             Should -Invoke Invoke-NativeCommand -Times 0 -Exactly
         }
 
@@ -632,6 +639,26 @@ Describe 'Windows phase 4 helpers' -Skip:(-not $IsWindows) {
             } finally {
                 $env:OH_MY_DEVENV_PATH_TEST_HOME = $oldFixture
             }
+        }
+
+        It 'preserves the record and user Path on <Case>' -ForEach @(
+            @{ Case = 'duplicate entries'; Duplicate = $true }
+            @{ Case = 'a single empty string'; Duplicate = $false }
+        ) {
+            $original = "$($entries[0]);$($entries[0])"
+            $key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($registry)
+            try { $key.SetValue('Path', $original, 'String') }
+            finally { $key.Dispose() }
+            [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($state))
+            $json = if ($Duplicate) { ConvertTo-Json -InputObject @($entries[0], $entries[0]) } else { '[""]' }
+            [IO.File]::WriteAllText($state, $json)
+            $bytes = [IO.File]::ReadAllBytes($state)
+            foreach ($action in { Add-ManagedUserPath @target -Entries $entries }, { Remove-ManagedUserPath @target }) {
+                $action | Should -Throw '*Invalid managed user Path record*user-path.json*Repair*'
+                [Linq.Enumerable]::SequenceEqual[byte]($bytes, [IO.File]::ReadAllBytes($state)) | Should -BeTrue
+                (Read-UserPath -RegistryPath $registry).Value | Should -BeExactly $original
+            }
+            Should -Invoke Send-UserPathChange -Times 0 -Exactly
         }
 
         It 'records ownership before a registry write fails and finishes the change on retry' {

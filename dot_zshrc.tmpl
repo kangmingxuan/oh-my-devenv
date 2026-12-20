@@ -2,17 +2,18 @@
 {{- $ohMyZshPlugins := list "git" -}}
 {{- $zshCompletionsPath := "" -}}
 {{- range $line := splitList "\n" $shellPluginManifest -}}
-{{- $line = trim $line -}}
-{{- if and $line (not (hasPrefix "#" $line)) -}}
+{{- $line = first (splitList "#" $line) | trim -}}
+{{- if $line -}}
 {{- $fields := regexSplit "[[:space:]]+" $line -1 -}}
-{{- if ge (len $fields) 2 -}}
+{{- if ne (len $fields) 2 -}}
+{{- fail (printf "invalid plugin entry %q in bootstrap/manifests/shell/oh-my-zsh-plugins.txt" $line) -}}
+{{- end -}}
 {{- $pluginPath := index $fields 1 -}}
 {{- $pluginName := base $pluginPath -}}
 {{- if eq $pluginName "zsh-completions" -}}
 {{- $zshCompletionsPath = $pluginPath -}}
 {{- else -}}
 {{- $ohMyZshPlugins = append $ohMyZshPlugins $pluginName -}}
-{{- end -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}

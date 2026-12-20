@@ -437,7 +437,8 @@ function Get-ManagedFile {
         [string]$Executable,
         [string]$Config,
         [string]$Source,
-        [string]$Destination
+        [string]$Destination,
+        [string]$OverrideData
     )
 
     $stateDirectory = [IO.Directory]::CreateTempSubdirectory('oh-my-devenv-list-').FullName
@@ -445,6 +446,7 @@ function Get-ManagedFile {
         $result = Invoke-NativeCommand -Executable $Executable -Arguments @(
             "--config=$Config", "--source=$Source", "--destination=$Destination"
             "--persistent-state=$(Join-Path $stateDirectory 'state.boltdb')"
+            if ($OverrideData) { "--override-data=$OverrideData" }
             'managed', '--include=files,symlinks', '--path-style=absolute', '--format='
         )
         $result.Stdout -split '\r?\n' | Where-Object { $_ -ne '' }

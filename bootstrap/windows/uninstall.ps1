@@ -68,26 +68,26 @@ function Get-UninstallManagedFile {
     try {
         return @{ Paths = @(Get-ManagedFile @PSBoundParameters); SelectionRecovered = $false }
     } catch {
-        if ($_.Exception.Message -cnotmatch 'error calling fail: chezmoi configuration requires a boolean (stacks\.|desktopBaseline\.)') {
-            throw
-        }
+        # Get-ManagedFile wraps the native failure on the first line.
+        $lines = $_.Exception.Message -csplit '\r?\n'
+        $suffix = ". Set it with 'chezmoi edit-config', then run 'chezmoi apply'. Save a private config copy before using 'chezmoi init' as described in docs/03-maintenance.md#release--rollout."
+        if ($lines.Count -ne 2) { throw }
+        $parts = $lines[1] -csplit 'error calling fail: '
+        if ($parts.Count -ne 2 -or $parts[0] -cnotmatch '^chezmoi(?:\.exe)?: template: \.chezmoiignore:[^\r\n]*>: $') { throw }
+        $pattern = '^chezmoi configuration requires a boolean (desktopBaseline|stacks\.[a-z][a-z0-9-]*)' +
+            [regex]::Escape($suffix) + '\z'
+        if ($parts[1] -cnotmatch $pattern) { throw }
+        $key = $Matches[1]
+        $known = @(Get-KnownStack)
+        if ($key -cne 'desktopBaseline' -and $key.Substring('stacks.'.Length) -cnotin $known) { throw }
     }
 
     $stacks = @{}
-    foreach ($stack in Get-KnownStack) { $stacks[$stack] = $true }
+    foreach ($stack in $known) { $stacks[$stack] = $true }
     $data = ConvertTo-Json -InputObject @{ desktopBaseline = $true; stacks = $stacks } -Compress
     Write-LogWarn -Message 'The saved chezmoi configuration has missing or invalid selection keys. Uninstall is enumerating managed targets from the current repository inventory.'
-    $temporary = [IO.Directory]::CreateTempSubdirectory('oh-my-devenv-uninstall-').FullName
-    try {
-        $result = Invoke-NativeCommand -Executable $Executable -Arguments @(
-            "--config=$Config", "--source=$Source", "--destination=$Destination"
-            "--persistent-state=$(Join-Path $temporary 'state.boltdb')", "--override-data=$data"
-            'managed', '--include=files,symlinks', '--path-style=absolute', '--format='
-        )
-        @{ Paths = @($result.Stdout -split '\r?\n' | Where-Object { $_ -ne '' }); SelectionRecovered = $true }
-    } finally {
-        [IO.Directory]::Delete($temporary, $true)
-    }
+    $paths = @(Get-ManagedFile @PSBoundParameters -OverrideData $data)
+    @{ Paths = $paths; SelectionRecovered = $true }
 }
 
 function Test-UninstallRecoveryAvailable {

@@ -43,12 +43,11 @@ function Read-GoToolManifest {
     param([Parameter(Mandatory)][string]$Path)
 
     foreach ($spec in Read-EcosystemManifest -Path $Path) {
-        $token = ($spec -csplit '\s', 2)[0]
-        if ($token -cnotmatch '^.*@(v[0-9]+\.[0-9]+\.[0-9]+(?:[-+][0-9A-Za-z.-]+)?)$') {
-            throw "Go tool entry must pin an exact module version (module@vX.Y.Z): $spec"
+        if ($spec -cnotmatch '^([^@\s]+)@(v[0-9]+\.[0-9]+\.[0-9]+(?:[-+][0-9A-Za-z.-]+)?)$') {
+            throw "Go tool entry in '$Path' must pin an exact module version (module@vX.Y.Z): $spec"
         }
-        $version = $Matches[1]
-        $importPath = $token -creplace '@[^@]*$'
+        $importPath = $Matches[1]
+        $version = $Matches[2]
         $parts = $importPath -csplit '/'
         $name = $parts[-1]
         if ($parts.Count -gt 1 -and $name -cmatch '^v([2-9]|[1-9][0-9]+)$') { $name = $parts[-2] }

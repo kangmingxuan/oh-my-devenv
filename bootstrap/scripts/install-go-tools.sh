@@ -27,24 +27,14 @@ if [[ ! -f "$MANIFEST" ]]; then
   exit 1
 fi
 
-go_executable="$(resolve_mise_go)"
-go_bin_dir="$(resolve_go_bin_dir "$go_executable")"
-
-tools=()
-while IFS= read -r tool; do
-  tools+=("$tool")
-done < <(manifest_entries "$MANIFEST")
-
-if [[ ${#tools[@]} -eq 0 ]]; then
+tools="$(read_go_tool_manifest "$MANIFEST")"
+if [[ -z "$tools" ]]; then
   log_skip "No Go tools to install."
   exit 0
 fi
 
-# Every entry must pin an exact module version before anything is installed.
-for tool in "${tools[@]}"; do
-  go_tool_version "$tool" >/dev/null
-done
-
+go_executable="$(resolve_mise_go)"
+go_bin_dir="$(resolve_go_bin_dir "$go_executable")"
 go_version="$(resolve_go_env_var "$go_executable" GOVERSION)"
 go_os="$(resolve_go_env_var "$go_executable" GOOS)"
 go_arch="$(resolve_go_env_var "$go_executable" GOARCH)"
@@ -56,11 +46,11 @@ log_info "Using Go install directory $go_bin_dir"
 unset GOROOT
 
 # Reuse a tool only when its build matches the pin, toolchain, and target.
-for tool in "${tools[@]}"; do
+while IFS= read -r tool; do
   binary="$go_bin_dir/$(go_tool_binary_name "$tool")"
   import_path="${tool%@*}"
-  module_version="$(go_tool_version "$tool")"
-  if [[ "$tool" == "$import_path@$module_version" && -f "$binary" && -x "$binary" ]] &&
+  module_version="${tool#*@}"
+  if [[ -f "$binary" && -x "$binary" ]] &&
     build_info="$(read_go_tool_build_info "$go_executable" "$binary")" &&
     [[ "${build_info%%$'\n'*}" == *": $go_version" ]] &&
     metadata="$(go_tool_build_metadata <<<"$build_info")" &&
@@ -70,7 +60,7 @@ for tool in "${tools[@]}"; do
     continue
   fi
   log_info "Installing $tool"
-  "$go_executable" install "$tool"
-done
+  "$go_executable" install "$tool" </dev/null
+done <<<"$tools"
 
 log_ok Go "Tools synced."

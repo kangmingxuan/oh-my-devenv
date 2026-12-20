@@ -121,8 +121,9 @@ To regenerate the config from the current template, use these steps instead.
    to verify the selected source, config, and first-run backup root.
 
 If the same validation error stops managed-file enumeration, both uninstallers
-warn and enumerate targets using the current repository inventory. They leave
-the saved config in place and print the commands to restore the baseline.
+warn and enumerate targets using the current repository inventory. They retry
+only for a single boolean error on `desktopBaseline` or a known stack. They
+leave the saved config in place and print the commands to restore the baseline.
 
 Users on `stable` receive tagged releases through `chezmoi update`. The
 maintainer and testers can use `main` as the edge branch. Prefer:
@@ -422,8 +423,9 @@ it; bootstrap does not. `$XDG_CONFIG_HOME/oh-my-devenv/bootstrap.env` holds
 bootstrap-only controls such as `GOPROXY` or `DOTFILES_FORCE_REINSTALL`. Neither
 file may change
 `XDG_CONFIG_HOME` or `XDG_DATA_HOME`. Configuration uses only `$HOME/.config`.
-Leave `XDG_CONFIG_HOME` unset or set it to exactly that path. Apply and `check.sh`
-reject other values; shells warn once and use the fixed root. Export a custom
+Leave `XDG_CONFIG_HOME` unset or set it to exactly that path. Apply, direct
+bootstrap installers, `check.sh`, and `uninstall.sh` reject other values.
+Shells warn once and use the fixed root. Export a custom
 absolute `XDG_DATA_HOME` before the shell or chezmoi starts.
 
 To validate the consumer boundary:

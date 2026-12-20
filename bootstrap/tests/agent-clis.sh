@@ -5,6 +5,7 @@ helper="$1"
 root="$(mktemp -d)"
 trap 'rm -rf "$root"' EXIT
 export HOME="$root/home" TMPDIR="$root/tmp" FIXTURE="$root"
+export XDG_CONFIG_HOME="$HOME/.config"
 export PATH="$root/stubs:$HOME/.local/bin:/usr/bin:/bin"
 export NO_COLOR=1
 unset CODEX_NON_INTERACTIVE
@@ -165,7 +166,7 @@ grep -Fq 'Agent CLI fixture-agent: skipped installer' "$root/retry.log"
 grep -Fq 'Agent CLI fixture-ui: installed; launcher' "$root/retry.log"
 
 # The agy wrapper may edit shell startup and XDG configuration.
-export ZDOTDIR="$root/zsh" XDG_CONFIG_HOME="$root/config"
+export ZDOTDIR="$root/zsh"
 mkdir -p "$ZDOTDIR" "$XDG_CONFIG_HOME"
 printf 'alias agy=fixture\n' >"$ZDOTDIR/.zshrc"
 printf 'user config\n' >"$XDG_CONFIG_HOME/agy"

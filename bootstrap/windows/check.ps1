@@ -243,12 +243,21 @@ function Invoke-EnvironmentCheck {
         $checkId = 'managed.files'
         $checkName = 'Managed files'
         $checkRepair = $applyRepair
-        foreach ($relativePath in @('.gitconfig', '.config/mise/config.toml', '.local/bin/omd.ps1', '.local/bin/omd.cmd',
-            '.config/oh-my-devenv/powershell/profile.ps1',
-            '.config/oh-my-devenv/powershell/environment.ps1', '.config/oh-my-devenv/powershell/completions.ps1',
-            '.config/oh-my-devenv/powershell/init-cache.ps1', '.config/oh-my-devenv/powershell/overlay-audit.ps1')) {
+        # Hook and explicit selections can differ from the saved configuration.
+        $stacks = @{}
+        foreach ($stack in Get-KnownStack) { $stacks[$stack] = $stack -cin $EnabledStacks }
+        $override = ConvertTo-Json -InputObject @{ desktopBaseline = [bool]$DesktopBaseline; stacks = $stacks } -Compress
+        $fragment = Join-Path $Destination 'AppData/Local/Microsoft/Windows Terminal/Fragments/oh-my-devenv/desktop.json'
+        $managedFiles = @(Get-ManagedFile -Executable $chezmoi.Source -Config $Config -Source $sourceRoot `
+            -Destination $Destination -OverrideData $override | Where-Object {
+                # The disabled fragment renders empty. Chezmoi lists it for removal.
+                # Ignore future conditionally empty templates in .chezmoiignore or exclude them here.
+                $DesktopBaseline -or [IO.Path]::GetFullPath($_) -ne [IO.Path]::GetFullPath($fragment)
+            })
+        if (-not $managedFiles.Count) { throw "No managed files found in '$sourceRoot'. Check the source and run chezmoi apply." }
+        foreach ($target in $managedFiles) {
+            $relativePath = [IO.Path]::GetRelativePath($Destination, $target).Replace('\', '/')
             $checkName = "Managed file $relativePath"
-            $target = Join-Path $Destination $relativePath
             if ($null -eq (Resolve-RegularFile -Path $target)) {
                 throw "Missing managed file '$target'. Run chezmoi apply."
             }
@@ -427,7 +436,6 @@ function Invoke-EnvironmentCheck {
             Confirm-DesktopFont -Manifest $manifest @target
             $checkName = 'Windows Terminal fragment'
             $checkRepair = $applyRepair
-            $fragment = Join-Path $Destination 'AppData/Local/Microsoft/Windows Terminal/Fragments/oh-my-devenv/desktop.json'
             if ($null -eq (Resolve-RegularFile -Path $fragment)) {
                 throw "Missing Windows Terminal fragment '$fragment'. Run chezmoi apply."
             }
