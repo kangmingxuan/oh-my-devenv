@@ -73,9 +73,9 @@ if [[ -L "$font_dir" || -L "$managed_marker" ]]; then
   require_font_ownership "$font_dir"
 fi
 
-if [[ -f "$managed_marker" ]] && \
-  grep -Fxq "$expected_marker" "$managed_marker" && \
-  font_family_complete; then
+if [[ -f "$managed_marker" ]] \
+  && grep -Fxq "$expected_marker" "$managed_marker" \
+  && font_family_complete; then
   log_skip "$MAPLE_MONO_FAMILY $MAPLE_MONO_VERSION is already installed."
   exit 0
 fi
@@ -131,10 +131,10 @@ cleanup() {
   if [[ -n "$stage_dir" ]]; then
     rm -rf "$stage_dir"
   fi
-  if (( committed == 1 )); then
+  if ((committed == 1)); then
     return
   fi
-  if (( swapped == 1 )); then
+  if ((swapped == 1)); then
     rm -rf "$font_dir"
   fi
   if [[ -n "$previous_dir" && -d "$previous_dir" ]]; then

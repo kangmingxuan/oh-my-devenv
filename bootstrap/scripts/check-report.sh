@@ -77,7 +77,9 @@ report_check() {
   case "$status" in
     ok | warn | skip) ;;
     error) check_has_error=true ;;
-    *) printf 'Invalid check status: %s\n' "$status" >&2; exit 1 ;;
+    *)
+      printf 'Invalid check status: %s\n' "$status" >&2; exit 1
+      ;;
   esac
   if [[ -z "$repair" ]]; then
     repair=null
@@ -105,7 +107,7 @@ finish_check_report() {
     write_check_report >&3
     exit 1
   fi
-  if (( status != 0 )); then
+  if ((status != 0)); then
     printf 'The environment check stopped without a diagnostic record.\n' >&2
     exit 1
   fi

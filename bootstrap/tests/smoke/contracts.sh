@@ -21,20 +21,20 @@ done
 smoke_phase "Checking manual bootstrap prerequisites..."
 # installers.sh checks the XDG resolver's standard prefixes and PATH fallback.
 prerequisites="$(sed -n 's/^for tool in \([^"]*\); do command -v .*/\1/p' "$bootstrap_dir/install.sh" | sort -u)"
-[[ -n "$owner_brew_order" && -n "$prerequisites" && "$prerequisites" != *$'\n'* ]] ||
-  fail_test 'Cannot identify the Homebrew order or a single bootstrap prerequisite list'
+[[ -n "$owner_brew_order" && -n "$prerequisites" && "$prerequisites" != *$'\n'* ]] \
+  || fail_test 'Cannot identify the Homebrew order or a single bootstrap prerequisite list'
 for setup_doc in README.md README.zh.md; do
   setup_path="$repo_root/$setup_doc"
   brew_tests="$(sed -En 's@^(if|elif) \[\[ -x ([^ ]+) \]\]; then$@\2@p' "$setup_path")"
   brew_calls="$(sed -n 's@^  eval "[$](\([^ ]*\) shellenv)"$@\1@p' "$setup_path")"
-  [[ "$brew_tests" == "$owner_brew_order" && "$brew_calls" == "$owner_brew_order" ]] ||
-    fail_test "$setup_doc Homebrew probes or shellenv calls differ from $xdg_resolver"
+  [[ "$brew_tests" == "$owner_brew_order" && "$brew_calls" == "$owner_brew_order" ]] \
+    || fail_test "$setup_doc Homebrew probes or shellenv calls differ from $xdg_resolver"
   # The apt instructions install chezmoi separately from the distribution packages.
-  [[ "$(sed -n 's/^brew install //p' "$setup_path")" == "$prerequisites" &&
-     "$(sed -n 's/^sudo pacman -Syu --needed //p' "$setup_path")" == "$prerequisites" &&
-     "$(sed -n 's/^sudo apt-get install -y //p' "$setup_path") chezmoi" == "$prerequisites" &&
-     "$(sed -n 's/^command -v //p' "$setup_path")" == "$(printf '%s\n' "$prerequisites" "$prerequisites" "$prerequisites")" ]] ||
-    fail_test "$setup_doc manual installation or command probes differ from bootstrap/install.sh"
+  [[ "$(sed -n 's/^brew install //p' "$setup_path")" == "$prerequisites"
+    && "$(sed -n 's/^sudo pacman -Syu --needed //p' "$setup_path")" == "$prerequisites"
+    && "$(sed -n 's/^sudo apt-get install -y //p' "$setup_path") chezmoi" == "$prerequisites"
+    && "$(sed -n 's/^command -v //p' "$setup_path")" == "$(printf '%s\n' "$prerequisites" "$prerequisites" "$prerequisites")" ]] \
+    || fail_test "$setup_doc manual installation or command probes differ from bootstrap/install.sh"
   assert_file_contains "$setup_path" "sh -c \"\$(curl -fsLS get.chezmoi.io)\""
 done
 
@@ -61,36 +61,36 @@ for floor_doc in docs/01-onboarding.md docs/02-reference.md docs/03-maintenance.
 done
 [[ "$(awk '/- platform: ubuntu-desktop$/ { desktop = 1; next }
   /- platform:/ { desktop = 0 }
-  desktop && $1 == "container:" { print $2 }' "$repo_root/.github/workflows/ci.yml")" == "ubuntu:$ubuntu_floor" &&
-   "$(grep -oE 'ubuntu:[[:alnum:]_.-]+' "$repo_root/docs/03-maintenance.md")" == "ubuntu:$ubuntu_floor" ]] ||
-  fail_test "CI and the maintenance guide must use ubuntu:$ubuntu_floor for the desktop job"
+  desktop && $1 == "container:" { print $2 }' "$repo_root/.github/workflows/ci.yml")" == "ubuntu:$ubuntu_floor"
+  && "$(grep -oE 'ubuntu:[[:alnum:]_.-]+' "$repo_root/docs/03-maintenance.md")" == "ubuntu:$ubuntu_floor" ]] \
+  || fail_test "CI and the maintenance guide must use ubuntu:$ubuntu_floor for the desktop job"
 
 smoke_phase "Checking documented backup roots..."
 first_root="$(sed -n 's@.*XDG_STATE_HOME:.*}/\([^/"]*\)"$@\1@p' "$bootstrap_dir/scripts/common.sh")"
 uninstall_root="$(sed -n 's@.*backup_root=.*}/\([^/]*\)/[$]ts"$@\1@p' "$bootstrap_dir/scripts/uninstall.sh")"
-[[ -n "$first_root" && -n "$uninstall_root" &&
-   "$(sed -n "s/.*Get-LocalBackupRoot -Name '\\([^']*\\)'$/\\1/p" "$bootstrap_dir/windows/common.ps1")" == "$first_root" &&
-   "$(sed -n "s/.*Get-LocalBackupRoot -Name '\\([^']*\\)'$/\\1/p" "$bootstrap_dir/windows/uninstall.ps1")" == "$uninstall_root" ]] ||
-  fail_test 'Unix and Windows first-run or uninstall backup roots differ'
+[[ -n "$first_root" && -n "$uninstall_root"
+  && "$(sed -n "s/.*Get-LocalBackupRoot -Name '\\([^']*\\)'$/\\1/p" "$bootstrap_dir/windows/common.ps1")" == "$first_root"
+  && "$(sed -n "s/.*Get-LocalBackupRoot -Name '\\([^']*\\)'$/\\1/p" "$bootstrap_dir/windows/uninstall.ps1")" == "$uninstall_root" ]] \
+  || fail_test 'Unix and Windows first-run or uninstall backup roots differ'
 for backup_doc in README.md README.zh.md docs/01-onboarding.md docs/02-reference.md docs/03-maintenance.md; do
   expected_roots="$first_root"
   case "$backup_doc" in
-    docs/01-*|docs/02-*) expected_roots+=$'\n'"$first_root" ;; # Windows first-run path
+    docs/01-* | docs/02-*) expected_roots+=$'\n'"$first_root" ;; # Windows first-run path
   esac
   case "$backup_doc" in
-    docs/01-*|docs/03-*) expected_roots+=$'\n'"$uninstall_root" ;;
+    docs/01-* | docs/03-*) expected_roots+=$'\n'"$uninstall_root" ;;
   esac
-  [[ "$(grep -oE 'chezmoi-[[:alnum:]_-]*backup[[:alnum:]_-]*' "$repo_root/$backup_doc")" == "$expected_roots" ]] ||
-    fail_test "$backup_doc backup roots differ from the bootstrap helpers"
+  [[ "$(grep -oE 'chezmoi-[[:alnum:]_-]*backup[[:alnum:]_-]*' "$repo_root/$backup_doc")" == "$expected_roots" ]] \
+    || fail_test "$backup_doc backup roots differ from the bootstrap helpers"
 done
 
 smoke_phase "Checking Unix overlay slot references..."
 hook_slot="$(sed -n 's/.*"[$]1" == \([a-z0-9_]*\) && "[$]2" == standard.*/\1/p' "$bootstrap_dir/scripts/omd.sh")"
 env_slot="$(sed -n 's/.*"[$]1" != \([a-z0-9_]*\) \]\]$/\1/p' "$bootstrap_dir/scripts/local-overlays.sh")"
-[[ -n "$env_slot" && "$env_slot" == "$(sed -n 's/.*local_overlay_location \([^ ]*\) exact unix.*/\1/p' "$bootstrap_dir/scripts/common.sh")" ]] ||
-  fail_test 'Unix bootstrap environment overlay references differ'
-[[ "$env_slot" == "$(sed -n 's/.*"[$]id" != \([a-z0-9_]*\) || "[$]bootstrap_status" == 0.*/\1/p' "$bootstrap_dir/scripts/check.sh")" ]] ||
-  fail_test 'check.sh must reference the same bootstrap environment overlay as local-overlays.sh'
+[[ -n "$env_slot" && "$env_slot" == "$(sed -n 's/.*local_overlay_location \([^ ]*\) exact unix.*/\1/p' "$bootstrap_dir/scripts/common.sh")" ]] \
+  || fail_test 'Unix bootstrap environment overlay references differ'
+[[ "$env_slot" == "$(sed -n 's/.*"[$]id" != \([a-z0-9_]*\) || "[$]bootstrap_status" == 0.*/\1/p' "$bootstrap_dir/scripts/check.sh")" ]] \
+  || fail_test 'check.sh must reference the same bootstrap environment overlay as local-overlays.sh'
 for slot in "$hook_slot" "$env_slot"; do
   awk -F '\t' -v id="$slot" '$1 == id && ($5 == "unix" || $5 == "both") { found = 1 } END { exit !found }' \
     "$bootstrap_dir/manifests/local-overlays.tsv" || fail_test "Missing Unix overlay slot '$slot' in local-overlays.tsv"
@@ -103,8 +103,8 @@ bootstrap_default_branch="$(sed -n 's/^branch=//p' "$bootstrap_dir/install.sh")"
 bootstrap_default_repo="$(sed -n 's/^repo=//p' "$bootstrap_dir/install.sh")"
 [[ -n "$bootstrap_default_branch" && -n "$bootstrap_default_repo" ]] \
   || fail_test 'Cannot read the Unix installer checkout defaults'
-[[ "$(sed -n "s/^[$]branch = '\\([^']*\\)'$/\\1/p" "$bootstrap_dir/install.ps1")" == "$bootstrap_default_branch" &&
-   "$(sed -n "s/^[$]repo = '\\([^']*\\)'$/\\1/p" "$bootstrap_dir/install.ps1")" == "$bootstrap_default_repo" ]] \
+[[ "$(sed -n "s/^[$]branch = '\\([^']*\\)'$/\\1/p" "$bootstrap_dir/install.ps1")" == "$bootstrap_default_branch"
+  && "$(sed -n "s/^[$]repo = '\\([^']*\\)'$/\\1/p" "$bootstrap_dir/install.ps1")" == "$bootstrap_default_repo" ]] \
   || fail_test 'Windows installer checkout defaults differ from the Unix installer'
 for bootstrap_doc in README.md README.zh.md docs/02-reference.md; do
   documented_branches="$(sed -En 's/^chezmoi init --(apply|no-tty) --branch ([^ ]+).*/\2/p' "$repo_root/$bootstrap_doc" | sort -u)"
@@ -113,8 +113,8 @@ for bootstrap_doc in README.md README.zh.md docs/02-reference.md; do
     || fail_test "$bootstrap_doc HTTPS init examples differ from the Unix installer checkout defaults"
 done
 demo_dir="$repo_root/docs/assets/demo"
-[[ "$(sed -n 's@^      "\(https://[^"]*\)"$@\1@p' "$demo_dir/Dockerfile")" == "$bootstrap_default_repo" &&
-   "$(sed -n 's@^Type "chezmoi init --apply \(https://[^"]*\)"$@\1@p' "$demo_dir/demo.tape.tmpl")" == "$bootstrap_default_repo" ]] \
+[[ "$(sed -n 's@^      "\(https://[^"]*\)"$@\1@p' "$demo_dir/Dockerfile")" == "$bootstrap_default_repo"
+  && "$(sed -n 's@^Type "chezmoi init --apply \(https://[^"]*\)"$@\1@p' "$demo_dir/demo.tape.tmpl")" == "$bootstrap_default_repo" ]] \
   || fail_test 'README demo repository differs from the Unix installer'
 
 smoke_phase "Checking GitHub checkout owners..."
@@ -146,8 +146,8 @@ for fixture_owner in original-owner new-fork; do
   git -C "$owner_fixture" add .
   check_checkout_owner "$owner_fixture" || fail_test 'Owner check rejected consistent fork references'
 done
-GIT_TEST_ASSUME_DIFFERENT_OWNER=1 check_checkout_owner "$owner_fixture" ||
-  fail_test 'Owner check failed for a checkout with a different filesystem owner'
+GIT_TEST_ASSUME_DIFFERENT_OWNER=1 check_checkout_owner "$owner_fixture" \
+  || fail_test 'Owner check failed for a checkout with a different filesystem owner'
 stale_slug=original-owner/oh-my-devenv
 printf 'https://github.com/%s-extra https://github.com/%s.docs https://github.com/%s.\n' \
   "$stale_slug" "$stale_slug" "NEW-FORK/oh-my-devenv" >"$owner_fixture/README.md"
@@ -369,7 +369,7 @@ output_lint_violations=()
 for output_lint_file in "$repo_root"/.chezmoiscripts/*.sh.tmpl "$repo_root"/bootstrap/scripts/*.sh "$repo_root"/dot_local/bin/executable_omd; do
   output_lint_rel="${output_lint_file#"$repo_root"/}"
   case "$output_lint_rel" in
-    bootstrap/scripts/common.sh|bootstrap/scripts/run-smoke-tests.sh) continue ;;
+    bootstrap/scripts/common.sh | bootstrap/scripts/run-smoke-tests.sh) continue ;;
   esac
   output_lint_matches="$(find_raw_status_output "$output_lint_file")"
   [[ -n "$output_lint_matches" ]] || continue
@@ -380,7 +380,7 @@ for output_lint_file in "$repo_root"/.chezmoiscripts/*.sh.tmpl "$repo_root"/boot
     output_lint_allowed=0
     output_lint_idx=0
     while [[ "$output_lint_idx" -lt "${#output_lint_allow_files[@]}" ]]; do
-      if [[ "${output_lint_allow_files[$output_lint_idx]}" == "$output_lint_rel" \
+      if [[ "${output_lint_allow_files[$output_lint_idx]}" == "$output_lint_rel"
         && "$output_lint_line_text" == *"${output_lint_allow_substrings[$output_lint_idx]}"* ]]; then
         output_lint_allow_hits[output_lint_idx]=$((output_lint_allow_hits[output_lint_idx] + 1))
         output_lint_allowed=1

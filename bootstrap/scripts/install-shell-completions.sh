@@ -390,7 +390,7 @@ install_generated_completion() {
   register_completion_temp_file "$temporary"
 
   diagnostic="$(generate_completion "$command_name" "$shell_name" 2>&1 >"$temporary")" || status=$?
-  if (( status )); then
+  if ((status)); then
     rm -f "$temporary"
     log_error "$command_name $shell_name completion generation failed (exit $status)." "$diagnostic"
     return "$status"
@@ -545,7 +545,7 @@ check_all() {
     done <<<"$obsolete_targets"
   fi
 
-  (( errors == 0 ))
+  ((errors == 0))
 }
 
 # Owned current targets first, then obsolete owned files. Missing targets,

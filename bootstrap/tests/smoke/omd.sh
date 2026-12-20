@@ -206,8 +206,8 @@ STUB
   omd_expect 2 check --format
   omd_expect 2 check --format text
   omd_expect 2 check --format json extra
-  [[ ! -s "$omd_fixture/stdout" && -s "$omd_fixture/stderr" ]] ||
-    fail_test 'Invalid JSON check arguments violated the stream contract'
+  [[ ! -s "$omd_fixture/stdout" && -s "$omd_fixture/stderr" ]] \
+    || fail_test 'Invalid JSON check arguments violated the stream contract'
   omd_expect 0 help restore
   assert_file_contains "$omd_fixture/stdout" 'omd restore [<timestamp>] [--apply]'
   omd_expect 0 restore --help
@@ -230,8 +230,8 @@ printf '%s\n' "$@"
 exit 23
 STUB
   omd_expect 23 --config "$omd_config" fixture-command 'two words'
-  [[ "$(cat "$omd_fixture/stdout")" == '--config'$'\n'"$omd_config"$'\nfixture-command\ntwo words' ]] ||
-    fail_test 'Thin launcher changed the argument vector for a dispatcher-only command'
+  [[ "$(cat "$omd_fixture/stdout")" == '--config'$'\n'"$omd_config"$'\nfixture-command\ntwo words' ]] \
+    || fail_test 'Thin launcher changed the argument vector for a dispatcher-only command'
   mv "$manifest" "$manifest.saved"
   ln -s "$manifest.saved" "$manifest"
   omd_expect 1 fixture-command
@@ -287,8 +287,8 @@ STUB
   omd_expect 19 --config "$omd_config" check
   [[ "$(cat "$omd_fixture/stdout")" == 1$'\n'"$omd_config" ]] || fail_test 'omd check changed the config argument'
   omd_expect 19 --config "$omd_config" check --format json
-  [[ "$(cat "$omd_fixture/stdout")" == $'3\n--format\njson\n'"$omd_config" ]] ||
-    fail_test 'omd check did not forward JSON format and selected config'
+  [[ "$(cat "$omd_fixture/stdout")" == $'3\n--format\njson\n'"$omd_config" ]] \
+    || fail_test 'omd check did not forward JSON format and selected config'
   omd_expect 19 check
 
   cat >"$omd_source/bootstrap/scripts/check.sh" <<'STUB'
@@ -378,8 +378,8 @@ STUB
   # No launcher prepends the managed directory. The checker sees the configured PATH.
   PATH=/usr/bin:/bin omd_env "$BASH" "$parity_source/bootstrap/scripts/omd.sh" --config "$parity_config" check --format json \
     >"$omd_fixture/standalone.out" 2>"$omd_fixture/standalone.err"
-  [[ "$(<"$omd_fixture/standalone.out")" == "$omd_fixture/no-bash"$'\n--format\njson\n'"$parity_config" ]] ||
-    fail_test 'Managed chezmoi lookup or absolute Bash launch changed the checker inputs'
+  [[ "$(<"$omd_fixture/standalone.out")" == "$omd_fixture/no-bash"$'\n--format\njson\n'"$parity_config" ]] \
+    || fail_test 'Managed chezmoi lookup or absolute Bash launch changed the checker inputs'
   printf '#!/bin/sh\nexit 87\n' >"$omd_fixture/no-bash/bash"
   chmod +x "$omd_fixture/no-bash/bash"
   PATH=/usr/bin:/bin omd_env "$BASH" "$parity_source/bootstrap/scripts/omd.sh" --config "$parity_config" check --format json \
@@ -454,12 +454,12 @@ STUB
   omd_expect 0 overlay init ssh_config --name second.conf
   omd_expect 0 overlay init git_hooks --name pre-push
   assert_file_contains "$omd_fixture/stdout" '[next] Review the hook'
-  [[ "$("${omd_stat[@]}" "$omd_xdg_config/oh-my-devenv/secrets.sh")" == 600 &&
-    "$("${omd_stat[@]}" "$omd_home/.ssh/config.d/fragment.conf")" == 600 &&
-    "$("${omd_stat[@]}" "$omd_home/.ssh/config.d/second.conf")" == 600 &&
-    "$("${omd_stat[@]}" "$omd_home/.ssh")" == 700 &&
-    "$("${omd_stat[@]}" "$omd_home/.ssh/config.d")" == 700 &&
-    "$("${omd_stat[@]}" "$omd_home/.oh-my-devenv-test/hooks/pre-push")" == 755 ]] \
+  [[ "$("${omd_stat[@]}" "$omd_xdg_config/oh-my-devenv/secrets.sh")" == 600
+    && "$("${omd_stat[@]}" "$omd_home/.ssh/config.d/fragment.conf")" == 600
+    && "$("${omd_stat[@]}" "$omd_home/.ssh/config.d/second.conf")" == 600
+    && "$("${omd_stat[@]}" "$omd_home/.ssh")" == 700
+    && "$("${omd_stat[@]}" "$omd_home/.ssh/config.d")" == 700
+    && "$("${omd_stat[@]}" "$omd_home/.oh-my-devenv-test/hooks/pre-push")" == 755 ]] \
     || fail_test 'omd overlay init used unsafe modes'
   omd_expect 0 overlay list
   assert_file_contains "$omd_fixture/stdout" '2 active'
@@ -768,8 +768,8 @@ STUB
   assert_file_contains "$omd_fixture/stdout" "$(printf '  conflict %q' "$restore_physical_home/${conflict_target#"$omd_home/"}")"
   assert_file_contains "$omd_fixture/stdout" "$(printf '  restored %q' "$restore_physical_home/${restore_target#"$omd_home/"}")"
   cmp "$first_snapshot$restore_target" "$restore_target"
-  [[ "$("${omd_stat[@]}" "$restore_target")" == 640 && "$("${omd_stat[@]}" "$unchanged_target")" == 600 ]] ||
-    fail_test 'restore changed the backup permissions or an unchanged file'
+  [[ "$("${omd_stat[@]}" "$restore_target")" == 640 && "$("${omd_stat[@]}" "$unchanged_target")" == 600 ]] \
+    || fail_test 'restore changed the backup permissions or an unchanged file'
   assert_file_contains "$conflict_target" 'current different'
   assert_file_contains "$first_snapshot$conflict_target" 'original different'
 
@@ -778,8 +778,8 @@ STUB
   mkdir -p "$second_snapshot${second_target%/*}"
   printf 'second snapshot\n' >"$second_snapshot$second_target"
   omd_expect 0 restore
-  [[ "$(sed -n '1,2p' "$omd_fixture/stdout")" == "$first_stamp (3 files)"$'\n'"$second_stamp (1 files)" ]] ||
-    fail_test 'restore did not list both snapshots in chronological order'
+  [[ "$(sed -n '1,2p' "$omd_fixture/stdout")" == "$first_stamp (3 files)"$'\n'"$second_stamp (1 files)" ]] \
+    || fail_test 'restore did not list both snapshots in chronological order'
   omd_expect 2 restore --apply
   [[ ! -e "${second_target%/*}" ]] || fail_test 'restore selected a snapshot without a timestamp'
   omd_expect 0 restore --apply "$second_stamp"
@@ -797,8 +797,8 @@ STUB
   assert_file_contains "$omd_fixture/stdout" 'Summary: restored=1 unchanged=0 conflict=2'
   assert_file_contains "$omd_fixture/stdout" "$(printf '  conflict %q' "$restore_physical_home/occupied-directory")"
   assert_file_contains "$omd_fixture/stdout" "$(printf '  conflict %q' "$restore_physical_home/occupied-symlink")"
-  [[ -d "$directory_target" && -z "$(ls -A "$directory_target")" && -L "$symlink_target" &&
-    ! -e "$omd_fixture/absent" ]] || fail_test 'restore changed an occupied target'
+  [[ -d "$directory_target" && -z "$(ls -A "$directory_target")" && -L "$symlink_target"
+    && ! -e "$omd_fixture/absent" ]] || fail_test 'restore changed an occupied target'
   rm -- "$second_target" "$second_snapshot$second_target" "$second_snapshot$directory_target" "$second_snapshot$symlink_target"
 
   omd_expect 1 restore "$second_stamp"
@@ -829,8 +829,8 @@ STUB
       omd_home="$alias_home" omd_xdg_config="$alias_home/.config" \
         omd_expect 1 --config "$omd_config" restore "$collision_stamp" --apply
       assert_file_contains "$omd_fixture/stderr" 'is also a required directory'
-      [[ ! -e "$omd_home/Collision" && ! -e "$omd_home/collision" && ! -e "$omd_home/safe-sibling" ]] ||
-        fail_test 'restore wrote destinations before rejecting a file and ancestor collision'
+      [[ ! -e "$omd_home/Collision" && ! -e "$omd_home/collision" && ! -e "$omd_home/safe-sibling" ]] \
+        || fail_test 'restore wrote destinations before rejecting a file and ancestor collision'
       rm -- "$collision_snapshot$file_home/Collision" "$collision_snapshot$child_home/collision/child"
       rmdir "$collision_snapshot$child_home/collision"
     done
@@ -861,9 +861,9 @@ STUB
     if [[ "$unsafe" == "$second_snapshot$backup_target" ]]; then
       assert_file_contains "$omd_fixture/stderr" 'overlaps the first-run backup root'
     fi
-    [[ ! -e "$second_target" && ! -e "$outside_target" && ! -e "$union_target" &&
-      ! -e "$omd_fixture/link-target/child" && ! -e "$backup_target" ]] ||
-      fail_test "restore wrote files with unsafe entry $unsafe"
+    [[ ! -e "$second_target" && ! -e "$outside_target" && ! -e "$union_target"
+      && ! -e "$omd_fixture/link-target/child" && ! -e "$backup_target" ]] \
+      || fail_test "restore wrote files with unsafe entry $unsafe"
     rm -- "$unsafe"
   done
   for protected in "$union_target" "$glob_target"; do
@@ -910,8 +910,8 @@ STUB
   printf 'managed file\n' >"$recovery_target"
   cp "$repo_root/bootstrap/scripts/uninstall.sh" "$omd_source/bootstrap/scripts/"
   omd_expect 0 uninstall --no-backup --confirm
-  [[ ! -e "$launcher" && -f "$omd_home/.ssh/config.d/fragment.conf" && -x "$omd_bin/chezmoi" ]] ||
-    fail_test 'omd uninstall did not remove itself and preserve unowned files'
+  [[ ! -e "$launcher" && -f "$omd_home/.ssh/config.d/fragment.conf" && -x "$omd_bin/chezmoi" ]] \
+    || fail_test 'omd uninstall did not remove itself and preserve unowned files'
   assert_file_contains "$omd_fixture/stdout" "bash $(printf '%q' "$omd_git_root/bootstrap/scripts/omd.sh") restore"
   omd_env "$BASH" "$dispatcher" restore >"$omd_fixture/stdout"
   recovery_path="$(cd "${recovery_target%/*}" && pwd -P)/${recovery_target##*/}"

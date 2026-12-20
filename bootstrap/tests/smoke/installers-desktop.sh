@@ -76,8 +76,8 @@ for font_face in $MAPLE_MONO_POSTSCRIPT_NAMES; do
 done
 (cd "$font_fixture/archive" && zip -q "$font_fixture/fonts.zip" ./*.ttf)
 # macOS can provide shasum instead of the GNU SHA-256 command.
-if command -v sha256sum >/dev/null 2>&1 && \
-  sha256sum "$font_fixture/fonts.zip" | sha256sum --check --status >/dev/null 2>&1; then
+if command -v sha256sum >/dev/null 2>&1 \
+  && sha256sum "$font_fixture/fonts.zip" | sha256sum --check --status >/dev/null 2>&1; then
   ln -s "$(command -v sha256sum)" "$font_fixture/bin/sha256sum"
 else
   require_command shasum

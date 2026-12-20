@@ -14,8 +14,8 @@ mkdir -p "$skill_home"
 HOME="$skill_home" XDG_CONFIG_HOME="$skill_home/.config" chezmoi --source="$repo_root" \
   --destination="$skill_home" --persistent-state="$tmp_dir/skill-state" \
   --override-data-file "$tmp_data_file" apply --exclude=scripts
-[[ -z "$(find "$skill_home" -name devenv-doctor -print)" ]] ||
-  fail_test 'chezmoi deployed the source-only doctor skill'
+[[ -z "$(find "$skill_home" -name devenv-doctor -print)" ]] \
+  || fail_test 'chezmoi deployed the source-only doctor skill'
 
 smoke_phase "Checking the local overlay inventory..."
 overlay_manifest="$repo_root/bootstrap/manifests/local-overlays.tsv"
@@ -128,8 +128,8 @@ run_git_overlay_recipe() (
 git_recipe_config_location="$(local_overlay_location gitconfig exact)"
 git_recipe_hook_glob="$(local_overlay_location git_hooks glob)"
 git_recipe_hook_location="${git_recipe_hook_glob/\*/pre-push}"
-git_recipe_files="$(local_overlay_inventory "$overlay_manifest" |
-  awk -F '\t' '$1 == "gitconfig" || $1 == "git_hooks" { print $1 "=" $2 }')"
+git_recipe_files="$(local_overlay_inventory "$overlay_manifest" \
+  | awk -F '\t' '$1 == "gitconfig" || $1 == "git_hooks" { print $1 "=" $2 }')"
 git_recipe_config_example="$(sed -n 's/^gitconfig=//p' <<<"$git_recipe_files")"
 git_recipe_hook_example="$(sed -n 's/^git_hooks=//p' <<<"$git_recipe_files")"
 for git_recipe_case in fresh existing-config existing-hook dangling-config dangling-hook missing-config missing-hook; do
@@ -192,8 +192,8 @@ for git_recipe_case in fresh existing-config existing-hook dangling-config dangl
       cp "$overlay_examples_dir/$git_recipe_present" "$git_recipe_source/docs/local-overlay-examples/"
       expect_failure "$git_recipe_root/setup.err" run_git_overlay_recipe "$git_recipe_home" "$git_recipe_source"
       assert_file_contains "$git_recipe_root/setup.err" "Cannot read Git overlay example: $git_recipe_source/docs/local-overlay-examples/$git_recipe_missing"
-      [[ ! -e "$git_recipe_config" && ! -L "$git_recipe_config" &&
-        ! -e "$git_recipe_hook" && ! -L "$git_recipe_hook" ]] \
+      [[ ! -e "$git_recipe_config" && ! -L "$git_recipe_config"
+        && ! -e "$git_recipe_hook" && ! -L "$git_recipe_hook" ]] \
         || fail_test 'Git overlay setup left a target after a source was missing'
       ;;
   esac
@@ -684,8 +684,8 @@ while IFS= read -r uninstall_target; do
   grep -Fxq "${uninstall_target#/}" "$tmp_dir/uninstall-archive-list" \
     || fail_test "uninstall archive omitted a removed file: $uninstall_target"
 done <<<"$uninstall_removed_files"
-if ! tar -P -xOzf "$uninstall_archive" "$uninstall_main_file" >"$tmp_dir/uninstall-file.restored" ||
-  ! cmp -s "$tmp_dir/uninstall-file.expected" "$tmp_dir/uninstall-file.restored"; then
+if ! tar -P -xOzf "$uninstall_archive" "$uninstall_main_file" >"$tmp_dir/uninstall-file.restored" \
+  || ! cmp -s "$tmp_dir/uninstall-file.expected" "$tmp_dir/uninstall-file.restored"; then
   fail_test "uninstall archive did not preserve bytes for $uninstall_main_file"
 fi
 [[ ! -e "$uninstall_owned_directory" ]] || fail_test "confirmed uninstall left an owned directory"
@@ -693,8 +693,8 @@ uninstall_tree_archive="$(awk -v prefix="  $plain_ok_label backed-up " 'index($0
 [[ -f "$uninstall_tree_archive" ]] || fail_test "confirmed uninstall did not back up the owned directory"
 tar -tzf "$uninstall_tree_archive" | grep -Fq '/smoke-owned' \
   || fail_test "uninstall tree archive omitted the owned directory contents"
-if ! tar -xOzf "$uninstall_tree_archive" "${uninstall_owned_directory##*/}/smoke-owned" >"$tmp_dir/uninstall-tree.restored" ||
-  ! cmp -s "$tmp_dir/uninstall-tree.expected" "$tmp_dir/uninstall-tree.restored"; then
+if ! tar -xOzf "$uninstall_tree_archive" "${uninstall_owned_directory##*/}/smoke-owned" >"$tmp_dir/uninstall-tree.restored" \
+  || ! cmp -s "$tmp_dir/uninstall-tree.expected" "$tmp_dir/uninstall-tree.restored"; then
   fail_test 'uninstall tree archive did not preserve the owned sentinel bytes'
 fi
 for uninstall_bucket in scriptState entryState; do

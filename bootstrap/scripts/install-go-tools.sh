@@ -50,12 +50,12 @@ while IFS= read -r tool; do
   binary="$go_bin_dir/$(go_tool_binary_name "$tool")"
   import_path="${tool%@*}"
   module_version="${tool#*@}"
-  if [[ -f "$binary" && -x "$binary" ]] &&
-    build_info="$(read_go_tool_build_info "$go_executable" "$binary")" &&
-    [[ "${build_info%%$'\n'*}" == *": $go_version" ]] &&
-    metadata="$(go_tool_build_metadata <<<"$build_info")" &&
-    [[ "$metadata" == "$import_path"$'\t'"$module_version" ]] &&
-    go_tool_build_target_matches "$go_os" "$go_arch" <<<"$build_info"; then
+  if [[ -f "$binary" && -x "$binary" ]] \
+    && build_info="$(read_go_tool_build_info "$go_executable" "$binary")" \
+    && [[ "${build_info%%$'\n'*}" == *": $go_version" ]] \
+    && metadata="$(go_tool_build_metadata <<<"$build_info")" \
+    && [[ "$metadata" == "$import_path"$'\t'"$module_version" ]] \
+    && go_tool_build_target_matches "$go_os" "$go_arch" <<<"$build_info"; then
     log_skip "$tool is already up to date ($go_version)"
     continue
   fi

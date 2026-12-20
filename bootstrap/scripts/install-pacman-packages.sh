@@ -21,7 +21,7 @@ while read -r package; do
   }
   packages+=("$package")
 done <<<"$entries"
-(( ${#packages[@]} > 0 )) || exit 0
+((${#packages[@]} > 0)) || exit 0
 
 pacman_cmd=(pacman)
 if [[ ${EUID:-$(id -u)} -ne 0 ]]; then

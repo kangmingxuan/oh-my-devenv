@@ -4,7 +4,6 @@
 smoke_phase "Exercising the agent installer with stub downloads..."
 bash "$bootstrap_dir/tests/agent-clis.sh" "$script_dir/install-agent-clis.sh"
 
-
 smoke_phase "Exercising apt and pacman installers as root and non-root..."
 package_source="$tmp_dir/package-source"
 package_bin="$tmp_dir/package-bin"
@@ -238,7 +237,10 @@ printf '%s\n' 'tool uninstall drifted' "tool install --python $tmp_dir/uv-python
   "tool install --python $tmp_dir/uv-python/python absent==1.0" >"$tmp_dir/uv-expected"
 cmp -s "$tmp_dir/uv-expected" "$uv_log" \
   || fail_test "uv installer must rebuild only stale tool environments: $(<"$uv_log")"
-{ printf '%s\n' 'tool list' 'tool dir'; cat "$tmp_dir/uv-expected"; } >"$tmp_dir/uv-selected-expected"
+{
+  printf '%s\n' 'tool list' 'tool dir'
+  cat "$tmp_dir/uv-expected"
+} >"$tmp_dir/uv-selected-expected"
 cmp -s "$tmp_dir/uv-selected-expected" "$tmp_dir/uv-selected-ops" \
   || fail_test 'The mise-selected uv must receive every tool operation'
 uv_force_home="$tmp_dir/uv-force-home"

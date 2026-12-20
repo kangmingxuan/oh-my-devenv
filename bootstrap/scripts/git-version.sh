@@ -44,9 +44,9 @@ confirm_git_version() {
   major="${BASH_REMATCH[1]}"
   minor="${BASH_REMATCH[2]}"
   patch="${BASH_REMATCH[4]:-0}"
-  if (( 10#$major < 10#$required_major ||
-    (10#$major == 10#$required_major && 10#$minor < 10#$required_minor) ||
-    (10#$major == 10#$required_major && 10#$minor == 10#$required_minor && 10#$patch < 10#$required_patch) )); then
+  if ((10#$major < 10#$required_major
+    || (10#$major == 10#$required_major && 10#$minor < 10#$required_minor)
+    || (10#$major == 10#$required_major && 10#$minor == 10#$required_minor && 10#$patch < 10#$required_patch))); then
     log_error "Found '$output'. $requirement"
     return 1
   fi

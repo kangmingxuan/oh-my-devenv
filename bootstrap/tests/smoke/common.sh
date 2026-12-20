@@ -163,7 +163,7 @@ desktop_override_data() {
 run_completion_installer() {
   local data_home="$1"
   shift
-  if [[ $# == 3 && ( "$1" == install || "$1" == check ) ]]; then
+  if [[ $# == 3 && ("$1" == install || "$1" == check) ]]; then
     set -- "$@" "$full_stacks"
   fi
 
@@ -178,7 +178,7 @@ output_fixtures="$bootstrap_dir/tests/fixtures"
 output_expected() {
   local mode stream level bytes
   while IFS=$'\t' read -r mode stream level bytes; do
-    if [[ "$mode" == "$1" && "$stream" == "$2" && ( $# -lt 3 || "$level" == "$3" ) ]]; then
+    if [[ "$mode" == "$1" && "$stream" == "$2" && ($# -lt 3 || "$level" == "$3") ]]; then
       printf '%b' "$bytes"
     fi
   done <"$output_fixtures/cli-output.tsv"

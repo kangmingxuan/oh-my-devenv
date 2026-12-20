@@ -38,12 +38,12 @@ agent_row_decision() {
   fi
   if [[ "$name" == herdr-app && "$(uname -s)" == Darwin ]]; then
     case "$(uname -m)" in
-      x86_64|amd64)
+      x86_64 | amd64)
         sysctl_bin="$(command -v sysctl 2>/dev/null || true)"
         if [[ -z "$sysctl_bin" && -x /usr/sbin/sysctl ]]; then sysctl_bin=/usr/sbin/sysctl; fi
-        if [[ -z "$sysctl_bin" ]] ||
-          [[ "$("$sysctl_bin" -n hw.optional.arm64 2>/dev/null || true)" != 1 &&
-             "$("$sysctl_bin" -n sysctl.proc_translated 2>/dev/null || true)" != 1 ]]; then
+        if [[ -z "$sysctl_bin" ]] \
+          || [[ "$("$sysctl_bin" -n hw.optional.arm64 2>/dev/null || true)" != 1
+            && "$("$sysctl_bin" -n sysctl.proc_translated 2>/dev/null || true)" != 1 ]]; then
           printf 'macOS Intel x86_64\n'
           return
         fi
@@ -96,7 +96,7 @@ run_agent_installer() (
   else
     PATH="$child_path" CODEX_NON_INTERACTIVE=1 bash "$installer" </dev/null || status=$?
   fi
-  if (( status != 0 )); then
+  if ((status != 0)); then
     log_error "The $name installer failed with exit $status."
     exit "$status"
   fi
@@ -126,7 +126,7 @@ if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
   set -euo pipefail
   # shellcheck source=bootstrap/scripts/common.sh
   source "${BASH_SOURCE[0]%/*}/common.sh"
-  if [[ $# -ne 2 || ( "$2" != true && "$2" != false ) ]]; then
+  if [[ $# -ne 2 || ("$2" != true && "$2" != false) ]]; then
     log_error "Usage: bash $0 <agent-manifest> <include-desktop: true|false>"
     exit 2
   fi

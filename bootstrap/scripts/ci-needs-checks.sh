@@ -11,9 +11,13 @@ while IFS= read -r path; do
   case "$path" in
     # The checkout owner guard excludes historical links. The Bash
     # compatibility check still selects dot_bash names in Markdown.
-    *dot_bash*) echo true; exit 0 ;;
+    *dot_bash*)
+      echo true; exit 0
+      ;;
     docs/design/*.md | CHANGELOG.md) ;;
-    *) echo true; exit 0 ;;
+    *)
+      echo true; exit 0
+      ;;
   esac
 done
 

@@ -678,8 +678,14 @@ run_shared_choice_shell() {
   local -a shell_options=()
 
   case "$shell_name" in
-    bash) shell_options=(--noprofile --norc); entry=.bash_profile ;;
-    zsh) shell_options=(-f); entry=.zprofile ;;
+    bash)
+      shell_options=(--noprofile --norc)
+      entry=.bash_profile
+      ;;
+    zsh)
+      shell_options=(-f)
+      entry=.zprofile
+      ;;
   esac
   # shellcheck disable=SC2016
   env -i HOME="$shared_choice_home" PATH="$shared_choice_path:/usr/bin:/bin" "$@" \
@@ -1211,7 +1217,7 @@ for hook_platform in "${hook_platforms[@]}" "windows|$windows_chezmoi_data"; do
         assert_file_contains "$agent_render" "-IncludeDesktop:\$$desktop_requested"
       else
         effective=false
-        case "$hook_platform_name" in ubuntu|arch|macos) effective="$desktop_requested" ;; esac
+        case "$hook_platform_name" in ubuntu | arch | macos) effective="$desktop_requested" ;; esac
         assert_file_contains "$agent_render" "# Requested desktopBaseline=$desktop_requested"
         assert_file_contains "$agent_render" "agent-clis.txt\" '$effective'"
       fi
@@ -1393,9 +1399,9 @@ for hook_platform in "${hook_platforms[@]}" "windows|$windows_chezmoi_data"; do
       || fail_test 'Windows desktop baseline does not manage the Terminal fragment'
     while IFS= read -r managed_path; do
       case "$managed_path" in
-        .*|"$terminal_fragment_dir"|"$terminal_fragment_dir/"*) ;;
+        .* | "$terminal_fragment_dir" | "$terminal_fragment_dir/"*) ;;
         *) [[ "$terminal_fragment_dir" == "$managed_path/"* ]] \
-             || fail_test "Windows manages an unexpected non-dotfile target: $managed_path" ;;
+          || fail_test "Windows manages an unexpected non-dotfile target: $managed_path" ;;
       esac
     done <<<"$managed_platform"
     chezmoi --source="$repo_root" --destination="$HOME" --override-data "$platform_override" \
@@ -1613,9 +1619,19 @@ check_quoted_hook() {
   local rendered="$tmp_dir/quoted-$platform-$hook_name" assignment bootstrap_path
   local package_script package_manifest phase_message="" platform_label=Linux
   case "$platform" in
-    macos) package_script=brew; package_manifest=Brewfile; platform_label=macOS ;;
-    arch) package_script=pacman; package_manifest=pacman-packages.txt ;;
-    ubuntu) package_script=apt; package_manifest=apt-packages.txt ;;
+    macos)
+      package_script=brew
+      package_manifest=Brewfile
+      platform_label=macOS
+      ;;
+    arch)
+      package_script=pacman
+      package_manifest=pacman-packages.txt
+      ;;
+    ubuntu)
+      package_script=apt
+      package_manifest=apt-packages.txt
+      ;;
   esac
   data="${data%\}},\"executable\":\"$quoted_executable\",\"arch\":\"fixture-arch\"}"
   chezmoi --source="$quoted_source" --config="$quoted_config" --destination="$quoted_home" \
@@ -2054,13 +2070,13 @@ run_ci_recovery_probe() {
     REAL_CI_CHEZMOI="$(command -v chezmoi)" CI_PROBE_BAD_REPORT="$1" CI_PROBE_DESKTOP=false \
     CI_RECOVERY_DRILL=true GITHUB_OUTPUT="$ci_probe/$1.evidence" bash "$ci_probe_scripts/ci-apply.sh" false false
 }
-run_ci_recovery_probe valid >"$ci_probe/recovery.log" 2>&1 ||
-  fail_test "Synthetic recovery failed: $(<"$ci_probe/recovery.log")"
+run_ci_recovery_probe valid >"$ci_probe/recovery.log" 2>&1 \
+  || fail_test "Synthetic recovery failed: $(<"$ci_probe/recovery.log")"
 assert_file_contains "$ci_probe/recovery-valid/work/_temp/output" 'step output'
 assert_file_contains "$ci_probe/recovery-valid/actions-runner/_diag/Worker.log" 'worker log'
 recovery_phases="$(cut -d= -f1 "$ci_probe/valid.evidence" | paste -sd ' ' -)"
-[[ "$recovery_phases" == 'healthy uninstall diagnosis preview restore reapply final' ]] ||
-  fail_test "Incomplete recovery phases: $recovery_phases"
+[[ "$recovery_phases" == 'healthy uninstall diagnosis preview restore reapply final' ]] \
+  || fail_test "Incomplete recovery phases: $recovery_phases"
 recovery_summary() {
   env -i PATH="$PATH" GITHUB_STEP_SUMMARY="$ci_probe/summary-$1" HEALTHY=pass UNINSTALL=pass \
     DIAGNOSIS=pass PREVIEW=pass RESTORE=pass REAPPLY=pass FINAL="$1" \
@@ -2073,7 +2089,7 @@ assert_file_contains "$ci_probe/summary-" '| missing |'
 for invalid in wrong-id wrong-status wrong-subject empty wrong-exit writes new-directory edits-unmanaged corrupt; do
   expect_failure "$ci_probe/$invalid.err" run_ci_recovery_probe "$invalid"
   case "$invalid" in
-    writes|new-directory|edits-unmanaged)
+    writes | new-directory | edits-unmanaged)
       assert_file_contains "$ci_probe/$invalid.err" 'Restore preview changed the destination'
       assert_file_not_contains "$ci_probe/$invalid.evidence" 'preview=pass'
       case "$invalid" in
@@ -2130,15 +2146,15 @@ for selection in false true; do
   run_ci_agent_probe "agents-$selection" "$selection" "$agent_log" >"$ci_probe/round-trip-$selection.log" 2>&1
   expected_names='fixture-core'
   if [[ "$selection" == true ]]; then expected_names+=$'\nfixture-ui'; fi
-  [[ "$(<"$ci_probe/agents-$selection/probe-path")" == "$ci_probe_bin:/usr/bin:/bin" &&
-     "$(<"$ci_probe/agents-$selection/probe-names")" == "$expected_names" ]] || fail_test 'Wrong fresh-shell PATH or probe list'
+  [[ "$(<"$ci_probe/agents-$selection/probe-path")" == "$ci_probe_bin:/usr/bin:/bin"
+    && "$(<"$ci_probe/agents-$selection/probe-names")" == "$expected_names" ]] || fail_test 'Wrong fresh-shell PATH or probe list'
 done
 expect_failure "$ci_probe/missing-ui.err" run_ci_agent_probe missing-ui true "$ci_probe/agents-true.log" ui
 assert_file_contains "$ci_probe/missing-ui.err" 'The standalone check did not confirm fixture-ui.'
 expect_failure "$ci_probe/missing-core.err" run_ci_agent_probe missing-core false "$ci_probe/agents-false.log" core
 assert_file_contains "$ci_probe/missing-core.err" 'The standalone check did not confirm fixture-core.'
 for bad_report in invalid exit managed.omd ecosystem.go ecosystem.uv skipped-required missing-mise-current duplicate-mise \
-    missing-git missing-ghostty duplicate-version schema-1.0 schema-1e0 schema-0.99999999999999999; do
+  missing-git missing-ghostty duplicate-version schema-1.0 schema-1e0 schema-0.99999999999999999; do
   expect_failure "$ci_probe/$bad_report.err" run_ci_desktop_probe "$bad_report" "$desktop_hook_log" false "$bad_report"
 done
 expect_failure "$ci_probe/unexpected-agent.err" run_ci_agent_probe unexpected-agent false "$ci_probe/agents-true.log"
