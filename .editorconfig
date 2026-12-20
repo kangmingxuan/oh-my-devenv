@@ -1,6 +1,6 @@
 root = true
 
-# shfmt uses this allowlist when it runs with --apply-ignore.
+# Run shfmt with --apply-ignore and explicit file paths.
 [*]
 ignore = true
 

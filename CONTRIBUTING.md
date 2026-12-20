@@ -71,6 +71,14 @@ Omit style flags so shfmt reads the repository settings. Use the same shfmt
 version as the [pinned hook](.pre-commit-config.yaml) if the version on your
 `PATH` produces a different diff.
 
+Pass explicit file paths. Directory arguments skip formatting because
+the allowlist prunes directory walks. To format the whole repository, run
+this command from the checkout root.
+
+```bash
+git ls-files -z | xargs -0 shfmt --write --apply-ignore --
+```
+
 Run `pre-commit run shfmt --all-files` for a read-only check of all tracked
 shell sources. Pre-commit installs the pinned formatter in its hook environment.
 The Linux smoke job runs the same hook.
