@@ -120,6 +120,18 @@ jobs:
       - name: Prepare the platform
         run: ${{ matrix.setup }}
       - uses: actions/checkout@v7
+      - name: Check shell formatting
+        if: matrix.platform == 'linux'
+        shell: bash
+        run: |
+          requirement="$(sed -n '/^pre-commit==/p' bootstrap/manifests/ecosystem/uv-tools.txt)"
+          if [[ ! "$requirement" =~ ^pre-commit==[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "ERROR: expected one pinned pre-commit requirement in uv-tools.txt" >&2
+            exit 1
+          fi
+          python3 -m venv "$RUNNER_TEMP/format-check"
+          "$RUNNER_TEMP/format-check/bin/pip" install "$requirement"
+          "$RUNNER_TEMP/format-check/bin/pre-commit" run shfmt --all-files
       - name: Run smoke tests
         run: bash bootstrap/scripts/run-smoke-tests.sh
 

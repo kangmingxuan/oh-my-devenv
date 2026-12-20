@@ -49,7 +49,7 @@ fails, or an unresolved concern needs more evidence.
 | --- | --- |
 | Prose, links, or comments only, excluding documentation fixtures consumed by smoke tests | Targeted review of the changed text, links, and formatting. Smoke tests and `pre-commit` may be reported as not applicable. Documentation that discusses macOS does not by itself require a real macOS install. |
 | Bootstrap scripts, chezmoi templates, manifests, deployment or ignore boundaries, or documentation fixtures consumed by smoke tests (local-overlay examples, Git version prerequisites, and HTTPS init examples) | Run `bash bootstrap/scripts/run-smoke-tests.sh`. The suite renders and syntax-checks templates, checks contracts and deployment boundaries, exercises the shared checker and selected installers with stubs, tests local font archives and rollback behavior, applies main-source configuration under temporary homes, and runs ShellCheck. It does not install system packages or runtimes, run a complete bootstrap, or apply to the real home directory. |
-| Executable or configuration behavior, including workflow, pre-commit, or scan configuration | Run `pre-commit run --all-files`. The ShellCheck hook covers shell scripts under `bootstrap/scripts/` and `bootstrap/tests/`; the gitleaks hook scans staged changes only, so a pass before staging does not cover the unstaged diff. CI performs the separate repository-wide secret scan. Also run smoke tests when the change falls in the preceding row. |
+| Executable or configuration behavior, including workflow, pre-commit, or scan configuration | Run `pre-commit run --all-files`. The shfmt hook checks shell formatting, and the ShellCheck hooks lint the bootstrap scripts and tests. The gitleaks hook scans staged changes only, so a pass before staging does not cover the unstaged diff. CI performs the separate repository-wide secret scan. Also run smoke tests when the change falls in the preceding row. |
 | A concrete macOS installation concern that `apply-macos` cannot cover, such as specific hardware, another macOS or Xcode CLT version, or existing-machine state and overlays | Complete the lighter checks and require the relevant CI jobs to pass at the reviewed SHA. Then follow the manual [macOS preflight](docs/04-macos-preflight.md). Routine macOS package, installer, runtime, activation, or post-install-check changes covered by `apply-macos` do not trigger manual preflight. Pure prose, links, comments, and render-only configuration changes do not require the full preflight. |
 
 The smoke suite is source verification and is safe to run locally: its write
@@ -59,6 +59,21 @@ user's home directory or installed toolchain and therefore requires explicit
 authorization. If that authorization is pending, finish the requested source
 changes and safe checks, record the manual signoff as not run, and hold merge
 readiness until the signoff is available.
+
+## Shell Formatting
+
+[`.editorconfig`](.editorconfig) owns the shfmt style and file selection.
+It covers plain Bash and POSIX shell sources. Go templates and Zsh files
+are outside the formatter scope.
+
+Format a changed shell file with `shfmt --write --apply-ignore -- path/to/script.sh`.
+Omit style flags so shfmt reads the repository settings. Use the same shfmt
+version as the [pinned hook](.pre-commit-config.yaml) if the version on your
+`PATH` produces a different diff.
+
+Run `pre-commit run shfmt --all-files` for a read-only check of all tracked
+shell sources. Pre-commit installs the pinned formatter in its hook environment.
+The Linux smoke job runs the same hook.
 
 ## Commit Style
 

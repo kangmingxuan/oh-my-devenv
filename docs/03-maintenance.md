@@ -520,6 +520,7 @@ the pull request cannot merge.
   The runner sources the phases in `bootstrap/tests/smoke/` in order.
   Only `smoke-tests-linux` runs ShellCheck. The suite renders each Bash template
   for every platform arm, so one host lints all of them.
+  The Linux job also runs the pinned shfmt hook from `.pre-commit-config.yaml`.
 - `apply-linux`, `apply-ubuntu-desktop`, `apply-arch`, and `apply-macos` run in
   parallel with the smoke jobs. Each runs `bootstrap/scripts/ci-apply.sh` on a
   clean runner. Each tries to restore the Go build cache and saves it after a

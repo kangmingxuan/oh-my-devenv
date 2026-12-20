@@ -7,6 +7,11 @@ versioning and release policy lives in
 
 ## [Unreleased]
 
+### Added
+
+- Check Bash and POSIX shell formatting in pre-commit and Linux CI using the
+  repository's `.editorconfig`.
+
 ## [0.18.5] - 2026-12-20
 
 ### Fixed

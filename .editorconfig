@@ -1,0 +1,12 @@
+root = true
+
+# shfmt uses this allowlist when it runs with --apply-ignore.
+[*]
+ignore = true
+
+[{bootstrap/**.sh,docs/assets/demo/record.sh,docs/local-overlay-examples/bashrc.bash.example,docs/local-overlay-examples/git-pre-push.example,dot_bash_profile,dot_local/bin/executable_omd,dot_local/share/oh-my-devenv/xdg.sh,dot_profile}]
+ignore = false
+indent_style = space
+indent_size = 2
+switch_case_indent = true
+binary_next_line = true

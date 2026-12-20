@@ -9,6 +9,7 @@ CONTRIBUTING.md
 AGENTS.md
 LICENSE
 docs/**
+.editorconfig
 .gitattributes
 .gitignore
 .pre-commit-config.yaml
