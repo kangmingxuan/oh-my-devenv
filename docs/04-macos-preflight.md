@@ -138,7 +138,7 @@ binary cannot pass the preflight:
 
 ```bash
 /bin/bash -c '
-  set -o pipefail
+  set -euo pipefail
   source bootstrap/scripts/common.sh
   source bootstrap/scripts/go-tools.sh
   source bootstrap/scripts/stack-selection.sh
