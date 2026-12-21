@@ -84,19 +84,6 @@ function Format-RepairArgument {
     "'$([Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($Value))'"
 }
 
-function Get-LocalOverlayAuditPath {
-    param([string]$Destination, [hashtable]$Overlay)
-
-    $relative = Expand-LocalOverlayLocation -Location $Overlay.Location
-    if (-not (Test-LocalOverlayParent -Destination $Destination -RelativePath $relative)) { return }
-    $path = Join-Path ([IO.Path]::GetFullPath($Destination)) $relative
-    if ($Overlay.Match -ceq 'exact') { return $path }
-    $directory = [IO.Path]::GetDirectoryName($path)
-    $pattern = [IO.Path]::GetFileName($path)
-    Get-ChildItem -LiteralPath $directory -Force |
-        Where-Object { $_.Name -like $pattern } | Sort-Object Name | ForEach-Object FullName
-}
-
 function Read-LocalOverlayPlaceholderLine {
     param([string]$Path)
 
@@ -231,12 +218,17 @@ function Invoke-EnvironmentCheck {
         if (-not $hasEffectiveSelection) { Assert-EnabledStack -EnabledStacks $EnabledStacks }
         $checkName = 'Desktop configuration'
         $needsDesktop = -not $hasEffectiveSelection -and -not $checkerParameters.ContainsKey('DesktopBaseline')
+        # Hook 60 can run while the outer apply holds the saved state lock.
+        $stateDirectory = [IO.Directory]::CreateTempSubdirectory('oh-my-devenv-data-').FullName
         try {
-            $data = Invoke-NativeCommand -Executable $chezmoi.Source -Arguments ($chezmoiArgs + @('data', '--format=json'))
+            $stateArgument = "--persistent-state=$(Join-Path $stateDirectory 'state.boltdb')"
+            $data = Invoke-NativeCommand -Executable $chezmoi.Source -Arguments ($chezmoiArgs + @($stateArgument, 'data', '--format=json'))
             $saved = ConvertFrom-Json -InputObject $data.Stdout -AsHashtable -DateKind String
         } catch {
             if ($needsDesktop) { throw }
             $saved = $null
+        } finally {
+            [IO.Directory]::Delete($stateDirectory, $true)
         }
         if ($needsDesktop) {
             if ($saved['desktopBaseline'] -isnot [bool]) { throw "chezmoi configuration requires a boolean desktopBaseline. Set it with 'chezmoi edit-config'." }
@@ -281,8 +273,8 @@ function Invoke-EnvironmentCheck {
                 $DesktopBaseline -or [IO.Path]::GetFullPath($_) -ne [IO.Path]::GetFullPath($fragment)
             })
         if (-not $managedFiles.Count) {
-            $checkRepair = $applyRepair
-            throw "No managed files found in '$sourceRoot'. Check the source. $applyHint"
+            $checkDetail = 'No managed files found. Inspect the source directory and .chezmoiignore rules.'
+            throw "$checkDetail Source: '$sourceRoot'."
         }
         foreach ($target in $managedFiles) {
             $relativePath = [IO.Path]::GetRelativePath($Destination, $target).Replace('\', '/')
@@ -319,17 +311,30 @@ function Invoke-EnvironmentCheck {
         $checkId = 'shell.profile'
         $checkName = 'PowerShell profile'
         $checkRepair = $null
-        if (-not $checkerParameters.ContainsKey('ProfilePath')) {
-            $ProfilePath = Get-HookProfilePath -Destination $Destination -HomeDirectory $HOME
+        # Explicit check targets can be valid even without an alternate Hook 15 fixture.
+        $explicitProfile = $checkerParameters.ContainsKey('ProfilePath')
+        $hookProfilePath = try {
+            Get-HookProfilePath -Destination $Destination -HomeDirectory $HOME
+        } catch {
+            if (-not $explicitProfile) { throw }
+            $null
         }
+        if (-not $explicitProfile) { $ProfilePath = $hookProfilePath }
         try {
-            $profileFile = Resolve-RegularFile -Path $ProfilePath
+            $profileFile = Resolve-ProfileFile -ProfilePath $ProfilePath -Destination $Destination
+        } catch [IO.InvalidDataException] {
+            $checkDetail = "${checkName}: the path overlaps a user-owned overlay. Select a different profile."
+            throw
         } catch {
             $checkDetail = "${checkName}: inspect the conflicting entry and move it aside before applying."
             throw "$checkDetail $_"
         }
         if ($null -eq $profileFile -or
-            (Read-ProfileFile -Path $ProfilePath).Content -cnotmatch (Get-ManagedProfilePattern -Destination $Destination)) {
+            (Read-ProfileFile -Path $profileFile.FullName).Content -cnotmatch (Get-ManagedProfilePattern -Destination $Destination)) {
+            if (-not $hookProfilePath -or [IO.Path]::GetFullPath($ProfilePath) -ne [IO.Path]::GetFullPath($hookProfilePath)) {
+                $checkDetail = 'The managed line is missing. Check the profile path selected for Hook 15.'
+                throw "$checkDetail Profile: '$ProfilePath'."
+            }
             $checkRepair = $applyRepair
             throw "The managed line is missing from PowerShell profile '$ProfilePath'. $applyHint"
         }
@@ -343,10 +348,15 @@ function Invoke-EnvironmentCheck {
         $configPath = Join-Path $Destination '.config/mise/config.toml'
         $checkId = 'shell.path'
         $checkName = 'User Path'
-        $checkRepair = $applyRepair
-        if (-not $checkerParameters.ContainsKey('RegistryPath')) {
-            $RegistryPath = (Get-HookUserPathTarget -Destination $Destination -HomeDirectory $HOME).RegistryPath
+        $checkRepair = $null
+        $explicitRegistry = $checkerParameters.ContainsKey('RegistryPath')
+        $hookPathTarget = try {
+            Get-HookUserPathTarget -Destination $Destination -HomeDirectory $HOME
+        } catch {
+            if (-not $explicitRegistry) { throw }
+            $null
         }
+        if (-not $explicitRegistry) { $RegistryPath = $hookPathTarget.RegistryPath }
         $managedEntries = @(Get-ManagedProfilePathEntry -Go:$Go)
         $userPath = Read-UserPath -RegistryPath $RegistryPath
         Write-MiseUserPathWarning -PathValue $userPath -ShimsDirectory $managedEntries[0] -OnWarning {
@@ -354,6 +364,12 @@ function Invoke-EnvironmentCheck {
         }
         $missingPath = @(Get-MissingUserPathEntry -PathValue $userPath -Entries $managedEntries)
         if ($missingPath.Count) {
+            if (-not $hookPathTarget -or ($RegistryPath.TrimEnd('\') -replace '\\+', '\') -ne
+                ($hookPathTarget.RegistryPath.TrimEnd('\') -replace '\\+', '\')) {
+                $checkDetail = 'Missing directories in the user Path. Check the registry key selected for Hook 15.'
+                throw "$checkDetail HKCU\${RegistryPath}: $($missingPath -join '; ')."
+            }
+            $checkRepair = $applyRepair
             throw "Missing directories in the user Path: $($missingPath -join '; '). $applyHint"
         }
         Write-LogOk -Name 'User Path' -Detail 'Managed directories are present.'
@@ -499,8 +515,8 @@ function Invoke-EnvironmentCheck {
                 $checkDetail = "${checkName}: inspect the conflicting entry and move it aside before applying."
                 throw "$checkDetail $_"
             }
+            $checkRepair = $applyRepair
             if ($null -eq $fragmentFile) {
-                $checkRepair = $applyRepair
                 throw "Missing Windows Terminal fragment '$fragment'. $applyHint"
             }
             Confirm-TerminalFragment -Path $fragment -Family $manifest.Family
@@ -534,6 +550,10 @@ function Invoke-EnvironmentCheck {
         Write-LogPhaseDone
         Write-LogSummary -Message 'All checks passed.' -Counts "$($runtimes.Count + 4) core tools"
     } catch {
+        # Installing tools cannot repair an unreadable inventory or PATH shadowing.
+        if ($checkId -cin 'ecosystem.go', 'ecosystem.uv' -and $_.Exception -is [IO.InvalidDataException]) {
+            $checkRepair = $null
+        }
         if ($jsonFormat -and -not ($checkId -cin 'agents.cli', 'system.packages' -and $checkRecords.Count -and
             $checkRecords[$checkRecords.Count - 1].status -ceq 'error')) {
             $repair = switch ($checkId) {

@@ -119,7 +119,8 @@ Describe 'Windows check report' {
             $fixtureEnvironment = [IO.Directory]::CreateDirectory((Join-Path $fixtureRoot 'dot_config/oh-my-devenv/powershell')).FullName
             $fixtureHome = [IO.Directory]::CreateDirectory((Join-Path $fixtureRoot 'destination')).FullName
             $checker = Join-Path $fixtureWindows 'check.ps1'
-            foreach ($file in 'check.ps1', 'check-report.ps1', 'common.ps1', 'backup.ps1', 'local-overlays.ps1', 'system-packages.ps1') {
+            foreach ($file in 'check.ps1', 'check-report.ps1', 'common.ps1', 'backup.ps1', 'local-overlays.ps1', 'system-packages.ps1',
+                'profile.ps1', 'user-path.ps1', 'desktop.ps1', 'ecosystem.ps1', 'stack-selection.ps1') {
                 [IO.File]::Copy((Join-Path $helpers $file), (Join-Path $fixtureWindows $file))
             }
             [IO.File]::Copy((Join-Path $helpers 'bootstrap-env.ps1'), (Join-Path $fixtureWindows 'bootstrap-env-fixture.ps1'))
@@ -128,11 +129,11 @@ Describe 'Windows check report' {
                 [IO.File]::Copy((Join-Path $source "dot_config/oh-my-devenv/powershell/$file"),
                     (Join-Path $fixtureEnvironment $file))
             }
-            foreach ($file in 'profile.ps1', 'desktop.ps1', 'git-version.ps1',
-                'user-path.ps1', 'mise.ps1', 'check-user-path.ps1', 'ecosystem.ps1', 'completions.ps1') {
+            foreach ($file in 'git-version.ps1', 'mise.ps1', 'check-user-path.ps1', 'completions.ps1') {
                 [IO.File]::WriteAllText((Join-Path $fixtureWindows $file), '')
             }
             [IO.File]::WriteAllText((Join-Path $fixtureEnvironment 'init-cache.ps1'), '')
+            $ecosystemDirectory = [IO.Directory]::CreateDirectory((Join-Path $fixtureManifests 'ecosystem')).FullName
             $packageFixture = @{ Sources = @(@{
                 SourceDetails = @{
                     Name = 'winget'; Type = 'Microsoft.PreIndexed.Package'; Identifier = 'Microsoft.Winget.Source_8wekyb3d8bbwe'
@@ -152,6 +153,7 @@ function Read-LocalOverlay {
         @{ Id = 'bootstrap_env'; Location = '$HOME/bootstrap-data/bootstrap.env'; Match = 'exact'; Platform = 'both'; Sensitivity = 'standard' }
     }
     switch -CaseSensitive ($env:CHECK_FIXTURE_CASE) {
+        'profile-overlay' { @{ Id = 'fixture'; Location = '$HOME/profile.ps1'; Match = 'exact'; Platform = 'windows'; Sensitivity = 'standard' } }
         'warn' { @{ Id = 'fixture'; Location = '$HOME/fixture.env'; Match = 'exact'; Platform = 'windows'; Sensitivity = 'standard' } }
         'glob' { @{ Id = 'fixture'; Location = '$HOME/*.hook'; Match = 'glob'; Platform = 'windows'; Sensitivity = 'standard' } }
         'clean-link' { @{ Id = 'clean'; Location = '$HOME/clean.env'; Match = 'exact'; Platform = 'windows'; Sensitivity = 'standard' } }
@@ -173,6 +175,10 @@ function Get-PathApplication {
     if ($Name -ceq 'chezmoi' -and $env:CHECK_FIXTURE_CASE -ceq 'managed-path' -and $env:PATH -cne 'fixture managed Path') {
         throw 'Chezmoi is available on the managed Path only.'
     }
+    if ($Name -ceq 'fixture-tool.exe') {
+        $directory = if ($env:CHECK_FIXTURE_CASE -like '*-shadow') { 'C:\shadow' } else { 'C:\managed' }
+        return @{ Source = Join-Path $directory $Name }
+    }
     @{ Source = $Name }
 }
 function Assert-EnabledStack {}
@@ -183,20 +189,37 @@ function Get-KnownStack {
     'go'
 }
 function Confirm-GitVersion { 'git version fixture' }
-function Read-ProfileFile { @{ Content = 'fixture profile' } }
+function Read-ProfileFile {
+    if ($env:CHECK_FIXTURE_CASE -ceq 'profile-line') { return @{ Content = '# original' } }
+    @{ Content = 'fixture profile' }
+}
 function Get-ManagedProfilePattern { 'fixture profile' }
 function Confirm-MiseToolchain {}
-function Get-ManagedProfilePathEntry { 'C:\fixture\shims' }
-function Read-UserPath { @{ Value = 'C:\fixture\shims' } }
-function Write-MiseUserPathWarning {}
-function Get-MissingUserPathEntry {}
-function Get-MiseProfileCommand { @{ Name = 'tool.exe'; Version = 'fixture' } }
-function Confirm-EcosystemTool {
-    param($GoManifest, $UvManifest)
-    if ($GoManifest -and $env:CHECK_FIXTURE_CASE -ceq 'go-error') { throw 'Go fixture failure.' }
-    if ($UvManifest -and $env:CHECK_FIXTURE_CASE -ceq 'uv-error') { throw 'uv fixture failure.' }
-    if ($env:CHECK_FIXTURE_CASE -ceq 'tools') { @{ Name = 'selected.exe' } }
+function Get-ManagedProfilePathEntry {
+    if ($env:CHECK_FIXTURE_CASE -ceq 'path-invalid') { return 'relative' }
+    'C:\fixture\shims'
 }
+function Read-UserPath {
+    if ($env:CHECK_FIXTURE_CASE -ceq 'path-type') { throw 'Unsupported user Path value type.' }
+    $value = if ($env:CHECK_FIXTURE_CASE -notlike 'path-*') { 'C:\fixture\shims' }
+    @{ Kind = 'String'; Value = $value }
+}
+function Write-MiseUserPathWarning {}
+function Get-MiseProfileCommand { @{ Name = 'tool.exe'; Version = 'fixture' } }
+function Get-MiseToolExecutable { param($Name) $Name }
+function Get-GoToolBin { 'C:\managed' }
+function Get-GoToolBuildInfo {
+    $version = if ($env:CHECK_FIXTURE_CASE -ceq 'go-error') { 'v0.0.1' } else { 'v1.2.3' }
+    @{ Stdout = "`tpath`texample.invalid/fixture-tool`n`tmod`texample.invalid`t$version`thash" }
+}
+function Get-PythonVersion { '3.13.0' }
+function Get-UvToolEnvironmentProblem {
+    if ($env:CHECK_FIXTURE_CASE -ceq 'uv-error') { 'stale Python environment' }
+}
+function Get-DesktopLocalData { $env:CHECK_FIXTURE_HOME }
+function Get-DesktopFontTarget { @{} }
+function Read-DesktopFontManifest { @{ Family = 'Fixture' } }
+function Confirm-DesktopFont {}
 function Invoke-PowerShellCompletion {}
 function Read-CompletionManifest { @{ Name = 'fixture' } }
 function Confirm-ManagedProfile {
@@ -211,8 +234,17 @@ function Invoke-GlobalMise {
 }
 function Invoke-NativeCommand {
     param($Executable, $Arguments)
+    if ($Executable -ceq 'uv') {
+        if ($Arguments[1] -ceq 'list') { return @{ Stdout = 'fixture-tool v1.2.3' } }
+        return @{ Stdout = 'C:\managed' }
+    }
     if ($Arguments[0] -ceq 'execute-template') { return @{ Stdout = $env:CHECK_FIXTURE_CONFIG } }
     if ($Executable -ceq 'chezmoi' -and 'data' -cin $Arguments) {
+        $state = $Arguments | Where-Object { $_ -clike '--persistent-state=*' }
+        if (-not $state) { throw 'Missing isolated state for data.' }
+        $directory = [IO.Path]::GetDirectoryName($state.Substring('--persistent-state='.Length))
+        if (-not [IO.Directory]::Exists($directory)) { throw 'Missing temporary directory.' }
+        [IO.File]::WriteAllText($env:CHECK_FIXTURE_STATE_LOG, $directory)
         if ($env:CHECK_FIXTURE_CASE -ceq 'unreadable') { throw 'Cannot read saved data.' }
         if ($env:CHECK_FIXTURE_CASE -ceq 'invalid-saved') { return @{ Stdout = '{"desktopBaseline":"false"}' } }
         $saved = @{ desktopBaseline = $false; stacks = @{ fixture = $env:CHECK_FIXTURE_CASE -ceq 'empty-stacks'; go = $false } }
@@ -223,7 +255,7 @@ function Invoke-NativeCommand {
         $override = $Arguments | Where-Object { $_ -clike '--override-data=*' }
         $selection = ConvertFrom-Json -InputObject ($override -creplace '^--override-data=', '')
         if ($selection.stacks.fixture -isnot [bool] -or ($selection.stacks.fixture -ne ($env:CHECK_FIXTURE_CASE -cin 'enabled-stack', 'direct-stack')) -or
-            $selection.desktopBaseline -ne ($env:CHECK_FIXTURE_CASE -cin 'desktop-package', 'desktop-on', 'profile-error', 'direct-desktop')) {
+            $selection.desktopBaseline -ne ($env:CHECK_FIXTURE_CASE -cin 'desktop-package', 'desktop-on', 'profile-error', 'direct-desktop', 'fragment-invalid')) {
             throw 'The managed listing did not reflect the effective selection.'
         }
         if ($env:CHECK_FIXTURE_CASE -ceq 'empty-managed') { return @{ Stdout = '' } }
@@ -242,7 +274,13 @@ function Invoke-NativeCommand {
     }
     if ($Arguments[0] -ceq 'var') { return @{ Stdout = Join-Path $env:CHECK_FIXTURE_HOME '.gitconfig' } }
     if ($Executable -ceq 'winget.exe' -and $Arguments[0] -ceq 'export') {
-        [IO.File]::Copy($env:CHECK_FIXTURE_WINGET_MANIFEST, $Arguments[2])
+        if ($env:CHECK_FIXTURE_CASE -ceq 'fragment-invalid') {
+            $inventory = Get-Content -LiteralPath $env:CHECK_FIXTURE_WINGET_MANIFEST -Raw | ConvertFrom-Json -AsHashtable
+            $inventory.Sources[0].Packages += @{ PackageIdentifier = 'Example.Desktop'; Scope = 'user' }
+            [IO.File]::WriteAllText($Arguments[2], (ConvertTo-Json -InputObject $inventory -Depth 6))
+        } else {
+            [IO.File]::Copy($env:CHECK_FIXTURE_WINGET_MANIFEST, $Arguments[2])
+        }
         [IO.File]::AppendAllText($env:CHECK_FIXTURE_WINGET_LOG, "export`n")
         return @{ ExitCode = 0 }
     }
@@ -273,6 +311,7 @@ function Invoke-NativeCommand {
             $linkDirectory = [IO.Directory]::CreateDirectory((Join-Path $fixtureHome 'links')).FullName
             $folderTarget = [IO.Directory]::CreateDirectory((Join-Path $fixtureRoot 'directory-target')).FullName
             $null = [IO.Directory]::CreateSymbolicLink((Join-Path $linkDirectory 'directory.env'), $folderTarget)
+            $stateLog = Join-Path $fixtureRoot 'data-state.log'
             $exportLog = Join-Path $fixtureRoot 'winget.log'
             $miseVersionProbe = Join-Path $fixtureRoot 'mise-version-probe'
             $pwsh = Join-Path $PSHOME 'pwsh.exe'
@@ -280,9 +319,13 @@ function Invoke-NativeCommand {
             function Invoke-CheckFixture {
                 param([string]$Case, [string]$Format = 'Json', [string[]]$Additional)
                 $path = if ($Case -ceq 'missing') { Join-Path $fixtureRoot 'missing.json' } else { $fixtureConfig }
-                $selection = if ($Case -cin 'desktop-package', 'desktop-on', 'profile-error') { '["","true"]' } else { '["","false"]' }
+                $goRow = if ($Case -ceq 'go-invalid') { 'invalid' } else { 'example.invalid/fixture-tool@v1.2.3' }
+                $uvRow = if ($Case -ceq 'uv-invalid') { 'invalid==' } elseif ($Case -like 'uv-*' -or $Case -ceq 'tools') { 'fixture-tool==1.2.3' }
+                [IO.File]::WriteAllText((Join-Path $ecosystemDirectory 'go-tools.txt'), $goRow)
+                [IO.File]::WriteAllText((Join-Path $ecosystemDirectory 'uv-tools.txt'), [string]$uvRow)
+                $selection = if ($Case -cin 'desktop-package', 'desktop-on', 'profile-error', 'fragment-invalid') { '["","true"]' } else { '["","false"]' }
                 if ($Case -ceq 'enabled-stack') { $selection = '["fixture","false"]' }
-                if ($Case -cin 'go-error', 'tools') { $selection = '["go","false"]' }
+                if ($Case -like 'go-*' -or $Case -ceq 'tools') { $selection = '["go","false"]' }
                 if ($Case -ceq 'invalid-selection') { $selection = '["",false]' }
                 $arguments = @('-NoProfile', '-File', $checker, '-Destination', $fixtureHome)
                 if ($Case -ceq 'direct-stack') { $arguments += @('-EnabledStacks', 'fixture') }
@@ -292,15 +335,22 @@ function Invoke-NativeCommand {
                 if ($Case -cne 'error') {
                     $profileLeaf = switch -CaseSensitive ($Case) {
                         'profile-error' { 'missing.ps1' }
+                        'profile-other' { 'other.ps1' }
                         'profile-conflict' { 'links' }
                         'profile-dangling' { 'dangling.env' }
                         default { 'profile.ps1' }
                     }
-                    $arguments += @('-ProfilePath', (Join-Path $fixtureHome $profileLeaf), '-RegistryPath', 'Fixture')
+                    $key = if ($Case -ceq 'path-other') { 'Other' } else { 'Fixture' }
+                    $arguments += @('-ProfilePath', (Join-Path $fixtureHome $profileLeaf), '-RegistryPath', $key)
                 }
                 if ($Format) { $arguments += @('-Format', $Format) }
                 $arguments += $Additional
+                $hookLeaf = if ($Case -ceq 'profile-error') { 'missing.ps1' } else { 'profile.ps1' }
                 Invoke-NativeCommand -Executable $pwsh -Arguments $arguments -AllowFailure -Environment @{
+                    OH_MY_DEVENV_WINDOWS_PROFILE_PATH = Join-Path $fixtureHome $hookLeaf
+                    OH_MY_DEVENV_WINDOWS_PATH_REGISTRY = 'FIXTURE'
+                    OH_MY_DEVENV_WINDOWS_PATH_STATE = Join-Path $fixtureHome 'state.json'
+                    CHECK_FIXTURE_STATE_LOG = $stateLog
                     CHECK_FIXTURE_CASE = $Case; CHECK_FIXTURE_HOME = $fixtureHome; NO_COLOR = '1'
                     CHECK_FIXTURE_CONFIG = $fixtureConfig; CHECK_FIXTURE_WINGET_MANIFEST = $systemManifest
                     CHECK_FIXTURE_WINGET_LOG = $exportLog
@@ -352,23 +402,28 @@ function Invoke-NativeCommand {
             )
         }
 
-        It 'fails managed.files for <Case>' -ForEach @(
-            @{ Case = 'missing-new'; Pattern = "Missing managed file '.*new file\.txt'\. Run chezmoi apply\." }
-            @{ Case = 'empty-managed'; Pattern = 'No managed files' }
-        ) {
-            $result = Invoke-CheckFixture -Case $Case
+        It 'removes the private data state directory after <_>' -ForEach @('direct-stack', 'unreadable') {
+            [IO.File]::Delete($stateLog)
+            $result = Invoke-CheckFixture -Case $_
             $result.ExitCode | Should -Be 1
-            $result.Stderr | Should -Match $Pattern
+            [IO.Directory]::Exists([IO.File]::ReadAllText($stateLog)) | Should -BeFalse
+        }
+
+        It 'offers apply for a missing managed file' {
+            $result = Invoke-CheckFixture -Case missing-new
+            $result.ExitCode | Should -Be 1
+            $result.Stderr | Should -Match "Missing managed file '.*new file\.txt'\. Run chezmoi apply\."
             $report = Read-CheckReport -Document $result.Stdout -Catalog $catalog -ExitCode 1 -RequiredError managed.files
             ($report.checks | Where-Object status -CEQ error).repair | Should -Match '^chezmoi apply '
         }
 
-        It 'withholds apply for <_>' -ForEach @('listing-failure', 'directory', 'dangling') {
+        It 'withholds apply for <_>' -ForEach @('listing-failure', 'empty-managed', 'directory', 'dangling') {
             $result = Invoke-CheckFixture -Case $_
             $report = Read-CheckReport -Document $result.Stdout -Catalog $catalog -ExitCode $result.ExitCode -RequiredError managed.files
             $finding = $report.checks | Where-Object status -CEQ error
             $finding.repair | Should -Be $null
             $finding.detail | Should -Not -Match '^Missing managed file '
+            if ($_ -ceq 'empty-managed') { $finding.detail | Should -Match 'source.*\.chezmoiignore' }
             $text = Invoke-CheckFixture -Case $_ -Format ''
             $text.ExitCode | Should -Be 1
             ($text.Stdout + $text.Stderr) | Should -Not -Match 'chezmoi apply'
@@ -387,6 +442,36 @@ function Invoke-NativeCommand {
             ($text.Stdout + $text.Stderr) | Should -Not -Match 'chezmoi apply'
         }
 
+        It 'withholds apply for <Case> in both formats' -ForEach @(
+            @{ Case = 'profile-overlay'; Id = 'shell.profile'; Pattern = 'Select a different profile' }
+            @{ Case = 'profile-other'; Id = 'shell.profile'; Pattern = 'managed line is missing' }
+            @{ Case = 'path-other'; Id = 'shell.path'; Pattern = 'Missing directories' }
+            @{ Case = 'path-type'; Id = 'shell.path'; Pattern = 'Unsupported user Path' }
+            @{ Case = 'path-invalid'; Id = 'shell.path'; Pattern = 'fully qualified directory' }
+        ) {
+            $result = Invoke-CheckFixture -Case $Case
+            $report = Read-CheckReport -Document $result.Stdout -Catalog $catalog -ExitCode $result.ExitCode -RequiredError $Id
+            $finding = $report.checks | Where-Object status -CEQ error
+            $finding.repair | Should -Be $null
+            if ($Case -ceq 'profile-overlay') {
+                $finding.detail | Should -Match $Pattern
+                $finding.detail | Should -Not -Match 'move it aside'
+            }
+            $text = Invoke-CheckFixture -Case $Case -Format ''
+            $text.ExitCode | Should -Be 1
+            $text.Stderr | Should -Match $Pattern
+            ($text.Stdout + $text.Stderr) | Should -Not -Match 'chezmoi apply|move it aside'
+        }
+
+        It 'offers apply for a missing entry at the Hook 15 target for <Case>' -ForEach @(
+            @{ Case = 'path-missing'; Id = 'shell.path' }
+            @{ Case = 'profile-line'; Id = 'shell.profile' }
+        ) {
+            $result = Invoke-CheckFixture -Case $Case
+            $report = Read-CheckReport -Document $result.Stdout -Catalog $catalog -ExitCode $result.ExitCode -RequiredError $Id
+            ($report.checks | Where-Object status -CEQ error).repair | Should -Match '^chezmoi apply '
+        }
+
         It 'reports matching repairs in both formats for <Case>' -ForEach @(
             @{ Case = 'desktop-on'; Desktop = 'true'; Stack = 'false' }
             @{ Case = 'enabled-stack'; Desktop = 'false'; Stack = 'true' }
@@ -396,9 +481,15 @@ function Invoke-NativeCommand {
             @{ Case = 'unreadable'; Desktop = 'false'; Stack = 'false' }
             @{ Case = 'invalid-saved'; Desktop = 'false'; Stack = 'false' }
             @{ Case = 'profile-error'; Desktop = 'true'; Stack = 'false' }
+            @{ Case = 'fragment-invalid'; Desktop = 'true'; Stack = 'false' }
         ) {
-            $id = if ($Case -ceq 'profile-error') { 'shell.profile' } else { 'managed.files' }
+            $id = switch ($Case) {
+                'profile-error' { 'shell.profile' }
+                'fragment-invalid' { 'desktop.assets' }
+                default { 'managed.files' }
+            }
             $result = Invoke-CheckFixture -Case $Case
+            if ($Case -ceq 'fragment-invalid') { $result.Stderr | Should -Match 'Invalid JSON in Windows Terminal fragment' }
             $report = Read-CheckReport -Document $result.Stdout -Catalog $catalog -ExitCode $result.ExitCode -RequiredError $id
             $finding = $report.checks | Where-Object status -CEQ error
             $expected = '{"desktopBaseline":' + $Desktop + ',"stacks":{"fixture":' + $Stack + ',"go":false}}'
@@ -431,6 +522,21 @@ function Invoke-NativeCommand {
             $result = Invoke-CheckFixture -Case "$_-error"
             $report = Read-CheckReport -Document $result.Stdout -Catalog $catalog -ExitCode $result.ExitCode -RequiredError "ecosystem.$_"
             ($report.checks | Where-Object status -CEQ error).repair | Should -Match "install-$_-tools\.ps1"
+        }
+
+        It 'withholds installer repairs for <Case>' -ForEach @(
+            @{ Case = 'go-shadow'; Id = 'ecosystem.go'; Pattern = 'is shadowed' }
+            @{ Case = 'uv-shadow'; Id = 'ecosystem.uv'; Pattern = 'is shadowed' }
+            @{ Case = 'go-invalid'; Id = 'ecosystem.go'; Pattern = 'must pin an exact module version' }
+            @{ Case = 'uv-invalid'; Id = 'ecosystem.uv'; Pattern = 'Invalid uv tool entry' }
+        ) {
+            $result = Invoke-CheckFixture -Case $Case
+            $report = Read-CheckReport -Document $result.Stdout -Catalog $catalog -ExitCode $result.ExitCode -RequiredError $Id
+            ($report.checks | Where-Object status -CEQ error).repair | Should -Be $null
+            $text = Invoke-CheckFixture -Case $Case -Format ''
+            $text.ExitCode | Should -Be 1
+            $text.Stderr | Should -Match $Pattern
+            ($text.Stdout + $text.Stderr) | Should -Not -Match 'install-(go|uv)-tools\.ps1|DOTFILES_FORCE_REINSTALL'
         }
 
         It 'reports a missing managed file before resolving profile and registry inputs' {

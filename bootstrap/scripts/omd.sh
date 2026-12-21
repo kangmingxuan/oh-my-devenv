@@ -511,6 +511,9 @@ run_restore() {
     load_backup_state_home || exit 1
     oh_my_devenv_first_run_backup_root
   )" || exit 1
+  if [[ "$backup_root" != /* || "/$backup_root/" == */../* ]]; then
+    fail "Unsupported XDG_STATE_HOME for backup root '$backup_root'. Use an absolute path without '..' segments."
+  fi
   local unsafe_parent
   if unsafe_parent="$(local_overlay_first_unsafe_parent "$backup_root")"; then
     fail "Unsafe backup directory '$unsafe_parent'. Move it aside before retrying."

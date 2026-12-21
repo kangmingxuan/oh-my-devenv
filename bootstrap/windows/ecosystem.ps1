@@ -161,7 +161,7 @@ function Confirm-ToolBinary {
     $application = Get-PathApplication -Name $binary
     $expected = [IO.Path]::GetFullPath((Join-Path $Directory $binary))
     if ((ConvertTo-PathKey -Path $application.Source) -cne (ConvertTo-PathKey -Path $expected)) {
-        throw "$binary is shadowed. PATH selects '$($application.Source)'. Expected '$expected'."
+        throw [IO.InvalidDataException]::new("$binary is shadowed. PATH selects '$($application.Source)'. Expected '$expected'.")
     }
     $expected
 }
@@ -173,8 +173,12 @@ function Confirm-EcosystemTool {
         [Parameter(Mandatory)][AllowEmptyCollection()][string[]]$EnabledStacks
     )
 
-    $goTools = @(if ($GoManifest) { Read-GoToolManifest -Path $GoManifest })
-    $uvTools = @(if ($UvManifest) { Read-UvToolManifest -Path $UvManifest -EnabledStacks $EnabledStacks })
+    try {
+        $goTools = @(if ($GoManifest) { Read-GoToolManifest -Path $GoManifest })
+        $uvTools = @(if ($UvManifest) { Read-UvToolManifest -Path $UvManifest -EnabledStacks $EnabledStacks })
+    } catch {
+        throw [IO.InvalidDataException]::new($_.Exception.Message, $_.Exception)
+    }
     if ($GoManifest) {
         $go = Get-MiseToolExecutable -Name go
         $goBin = Get-GoToolBin -GoExecutable $go

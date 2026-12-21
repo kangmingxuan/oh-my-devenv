@@ -472,23 +472,31 @@ class ChezmoiStub {
             Assert-FixtureUninstallFinished
         }
 
-        It 'rejects a junctioned destination before touching a direct child' {
+        It 'rejects a junction <_> the destination before touching a direct child' -ForEach @('at', 'above') {
             $target = Join-Path $localData 'outside'
-            [IO.Directory]::Move($destination, $target)
-            $file = Join-Path $target '.gitconfig'
+            $link = $destination
+            $homePath = $target
+            if ($_ -ceq 'above') {
+                [void][IO.Directory]::CreateDirectory($target)
+                $link = Join-Path $localData 'alias'
+                $homePath = Join-Path $target 'home'
+                $arguments[[array]::IndexOf($arguments, '-Destination') + 1] = Join-Path $link 'home'
+            }
+            [IO.Directory]::Move($destination, $homePath)
+            $file = Join-Path $homePath '.gitconfig'
             [IO.File]::WriteAllText($file, '# outside')
-            $null = New-Item -ItemType Junction -Path $destination -Target $target
+            $null = New-Item -ItemType Junction -Path $link -Target $target
             try {
                 foreach ($apply in @($false, $true)) {
                     $invocation = $command + $arguments
                     if ($apply) { $invocation += '-Apply' }
                     $result = Invoke-NativeCommand @options -Arguments $invocation -AllowFailure
                     $result.ExitCode | Should -Be 1
-                    $result.Stderr | Should -Match ('reparse point ' + [regex]::Escape("'$destination'"))
+                    $result.Stderr | Should -Match ('reparse point ' + [regex]::Escape("'$link'"))
                     [IO.File]::ReadAllText($file) | Should -BeExactly '# outside'
                     (Join-Path $localData 'backups') | Should -Not -Exist
                 }
-            } finally { [IO.Directory]::Delete($destination) }
+            } finally { [IO.Directory]::Delete($link) }
         }
 
         It 'rechecks a parent redirected after verified backup' {

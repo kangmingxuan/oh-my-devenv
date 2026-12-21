@@ -864,6 +864,12 @@ STUB
   [[ -f "$launcher" ]] || fail_test 'preview removed omd'
 
   omd_hook_state="$omd_home/state from scriptEnv"
+  for unsafe_state in relative "$omd_home/state/../backup"; do
+    cp "$omd_config" "$omd_fixture/unsafe-state.toml"
+    printf '\n[scriptEnv]\nXDG_STATE_HOME = "%s"\n' "$unsafe_state" >>"$omd_fixture/unsafe-state.toml"
+    omd_expect 1 --config "$omd_fixture/unsafe-state.toml" restore
+    assert_file_contains "$omd_fixture/stderr" "Use an absolute path without '..' segments."
+  done
   omd_alternate_state="$omd_fixture/alternate state from scriptEnv"
   printf '\n[scriptEnv]\nXDG_STATE_HOME = "%s"\n' "$omd_alternate_state" >>"$alternate"
   omd_expect 0 --config "$alternate" where

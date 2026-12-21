@@ -72,10 +72,12 @@ function Assert-UninstallParent {
             $parents.Push($parent)
         }
     }
-    $parents.Push($Root)
+    for ($current = $Root; $current; $current = [IO.Path]::GetDirectoryName($current)) {
+        $parents.Push($current)
+    }
     foreach ($parent in $parents) {
         $attributes = Get-FileAttribute -Path $parent
-        if ($AllowMissingParent -and $null -eq $attributes -and $parent -ne $Root) { return }
+        if ($AllowMissingParent -and $null -eq $attributes -and $parent.Length -gt $Root.Length) { return }
         if ($attributes -band [IO.FileAttributes]::ReparsePoint) {
             if (-not $Path) { throw "Destination is a reparse point '$parent'. Restore a non-linked directory." }
             throw "Refusing to remove '$Path' through reparse point '$parent'. Restore a non-linked directory."

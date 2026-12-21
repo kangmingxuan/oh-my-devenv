@@ -543,7 +543,8 @@ Describe 'First-run backup' {
             if ($Path -eq $placeholderDir) {
                 return [IO.FileAttributes]::Directory -bor [IO.FileAttributes]::ReparsePoint
             }
-            [IO.File]::GetAttributes($Path)
+            try { [IO.File]::GetAttributes($Path) }
+            catch [IO.FileNotFoundException], [IO.DirectoryNotFoundException] { $null }
         }
 
         $resolved = Resolve-ProfileFile -ProfilePath $placeholderFile -Destination $TestDrive
@@ -1823,7 +1824,7 @@ Describe 'Windows profile and backup boundaries' -Skip:(-not $IsWindows) {
 
     It 'protects an overlay before creation, through a junction, and through a profile link' {
         $slot = Join-Path $homeRoot 'overlays/private.ps1'
-        Mock Read-LocalOverlay { @{ Location = '$HOME/overlays/private.ps1'; Match = 'exact' } }
+        Mock Read-LocalOverlay { @{ Location = '$HOME/overlays/private.ps1'; Match = 'exact'; Platform = 'windows' } }
         $settings.ProfilePath = $slot
         { Add-ManagedProfileLine @settings } | Should -Throw '*user-owned overlay*'
         (Join-Path $homeRoot 'overlays') | Should -Not -Exist
@@ -1846,6 +1847,29 @@ Describe 'Windows profile and backup boundaries' -Skip:(-not $IsWindows) {
             [IO.File]::Delete($profileFile)
             [IO.Directory]::Delete($alias)
         }
+    }
+
+    It 'rejects a profile targeted by a user-owned overlay symlink' {
+        Mock Read-LocalOverlay { @{ Location = '$HOME/overlays/profile.local.ps1'; Match = 'exact'; Platform = 'windows' } }
+        $directory = [IO.Directory]::CreateDirectory((Join-Path $homeRoot 'overlays')).FullName
+        $slot = Join-Path $directory 'profile.local.ps1'
+        [IO.File]::WriteAllText($profileFile, '# original')
+        $null = [IO.File]::CreateSymbolicLink($slot, $profileFile)
+        try {
+            { Add-ManagedProfileLine @settings } | Should -Throw '*user-owned overlay*'
+            [IO.File]::ReadAllText($profileFile) | Should -BeExactly '# original'
+            $root | Should -Not -Exist
+        } finally { [IO.File]::Delete($slot) }
+    }
+
+    It 'returns the canonical profile path through a Documents junction' {
+        [IO.File]::WriteAllText($profileFile, '# original')
+        $alias = Join-Path $homeRoot 'Documents'
+        $null = New-Item -ItemType Junction -Path $alias -Target $documents
+        try {
+            $resolved = Resolve-ProfileFile -ProfilePath (Join-Path $alias 'profile.ps1') -Destination $homeRoot
+            $resolved.FullName | Should -Be $profileFile
+        } finally { [IO.Directory]::Delete($alias) }
     }
 
     It 'does not publish or retain a partial profile backup' {
