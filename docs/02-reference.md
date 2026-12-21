@@ -35,7 +35,7 @@ hooks run on first apply and when their rendered contents change. The contents
 include hashes of the manifests, installers, and shared code each hook uses.
 
 | Hook | Purpose | Unix cadence | Native Windows cadence |
-|------|---------|--------------|------------------------|
+| --- | --- | --- | --- |
 | 00 | Check the Unix configuration root or the Windows environment and print the startup banner with the platform and, when available and space permits, the source revision. Suppress the banner with `NO_LOGO=1`. | Every apply, before writes | Every apply, before writes |
 | 10 | Back up pre-existing managed files and ensure bootstrap prerequisites. | Once, before writes | Once, before writes |
 | 15 | Reconcile the PowerShell profile and user `Path`. | — | Every apply |
@@ -82,7 +82,7 @@ Each layer is driven by a manifest. The lists below name the tools; the manifest
 is the source of truth for exact packages and pinned versions.
 
 | Layer | Installed by | Manifest | Includes |
-|-------|--------------|----------|----------|
+| --- | --- | --- | --- |
 | System packages | `apt` (Debian / Ubuntu) | [`bootstrap/manifests/system/apt-packages.txt`](../bootstrap/manifests/system/apt-packages.txt) | git, curl, wget, zsh, tmux, jq, ripgrep, fzf, zoxide, gh, nano, direnv, fd-find, bat, tree, zip, unzip, shellcheck, shfmt, build-essential, pkg-config |
 | System packages | Homebrew (macOS) | [`bootstrap/manifests/system/Brewfile`](../bootstrap/manifests/system/Brewfile) | CLI tools including gh and zoxide, plus yq, gnupg, and pinentry-mac |
 | System packages | `pacman` (Arch families) | [`bootstrap/manifests/system/pacman-packages.txt`](../bootstrap/manifests/system/pacman-packages.txt) | CLI tools including github-cli, zoxide, and nano; Arch names include base-devel, pkgconf, and fd |
@@ -378,7 +378,7 @@ For a one-off setting not persisted in `bootstrap.env`, export it before
 ### Configuration root
 
 | Variable | Default | Effect |
-|----------|---------|--------|
+| --- | --- | --- |
 | `XDG_CONFIG_HOME` | `$HOME/.config` | Fixed root for managed configuration and the local overlays under it. Leave it unset or set it to exactly `$HOME/.config`. Apply, direct bootstrap installers, `check.sh`, and `uninstall.sh` reject all other values, including empty and relative values. Managed shells warn once and use `$HOME/.config`. Local env files must not change it. |
 | `XDG_DATA_HOME` | `$HOME/.local/share` | Absolute root for generated Bash and Zsh completion assets, the default mise data directory, and other user data. Export it before starting the shell or running `chezmoi`; local env files must not change it. Relative values are ignored with a warning. |
 
@@ -460,7 +460,7 @@ labels. `TERM=dumb` and the PowerShell `$PSStyle.OutputRendering = 'PlainText'`
 setting use plain mode on terminal streams as well.
 
 | Variable | Effect |
-|----------|--------|
+| --- | --- |
 | `NO_LOGO=1` | Hide the startup banner (and skip the banner Git lookup). |
 | `NO_COLOR` (non-empty) | Use plain labels and show the banner without color. |
 | `CI` (non-empty) | Use plain labels and hide the banner. |
@@ -480,7 +480,7 @@ The inventory lists which keys apply to Unix and Windows. Bootstrap supports
 native tool settings such as `GOPROXY` and `UV_INDEX_URL` and these asset URLs.
 
 | Variable | Default | Effect |
-|----------|---------|--------|
+| --- | --- | --- |
 | `DOTFILES_MISE_INSTALL_URL` | `https://mise.run` | Linux mise installer URL. |
 | `DOTFILES_GITHUB_BASE_URL` | `https://github.com` | Base for new Oh My Zsh core and plugin clones and Maple Mono release downloads. The mirror must serve the original GitHub paths under this base. |
 | `DOTFILES_OH_MY_ZSH_GIT_URL` | Oh My Zsh core URL under the GitHub base | Exact core clone URL. It takes precedence over the GitHub base. |
@@ -496,19 +496,19 @@ ignore inherited `ZSH` and `ZSH_CUSTOM` values.
 ### Pinned artifact downloads
 
 | Variable | Default | Effect |
-|----------|---------|--------|
+| --- | --- | --- |
 | `DOTFILES_MAPLE_MONO_URL` | release URL derived from the font manifest and GitHub base | Exact archive URL on supported Linux and Windows desktops. It takes precedence over the GitHub base. The SHA-256 digest must match the manifest. |
 
 ### Tool installation
 
 | Variable | Default | Effect |
-|----------|---------|--------|
+| --- | --- | --- |
 | `DOTFILES_FORCE_REINSTALL=1` | off | Skip the uv tool checks and rebuild the installed uv tools. |
 
 ### mise
 
 | Variable | Default | Effect |
-|----------|---------|--------|
+| --- | --- | --- |
 | `MISE_DATA_DIR` | `$XDG_DATA_HOME/mise` | mise's data root. Its `shims` subdirectory is the default shim directory. |
 | `MISE_SHIMS_DIR` | `$MISE_DATA_DIR/shims` | mise's shim directory. On Unix, the managed shells and bootstrap hooks put it on `PATH`. |
 
