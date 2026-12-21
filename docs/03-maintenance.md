@@ -100,9 +100,8 @@ and config for the update and each recovery command. For nondefault paths, pass
 After the pull, a changed config template can produce a warning. If apply
 succeeds, check the release notes for settings that need a manual update.
 If a required boolean is missing or invalid, apply stops before hooks or
-managed writes. The guard also stops `chezmoi managed`. Upgrades from v0.8.0
-or earlier can need the agent stack choice. Upgrades from v0.6.0 or earlier
-can also need toolchain choices.
+managed writes. The guard also stops `chezmoi managed`. See
+[`CHANGELOG.md`](../CHANGELOG.md) for release-specific upgrade notes.
 
 1. Run `chezmoi edit-config`. Set the reported key to the boolean `true` or
    `false`. In TOML, put `desktopBaseline` under `[data]` and the stack
@@ -134,10 +133,18 @@ maintainer and testers can use `main` as the edge branch. Prefer:
 - A note in the merge request description when a change is expected to be
   user-visible.
 
-Milestones cut annotated git tags (`v0.<M>.0`). After a milestone's final MR
-merges, the maintainer pushes the tag manually to keep tagging a deliberate act.
-Tag messages follow the `v<version> — <milestone-name>` convention. After
-pushing the annotated tag, advance `stable` to its commit:
+Releases use annotated tags (`v<version>`). Follow the
+[1.x compatibility and version bump rules](design/01-release-and-versioning.en.md#1x-compatibility-and-version-bumps).
+After the release checks pass, the maintainer creates and pushes the tag
+manually. Replace `<candidate-sha>` with the verified candidate commit SHA and
+`<version>` with the release version:
+
+```bash
+git tag -a v<version> <candidate-sha> -m "Release v<version>"
+git push origin v<version>
+```
+
+After pushing the annotated tag, advance `stable` to its commit:
 
 ```bash
 git push origin 'v<version>^{commit}:refs/heads/stable'

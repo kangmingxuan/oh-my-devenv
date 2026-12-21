@@ -269,8 +269,7 @@ mise configuration. The final check runs on every apply. The
 releases or `main` for edge changes. See [the command reference](docs/02-reference.md#day-to-day-commands)
 and [CHANGELOG.md](CHANGELOG.md) for upgrade notes.
 
-Updating an installation from before 0.3.0? Follow the
-[0.3.0 migration steps](CHANGELOG.md#030---2026-11-23) before `chezmoi update`.
+Before updating across a major release, review [CHANGELOG.md](CHANGELOG.md).
 
 ## Scope
 

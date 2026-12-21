@@ -176,10 +176,6 @@ is present. Hook 55 provides native completions for Codex with the agent stack
 enabled and for GitHub CLI as a core tool.
 See the [agent CLI manifest](../bootstrap/manifests/ecosystem/agent-clis.txt).
 
-When upgrading from v0.8.0 or earlier to v0.9.0 or later, save the new
-stack choice as described in the
-[upgrade steps](03-maintenance.md#release--rollout).
-
 In a new terminal, start each installed coding agent and follow its sign-in
 prompts. If `herdr-core` is installed, run `herdr-core --skill` for the guide
 to starting and coordinating agents. If `herdr-app` is installed, open

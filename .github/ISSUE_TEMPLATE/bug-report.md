@@ -13,6 +13,7 @@ labels: bug
 
 - OS and architecture:
 - `chezmoi --version`:
+- Baseline version and revision (`omd where`):
 - Reproduces on a clean machine or only an existing machine:
 
 ## Reproduction
