@@ -21,10 +21,13 @@ versioning and release policy lives in
 
 ### Fixed
 
-- Unix uninstall writes private `0600` archives. It stops before removal if
-  the backup base or a parent at or below `$HOME` is linked. Restore a real
-  directory before retrying. If the timestamp is occupied, retry later.
-  Check permissions on earlier archives separately.
+- Unix uninstall writes private `0600` archives inside a `0700` timestamp
+  directory. When creating a backup, it rejects relative `XDG_STATE_HOME`
+  paths and paths with a `..` component, and stops before removal if the
+  backup base or a parent at or below `$HOME` is linked. Use an absolute
+  `XDG_STATE_HOME` without `..` segments and restore a real directory before
+  retrying. If the timestamp is occupied, retry later. Check permissions on
+  earlier archives separately.
 - Unix and Windows hook 10 publish first-run snapshots only after all copies
   succeed. New snapshot directories grant access only to the owner with
   mode `0700` on Unix or a protected current-user ACL on Windows.

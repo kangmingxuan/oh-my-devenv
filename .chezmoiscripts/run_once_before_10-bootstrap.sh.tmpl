@@ -23,7 +23,7 @@ log_phase "Bootstrap: ensuring prerequisites..."
 # absolute path beneath a timestamped backup directory before the first apply
 # overwrites it. The listing runs the same chezmoi binary as this apply, with
 # its own persistent state so it does not wait on the state the apply holds.
-backup_existing_managed_configs() (
+backup_existing_managed_configs() {
   local listing_state=""
   local main_paths=""
   local existing_path=""
@@ -58,11 +58,15 @@ backup_existing_managed_configs() (
       umask 077
       # Reserve this timestamp while copying. Restore ignores staging names.
       staging="$backup_root/.staging-${backup_dir##*/}"
-      if [[ -e "$backup_dir" || -L "$backup_dir" ]] || ! mkdir "$staging"; then
+      if [[ -e "$backup_dir" || -L "$backup_dir" ]] || ! mkdir -m 0700 "$staging"; then
         log_error "Cannot reserve snapshot '$backup_dir'. Check permissions or retry at a new timestamp."
         return 1
       fi
       trap 'rm -rf -- "$staging"' EXIT
+      if ! chmod 0700 "$staging"; then
+        log_error "Cannot set private permissions on '$staging'."
+        return 1
+      fi
       log_warn "Found pre-existing managed config files. Backing them up before chezmoi overwrites them..."
     fi
 
@@ -84,9 +88,9 @@ backup_existing_managed_configs() (
   else
     log_skip "No pre-existing managed config files detected."
   fi
-)
+}
 
-backup_existing_managed_configs
+(backup_existing_managed_configs)
 
 {{ if eq $packageManager "pacman" -}}
 if ! command -v curl >/dev/null 2>&1 || ! command -v git >/dev/null 2>&1; then
