@@ -44,6 +44,34 @@ smoke_phase "Testing the Unix omd launcher and dispatcher..."
         cmp "$check_json" "$check_root/$data_case.json"
       fi
     done
+    managed_target="$check_root/home/.fixture-last"
+    mv "$managed_target" "$managed_target.saved"
+    for kind in missing symlink dangling directory; do
+      case "$kind" in
+        symlink) ln -s "$managed_target.saved" "$managed_target" ;;
+        dangling) ln -s "$managed_target.absent" "$managed_target" ;;
+        directory) mkdir "$managed_target" ;;
+      esac
+      result=0
+      run_check_fixture "$darwin_chezmoi_data" "${check_args[@]}" >"$check_json" 2>"$check_stderr" || result=$?
+      if [[ "$result" != 1 ]] || ! validate_check_fixture_rows; then
+        fail_test "$entry missed $kind managed file or returned invalid JSON"
+      fi
+      assert_file_contains "$check_root/check.tsv" $'managed.files\tmanaged\tbaseline\terror\t'
+      if [[ "$kind" == missing ]]; then
+        managed_diagnostic="Missing managed file '.fixture-last'. Run chezmoi apply."
+      else
+        managed_diagnostic="Managed file '.fixture-last' is not a regular file. Move any conflicting entry aside before applying."
+      fi
+      assert_file_contains "$check_json" "$managed_diagnostic"
+      assert_file_contains "$check_stderr" "$managed_diagnostic"
+      assert_file_contains "$check_json" ' apply --source='
+      case "$kind" in
+        symlink | dangling) rm "$managed_target" ;;
+        directory) rmdir "$managed_target" ;;
+      esac
+    done
+    mv "$managed_target.saved" "$managed_target"
   done
   for kind in invalid linked; do
     if [[ "$kind" == invalid ]]; then

@@ -377,6 +377,74 @@ check_path() {
   fi
 }
 
+list_managed_files() (
+  local known stack selected stack_json='' override_json listing_state target
+  local -a args listing_cmd targets=()
+  known="$(read_known_stacks)" || return 1
+  while IFS= read -r stack; do
+    [[ -n "$stack" ]] || continue
+    selected=false
+    if [[ " $enabled_stacks " == *" $stack "* ]]; then selected=true; fi
+    stack_json+="${stack_json:+,}\"$stack\":$selected"
+  done <<<"$known"
+  override_json="{\"desktopBaseline\":$desktop_baseline,\"stacks\":{$stack_json}}"
+
+  # Hook 60 runs while apply holds the normal state lock.
+  listing_state="$(mktemp -d)" || return 1
+  trap 'rm -rf -- "$listing_state"' EXIT
+  args=(--source="$repo_root" --destination="$HOME" --override-data="$override_json")
+  if [[ -n "$config_file" ]]; then args+=(--config="$config_file"); fi
+  listing_cmd=("$chezmoi_bin" "${args[@]}" --persistent-state="$listing_state/chezmoistate.boltdb")
+  "${listing_cmd[@]}" managed --include=files --path-style=absolute --format= \
+    >"$listing_state/paths" || return 1
+  while IFS= read -r target; do
+    [[ -n "$target" ]] || continue
+    targets+=("$target")
+  done <"$listing_state/paths"
+  [[ ${targets[0]+set} ]] || return 0
+
+  # managed includes targets rendered empty for removal. The target state
+  # omits those entries but retains intentional empty files. Emit names only.
+  # shellcheck disable=SC2016
+  "${listing_cmd[@]}" dump --include=files --format=json "${targets[@]}" \
+    | "$chezmoi_bin" "${args[@]}" --persistent-state="$listing_state/parser.boltdb" execute-template --with-stdin \
+      '{{ range $path, $_ := mustFromJson .chezmoi.stdin }}{{ printf "%s\n" $path }}{{ end }}'
+)
+
+check_managed_files() {
+  local listing relative target problem='' repair=''
+  if ! listing="$(capture_probe list_managed_files)"; then
+    problem='Could not list managed files. Check the source and configuration.'
+  elif [[ -z "$listing" ]]; then
+    problem='No managed files found. Check the source and configuration.'
+    repair="$apply_repair"
+    record_repair "$apply_repair"
+  fi
+  if [[ -n "$problem" ]]; then
+    log_error "$problem" "$listing"
+    report_check managed.files error "$problem" "$repair"
+    errors=$((errors + 1))
+    return 0
+  fi
+  while IFS= read -r relative; do
+    target="$HOME/$relative"
+    if [[ -f "$target" && ! -L "$target" ]]; then
+      log_ok "$relative"
+      report_check managed.files ok "Managed file $relative: verified."
+    else
+      if [[ ! -e "$target" && ! -L "$target" ]]; then
+        problem="Missing managed file '$relative'. Run chezmoi apply."
+      else
+        problem="Managed file '$relative' is not a regular file. Move any conflicting entry aside before applying."
+      fi
+      log_error "$problem"
+      report_check managed.files error "$problem" "$apply_repair"
+      record_repair "$apply_repair"
+      errors=$((errors + 1))
+    fi
+  done <<<"$listing"
+}
+
 # Every package declared in an apt manifest must be installed according to dpkg.
 check_apt_packages() {
   local manifest="$1"
@@ -771,7 +839,8 @@ else
   report_result system.packages "$before" 'System package manager'
 fi
 
-# Runtimes and binary-distributed tools
+# Managed files and launcher
+check_managed_files 3>&-
 before="$errors"
 omd_path="$HOME/.local/bin/omd"
 if [[ ! -f "$omd_path" || -L "$omd_path" || ! -x "$omd_path" ]]; then

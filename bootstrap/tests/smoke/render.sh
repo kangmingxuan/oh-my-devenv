@@ -1973,6 +1973,7 @@ check_records=()
 check_catalog="$(read_check_catalog "${0%/*}/../manifests/checks.tsv")"
 if [[ -f "$HOME/uninstalled" ]]; then
   report_check system.version error 'Unrelated failure.'
+  if [[ "$CI_PROBE_BAD_REPORT" != missing-files-error ]]; then report_check managed.files error 'Missing managed file.'; fi
   if [[ "$CI_PROBE_BAD_REPORT" != wrong-id ]]; then report_check managed.omd error 'Missing launcher.'; fi
   if [[ "$CI_PROBE_BAD_REPORT" == wrong-status ]]; then
     report_check runtime.mise warn 'mise toolchain: missing config.'
@@ -1986,7 +1987,7 @@ if [[ -f "$HOME/uninstalled" ]]; then
   if [[ "$CI_PROBE_BAD_REPORT" == wrong-exit ]]; then exit 0; fi
   exit 1
 fi
-for id in config.selection system.packages managed.omd shell.assets shell.completions ecosystem.go ecosystem.uv; do
+for id in config.selection system.packages managed.files managed.omd shell.assets shell.completions ecosystem.go ecosystem.uv; do
   if [[ "${CI_PROBE_BAD_REPORT:-}" != "$id" ]]; then report_check "$id" ok 'Synthetic required check.'; fi
 done
 if [[ "${CI_PROBE_BAD_REPORT:-}" == skipped-required ]]; then report_check ecosystem.uv skip 'Synthetic skipped probe.'; fi
@@ -2086,7 +2087,7 @@ recovery_summary pass
 assert_file_contains "$ci_probe/summary-pass" '| fixture | pass | pass | pass | pass | pass | pass | pass |'
 expect_failure "$ci_probe/summary.err" recovery_summary ''
 assert_file_contains "$ci_probe/summary-" '| missing |'
-for invalid in wrong-id wrong-status wrong-subject empty wrong-exit writes new-directory edits-unmanaged corrupt; do
+for invalid in wrong-id missing-files-error wrong-status wrong-subject empty wrong-exit writes new-directory edits-unmanaged corrupt; do
   expect_failure "$ci_probe/$invalid.err" run_ci_recovery_probe "$invalid"
   case "$invalid" in
     writes | new-directory | edits-unmanaged)
@@ -2153,7 +2154,7 @@ expect_failure "$ci_probe/missing-ui.err" run_ci_agent_probe missing-ui true "$c
 assert_file_contains "$ci_probe/missing-ui.err" 'The standalone check did not confirm fixture-ui.'
 expect_failure "$ci_probe/missing-core.err" run_ci_agent_probe missing-core false "$ci_probe/agents-false.log" core
 assert_file_contains "$ci_probe/missing-core.err" 'The standalone check did not confirm fixture-core.'
-for bad_report in invalid exit managed.omd ecosystem.go ecosystem.uv skipped-required missing-mise-current duplicate-mise \
+for bad_report in invalid exit managed.files managed.omd ecosystem.go ecosystem.uv skipped-required missing-mise-current duplicate-mise \
   missing-git missing-ghostty duplicate-version schema-1.0 schema-1e0 schema-0.99999999999999999; do
   expect_failure "$ci_probe/$bad_report.err" run_ci_desktop_probe "$bad_report" "$desktop_hook_log" false "$bad_report"
 done

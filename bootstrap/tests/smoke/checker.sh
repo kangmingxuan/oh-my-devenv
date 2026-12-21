@@ -82,6 +82,14 @@ cp "$repo_root/.chezmoitemplates/system-package-manager" \
   "$repo_root/.chezmoitemplates/desktop-platform-supported" \
   "$repo_root"/.chezmoitemplates/{stack-enabled,enabled-stacks,known-stacks,stack-inventory} "$check_root/.chezmoitemplates/"
 write_checker_config true true
+# Only the synthetic files and the apply hook belong to this source.
+printf '%s\n' '*' '!.fixture*' '!.chezmoiscripts' '!.chezmoiscripts/**' >"$check_root/.chezmoiignore"
+printf 'fixture\n' >"$check_root/dot_fixture first"
+printf '.fixture first\n' >"$check_root/symlink_dot_fixture-link"
+ln -s '.fixture first' "$check_root/home/.fixture-link"
+touch "$check_root/empty_dot_fixture-last"
+printf '{{ if .desktopBaseline }}desktop{{ end }}' >"$check_root/dot_fixture-desktop.tmpl"
+touch "$check_root/home/.fixture first" "$check_root/home/.fixture-last" "$check_root/home/.fixture-desktop"
 printf '# fixture\n' >"$check_root/home/.config/mise/config.toml"
 printf '# fixture\n' >"$check_root/home/.config/ghostty/config.ghostty"
 printf '%s\n' "$MAPLE_MONO_POSTSCRIPT_NAMES" | tr ' ' '\n' >"$check_root/font-faces"
@@ -110,6 +118,30 @@ case "$name" in
       printf 'chezmoi version fixture,\n'
     elif [[ "${FAIL_CHECK:-}" == repair-path && "${1:-}" == init ]]; then
       [[ "$#" == 3 && "$2" == "--source=$CHECK_ROOT" && "$3" == "--config=$CHECK_ROOT/missing config.toml" ]]
+    elif [[ " $* " == *' --persistent-state='* ]]; then
+      for arg in "$@"; do
+        case "$arg" in
+          --persistent-state=*) state="${arg#*=}" ;;
+          --override-data=*) override="${arg#*=}" ;;
+        esac
+      done
+      if [[ " $* " == *' managed '* ]]; then
+        [[ "$state" == */chezmoistate.boltdb && -d "${state%/*}" ]]
+        printf '%s\n' "$@" >"$CHECK_ROOT/listing-args"
+        printf '%s\n' "${state%/*}" >"$CHECK_ROOT/listing-state"
+        printf '%s\n' "$override" >"$CHECK_ROOT/selection.json"
+        case "${FAIL_CHECK:-}" in
+          managed-empty) exit 0 ;;
+          managed-failure) printf '%s\n' "$HOME/.fixture-last"; exit 17 ;;
+        esac
+      elif [[ " $* " == *' dump '* ]]; then
+        [[ " $* " == *' --include=files '* ]] || exit 19
+        if [[ "${FAIL_CHECK:-}" == managed-render ]]; then
+          printf '{}\n'
+          exit 18
+        fi
+      fi
+      exec "$REAL_CHEZMOI" "$@"
     else
       exec "$REAL_CHEZMOI" --override-data "{\"chezmoi\":$CHECK_PLATFORM_DATA}" "$@"
     fi
@@ -482,6 +514,50 @@ done
 cut -f1,4,5 "$check_root/check.tsv" >"$check_root/check-subjects.tsv"
 assert_file_contains "$check_root/check-subjects.tsv" $'overlay.audit\tskip\t'
 assert_file_contains "$check_root/check-subjects.tsv" $'agents.cli\tok\tAgent CLI fixture-core:'
+
+assert_managed_selection() {
+  local expected="{\"desktopBaseline\":$1,\"stacks\":$2}"
+  # Compare objects independently of key order.
+  # shellcheck disable=SC2016
+  chezmoi --config="$check_config" --override-data="{\"expected\":$expected}" execute-template --with-stdin \
+    '{{ if not (deepEqual .expected (mustFromJson .chezmoi.stdin)) }}{{ fail "Wrong managed file selection" }}{{ end }}' \
+    <"$check_root/selection.json"
+}
+assert_managed_selection true "$full_stacks_json"
+for listing_arg in "--source=$check_root" "--destination=$check_root/home" "--config=$check_config" \
+  --include=files --path-style=absolute --format=; do
+  grep -Fxq -- "$listing_arg" "$check_root/listing-args" || fail_test "Missing managed argument: $listing_arg"
+done
+for managed_name in '.fixture first' .fixture-last .fixture-desktop; do
+  assert_file_contains "$check_json" "Managed file $managed_name: verified."
+done
+assert_file_not_contains "$check_json" '.fixture-link'
+[[ ! -e "$(<"$check_root/listing-state")" ]] || fail_test 'Managed listing left private state after success'
+run_json_check "$darwin_chezmoi_data" "$check_config" '' false || fail_test 'Explicit opt-out failed'
+assert_managed_selection false "$(stack_fixture_data json false)"
+assert_file_not_contains "$check_json" '.fixture-desktop'
+for listing_problem in managed-empty managed-failure managed-render; do
+  json_exit=0
+  FAIL_CHECK="$listing_problem" run_json_check "$darwin_chezmoi_data" "$check_config" || json_exit=$?
+  [[ "$json_exit" == 1 && ! -e "$(<"$check_root/listing-state")" ]] || fail_test "$listing_problem passed or left private state"
+  validate_check_fixture_rows || fail_test "Invalid report after $listing_problem"
+  assert_file_contains "$check_root/check.tsv" $'managed.files\tmanaged\tbaseline\terror\t'
+  # shellcheck disable=SC2016
+  listing_repair="$(chezmoi --config="$check_config" execute-template --with-stdin \
+    '{{ range (mustFromJson .chezmoi.stdin).checks }}{{ if eq .id "managed.files" }}{{ .repair | mustToJson }}{{ end }}{{ end }}' <"$check_json")"
+  FAIL_CHECK="$listing_problem" expect_completed_check_failure "$check_root/listing.log" '1 failed check'
+  if [[ "$listing_problem" == managed-empty ]]; then
+    assert_file_contains "$check_json" 'No managed files found.'
+    printf -v expected_repair '%q apply %q %q' "$check_stub_bin/chezmoi" "--source=$check_root" "--config=$check_config"
+    [[ "$listing_repair" == "$(json_string "$expected_repair")" ]] || fail_test 'Empty listing omitted the apply repair'
+    assert_checker_repair "$check_root/listing.log" 1 "$expected_repair"
+  else
+    assert_file_contains "$check_json" 'Could not list managed files.'
+    [[ "$listing_repair" == null ]] || fail_test "Unexpected repair after $listing_problem"
+    assert_file_not_contains "$check_root/listing.log" 'Repair commands for failed checks'
+  fi
+  assert_file_not_contains "$check_json" 'Managed file .fixture-last: verified.'
+done
 
 mkdir -p "$check_root/brew-prefix/share/zsh/site-functions"
 printf '# native fixture completion\n' >"$check_root/brew-prefix/share/zsh/site-functions/_uv"
@@ -1198,6 +1274,7 @@ for saved_desktop in true false; do
   : >"$check_root/calls"
   run_check_fixture "$darwin_chezmoi_data" bash "$check_root/hook.sh" >"$check_root/desktop-hook.log" 2>&1
   assert_file_contains "$check_root/desktop-hook.log" 'All checks passed.'
+  assert_managed_selection "$effective_desktop" "$full_stacks_json"
   if [[ "$effective_desktop" == true ]]; then
     assert_file_contains "$check_root/calls" 'fixture-ui --version'
     assert_file_contains "$check_root/calls" 'ghostty +validate-config'
@@ -1540,6 +1617,7 @@ render_check_fixture_hook "$(stack_fixture_data json false)"
 : >"$check_root/calls"
 run_check_fixture "$darwin_chezmoi_data" bash "$check_root/hook.sh" >"$check_root/all-off-hook.log" 2>&1
 assert_file_contains "$check_root/all-off-hook.log" 'All checks passed.'
+assert_managed_selection true "$(stack_fixture_data json false)"
 grep -Fxq 'completion stacks=' "$check_root/calls" || fail_test 'Hook lost the explicit empty selection'
 assert_file_not_contains "$check_root/calls" 'mise which go'
 assert_file_not_contains "$check_root/calls" 'selected-go version'

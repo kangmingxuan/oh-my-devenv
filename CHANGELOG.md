@@ -9,6 +9,10 @@ versioning and release policy lives in
 
 ### Added
 
+- Unix `omd check` now verifies the files selected by `chezmoi managed`
+  under `managed.files`. On Unix, a missing file, symbolic link, or other
+  non-regular entry at an expected file path fails the check. This change
+  causes no additional `run_onchange_` hooks to rerun.
 - Install shfmt for the current user on native Windows through WinGet. On the
   next apply, Windows hook 20 reruns once because its WinGet manifest changed.
 - Check Bash and POSIX shell formatting in pre-commit and Linux CI using the
