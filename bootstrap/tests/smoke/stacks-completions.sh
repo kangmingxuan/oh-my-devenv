@@ -365,8 +365,8 @@ assert_unchanged_tool_calls 'Disabled uv pin bump'
 render_windows_stack_hook run_onchange_after_50-sync-ecosystem-tools >"$tmp_dir/windows-hook-50.after"
 cmp -s "$tmp_dir/windows-hook-50.before" "$tmp_dir/windows-hook-50.after" \
   || fail_test 'Disabled uv pin bump changed Windows hook 50'
-[[ -z "$(find "$stack_completion_dir" -type f -newer "$tmp_dir/completion-marker" -print)" ]] \
-  || fail_test 'Disabled uv pin bump rewrote completion files'
+assert_find_empty 'Disabled uv pin bump rewrote completion files' \
+  "$stack_completion_dir" -type f -newer "$tmp_dir/completion-marker" -print
 mv "$stack_uv_manifest.saved" "$stack_uv_manifest"
 
 for malformed_manifest in "$stack_uv_manifest" "$stack_shell_manifest"; do
@@ -807,9 +807,7 @@ fi
 if ! cmp -s "$tmp_dir/completion-preserved" "$synthetic_completion_data/zsh/site-functions/_uv"; then
   fail_test "failed completion generation replaced the previous valid asset"
 fi
-if find "$synthetic_completion_data" -name '*.tmp.*' | grep . >/dev/null; then
-  fail_test "failed completion generation left temporary files behind"
-fi
+assert_find_empty "failed completion generation left temporary files behind" "$synthetic_completion_data" -name '*.tmp.*'
 
 # A failure inside the marker step happens after the generated temp exists and
 # a second marked temp was created; the installer's EXIT trap must remove both
@@ -842,9 +840,7 @@ assert_file_contains "$completion_marker_failure_log" "smoke-marker-copy-failure
 if ! cmp -s "$tmp_dir/completion-preserved" "$synthetic_completion_data/zsh/site-functions/_uv"; then
   fail_test "failed completion marker step replaced the previous valid asset"
 fi
-if find "$synthetic_completion_data" -name '*.tmp.*' | grep . >/dev/null; then
-  fail_test "failed completion marker step left temporary files behind"
-fi
+assert_find_empty "failed completion marker step left temporary files behind" "$synthetic_completion_data" -name '*.tmp.*'
 run_completion_installer "$synthetic_completion_data" install darwin "$synthetic_completion_manifest"
 assert_file_not_contains "$synthetic_completion_data/zsh/site-functions/_uv" '# preserved'
 
@@ -883,7 +879,9 @@ while IFS='|' read -r invalid_rows expected_error; do
       "$invalid_completion_action" linux "$invalid_completion_manifest"
     assert_file_contains "$completion_errors" "$expected_error"
     assert_file_contains "$invalid_completion_target" '# preserved'
-    [[ "$(find "$invalid_completion_data" -type f)" == "$invalid_completion_target" ]] \
+    invalid_completion_files="$(find "$invalid_completion_data" -type f)" \
+      || fail_test "could not search with: find $invalid_completion_data -type f"
+    [[ "$invalid_completion_files" == "$invalid_completion_target" ]] \
       || fail_test "invalid manifest changed completion files during $invalid_completion_action"
   done
 done <<'EOF'
@@ -1038,8 +1036,10 @@ HOMEBREW_PREFIX='' OH_MY_DEVENV_SMOKE_COMPLETION_ROOT="$completion_system_fixtur
   bash "$stack_source/bootstrap/scripts/install-shell-completions.sh" install darwin \
   "$tmp_dir/completions.native-macos.txt" go >/dev/null
 [[ ! -e "$native_completion_data/zsh/site-functions/_uv" ]] || fail_test "Homebrew native completion must replace the marked file"
-[[ ! -d "$native_completion_data/bash-completion/completions" || -z "$(find "$native_completion_data/bash-completion/completions" -type f -print)" ]] \
-  || fail_test "macOS must not generate Bash assets"
+if [[ -d "$native_completion_data/bash-completion/completions" ]]; then
+  assert_find_empty "macOS must not generate Bash assets" \
+    "$native_completion_data/bash-completion/completions" -type f -print
+fi
 
 # Fail one write of a path with an exported printf, so the test needs no race.
 # Every write counts, so each write site on the path fails in turn.

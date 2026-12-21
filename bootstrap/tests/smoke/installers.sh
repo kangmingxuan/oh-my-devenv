@@ -400,7 +400,7 @@ assert_bootstrap_status() {
   [[ "$status" -eq "$expected" ]] || fail_test "bootstrap exit $status, expected $expected: $*"
 }
 run_bootstrap_fixture --preset "$bootstrap_preset" --dry-run >"$bootstrap_fixture/dry-run.log"
-[[ -z "$(find "$bootstrap_home" -mindepth 1 -print -quit)" ]] || fail_test 'Bootstrap dry run wrote to HOME'
+assert_find_empty 'Bootstrap dry run wrote to HOME' "$bootstrap_home" -mindepth 1 -print -quit
 [[ ! -e "$bootstrap_fixture/init.log" ]] || fail_test 'Bootstrap dry run invoked init or apply'
 mkdir -p "$bootstrap_home/.config/chezmoi"
 printf 'sentinel\n' >"$bootstrap_home/.config/chezmoi/chezmoi.toml"
