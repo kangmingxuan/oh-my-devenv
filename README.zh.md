@@ -215,7 +215,7 @@ chezmoi 先渲染 dotfiles，再运行有序 hook。hook 从 `bootstrap/manifest
 
 `omd update` 跟踪当前分支的上游。`stable` 接收标签发布，`main` 接收开发更新。参见[命令参考](docs/02-reference.md#day-to-day-commands)和 [CHANGELOG.md](CHANGELOG.md)。
 
-要升级 0.3.0 之前的安装？先按 [0.3.0 迁移步骤](CHANGELOG.md#030---2026-11-23)操作，再运行 `chezmoi update`。
+跨主版本更新前，请先阅读 [CHANGELOG.md](CHANGELOG.md)。
 
 ## 定位
 

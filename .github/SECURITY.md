@@ -3,8 +3,8 @@
 ## Supported Versions
 
 This repository is maintained on a best-effort basis by a single maintainer.
-Security fixes target the current `main` branch unless a release branch is
-explicitly documented.
+Security fixes land on `main` and ship in the next release tag, which advances
+`stable`.
 
 ## Reporting a Vulnerability
 
