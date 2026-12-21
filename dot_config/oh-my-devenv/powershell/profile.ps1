@@ -16,6 +16,8 @@ $ohMyDevenvGoPathWarnings = [Collections.Generic.HashSet[string]]::new([StringCo
 if (Get-Module -Name PSReadLine) {
     Set-PSReadLineOption -EditMode Emacs
     Set-PSReadLineKeyHandler -Chord Tab -Function MenuComplete
+    Set-PSReadLineKeyHandler -Chord UpArrow -Function HistorySearchBackward
+    Set-PSReadLineKeyHandler -Chord DownArrow -Function HistorySearchForward
 }
 
 $ohMyDevenvInteractive = $env:OH_MY_DEVENV_PROBE_PROMPT -ceq '1' -or

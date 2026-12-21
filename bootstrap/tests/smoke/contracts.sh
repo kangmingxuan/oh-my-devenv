@@ -223,6 +223,7 @@ done
 assert_ci_needs_checks true $'LICENSE\n'
 assert_ci_needs_checks true $'dot_local/bin/executable_omd\n'
 assert_ci_needs_checks true $'bootstrap/scripts/omd.sh\n'
+assert_ci_needs_checks true $'bootstrap/manifests/local-overlay-counterparts.tsv\n'
 assert_ci_needs_checks true ''
 [[ "$(printf '%s\n' README.md bootstrap/manifests/ecosystem/go-tools.txt | bash "$script_dir/ci-needs-agents.sh")" == false ]] \
   || fail_test 'Unrelated pull request paths enabled real agent installs'

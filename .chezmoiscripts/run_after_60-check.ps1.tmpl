@@ -18,7 +18,7 @@ if (-not $IsWindows) {
     -Config {{ includeTemplate "powershell-literal" .chezmoi.configFile }} -EffectiveSelection {{ includeTemplate "powershell-literal" $selection }}
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-Write-LogNext -Message 'Open a new PowerShell session to load the managed profile and Path.'
+Write-LogNext -Message 'Open PowerShell 7 (pwsh) to load the managed profile and Path. If Windows Terminal opens Windows PowerShell 5.1, set its default profile to PowerShell (pwsh).'
 Write-LogNext -Message 'New to this baseline? Read docs/01-onboarding.md.'
 Write-LogNext -Message 'For machine-only settings or restricted networks, see docs/local-overlay-examples/.'
 Write-LogNext -Message 'If something is wrong, report it with the repository bug-report template.'

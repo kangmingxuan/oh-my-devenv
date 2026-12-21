@@ -48,10 +48,91 @@ function Get-ManagedProfilePattern {
     '(?<![^\r\n])' + [regex]::Escape($line) + '(?:\r\n|\n|\r|$)'
 }
 
+function Get-LocalOverlayAuditPath {
+    param([string]$Destination, [hashtable]$Overlay)
+
+    $relative = Expand-LocalOverlayLocation -Location $Overlay.Location
+    if (-not (Test-LocalOverlayParent -Destination $Destination -RelativePath $relative)) { return }
+    $path = Join-Path ([IO.Path]::GetFullPath($Destination)) $relative
+    if ($Overlay.Match -ceq 'exact') { return $path }
+    $directory = [IO.Path]::GetDirectoryName($path)
+    $pattern = [IO.Path]::GetFileName($path)
+    Get-ChildItem -LiteralPath $directory -Force |
+        Where-Object { $_.Name -like $pattern } | Sort-Object Name | ForEach-Object FullName
+}
+
+function Resolve-ProfilePath {
+    param([string]$FilePath, [string[]]$Roots, [hashtable[]]$Overlays)
+
+    $path = [IO.Path]::GetFullPath($FilePath)
+    $linkedLeaf = $false
+    $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    # Check the requested name and each redirection, including missing leaves below junctions.
+    while ($seen.Add($path)) {
+        foreach ($root in $Roots) {
+            $relative = [IO.Path]::GetRelativePath($root, $path)
+            if (Test-LocalOverlay -RelativePath $relative -Overlays $overlays) {
+                throw [IO.InvalidDataException]::new("PowerShell profile '$FilePath' overlaps a user-owned overlay at '$path'. Select a different profile.")
+            }
+        }
+        $parent = [IO.Path]::GetPathRoot($path)
+        $redirected = $false
+        foreach ($part in $path.Substring($parent.Length).Split([IO.Path]::DirectorySeparatorChar)) {
+            $parent = [IO.Path]::Combine($parent, $part)
+            $attributes = Get-FileAttribute -Path $parent
+            if ($null -eq $attributes) {
+                if ($linkedLeaf -and $Roots) { throw "Dangling link '$FilePath'." }
+                break
+            }
+            if (-not ($attributes -band [IO.FileAttributes]::ReparsePoint)) {
+                if ($parent -ne $path -and -not ($attributes -band [IO.FileAttributes]::Directory)) {
+                    throw "Expected a directory at '$parent'. Move the conflicting entry aside before retrying."
+                }
+                continue
+            }
+            $target = if ($attributes -band [IO.FileAttributes]::Directory) {
+                [IO.Directory]::ResolveLinkTarget($parent, $false)
+            } else {
+                [IO.File]::ResolveLinkTarget($parent, $false)
+            }
+            # Cloud placeholders can have a reparse tag without a link target.
+            if ($null -eq $target) { continue }
+            $suffix = $path.Substring($parent.Length).TrimStart([IO.Path]::DirectorySeparatorChar)
+            if (-not $suffix) { $linkedLeaf = $true }
+            $path = [IO.Path]::GetFullPath([IO.Path]::Combine($target.FullName, $suffix))
+            $redirected = $true
+            break
+        }
+        if (-not $redirected) { return $path }
+    }
+    throw "Cannot resolve '$FilePath'. Inspect its links."
+}
+
+function Resolve-ProfileFile {
+    param([string]$ProfilePath, [string]$Destination)
+
+    $overlays = @(Read-LocalOverlay -Manifest (Join-Path $PSScriptRoot '../manifests/local-overlays.tsv'))
+    $roots = @($Destination, $HOME | Select-Object -Unique)
+    $path = Resolve-ProfilePath -FilePath $ProfilePath -Roots $roots -Overlays $overlays
+    # An overlay link can point back to the profile, even through a junction.
+    foreach ($root in $roots) {
+        foreach ($overlay in $overlays) {
+            if ($overlay.Platform -cnotin 'windows', 'both') { continue }
+            foreach ($slot in Get-LocalOverlayAuditPath -Destination $root -Overlay $overlay) {
+                if (-not ((Get-FileAttribute -Path $slot) -band [IO.FileAttributes]::ReparsePoint)) { continue }
+                if ((Resolve-ProfilePath -FilePath $slot) -eq $path) {
+                    throw [IO.InvalidDataException]::new("PowerShell profile '$ProfilePath' overlaps a user-owned overlay at '$slot'. Select a different profile.")
+                }
+            }
+        }
+    }
+    Resolve-RegularFile -Path $path
+}
+
 function Add-ManagedProfileLine {
     param([string]$ProfilePath, [string]$Destination, [string]$BackupRoot)
 
-    $file = Resolve-RegularFile -Path $ProfilePath
+    $file = Resolve-ProfileFile -ProfilePath $ProfilePath -Destination $Destination
     $line = Get-ManagedProfileLine -Destination $Destination
     if ($null -eq $file) {
         [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($ProfilePath))
@@ -70,10 +151,8 @@ function Add-ManagedProfileLine {
         return
     }
 
-    $runDirectory = New-BackupRun -BackupRoot $BackupRoot
+    $runDirectory = Backup-ExistingFile -Paths @($ProfilePath) -BackupRoot $BackupRoot -BeforeProfileEdit -PassThru
     $backup = Get-BackupPath -Path $ProfilePath -RunDirectory $runDirectory
-    Copy-VerifiedFile -Source $file.FullName -Destination $backup
-    Write-LogOk -Name backed-up -Detail "PowerShell profile: $backup"
     $newline = [regex]::Match($profileFile.Content, '\r\n|\n|\r').Value
     if (-not $newline) {
         $newline = [Environment]::NewLine
@@ -83,9 +162,12 @@ function Add-ManagedProfileLine {
         $append = $newline + $append
     }
     try {
-        # Append encoded bytes directly. AppendAllText can emit a preamble.
-        $stream = [IO.File]::Open($file.FullName, 'Append', 'Write', 'Read')
+        $current = Resolve-ProfileFile -ProfilePath $ProfilePath -Destination $Destination
+        if ($null -eq $current -or $current.FullName -ne $file.FullName) { throw 'The profile path changed during backup.' }
+        # Open an existing file only. Append mode would recreate a missing profile.
+        $stream = [IO.File]::Open($current.FullName, 'Open', 'Write', 'Read')
         try {
+            [void]$stream.Seek(0, 'End')
             $bytes = $profileFile.Encoding.GetBytes($append)
             $stream.Write($bytes, 0, $bytes.Length)
         } finally {
@@ -100,7 +182,7 @@ function Remove-ManagedProfileLine {
     [CmdletBinding(SupportsShouldProcess)]
     param([string]$ProfilePath, [string]$Destination, [Parameter(Mandatory)][string]$BackupPath)
 
-    $file = Resolve-RegularFile -Path $ProfilePath
+    $file = Resolve-ProfileFile -ProfilePath $ProfilePath -Destination $Destination
     if ($null -eq $file) {
         return
     }

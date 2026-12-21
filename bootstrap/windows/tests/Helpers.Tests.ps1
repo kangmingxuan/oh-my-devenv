@@ -543,12 +543,13 @@ Describe 'First-run backup' {
             if ($Path -eq $placeholderDir) {
                 return [IO.FileAttributes]::Directory -bor [IO.FileAttributes]::ReparsePoint
             }
-            [IO.File]::GetAttributes($Path)
+            try { [IO.File]::GetAttributes($Path) }
+            catch [IO.FileNotFoundException], [IO.DirectoryNotFoundException] { $null }
         }
 
-        $resolved = Resolve-RegularFile -Path $placeholderFile
+        $resolved = Resolve-ProfileFile -ProfilePath $placeholderFile -Destination $TestDrive
         $resolved.FullName | Should -BeExactly ([IO.FileInfo]::new($placeholderFile).FullName)
-        $resolvedLink = Resolve-RegularFile -Path $linkToPlaceholder
+        $resolvedLink = Resolve-ProfileFile -ProfilePath $linkToPlaceholder -Destination $TestDrive
         $resolvedLink.FullName | Should -BeExactly ([IO.FileInfo]::new($placeholderFile).FullName)
         { Resolve-RegularFile -Path $placeholderDir } | Should -Throw '*found a directory*'
     }
@@ -1013,27 +1014,29 @@ if ([Environment]::CurrentDirectory -ne $PSScriptRoot) { throw 'Profile used a r
         $source = Join-Path $PSScriptRoot '../../../dot_config/oh-my-devenv/powershell/profile.ps1'
         # Read the configured values from the profile so the test follows configuration changes.
         $ast = [Management.Automation.Language.Parser]::ParseFile((Resolve-Path $source), [ref]$null, [ref]$null)
-        $commands = $ast.FindAll({ $args[0] -is [Management.Automation.Language.CommandAst] }, $true)
-        $argument = {
-            param([string]$Command, [string]$Parameter)
-            $elements = @($commands | Where-Object { $_.GetCommandName() -eq $Command } |
-                Select-Object -First 1 -ExpandProperty CommandElements)
-            for ($i = 0; $i -lt $elements.Count - 1; $i++) {
-                if ($elements[$i] -is [Management.Automation.Language.CommandParameterAst] -and
-                    $elements[$i].ParameterName -eq $Parameter) {
-                    return $elements[$i + 1].Extent.Text
-                }
+        $block = $ast.Find({
+            $args[0] -is [Management.Automation.Language.IfStatementAst] -and
+                $args[0].Clauses[0].Item1.Extent.Text -ceq 'Get-Module -Name PSReadLine'
+        }, $true)
+        $commands = $block.Clauses[0].Item2.FindAll({ $args[0] -is [Management.Automation.Language.CommandAst] }, $true)
+        $bindings = [ordered]@{}
+        foreach ($command in $commands) {
+            $elements = $command.CommandElements
+            $values = @{}
+            for ($i = 1; $i -lt $elements.Count - 1; $i += 2) {
+                $values[$elements[$i].ParameterName] = $elements[$i + 1].Extent.Text
+            }
+            if ($command.GetCommandName() -ceq 'Set-PSReadLineOption') { $editMode = $values.EditMode }
+            if ($command.GetCommandName() -ceq 'Set-PSReadLineKeyHandler') {
+                $bindings.Add($values.Chord, $values.Function)
             }
         }
-        $editMode = & $argument 'Set-PSReadLineOption' 'EditMode'
-        $chord = & $argument 'Set-PSReadLineKeyHandler' 'Chord'
-        $function = & $argument 'Set-PSReadLineKeyHandler' 'Function'
         $editMode | Should -Not -BeNullOrEmpty
-        $chord | Should -Not -BeNullOrEmpty
-        $function | Should -Not -BeNullOrEmpty
+        $bindings.Count | Should -BeGreaterThan 0
+        $chords = "'" + ($bindings.Keys -join "', '") + "'"
         # Start from another edit mode so the assertion holds whatever the host default is.
         $startMode = if ($editMode -eq 'Windows') { 'Emacs' } else { 'Windows' }
-        $expected = if ($Import) { "loaded $editMode $function" } else { 'not-loaded' }
+        $expected = if ($Import) { "loaded $editMode $($bindings.Values -join ' ')" } else { 'not-loaded' }
 
         $body = Join-Path $TestDrive 'profile.ps1'
         [IO.File]::Copy($source, $body, $true)
@@ -1053,7 +1056,8 @@ Set-StrictMode -Version Latest
 $importLine
 . (Join-Path `$PSScriptRoot 'profile.ps1')
 if (Get-Module -Name PSReadLine) {
-    [Console]::Write("loaded `$((Get-PSReadLineOption).EditMode) `$((Get-PSReadLineKeyHandler -Chord '$chord').Function)")
+    `$handlers = foreach (`$key in @($chords)) { (Get-PSReadLineKeyHandler -Chord `$key).Function }
+    [Console]::Write("loaded `$((Get-PSReadLineOption).EditMode) `$(`$handlers -join ' ')")
 } else {
     [Console]::Write('not-loaded')
 }
@@ -1807,6 +1811,109 @@ if ($env:OH_MY_DEVENV_COMPLETIONS_LOADED) { throw 'Redirected profile registered
     }
 }
 
+Describe 'Windows profile and backup boundaries' -Skip:(-not $IsWindows) {
+    BeforeEach {
+        $homeRoot = [IO.Directory]::CreateDirectory((Join-Path $TestDrive (New-Guid).ToString())).FullName
+        $documents = [IO.Directory]::CreateDirectory((Join-Path $homeRoot 'redirected Documents')).FullName
+        $profileFile = Join-Path $documents 'profile.ps1'
+        $root = Join-Path $homeRoot 'backups'
+        $settings = @{ ProfilePath = $profileFile; Destination = $homeRoot; BackupRoot = $root }
+    }
+
+    It 'protects an overlay before creation, through a junction, and through a profile link' {
+        $slot = Join-Path $homeRoot 'overlays/private.ps1'
+        Mock Read-LocalOverlay { @{ Location = '$HOME/overlays/private.ps1'; Match = 'exact'; Platform = 'windows' } }
+        $settings.ProfilePath = $slot
+        { Add-ManagedProfileLine @settings } | Should -Throw '*user-owned overlay*'
+        (Join-Path $homeRoot 'overlays') | Should -Not -Exist
+        $parent = [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($slot)).FullName
+        $alias = Join-Path $documents 'nested'
+        $null = New-Item -ItemType Junction -Path $alias -Target $parent
+        try {
+            $settings.ProfilePath = Join-Path $alias 'private.ps1'
+            { Add-ManagedProfileLine @settings } | Should -Throw '*user-owned overlay*'
+            $slot | Should -Not -Exist
+            [IO.File]::WriteAllText($slot, '# private')
+            $null = [IO.File]::CreateSymbolicLink($profileFile, $slot)
+            $settings.ProfilePath = $profileFile
+            { Add-ManagedProfileLine @settings } | Should -Throw '*user-owned overlay*'
+            { Remove-ManagedProfileLine -ProfilePath $profileFile -Destination $homeRoot -BackupPath 'unused' } |
+                Should -Throw '*user-owned overlay*'
+            [IO.File]::ReadAllText($slot) | Should -BeExactly '# private'
+            $root | Should -Not -Exist
+        } finally {
+            [IO.File]::Delete($profileFile)
+            [IO.Directory]::Delete($alias)
+        }
+    }
+
+    It 'rejects a profile targeted by a user-owned overlay symlink' {
+        Mock Read-LocalOverlay { @{ Location = '$HOME/overlays/profile.local.ps1'; Match = 'exact'; Platform = 'windows' } }
+        $directory = [IO.Directory]::CreateDirectory((Join-Path $homeRoot 'overlays')).FullName
+        $slot = Join-Path $directory 'profile.local.ps1'
+        [IO.File]::WriteAllText($profileFile, '# original')
+        $null = [IO.File]::CreateSymbolicLink($slot, $profileFile)
+        try {
+            { Add-ManagedProfileLine @settings } | Should -Throw '*user-owned overlay*'
+            [IO.File]::ReadAllText($profileFile) | Should -BeExactly '# original'
+            $root | Should -Not -Exist
+        } finally { [IO.File]::Delete($slot) }
+    }
+
+    It 'returns the canonical profile path through a Documents junction' {
+        [IO.File]::WriteAllText($profileFile, '# original')
+        $alias = Join-Path $homeRoot 'Documents'
+        $null = New-Item -ItemType Junction -Path $alias -Target $documents
+        try {
+            $resolved = Resolve-ProfileFile -ProfilePath (Join-Path $alias 'profile.ps1') -Destination $homeRoot
+            $resolved.FullName | Should -Be $profileFile
+        } finally { [IO.Directory]::Delete($alias) }
+    }
+
+    It 'does not publish or retain a partial profile backup' {
+        [IO.File]::WriteAllText($profileFile, '# original')
+        Mock Copy-Item {
+            [IO.File]::WriteAllText($Destination, 'partial')
+            throw 'Injected profile copy failure'
+        }
+        { Add-ManagedProfileLine @settings } | Should -Throw '*Injected profile copy failure*'
+        [IO.Directory]::GetFileSystemEntries($root).Length | Should -Be 0
+        [IO.File]::ReadAllText($profileFile) | Should -BeExactly '# original'
+        [IO.File]::Delete($profileFile)
+        { Backup-ExistingFile -Paths @($profileFile) -BackupRoot $root -BeforeProfileEdit } |
+            Should -Throw '*profile no longer exists*'
+    }
+
+    It 'keeps the <_> snapshot private below a permissive parent' -ForEach @('profile', 'uninstall', 'first-run') {
+        [void][IO.Directory]::CreateDirectory($root)
+        $parentAcl = Get-Acl -LiteralPath $root
+        $everyone = [Security.Principal.SecurityIdentifier]::new('S-1-1-0')
+        $parentAcl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new(
+            $everyone, 'Read', 'ContainerInherit, ObjectInherit', 'None', 'Allow'))
+        Set-Acl -LiteralPath $root -AclObject $parentAcl
+        [IO.File]::WriteAllText($profileFile, '# original')
+        if ($_ -ceq 'profile') {
+            Add-ManagedProfileLine @settings
+            [IO.File]::ReadAllText($profileFile) | Should -Match '# oh-my-devenv'
+        } else {
+            Backup-ExistingFile -Paths @($profileFile) -BackupRoot $root -BeforeUninstall:($_ -ceq 'uninstall')
+        }
+        $runs = [IO.Directory]::GetDirectories($root)
+        $runs.Length | Should -Be 1
+        [IO.Path]::GetFileName($runs[0]) | Should -Not -Match '^\.staging-'
+        $acl = Get-Acl -LiteralPath $runs[0]
+        $acl.AreAccessRulesProtected | Should -BeTrue
+        $rules = $acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])
+        $rules.Count | Should -Be 1
+        $rules[0].IsInherited | Should -BeFalse
+        $rules[0].IdentityReference.Value | Should -Be ([Security.Principal.WindowsIdentity]::GetCurrent().User.Value)
+        $rules[0].AccessControlType | Should -Be ([Security.AccessControl.AccessControlType]::Allow)
+        $rules[0].FileSystemRights | Should -Be ([Security.AccessControl.FileSystemRights]::FullControl)
+        $backup = Get-BackupPath -Path $profileFile -RunDirectory $runs[0]
+        [IO.File]::ReadAllText($backup) | Should -BeExactly '# original'
+    }
+}
+
 Describe 'Profile line' {
     BeforeEach {
         $profileFile = Join-Path $TestDrive 'redirected Documents/profile.ps1'
@@ -1819,7 +1926,10 @@ Describe 'Profile line' {
         [IO.File]::Delete($profileFile)
 
         # The backup mapper has separate native drive tests.
-        Mock New-BackupRun { $TestDrive }
+        Mock Backup-ExistingFile {
+            Copy-VerifiedFile -Source $Paths[0] -Destination (Join-Path $TestDrive 'backup.ps1')
+            $TestDrive
+        }
         Mock Get-BackupPath { Join-Path $TestDrive 'backup.ps1' }
         [IO.File]::Delete((Join-Path $TestDrive 'backup.ps1'))
     }

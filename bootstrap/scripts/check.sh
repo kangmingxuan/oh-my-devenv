@@ -405,6 +405,10 @@ check_cmd() {
   fi
 }
 
+managed_config_conflicts() {
+  [[ -L "$1" || (-e "$1" && ! -f "$1") ]]
+}
+
 check_path() {
   local path="$1"
   local name="$2"
@@ -575,6 +579,12 @@ check_mise_toolchain() {
     return 0
   fi
   log_ok "mise"
+  if managed_config_conflicts "$XDG_CONFIG_HOME/mise/config.toml"; then
+    log_error "Expected a regular file at '$XDG_CONFIG_HOME/mise/config.toml'. Move the conflicting entry aside."
+    report_check runtime.mise error 'mise toolchain: move the conflicting mise config aside before applying.'
+    errors=$((errors + 1))
+    return 0
+  fi
   check_path "$XDG_CONFIG_HOME/mise/config.toml" "mise config"
   if ((errors != before)); then
     report_check runtime.mise error 'mise toolchain: managed mise config is missing.' "$apply_repair"
@@ -1035,9 +1045,14 @@ if [[ "$include_desktop" == true && -n "$check_packages" ]]; then
   "$check_packages" "$desktop_package_manifest" "$desktop_packages_repair" 3>&-
   report_result desktop.packages "$before" 'Desktop package manifest' "$desktop_packages_repair"
   before="$errors"
-  check_path "$XDG_CONFIG_HOME/ghostty/config.ghostty" "ghostty config file"
   ghostty_bin="$(resolve_ghostty_bin || true)"
-  check_ghostty_config "$ghostty_bin" 3>&-
+  if managed_config_conflicts "$XDG_CONFIG_HOME/ghostty/config.ghostty"; then
+    log_error "Expected a regular file at '$XDG_CONFIG_HOME/ghostty/config.ghostty'. Move the conflicting entry aside."
+    errors=$((errors + 1))
+  else
+    check_path "$XDG_CONFIG_HOME/ghostty/config.ghostty" "ghostty config file"
+    check_ghostty_config "$ghostty_bin" 3>&-
+  fi
   if [[ "$platform" == "darwin" ]]; then
     check_desktop_font_macos
   else

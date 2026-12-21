@@ -364,8 +364,9 @@ check_system_path=/usr/bin:/bin
 run_check_fixture() {
   local platform_data="$1"
   shift
-  env -i PATH="$check_stub_bin:$check_root/uv-bin:$check_system_path" HOME="$check_root/home" OSTYPE=linux \
-    XDG_CONFIG_HOME="$check_root/home/.config" XDG_DATA_HOME="$check_root/data" \
+  local fixture_home="${CHECK_FIXTURE_HOME:-$check_root/home}"
+  env -i PATH="$check_stub_bin:$check_root/uv-bin:$check_system_path" HOME="$fixture_home" OSTYPE=linux \
+    XDG_CONFIG_HOME="$fixture_home/.config" XDG_DATA_HOME="$check_root/data" \
     XDG_STATE_HOME="$check_root/state" CHECK_ROOT="$check_root" CHECK_GO_BIN_DIR="$check_go_bin_dir" CHECK_FONT_FAMILY="$MAPLE_MONO_FAMILY" \
     REAL_CHEZMOI="$(command -v chezmoi)" REAL_AWK="$(command -v awk)" REAL_GIT="$(command -v git)" \
     DOTFILES_OH_MY_ZSH_GIT_URL="$check_root/omz-origin" GIT_ALLOW_PROTOCOL=file \
@@ -568,6 +569,34 @@ mv "$check_root/home/.fixture-desktop.saved" "$check_root/home/.fixture-desktop"
 mv "$check_root/home/.config/ghostty/config.ghostty.saved" "$check_root/home/.config/ghostty/config.ghostty"
 mv "$check_root/home/.config/mise/config.toml.saved" "$check_root/home/.config/mise/config.toml"
 write_checker_config true true
+# Keep dangling links out of the source tree that chezmoi scans.
+conflict_home="$tmp_dir/conflict-home"
+cp -R "$check_root/home" "$conflict_home"
+cp "$check_root/.chezmoiignore" "$check_root/ignore.saved"
+mkdir -p "$check_root/dot_config/mise" "$check_root/dot_config/ghostty"
+printf '%s\n' '!.config' '!.config/**' >>"$check_root/.chezmoiignore"
+for conflict in mise/config.toml ghostty/config.ghostty; do
+  printf '# fixture\n' >"$check_root/dot_config/$conflict"
+  rm "$conflict_home/.config/$conflict"
+  ln -s "$check_root/missing-config" "$conflict_home/.config/$conflict"
+done
+json_exit=0
+CHECK_FIXTURE_HOME="$conflict_home" run_json_check "$darwin_chezmoi_data" "$check_config" || json_exit=$?
+[[ "$json_exit" == 1 ]] || fail_test 'Dangling managed configurations passed JSON check'
+validate_check_fixture_rows || fail_test "Invalid conflict report: $(cat "$check_stderr")"
+assert_file_not_contains "$check_json" 'ghostty: executable is unavailable.'
+assert_file_contains "$check_json" 'ghostty: version probe passed.'
+conflict_repairs="$(chezmoi --config="$check_config" execute-template --with-stdin \
+  '{{ range (mustFromJson .chezmoi.stdin).checks }}{{ if eq .status "error" }}{{ printf "%s %s\n" .id (.repair | mustToJson) }}{{ end }}{{ end }}' <"$check_json")"
+[[ "$(printf '%s\n' "$conflict_repairs" | LC_ALL=C sort)" == $'desktop.assets null\nmanaged.files null\nmanaged.files null\nruntime.mise null' ]] \
+  || fail_test "Unexpected conflict repairs: $conflict_repairs"
+text_exit=0
+CHECK_FIXTURE_HOME="$conflict_home" run_check_fixture "$darwin_chezmoi_data" bash "$check_root/bootstrap/scripts/check.sh" \
+  "$check_config" >"$check_root/conflict.log" 2>&1 || text_exit=$?
+[[ "$text_exit" == 1 ]] || fail_test 'Dangling managed configurations passed text check'
+assert_file_not_contains "$check_root/conflict.log" 'Repair commands for failed checks'
+rm "$check_root/dot_config/mise/config.toml" "$check_root/dot_config/ghostty/config.ghostty"
+mv "$check_root/ignore.saved" "$check_root/.chezmoiignore"
 for listing_problem in managed-empty managed-failure managed-render; do
   json_exit=0
   FAIL_CHECK="$listing_problem" run_json_check "$darwin_chezmoi_data" "$check_config" || json_exit=$?

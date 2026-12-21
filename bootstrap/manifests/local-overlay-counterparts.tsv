@@ -1,0 +1,5 @@
+unix_id	windows_id
+secrets	powershell_secrets
+zshrc	powershell_profile
+bashrc	powershell_profile
+env	powershell_profile

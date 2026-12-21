@@ -80,6 +80,10 @@ if command -v zoxide >/dev/null 2>&1; then
   eval "$(zoxide init zsh)"
 fi
 
+if command -v direnv >/dev/null 2>&1; then
+  eval "$(direnv hook zsh)"
+fi
+
 # Set GPG_TTY for GPG agent to work properly in terminal.
 if [[ -t 0 ]]; then
   GPG_TTY="$(tty)"

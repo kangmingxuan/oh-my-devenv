@@ -117,7 +117,8 @@ function Invoke-FixtureApply {
     if ($Reapply -and ($result.Stdout + $result.Stderr) -match '(?:Syncing mise-managed|Syncing Go tools|Syncing uv tools|Syncing ecosystem tools|Installing agent CLIs|Installing jdx.mise)') {
         throw 'Reapply ran an unchanged runtime or tool installer.'
     }
-    if (-not $result.Stdout.Contains("  $nextLabel Open a new PowerShell session")) {
+    if (-not $result.Stdout.Contains("  $nextLabel Open PowerShell 7 (pwsh)") -or
+        -not $result.Stdout.Contains('Windows Terminal opens Windows PowerShell 5.1')) {
         throw 'The Windows check hook omitted its next steps.'
     }
     if ($Mode -ceq 'smoke') {
@@ -138,7 +139,8 @@ function Invoke-FixtureApply {
     if ($fixtureConfig.data.desktopBaseline) { $required += @('desktop.packages', 'desktop.assets') }
     $enabledStacks = @(Get-KnownStack | Where-Object { $fixtureConfig.data.stacks[$_] })
     $uvTools = @(Read-UvToolManifest -Path (Join-Path $source 'bootstrap/manifests/ecosystem/uv-tools.txt') -EnabledStacks $enabledStacks)
-    if ('go' -cin $enabledStacks -or $uvTools.Count) { $required += 'ecosystem.tools' }
+    if ('go' -cin $enabledStacks) { $required += 'ecosystem.go' }
+    if ($uvTools.Count) { $required += 'ecosystem.uv' }
     $catalog = Read-CheckCatalog -Path (Join-Path $source 'bootstrap/manifests/checks.tsv')
     $subject = @{
         'system.version' = @('chezmoi:', 'git:', 'mise:', 'ssh:')
@@ -2083,7 +2085,10 @@ if ($env:OH_MY_DEVENV_PROFILE_LOADED -cne '1' -or $env:OH_MY_DEVENV_POSH_CONFIG 
         Write-RecoveryPhase uninstall
         $check = Invoke-FixtureJsonCheck
         $catalog = Read-CheckCatalog -Path (Join-Path $source 'bootstrap/manifests/checks.tsv')
-        $null = Read-CheckReport -Document $check.Stdout -ExitCode $check.ExitCode -Catalog $catalog -RequiredError managed.files
+        $report = Read-CheckReport -Document $check.Stdout -ExitCode $check.ExitCode -Catalog $catalog -RequiredError managed.files
+        if (-not ($report.checks | Where-Object {
+            $_.id -ceq 'managed.files' -and $_.status -ceq 'error' -and $_.detail -clike 'Missing managed file *'
+        })) { throw 'Expected a missing managed file after uninstall.' }
         Write-RecoveryPhase diagnosis
     }
     $beforeRestore = @(Get-ChildItem -LiteralPath $backupRoot -Directory)

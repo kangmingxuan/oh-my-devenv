@@ -497,7 +497,28 @@ STUB
   # Use a synthetic inventory to verify that both paths and example names follow its rows.
   manifest="$omd_source/bootstrap/manifests/local-overlays.tsv"
   cp "$repo_root/bootstrap/scripts/local-overlays.sh" "$omd_source/bootstrap/scripts/"
-  cp "$repo_root/bootstrap/manifests/local-overlays.tsv" "$omd_fixture/manifest.original"
+  counterparts="$omd_source/bootstrap/manifests/local-overlay-counterparts.tsv"
+  cp "$repo_root/bootstrap/manifests/local-overlays.tsv" "$manifest"
+  cp "$repo_root/bootstrap/manifests/local-overlay-counterparts.tsv" "$counterparts"
+  # Validate the real inventory and verify the Unix-facing hints in manifest order.
+  omd_expect 0 overlay list
+  awk -F '\t' '
+    FILENAME == ARGV[1] { if ($0 !~ /^#/ && NF) platform[$1] = $5; next }
+    FILENAME == ARGV[2] {
+      if (FNR == 1) { if ($0 != "unix_id\twindows_id") exit 1; next }
+      if (NF != 2 || platform[$1] != "unix" || platform[$2] != "windows" || seen[$0]++) exit 1
+      hints[$2] = hints[$2] (hints[$2] ? ", " : "") $1
+      count++
+      next
+    }
+    { state[$1] = $6 }
+    END {
+      if (!count) exit 1
+      for (id in hints) if (state[id] != "unavailable (windows). Try " hints[id] ".") exit 1
+    }
+  ' "$manifest" "$counterparts" "$omd_fixture/stdout" || fail_test 'Invalid overlay counterparts or Unix hints'
+  cp "$manifest" "$omd_fixture/manifest.original"
+  printf 'unix_id\twindows_id\nfixture\tforeign\n' >"$counterparts"
   printf '\nexport FIXTURE_IGNORED="<T> <foo.bar>"\n' >>"$omd_source/docs/local-overlay-examples/env.sh.example"
   printf '\nexport FIXTURE_TOKEN="<fixture-token>"\n' >>"$omd_source/docs/local-overlay-examples/secrets.sh.example"
   printf '%s\n' \
@@ -519,6 +540,37 @@ STUB
   omd_expect 2 overlay init absent
   assert_file_contains "$omd_fixture/stderr" 'Unix IDs: fixture, secrets, ssh_config, git_hooks'
   omd_expect 2 overlay init foreign
+  assert_file_contains "$omd_fixture/stderr" 'Try fixture.'
+  assert_file_contains "$omd_fixture/stderr" 'Usage: omd'
+  for pair in $'unknown\tforeign' $'fixture\tsecrets' $'fixture\tssh_config' $'foreign\tfixture' \
+    $'fixture\tforeign' $'fixture\tforeign\t' $'fixture\tforeign\r' ''; do
+    printf 'unix_id\twindows_id\nfixture\tforeign\n%s\n' "$pair" >"$counterparts"
+    omd_expect 1 overlay list
+    assert_file_contains "$omd_fixture/stderr" 'local-overlay-counterparts.tsv'
+    [[ ! -s "$omd_fixture/stdout" ]] || fail_test 'Invalid counterpart produced a partial listing'
+    omd_expect 1 overlay init fixture
+    [[ ! -e "$omd_home/.oh-my-devenv-test" ]] || fail_test 'Invalid counterpart allowed an overlay write'
+  done
+  cp "$manifest" "$omd_fixture/base-manifest"
+  printf '%s\n' \
+    $'powershell_secrets\tps-secrets.example\t$HOME/.ps-secrets\texact\twindows\tsecret' \
+    $'powershell_profile\tps-profile.example\t$HOME/.ps-profile\texact\twindows\tstandard' \
+    $'zshrc\tz.example\t$HOME/.z\texact\tunix\tstandard' \
+    $'bashrc\tb.example\t$HOME/.b\texact\tunix\tstandard' \
+    $'env\te.example\t$HOME/.e\texact\tunix\tstandard' >>"$manifest"
+  printf '%s\n' $'unix_id\twindows_id' $'secrets\tpowershell_secrets' $'zshrc\tpowershell_profile' \
+    $'bashrc\tpowershell_profile' $'env\tpowershell_profile' >"$counterparts"
+  omd_expect 0 overlay list
+  [[ "$(awk -F '\t' '$1=="foreign" {print $6}' "$omd_fixture/stdout")" == 'unavailable (windows)' ]] \
+    || fail_test 'Unavailable slot without a counterpart changed its state'
+  assert_file_contains "$omd_fixture/stdout" 'unavailable (windows). Try secrets.'
+  assert_file_contains "$omd_fixture/stdout" 'unavailable (windows). Try zshrc, bashrc, env.'
+  omd_expect 2 overlay init powershell_secrets
+  assert_file_contains "$omd_fixture/stderr" 'Try secrets.'
+  omd_expect 2 overlay init powershell_profile
+  assert_file_contains "$omd_fixture/stderr" 'Try zshrc, bashrc, env.'
+  mv "$omd_fixture/base-manifest" "$manifest"
+  printf 'unix_id\twindows_id\nfixture\tforeign\n' >"$counterparts"
   omd_expect 2 overlay init fixture --name unrelated
   omd_expect 2 overlay init ssh_config
   omd_expect 2 overlay init git_hooks --name '../escape'
@@ -797,6 +849,7 @@ STUB
   omd_expect 1 overlay import "$url"
   assert_file_contains "$omd_fixture/stderr" 'git_hooks/link'
   cp "$omd_fixture/manifest.original" "$manifest"
+  cp "$repo_root/bootstrap/manifests/local-overlay-counterparts.tsv" "$counterparts"
 
   omd_expect 2 uninstall --no-backup
   omd_expect 2 uninstall --confirm --confirm
@@ -811,6 +864,27 @@ STUB
   [[ -f "$launcher" ]] || fail_test 'preview removed omd'
 
   omd_hook_state="$omd_home/state from scriptEnv"
+  for unsafe_state in relative "$omd_home/state/../backup"; do
+    cp "$omd_config" "$omd_fixture/unsafe-state.toml"
+    printf '\n[scriptEnv]\nXDG_STATE_HOME = "%s"\n' "$unsafe_state" >>"$omd_fixture/unsafe-state.toml"
+    omd_expect 1 --config "$omd_fixture/unsafe-state.toml" restore
+    assert_file_contains "$omd_fixture/stderr" "Use an absolute path without '..' segments."
+  done
+  ln -s "$omd_fixture" "$omd_home/linked-state"
+  for unsafe_state in "$omd_fixture/./${omd_home##*/}/linked-state" "$omd_fixture//${omd_home##*/}/linked-state" \
+    "$omd_home/./linked-state" "$omd_home//linked-state"; do
+    omd_xdg_state="$unsafe_state" omd_expect 1 restore
+    assert_file_contains "$omd_fixture/stderr" "Unsafe backup directory '$omd_home/linked-state'"
+  done
+  ln -s "$omd_fixture" "$tmp_dir/omd-alias"
+  alias_home="$tmp_dir/omd-alias/${omd_home##*/}"
+  physical_home="$(cd -P -- "$omd_home" && pwd -P)"
+  omd_home="$alias_home" omd_xdg_config="$alias_home/.config" omd_xdg_state="$physical_home/linked-state" omd_expect 1 restore
+  assert_file_contains "$omd_fixture/stderr" "Unsafe backup directory '$physical_home/linked-state'"
+  rm -- "$omd_home/linked-state" "$tmp_dir/omd-alias"
+  trailing_home="$omd_home/"
+  omd_home="$trailing_home" omd_xdg_config="$trailing_home/.config" omd_xdg_state="$trailing_home/./empty-state" omd_expect 0 restore
+  assert_file_contains "$omd_fixture/stdout" "No first-run backups found at $(printf '%q' "$omd_home/empty-state/chezmoi-first-run-backup")."
   omd_alternate_state="$omd_fixture/alternate state from scriptEnv"
   printf '\n[scriptEnv]\nXDG_STATE_HOME = "%s"\n' "$omd_alternate_state" >>"$alternate"
   omd_expect 0 --config "$alternate" where
@@ -993,6 +1067,13 @@ STUB
   ln -s "$omd_fixture/snapshot" "$second_snapshot"
   omd_expect 1 restore "$second_stamp" --apply
   rm -- "$second_snapshot"
+  mv "$omd_hook_state" "$omd_fixture/redirected-state"
+  ln -s "$omd_fixture/redirected-state" "$omd_hook_state"
+  omd_expect 1 restore
+  assert_file_contains "$omd_fixture/stderr" "Unsafe backup directory '$omd_hook_state'"
+  assert_file_not_contains "$omd_fixture/stdout" "$first_stamp"
+  rm -- "$omd_hook_state"
+  mv "$omd_fixture/redirected-state" "$omd_hook_state"
   mv "$restore_root" "$omd_fixture/backup-root"
   ln -s "$omd_fixture/backup-root" "$restore_root"
   omd_expect 1 restore

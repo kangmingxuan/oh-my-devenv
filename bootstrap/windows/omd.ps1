@@ -138,9 +138,41 @@ function Get-OmdOverlayState {
     }
 }
 
+function Read-OmdOverlayCounterpart {
+    param([hashtable[]]$Inventory)
+
+    $manifest = Join-Path $PSScriptRoot '../manifests/local-overlay-counterparts.tsv'
+    $attributes = Get-FileAttribute -Path $manifest
+    if ($null -eq $attributes -or ($attributes -band ([IO.FileAttributes]::Directory -bor [IO.FileAttributes]::ReparsePoint))) {
+        throw "Expected a regular file at '$manifest'."
+    }
+    $platforms = [Collections.Generic.Dictionary[string, string]]::new([StringComparer]::Ordinal)
+    foreach ($slot in $Inventory) { $platforms.Add($slot.Id, $slot.Platform) }
+    # Preserve BOM, CR and NUL bytes so the exact ASCII format rejects them.
+    $content = [Text.Encoding]::Latin1.GetString([IO.File]::ReadAllBytes($manifest))
+    $rows = ($content -creplace '\n\z', '').Split("`n")
+    if (-not $rows[0].Equals("unix_id`twindows_id", [StringComparison]::Ordinal) -or $rows.Count -lt 2) {
+        throw "Expected the overlay counterpart header and pairs in '$manifest'."
+    }
+    $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    $hints = @{}
+    for ($i = 1; $i -lt $rows.Count; $i++) {
+        $fields = $rows[$i].Split([char]9)
+        if ($fields.Count -ne 2 -or -not $platforms.ContainsKey($fields[0]) -or
+            -not $platforms.ContainsKey($fields[1]) -or $platforms[$fields[0]] -cne 'unix' -or
+            $platforms[$fields[1]] -cne 'windows' -or -not $seen.Add($rows[$i])) {
+            throw "${manifest}:$($i + 1): expected a unique Unix and Windows overlay pair."
+        }
+        if (-not $hints.ContainsKey($fields[0])) { $hints[$fields[0]] = @() }
+        $hints[$fields[0]] += $fields[1]
+    }
+    $hints
+}
+
 function Get-OmdOverlayList {
     param([hashtable[]]$Inventory)
 
+    $hints = Read-OmdOverlayCounterpart -Inventory $Inventory
     "id`tplatform`tmatch`ttarget`texample`tstate"
     foreach ($overlay in $Inventory) {
         $relative = Expand-LocalOverlayLocation -Location $overlay.Location
@@ -148,7 +180,8 @@ function Get-OmdOverlayList {
         $state = if ($overlay.Platform -cin @('both', 'windows')) {
             Get-OmdOverlayState -Overlay $overlay -RelativePath $relative -Target $target
         } else {
-            "unavailable ($($overlay.Platform))"
+            $hint = if ($hints[$overlay.Id]) { ". Try $($hints[$overlay.Id] -join ', ')." }
+            "unavailable ($($overlay.Platform))$hint"
         }
         "$($overlay.Id)`t$($overlay.Platform)`t$($overlay.Match)`t$target`t$($overlay.Example)`t$state"
     }
@@ -170,13 +203,15 @@ function Get-OmdSecretsSecurity {
 function Invoke-OmdOverlayInit {
     param([hashtable[]]$Inventory, [string]$Id, [string]$Name)
 
+    $hints = Read-OmdOverlayCounterpart -Inventory $Inventory
     $overlay = $Inventory | Where-Object { $_.Id.Equals($Id, [StringComparison]::Ordinal) }
     if (-not $overlay) {
         $ids = ($Inventory | Where-Object { $_.Platform -cin @('both', 'windows') } | ForEach-Object { $_.Id }) -join ', '
         Write-OmdUsageError -Message "Unknown overlay '$Id'. Windows IDs: $ids"
     }
     if ($overlay.Platform -cnotin @('both', 'windows')) {
-        Write-OmdUsageError -Message "Overlay '$Id' is unavailable on Windows ($($overlay.Platform) only)."
+        $hint = if ($hints[$Id]) { " Try $($hints[$Id] -join ', ')." }
+        Write-OmdUsageError -Message "Overlay '$Id' is unavailable on Windows ($($overlay.Platform) only).$hint"
     }
 
     $relative = Expand-LocalOverlayLocation -Location $overlay.Location

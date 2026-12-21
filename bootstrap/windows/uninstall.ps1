@@ -62,6 +62,32 @@ if ([IO.Path]::GetFullPath($Destination) -ne [IO.Path]::GetFullPath($HOME)) {
     }
 }
 
+function Assert-UninstallParent {
+    param([string]$Root, [string]$Path, [switch]$AllowMissingParent)
+
+    $parents = [Collections.Generic.Stack[string]]::new()
+    if ($Path) {
+        for ($parent = [IO.Path]::GetDirectoryName($Path); $parent -ne $Root; $parent = [IO.Path]::GetDirectoryName($parent)) {
+            if (-not $parent) { throw "Managed path '$Path' escapes '$Root'." }
+            $parents.Push($parent)
+        }
+    }
+    for ($current = $Root; $current; $current = [IO.Path]::GetDirectoryName($current)) {
+        $parents.Push($current)
+    }
+    foreach ($parent in $parents) {
+        $attributes = Get-FileAttribute -Path $parent
+        if ($AllowMissingParent -and $null -eq $attributes -and $parent.Length -gt $Root.Length) { return }
+        if ($attributes -band [IO.FileAttributes]::ReparsePoint) {
+            if (-not $Path) { throw "Destination is a reparse point '$parent'. Restore a non-linked directory." }
+            throw "Refusing to remove '$Path' through reparse point '$parent'. Restore a non-linked directory."
+        }
+        if (-not ($attributes -band [IO.FileAttributes]::Directory)) {
+            throw "Expected a non-linked directory at '$parent'. Restore the directory before retrying."
+        }
+    }
+}
+
 function Get-UninstallManagedFile {
     param([string]$Executable, [string]$Config, [string]$Source, [string]$Destination)
 
@@ -191,6 +217,8 @@ $source = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
 $manifest = Join-Path $source 'bootstrap/manifests/local-overlays.tsv'
 $overlays = @(Read-LocalOverlay -Manifest $manifest)
 $root = [IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetFullPath($Destination))
+Assert-UninstallParent -Root $root
+$profileFile = Resolve-ProfileFile -ProfilePath $ProfilePath -Destination $root
 $localBin = Join-Path $root '.local\bin'
 $pathRemoval = Get-UserPathRemoval @pathTarget
 $localData = Get-CompletionLocalData -Destination $root
@@ -213,11 +241,7 @@ $candidates = foreach ($path in $inventory.Paths) {
     if (Test-LocalOverlay -RelativePath $fullPath.Substring($prefix.Length) -Overlays $overlays) {
         throw "Managed path '$path' overlaps a user-owned overlay."
     }
-    for ($parent = [IO.Path]::GetDirectoryName($fullPath); $parent -ne $root; $parent = [IO.Path]::GetDirectoryName($parent)) {
-        if ((Get-FileAttribute -Path $parent) -band [IO.FileAttributes]::ReparsePoint) {
-            throw "Refusing to remove '$path' through reparse point '$parent'."
-        }
-    }
+    Assert-UninstallParent -Root $root -Path $fullPath -AllowMissingParent
     $attributes = Get-FileAttribute -Path $fullPath
     if ($null -eq $attributes) {
         continue
@@ -262,33 +286,42 @@ if (-not $Apply) {
     Write-LogSummary -Message 'Dry-run complete. No files were deleted.'
     exit 0
 }
-$profileFile = Resolve-RegularFile -Path $ProfilePath
 $removeProfileLine = $null -ne $profileFile -and
     (Read-ProfileFile -Path $profileFile.FullName).Content -cmatch (Get-ManagedProfilePattern -Destination $root)
 $backupCandidates = @($candidates | Where-Object { $_ }) + $completionFiles + $cacheFiles +
     @($fonts | Where-Object File | ForEach-Object Path)
-if ($removeProfileLine) {
-    $backupCandidates += $ProfilePath
-}
 if (-not $PSCmdlet.ShouldProcess($root, 'Back up and remove Windows configuration and reset chezmoi state')) {
     exit 0
 }
 Write-LogPhase -Message 'Uninstalling the baseline...'
-if ($backupCandidates.Count) {
+if ($backupCandidates.Count -or $removeProfileLine) {
     if (-not $BackupRoot) {
         $BackupRoot = Get-LocalBackupRoot -Name 'chezmoi-uninstall-backup'
     }
+    if ($removeProfileLine) {
+        $canonicalProfile = Resolve-ProfileFile -ProfilePath $ProfilePath -Destination $root
+        if ($null -eq $canonicalProfile -or $canonicalProfile.FullName -ne $profileFile.FullName) {
+            throw "The profile path changed before backup. Inspect '$ProfilePath' before retrying."
+        }
+        $backupCandidates += $canonicalProfile.FullName
+    }
     $backupRun = Backup-ExistingFile -Paths $backupCandidates -BackupRoot $BackupRoot -BeforeUninstall -PassThru
     if ($removeProfileLine) {
-        $profileBackup = Get-BackupPath -Path $ProfilePath -RunDirectory $backupRun
-        Remove-ManagedProfileLine -ProfilePath $ProfilePath -Destination $root -BackupPath $profileBackup -Confirm:$false
+        $verifiedProfile = Resolve-ProfileFile -ProfilePath $ProfilePath -Destination $root
+        if ($null -eq $verifiedProfile -or $verifiedProfile.FullName -ne $canonicalProfile.FullName) {
+            throw "The profile path changed during backup. Inspect '$ProfilePath' before retrying."
+        }
+        $profileBackup = Get-BackupPath -Path $canonicalProfile.FullName -RunDirectory $backupRun
+        Remove-ManagedProfileLine -ProfilePath $canonicalProfile.FullName -Destination $root -BackupPath $profileBackup -Confirm:$false
     }
 }
 foreach ($path in $candidates) {
+    Assert-UninstallParent -Root $root -Path $path
     [IO.File]::Delete($path)
     Write-LogOk -Name removed -Detail "'$path'."
 }
 foreach ($path in $completionFiles) {
+    Assert-UninstallParent -Root $localData -Path $path
     if (Test-OwnedPowerShellCompletion -Path $path) {
         [IO.File]::Delete($path)
         Write-LogOk -Name removed -Detail "'$path'."

@@ -448,7 +448,7 @@ assert_file_contains "$tmp_dir/dot_bashrc" "if oh_my_devenv_can_source_overlay \
 assert_file_contains "$tmp_dir/dot_bashrc" "if oh_my_devenv_can_source_overlay \"$bash_overlay_literal\" standard; then"
 assert_file_contains "$tmp_dir/dot_bashrc" "source \"$bash_overlay_literal\""
 
-# Exercise guarded zoxide initialization in both interactive shells with a stub.
+# Exercise guarded zoxide and direnv initialization in both interactive shells with stubs.
 zoxide_bin="$tmp_dir/zoxide-bin"
 zoxide_home="$tmp_dir/zoxide-home"
 mkdir -p "$zoxide_bin" "$zoxide_home"
@@ -457,7 +457,12 @@ cat >"$zoxide_bin/zoxide" <<'EOF'
 printf '%s\n' "$*" >>"$ZOXIDE_FIXTURE_LOG"
 printf 'ZOXIDE_FIXTURE_LOADED=yes\n'
 EOF
-chmod +x "$zoxide_bin/zoxide"
+cat >"$zoxide_bin/direnv" <<'EOF'
+#!/bin/sh
+printf '%s\n' "$*" >>"$ZOXIDE_FIXTURE_LOG.direnv"
+printf 'DIRENV_FIXTURE_LOADED=yes\n'
+EOF
+chmod +x "$zoxide_bin/zoxide" "$zoxide_bin/direnv"
 # Bash can invoke dircolors when /usr/bin/dircolors exists on the host.
 printf '#!/bin/sh\nexit 0\n' >"$zoxide_bin/dircolors"
 chmod +x "$zoxide_bin/dircolors"
@@ -467,19 +472,21 @@ for zoxide_shell in bash zsh; do
   zoxide_rc="$tmp_dir/dot_${zoxide_shell}rc"
   if [[ "$zoxide_shell" == zsh ]]; then
     # shellcheck disable=SC2016
-    zoxide_command='oh_my_devenv_oh_my_zsh_dir() { print -r -- "$HOME/missing"; }; source "$1"; print -r -- "${ZOXIDE_FIXTURE_LOADED:-missing}"'
+    zoxide_command='oh_my_devenv_oh_my_zsh_dir() { print -r -- "$HOME/missing"; }; source "$1"; print -r -- "${ZOXIDE_FIXTURE_LOADED:-missing} ${DIRENV_FIXTURE_LOADED:-missing}"'
     zoxide_result="$(env -i HOME="$zoxide_home" ZDOTDIR="$zoxide_home" PATH="$zoxide_bin" \
       XDG_CONFIG_HOME="$zoxide_home/.config" XDG_DATA_HOME="$zoxide_home/.local/share" \
       ZOXIDE_FIXTURE_LOG="$zoxide_log" "$zoxide_shell_path" -f -i -c "$zoxide_command" _ "$zoxide_rc" </dev/null 2>/dev/null)"
   else
     # shellcheck disable=SC2016
-    zoxide_command='source "$1"; printf "%s\n" "${ZOXIDE_FIXTURE_LOADED:-missing}"'
+    zoxide_command='source "$1"; printf "%s\n" "${ZOXIDE_FIXTURE_LOADED:-missing} ${DIRENV_FIXTURE_LOADED:-missing}"'
     zoxide_result="$(env -i HOME="$zoxide_home" PATH="$zoxide_bin" TERM=dumb \
       XDG_CONFIG_HOME="$zoxide_home/.config" ZOXIDE_FIXTURE_LOG="$zoxide_log" \
       "$zoxide_shell_path" --noprofile --norc -i -c "$zoxide_command" _ "$zoxide_rc" </dev/null 2>/dev/null)"
   fi
-  [[ "$zoxide_result" == yes && "$(cat "$zoxide_log")" == "init $zoxide_shell" ]] \
+  [[ "$zoxide_result" == 'yes yes' && "$(cat "$zoxide_log")" == "init $zoxide_shell" ]] \
     || fail_test "$zoxide_shell did not initialize zoxide once"
+  [[ "$(cat "$zoxide_log.direnv")" == "hook $zoxide_shell" ]] \
+    || fail_test "$zoxide_shell did not initialize direnv once"
 done
 zoxide_noninteractive_log="$tmp_dir/zoxide-noninteractive.log"
 zoxide_bash_path="$(command -v bash)"
@@ -487,8 +494,8 @@ zoxide_bash_path="$(command -v bash)"
 zoxide_noninteractive_result="$(env -i HOME="$zoxide_home" PATH="$zoxide_bin" \
   ZOXIDE_FIXTURE_LOG="$zoxide_noninteractive_log" "$zoxide_bash_path" --noprofile --norc -c \
   'source "$1"; printf "%s\n" "${ZOXIDE_FIXTURE_LOADED:-skipped}"' _ "$tmp_dir/dot_bashrc" </dev/null)"
-[[ "$zoxide_noninteractive_result" == skipped && ! -e "$zoxide_noninteractive_log" ]] \
-  || fail_test 'non-interactive bash initialized zoxide'
+[[ "$zoxide_noninteractive_result" == skipped && ! -e "$zoxide_noninteractive_log" && ! -e "$zoxide_noninteractive_log.direnv" ]] \
+  || fail_test 'non-interactive bash initialized zoxide or direnv'
 if grep -Eq '^[[:space:]]+z[[:space:]]*$' "$tmp_dir/dot_zshrc"; then
   fail_test 'oh-my-zsh z plugin conflicts with zoxide'
 fi
