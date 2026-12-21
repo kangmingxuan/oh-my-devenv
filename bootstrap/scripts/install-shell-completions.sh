@@ -433,7 +433,7 @@ check_bat_completion_source() {
     log_error "unexpected package-owned bat Bash completion contract: $source_file"
     return 1
   fi
-  if [[ "$shell_name" == zsh ]] && ! head -n 1 "$source_file" | grep -Eq '^#compdef bat(cat)?$'; then
+  if [[ "$shell_name" == zsh ]] && ! head -n 1 "$source_file" | grep -E '^#compdef bat(cat)?$' >/dev/null; then
     log_error "unexpected package-owned bat Zsh completion contract: $source_file"
     return 1
   fi

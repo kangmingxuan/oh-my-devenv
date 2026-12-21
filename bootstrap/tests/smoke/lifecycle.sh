@@ -691,7 +691,7 @@ fi
 [[ ! -e "$uninstall_owned_directory" ]] || fail_test "confirmed uninstall left an owned directory"
 uninstall_tree_archive="$(awk -v prefix="  $plain_ok_label backed-up " 'index($0,prefix)==1 {print substr($0,length(prefix)+1)}' "$uninstall_log" | sed -n '/\/tree-.*\.tgz$/p')"
 [[ -f "$uninstall_tree_archive" ]] || fail_test "confirmed uninstall did not back up the owned directory"
-tar -tzf "$uninstall_tree_archive" | grep -Fq '/smoke-owned' \
+tar -tzf "$uninstall_tree_archive" | grep -F '/smoke-owned' >/dev/null \
   || fail_test "uninstall tree archive omitted the owned directory contents"
 if ! tar -xOzf "$uninstall_tree_archive" "${uninstall_owned_directory##*/}/smoke-owned" >"$tmp_dir/uninstall-tree.restored" \
   || ! cmp -s "$tmp_dir/uninstall-tree.expected" "$tmp_dir/uninstall-tree.restored"; then
