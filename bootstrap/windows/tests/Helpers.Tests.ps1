@@ -486,6 +486,7 @@ Describe 'First-run backup' {
         $second = Join-Path $TestDrive 'second-original'
         [IO.File]::WriteAllText($first, 'first')
         [IO.File]::WriteAllText($second, 'second')
+        Mock Copy-Item { [IO.File]::Copy($LiteralPath, $Destination) }
         Mock Copy-Item { throw 'Second copy failed' } -ParameterFilter { $LiteralPath -eq $second }
         { Backup-ExistingFile -Paths @($first, $second) -BackupRoot $root } |
             Should -Throw '*Second copy failed*'
