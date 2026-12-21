@@ -1,4 +1,4 @@
-[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseDeclaredVarsMoreThanAssignments', '',
+﻿[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseDeclaredVarsMoreThanAssignments', '',
     Justification = 'Pester shares the catalog prepared in BeforeAll with the test cases.')]
 param()
 
@@ -333,7 +333,7 @@ function Invoke-NativeCommand {
             $pwsh = Join-Path $PSHOME 'pwsh.exe'
 
             function Invoke-CheckFixture {
-                param([string]$Case, [string]$Format = 'Json', [string[]]$Additional)
+                param([string]$Case, [string]$Format = 'Json', [string[]]$Additional = @())
                 $path = if ($Case -ceq 'missing') { Join-Path $fixtureRoot 'missing.json' } else { $fixtureConfig }
                 if ($Case -ceq 'script-env') {
                     $path = Join-Path $fixtureRoot 'custom.toml'
@@ -371,7 +371,7 @@ function Invoke-NativeCommand {
                     $arguments += @('-ProfilePath', (Join-Path $fixtureHome $profileLeaf), '-RegistryPath', $key)
                 }
                 if ($Format) { $arguments += @('-Format', $Format) }
-                $arguments += $Additional
+                if ($Additional) { $arguments += $Additional }
                 $hookLeaf = if ($Case -ceq 'script-env') { 'missing.ps1' }
                     elseif ($Case -cin 'profile-error', 'profile-ancestor') { $profileLeaf }
                     else { 'profile.ps1' }
