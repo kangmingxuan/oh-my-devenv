@@ -870,6 +870,21 @@ STUB
     omd_expect 1 --config "$omd_fixture/unsafe-state.toml" restore
     assert_file_contains "$omd_fixture/stderr" "Use an absolute path without '..' segments."
   done
+  ln -s "$omd_fixture" "$omd_home/linked-state"
+  for unsafe_state in "$omd_fixture/./${omd_home##*/}/linked-state" "$omd_fixture//${omd_home##*/}/linked-state" \
+    "$omd_home/./linked-state" "$omd_home//linked-state"; do
+    omd_xdg_state="$unsafe_state" omd_expect 1 restore
+    assert_file_contains "$omd_fixture/stderr" "Unsafe backup directory '$omd_home/linked-state'"
+  done
+  ln -s "$omd_fixture" "$tmp_dir/omd-alias"
+  alias_home="$tmp_dir/omd-alias/${omd_home##*/}"
+  physical_home="$(cd -P -- "$omd_home" && pwd -P)"
+  omd_home="$alias_home" omd_xdg_config="$alias_home/.config" omd_xdg_state="$physical_home/linked-state" omd_expect 1 restore
+  assert_file_contains "$omd_fixture/stderr" "Unsafe backup directory '$physical_home/linked-state'"
+  rm -- "$omd_home/linked-state" "$tmp_dir/omd-alias"
+  trailing_home="$omd_home/"
+  omd_home="$trailing_home" omd_xdg_config="$trailing_home/.config" omd_xdg_state="$trailing_home/./empty-state" omd_expect 0 restore
+  assert_file_contains "$omd_fixture/stdout" "No first-run backups found at $(printf '%q' "$omd_home/empty-state/chezmoi-first-run-backup")."
   omd_alternate_state="$omd_fixture/alternate state from scriptEnv"
   printf '\n[scriptEnv]\nXDG_STATE_HOME = "%s"\n' "$omd_alternate_state" >>"$alternate"
   omd_expect 0 --config "$alternate" where

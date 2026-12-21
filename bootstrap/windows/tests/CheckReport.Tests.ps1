@@ -200,6 +200,14 @@ function Get-ManagedProfilePathEntry {
     'C:\fixture\shims'
 }
 function Read-UserPath {
+    param($RegistryPath)
+    if ($env:CHECK_FIXTURE_CASE -ceq 'script-env') {
+        if ($RegistryPath -cne 'Configured') { throw 'Wrong registry target.' }
+        if ($env:OH_MY_DEVENV_WINDOWS_PATH_REGISTRY -cne 'FIXTURE' -or $env:OH_MY_DEVENV_WINDOWS_PATH_STATE -or
+            $env:OH_MY_DEVENV_WINDOWS_PROFILE_PATH -cne (Join-Path $env:CHECK_FIXTURE_HOME 'missing.ps1')) {
+            throw 'The checker leaked Hook 15 overrides.'
+        }
+    }
     if ($env:CHECK_FIXTURE_CASE -ceq 'path-type') { throw 'Unsupported user Path value type.' }
     $value = if ($env:CHECK_FIXTURE_CASE -notlike 'path-*') { 'C:\fixture\shims' }
     @{ Kind = 'String'; Value = $value }
@@ -239,6 +247,14 @@ function Invoke-NativeCommand {
         return @{ Stdout = 'C:\managed' }
     }
     if ($Arguments[0] -ceq 'execute-template') { return @{ Stdout = $env:CHECK_FIXTURE_CONFIG } }
+    if ($Executable -ceq 'chezmoi' -and 'dump-config' -cin $Arguments) {
+        if ($env:CHECK_FIXTURE_CASE -ceq 'unreadable-script-env') { throw 'Cannot read scriptEnv.' }
+        if ($env:CHECK_FIXTURE_CASE -cne 'script-env') { return @{ Stdout = '{}' } }
+        if ("--config=$env:CHECK_FIXTURE_CONFIG" -cnotin $Arguments) { throw 'Wrong configuration.' }
+        $output = & chezmoi @Arguments
+        if ($LASTEXITCODE -ne 0) { throw 'Cannot dump the fixture configuration.' }
+        return @{ Stdout = $output -join "`n" }
+    }
     if ($Executable -ceq 'chezmoi' -and 'data' -cin $Arguments) {
         $state = $Arguments | Where-Object { $_ -clike '--persistent-state=*' }
         if (-not $state) { throw 'Missing isolated state for data.' }
@@ -319,6 +335,16 @@ function Invoke-NativeCommand {
             function Invoke-CheckFixture {
                 param([string]$Case, [string]$Format = 'Json', [string[]]$Additional)
                 $path = if ($Case -ceq 'missing') { Join-Path $fixtureRoot 'missing.json' } else { $fixtureConfig }
+                if ($Case -ceq 'script-env') {
+                    $path = Join-Path $fixtureRoot 'custom.toml'
+                    [IO.File]::WriteAllLines($path, @(
+                        "persistentState = '$(Join-Path $fixtureRoot 'custom.boltdb')'"
+                        '[scriptEnv]'
+                        "OH_MY_DEVENV_WINDOWS_PROFILE_PATH = '$(Join-Path $fixtureHome 'profile.ps1')'"
+                        "OH_MY_DEVENV_WINDOWS_PATH_REGISTRY = 'Configured'"
+                        "OH_MY_DEVENV_WINDOWS_PATH_STATE = '$(Join-Path $fixtureHome 'configured.json')'"
+                    ))
+                }
                 $goRow = if ($Case -ceq 'go-invalid') { 'invalid' } else { 'example.invalid/fixture-tool@v1.2.3' }
                 $uvRow = if ($Case -ceq 'uv-invalid') { 'invalid==' } elseif ($Case -like 'uv-*' -or $Case -ceq 'tools') { 'fixture-tool==1.2.3' }
                 [IO.File]::WriteAllText((Join-Path $ecosystemDirectory 'go-tools.txt'), $goRow)
@@ -332,11 +358,12 @@ function Invoke-NativeCommand {
                 elseif ($Case -ceq 'direct-desktop') { $arguments += '-DesktopBaseline' }
                 else { $arguments += @('-EffectiveSelection', $selection) }
                 if ($Case -cne 'managed-path') { $arguments += @('-Config', $path) }
-                if ($Case -cne 'error') {
+                if ($Case -cnotin 'error', 'script-env') {
                     $profileLeaf = switch -CaseSensitive ($Case) {
                         'profile-error' { 'missing.ps1' }
                         'profile-other' { 'other.ps1' }
                         'profile-conflict' { 'links' }
+                        'profile-ancestor' { 'profile.ps1/child.ps1' }
                         'profile-dangling' { 'dangling.env' }
                         default { 'profile.ps1' }
                     }
@@ -345,14 +372,16 @@ function Invoke-NativeCommand {
                 }
                 if ($Format) { $arguments += @('-Format', $Format) }
                 $arguments += $Additional
-                $hookLeaf = if ($Case -ceq 'profile-error') { 'missing.ps1' } else { 'profile.ps1' }
+                $hookLeaf = if ($Case -ceq 'script-env') { 'missing.ps1' }
+                    elseif ($Case -cin 'profile-error', 'profile-ancestor') { $profileLeaf }
+                    else { 'profile.ps1' }
                 Invoke-NativeCommand -Executable $pwsh -Arguments $arguments -AllowFailure -Environment @{
                     OH_MY_DEVENV_WINDOWS_PROFILE_PATH = Join-Path $fixtureHome $hookLeaf
                     OH_MY_DEVENV_WINDOWS_PATH_REGISTRY = 'FIXTURE'
-                    OH_MY_DEVENV_WINDOWS_PATH_STATE = Join-Path $fixtureHome 'state.json'
+                    OH_MY_DEVENV_WINDOWS_PATH_STATE = if ($Case -cne 'script-env') { Join-Path $fixtureHome 'state.json' }
                     CHECK_FIXTURE_STATE_LOG = $stateLog
                     CHECK_FIXTURE_CASE = $Case; CHECK_FIXTURE_HOME = $fixtureHome; NO_COLOR = '1'
-                    CHECK_FIXTURE_CONFIG = $fixtureConfig; CHECK_FIXTURE_WINGET_MANIFEST = $systemManifest
+                    CHECK_FIXTURE_CONFIG = $path; CHECK_FIXTURE_WINGET_MANIFEST = $systemManifest
                     CHECK_FIXTURE_WINGET_LOG = $exportLog
                     CHECK_FIXTURE_MISE_VERSION = $miseVersionProbe
                 }
@@ -368,6 +397,8 @@ function Invoke-NativeCommand {
         It 'returns a clean JSON line and zero stderr bytes for <Case>' -ForEach @(
             @{ Case = 'healthy'; OverlayStatus = 'skip' }
             @{ Case = 'managed-path'; OverlayStatus = 'skip' }
+            @{ Case = 'script-env'; OverlayStatus = 'skip' }
+            @{ Case = 'unreadable-script-env'; OverlayStatus = 'skip' }
             @{ Case = 'clean-link'; OverlayStatus = 'ok' }
         ) {
             [IO.File]::Delete($miseVersionProbe)
@@ -429,7 +460,16 @@ function Invoke-NativeCommand {
             ($text.Stdout + $text.Stderr) | Should -Not -Match 'chezmoi apply'
         }
 
-        It 'withholds apply on a conflicting profile for <_>' -ForEach @('profile-conflict', 'profile-dangling') {
+        It 'rejects a regular file above a missing profile' {
+            . (Join-Path $helpers 'backup.ps1')
+            . (Join-Path $helpers 'local-overlays.ps1')
+            . (Join-Path $helpers 'profile.ps1')
+            $child = Join-Path $fixtureHome 'profile.ps1/child.ps1'
+            { Resolve-ProfileFile -ProfilePath $child -Destination $fixtureHome } |
+                Should -Throw '*Expected a directory at *profile.ps1*Move the conflicting entry aside*'
+        }
+
+        It 'withholds apply on a conflicting profile for <_>' -ForEach @('profile-conflict', 'profile-dangling', 'profile-ancestor') {
             $result = Invoke-CheckFixture -Case $_
             $result.ExitCode | Should -Be 1
             $report = Read-CheckReport -Document $result.Stdout -Catalog $catalog -ExitCode 1 -RequiredError shell.profile

@@ -476,6 +476,16 @@ check_restore_plan_path() {
   shopt -u nocasematch
 }
 
+normalize_restore_path() {
+  # Keep links visible to the parent checks. The caller rejects '..' in the backup root.
+  local path="$1/" double_slash='//' dot_segment='/./'
+  while [[ "$path" == *"$double_slash"* || "$path" == *"$dot_segment"* ]]; do
+    path="${path//$double_slash//}"
+    path="${path//$dot_segment//}"
+  done
+  printf '%s\n' "${path%/}"
+}
+
 run_restore() {
   local LC_ALL=C
   local stamp='' apply=false arg configured home backup_root snapshot candidate file target parent mode
@@ -498,7 +508,7 @@ run_restore() {
   done
 
   prepare_overlay_environment
-  home="${HOME%/}"
+  home="$(normalize_restore_path "$HOME")"
   [[ "$home" == /* && -d "$home" && ! -L "$home" ]] || fail "Expected a non-linked home directory at '$home'."
   resolve_chezmoi
   if [[ -n "$config" ]]; then
@@ -514,8 +524,11 @@ run_restore() {
   if [[ "$backup_root" != /* || "/$backup_root/" == */../* ]]; then
     fail "Unsupported XDG_STATE_HOME for backup root '$backup_root'. Use an absolute path without '..' segments."
   fi
-  local unsafe_parent
-  if unsafe_parent="$(local_overlay_first_unsafe_parent "$backup_root")"; then
+  local unsafe_parent physical_home
+  backup_root="$(normalize_restore_path "$backup_root")"
+  physical_home="$(cd -P -- "$HOME" 2>/dev/null && pwd -P)" || fail "Cannot resolve HOME '$HOME'."
+  if unsafe_parent="$(HOME="$home" local_overlay_first_unsafe_parent "$backup_root")" \
+    || { [[ "$physical_home" != "$home" ]] && unsafe_parent="$(HOME="$physical_home" local_overlay_first_unsafe_parent "$backup_root")"; }; then
     fail "Unsafe backup directory '$unsafe_parent'. Move it aside before retrying."
   fi
   [[ ! -L "$backup_root" ]] || fail "First-run backup root is a link: '$backup_root'."
@@ -554,7 +567,7 @@ run_restore() {
   snapshot="${snapshots[0]}"
   # Use the physical HOME for targets and overlay matching. The original
   # spelling is also accepted when the only aliases are above HOME.
-  HOME="$(cd -P -- "$home" && pwd -P)" || exit 1
+  HOME="$physical_home"
   unset XDG_CONFIG_HOME
   oh_my_devenv_setup_xdg_config_home
   local_overlay_load || exit 1

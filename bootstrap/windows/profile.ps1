@@ -84,7 +84,12 @@ function Resolve-ProfilePath {
                 if ($linkedLeaf -and $Roots) { throw "Dangling link '$FilePath'." }
                 break
             }
-            if (-not ($attributes -band [IO.FileAttributes]::ReparsePoint)) { continue }
+            if (-not ($attributes -band [IO.FileAttributes]::ReparsePoint)) {
+                if ($parent -ne $path -and -not ($attributes -band [IO.FileAttributes]::Directory)) {
+                    throw "Expected a directory at '$parent'. Move the conflicting entry aside before retrying."
+                }
+                continue
+            }
             $target = if ($attributes -band [IO.FileAttributes]::Directory) {
                 [IO.Directory]::ResolveLinkTarget($parent, $false)
             } else {

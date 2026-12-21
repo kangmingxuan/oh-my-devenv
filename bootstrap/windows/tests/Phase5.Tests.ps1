@@ -499,7 +499,7 @@ class ChezmoiStub {
             } finally { [IO.Directory]::Delete($link) }
         }
 
-        It 'rechecks a parent redirected after verified backup' {
+        It 'rechecks the <_> parent redirected after verified backup' -ForEach @('managed file', 'completion', 'profile') {
             $source = [IO.Path]::GetFullPath((Join-Path $helpers '../..'))
             $probe = [IO.Directory]::CreateDirectory((Join-Path $localData 'swap-source')).FullName
             foreach ($entry in '.chezmoiignore', 'bootstrap', '.chezmoitemplates', 'dot_config') {
@@ -512,27 +512,51 @@ class ChezmoiStub {
     $null = New-Item -ItemType Junction -Path $env:SWAP_PARENT -Target $env:SWAP_TARGET
 '@
             $scriptText = [IO.File]::ReadAllText($scriptPath)
-            $boundary = '    if ($removeProfileLine) {' + "`n" + '        $profileBackup ='
-            $scriptText = $scriptText.Replace("`r`n", "`n").Replace($boundary, "$swap`n$boundary")
+            $boundary = $scriptText -split '\r?\n' | Where-Object { $_ -clike '    $backupRun = Backup-ExistingFile *' }
+            $boundary | Should -Not -BeNullOrEmpty
+            $scriptText = $scriptText.Replace($boundary, "$boundary`n$swap")
             [IO.File]::WriteAllText($scriptPath, $scriptText)
-            $parent = [IO.Directory]::CreateDirectory((Join-Path $destination '.config/mise')).FullName
             $original = Join-Path $localData 'pre-swap'
             $outside = [IO.Directory]::CreateDirectory((Join-Path $localData 'outside')).FullName
-            $file = Join-Path $parent 'config.toml'
-            $other = Join-Path $outside 'config.toml'
-            [IO.File]::WriteAllText($file, '# managed')
-            [IO.File]::WriteAllText($other, '# outside')
+            if ($_ -ceq 'profile') {
+                . (Join-Path $helpers 'profile.ps1')
+                $parent = [IO.Directory]::CreateDirectory((Join-Path $localData 'profiles')).FullName
+                $file = Join-Path $parent 'profile.ps1'
+                $canonical = Join-Path $localData 'canonical.ps1'
+                $content = Get-ManagedProfileLine -Destination $destination
+                [IO.File]::WriteAllText($canonical, $content)
+                $null = [IO.File]::CreateSymbolicLink($file, $canonical)
+                $arguments[[array]::IndexOf($arguments, '-ProfilePath') + 1] = $file
+            } elseif ($_ -ceq 'completion') {
+                $parent = $completionDirectory
+                $file = $ownedPath
+                $content = [IO.File]::ReadAllText($file)
+            } else {
+                $parent = [IO.Directory]::CreateDirectory((Join-Path $destination '.config/mise')).FullName
+                $file = Join-Path $parent 'config.toml'
+                $content = '# managed'
+                [IO.File]::WriteAllText($file, $content)
+            }
+            $leaf = [IO.Path]::GetFileName($file)
+            $other = Join-Path $outside $leaf
+            $outsideContent = "$content`n# outside"
+            [IO.File]::WriteAllText($other, $outsideContent)
             try {
                 $environment = @{ SWAP_PARENT = $parent; SWAP_ORIGINAL = $original; SWAP_TARGET = $outside }
                 $invocation = @('-NoProfile', '-File', $scriptPath) + $arguments + '-Apply'
                 $result = Invoke-NativeCommand @options -Arguments $invocation -Environment $environment -AllowFailure
                 $result.ExitCode | Should -Be 1
-                $result.Stderr | Should -Match ('reparse point ' + [regex]::Escape("'$parent'"))
-                [IO.File]::ReadAllText($other) | Should -BeExactly '# outside'
-                [IO.File]::ReadAllText((Join-Path $original 'config.toml')) | Should -BeExactly '# managed'
+                if ($_ -ceq 'profile') {
+                    $result.Stderr | Should -Match 'profile path changed during backup'
+                } else {
+                    $result.Stderr | Should -Match ('reparse point ' + [regex]::Escape("'$parent'"))
+                }
+                [IO.File]::ReadAllText($other) | Should -BeExactly $outsideContent
+                [IO.File]::ReadAllText((Join-Path $original $leaf)) | Should -BeExactly $content
                 $runs = [IO.Directory]::GetDirectories((Join-Path $localData 'backups'))
                 $runs.Length | Should -Be 1
-                [IO.File]::ReadAllText((Get-BackupPath -Path $file -RunDirectory $runs[0])) | Should -BeExactly '# managed'
+                $backupSource = if ($_ -ceq 'profile') { $canonical } else { $file }
+                [IO.File]::ReadAllText((Get-BackupPath -Path $backupSource -RunDirectory $runs[0])) | Should -BeExactly $content
             } finally {
                 if ((Get-FileAttribute -Path $parent) -band [IO.FileAttributes]::ReparsePoint) { [IO.Directory]::Delete($parent) }
             }

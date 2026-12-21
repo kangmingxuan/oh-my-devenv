@@ -290,24 +290,29 @@ $removeProfileLine = $null -ne $profileFile -and
     (Read-ProfileFile -Path $profileFile.FullName).Content -cmatch (Get-ManagedProfilePattern -Destination $root)
 $backupCandidates = @($candidates | Where-Object { $_ }) + $completionFiles + $cacheFiles +
     @($fonts | Where-Object File | ForEach-Object Path)
-if ($removeProfileLine) {
-    $backupCandidates += $ProfilePath
-}
 if (-not $PSCmdlet.ShouldProcess($root, 'Back up and remove Windows configuration and reset chezmoi state')) {
     exit 0
 }
 Write-LogPhase -Message 'Uninstalling the baseline...'
-if ($backupCandidates.Count) {
+if ($backupCandidates.Count -or $removeProfileLine) {
     if (-not $BackupRoot) {
         $BackupRoot = Get-LocalBackupRoot -Name 'chezmoi-uninstall-backup'
     }
     if ($removeProfileLine) {
-        $null = Resolve-ProfileFile -ProfilePath $ProfilePath -Destination $root
+        $canonicalProfile = Resolve-ProfileFile -ProfilePath $ProfilePath -Destination $root
+        if ($null -eq $canonicalProfile -or $canonicalProfile.FullName -ne $profileFile.FullName) {
+            throw "The profile path changed before backup. Inspect '$ProfilePath' before retrying."
+        }
+        $backupCandidates += $canonicalProfile.FullName
     }
     $backupRun = Backup-ExistingFile -Paths $backupCandidates -BackupRoot $BackupRoot -BeforeUninstall -PassThru
     if ($removeProfileLine) {
-        $profileBackup = Get-BackupPath -Path $ProfilePath -RunDirectory $backupRun
-        Remove-ManagedProfileLine -ProfilePath $ProfilePath -Destination $root -BackupPath $profileBackup -Confirm:$false
+        $verifiedProfile = Resolve-ProfileFile -ProfilePath $ProfilePath -Destination $root
+        if ($null -eq $verifiedProfile -or $verifiedProfile.FullName -ne $canonicalProfile.FullName) {
+            throw "The profile path changed during backup. Inspect '$ProfilePath' before retrying."
+        }
+        $profileBackup = Get-BackupPath -Path $canonicalProfile.FullName -RunDirectory $backupRun
+        Remove-ManagedProfileLine -ProfilePath $canonicalProfile.FullName -Destination $root -BackupPath $profileBackup -Confirm:$false
     }
 }
 foreach ($path in $candidates) {
@@ -316,6 +321,7 @@ foreach ($path in $candidates) {
     Write-LogOk -Name removed -Detail "'$path'."
 }
 foreach ($path in $completionFiles) {
+    Assert-UninstallParent -Root $localData -Path $path
     if (Test-OwnedPowerShellCompletion -Path $path) {
         [IO.File]::Delete($path)
         Write-LogOk -Name removed -Detail "'$path'."

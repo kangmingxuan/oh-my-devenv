@@ -313,11 +313,19 @@ function Invoke-EnvironmentCheck {
         $checkRepair = $null
         # Explicit check targets can be valid even without an alternate Hook 15 fixture.
         $explicitProfile = $checkerParameters.ContainsKey('ProfilePath')
+        $scriptEnv = $null
+        $originalProfilePath = $env:OH_MY_DEVENV_WINDOWS_PROFILE_PATH
         $hookProfilePath = try {
+            $scriptEnv = Get-ConfiguredScriptEnvironment -Executable $chezmoi.Source -Config $Config
+            if ($scriptEnv.Contains('OH_MY_DEVENV_WINDOWS_PROFILE_PATH')) {
+                $env:OH_MY_DEVENV_WINDOWS_PROFILE_PATH = $scriptEnv['OH_MY_DEVENV_WINDOWS_PROFILE_PATH']
+            }
             Get-HookProfilePath -Destination $Destination -HomeDirectory $HOME
         } catch {
             if (-not $explicitProfile) { throw }
             $null
+        } finally {
+            $env:OH_MY_DEVENV_WINDOWS_PROFILE_PATH = $originalProfilePath
         }
         if (-not $explicitProfile) { $ProfilePath = $hookProfilePath }
         try {
@@ -350,11 +358,23 @@ function Invoke-EnvironmentCheck {
         $checkName = 'User Path'
         $checkRepair = $null
         $explicitRegistry = $checkerParameters.ContainsKey('RegistryPath')
+        $originalRegistry = $env:OH_MY_DEVENV_WINDOWS_PATH_REGISTRY
+        $originalState = $env:OH_MY_DEVENV_WINDOWS_PATH_STATE
         $hookPathTarget = try {
+            if ($null -eq $scriptEnv) { throw 'Cannot read the Hook 15 Path target from the selected configuration.' }
+            if ($scriptEnv.Contains('OH_MY_DEVENV_WINDOWS_PATH_REGISTRY')) {
+                $env:OH_MY_DEVENV_WINDOWS_PATH_REGISTRY = $scriptEnv['OH_MY_DEVENV_WINDOWS_PATH_REGISTRY']
+            }
+            if ($scriptEnv.Contains('OH_MY_DEVENV_WINDOWS_PATH_STATE')) {
+                $env:OH_MY_DEVENV_WINDOWS_PATH_STATE = $scriptEnv['OH_MY_DEVENV_WINDOWS_PATH_STATE']
+            }
             Get-HookUserPathTarget -Destination $Destination -HomeDirectory $HOME
         } catch {
             if (-not $explicitRegistry) { throw }
             $null
+        } finally {
+            $env:OH_MY_DEVENV_WINDOWS_PATH_REGISTRY = $originalRegistry
+            $env:OH_MY_DEVENV_WINDOWS_PATH_STATE = $originalState
         }
         if (-not $explicitRegistry) { $RegistryPath = $hookPathTarget.RegistryPath }
         $managedEntries = @(Get-ManagedProfilePathEntry -Go:$Go)
