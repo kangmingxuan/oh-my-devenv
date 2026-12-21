@@ -14,8 +14,7 @@ mkdir -p "$skill_home"
 HOME="$skill_home" XDG_CONFIG_HOME="$skill_home/.config" chezmoi --source="$repo_root" \
   --destination="$skill_home" --persistent-state="$tmp_dir/skill-state" \
   --override-data-file "$tmp_data_file" apply --exclude=scripts
-[[ -z "$(find "$skill_home" -name devenv-doctor -print)" ]] \
-  || fail_test 'chezmoi deployed the source-only doctor skill'
+assert_find_empty 'chezmoi deployed the source-only doctor skill' "$skill_home" -name devenv-doctor -print
 
 smoke_phase "Checking the local overlay inventory..."
 overlay_manifest="$repo_root/bootstrap/manifests/local-overlays.tsv"
@@ -523,7 +522,7 @@ assert_file_contains "$tmp_dir/uninstall-alias.err" "$uninstall_ssh"
 assert_file_contains "$tmp_dir/uninstall-alias.err" 'Restore a real directory'
 assert_file_contains "$uninstall_git_overlay" '# keep overlay'
 cmp "$uninstall_main_file" "$tmp_dir/uninstall-file.expected"
-[[ -z "$(find "$uninstall_state_home" -name '*.tgz')" ]] || fail_test 'Uninstall archived an unsafe inventory'
+assert_find_empty 'Uninstall archived an unsafe inventory' "$uninstall_state_home" -name '*.tgz'
 rm "$uninstall_ssh"
 mv "$tmp_dir/uninstall-real-ssh" "$uninstall_ssh"
 
@@ -603,7 +602,7 @@ for uninstall_failure in unrelated unknown suffix mixed prefixed retry; do
   assert_file_contains <(sed -n '1p' "$uninstall_inventory_calls") 'managed --include=files,symlinks'
   assert_file_not_contains <(sed -n '1p' "$uninstall_inventory_calls") '--override-data='
   cmp -s "$uninstall_main_file" "$tmp_dir/uninstall-file.expected" || fail_test 'failed enumeration changed a managed file'
-  [[ -z "$(find "$uninstall_state_home" -name '*.tgz')" ]] || fail_test 'failed enumeration created an archive'
+  assert_find_empty 'failed enumeration created an archive' "$uninstall_state_home" -name '*.tgz'
   for uninstall_bucket in scriptState entryState smokePreserved; do
     [[ "$(with_uninstall_fixture chezmoi --source="$repo_root" state get-bucket --bucket="$uninstall_bucket")" == *seeded* ]] \
       || fail_test "failed enumeration reset $uninstall_bucket"
@@ -756,7 +755,7 @@ for uninstall_selection in invalid-desktop missing-desktop invalid-stack; do
     assert_file_contains <(printf '%s\n' "$uninstall_preview") "$plain_would_label remove file: $uninstall_target"
     cmp -s "$uninstall_target" "$tmp_dir/uninstall-file.expected" || fail_test 'preview changed a managed fixture'
   done <<<"$uninstall_main_listing"
-  [[ -z "$(find "$uninstall_overlay_state_home" -name '*.tgz')" ]] || fail_test 'preview created an archive'
+  assert_find_empty 'preview created an archive' "$uninstall_overlay_state_home" -name '*.tgz'
   with_uninstall_fixture bash "$script_dir/uninstall.sh" --confirm >"$uninstall_log" 2>&1
   assert_file_contains "$uninstall_log" "$uninstall_inventory_warning"
   assert_file_contains "$uninstall_log" "$uninstall_recovery_hint"
@@ -801,8 +800,7 @@ assert_file_not_contains "$uninstall_log" "$plain_ok_label backed-up"
 assert_file_contains "$uninstall_log" "$plain_ok_label reset main chezmoi state bucket: scriptState"
 assert_file_contains "$uninstall_log" "$plain_skip_label main chezmoi state bucket already absent: entryState"
 [[ ! -e "$uninstall_main_file" ]] || fail_test "--no-backup did not remove the managed fixture"
-[[ -z "$(find "$uninstall_data_home" -type f)" ]] \
-  || fail_test "confirmed Go-on uninstall left owned completions"
+assert_find_empty "confirmed Go-on uninstall left owned completions" "$uninstall_data_home" -type f
 find "$uninstall_overlay_state_home" -name '*.tgz' | sort >"$tmp_dir/uninstall-backups-after"
 cmp -s "$tmp_dir/uninstall-backups-before" "$tmp_dir/uninstall-backups-after" \
   || fail_test "--no-backup changed the backup inventory"

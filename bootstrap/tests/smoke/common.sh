@@ -87,6 +87,16 @@ assert_file_contains() {
   fi
 }
 
+# Fail when find fails or prints any path. Pass the message, then find arguments.
+assert_find_empty() {
+  local message="$1"
+  local found=""
+  shift
+
+  found="$(find "$@")" || fail_test "could not search with: find $*"
+  [[ -z "$found" ]] || fail_test "$message"
+}
+
 assert_file_not_contains() {
   local file_path="$1"
   local unexpected="$2"
