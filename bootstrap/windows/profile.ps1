@@ -48,10 +48,48 @@ function Get-ManagedProfilePattern {
     '(?<![^\r\n])' + [regex]::Escape($line) + '(?:\r\n|\n|\r|$)'
 }
 
+function Resolve-ProfileFile {
+    param([string]$ProfilePath, [string]$Destination)
+
+    $overlays = @(Read-LocalOverlay -Manifest (Join-Path $PSScriptRoot '../manifests/local-overlays.tsv'))
+    $path = [IO.Path]::GetFullPath($ProfilePath)
+    $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    # Check the requested name and each redirection, including missing leaves below junctions.
+    while ($seen.Add($path)) {
+        foreach ($root in @($Destination, $HOME)) {
+            $relative = [IO.Path]::GetRelativePath($root, $path)
+            if (Test-LocalOverlay -RelativePath $relative -Overlays $overlays) {
+                throw "PowerShell profile '$ProfilePath' overlaps a user-owned overlay at '$path'. Select a different profile."
+            }
+        }
+        $parent = [IO.Path]::GetPathRoot($path)
+        $redirected = $false
+        foreach ($part in $path.Substring($parent.Length).Split([IO.Path]::DirectorySeparatorChar)) {
+            $parent = [IO.Path]::Combine($parent, $part)
+            $attributes = Get-FileAttribute -Path $parent
+            if ($null -eq $attributes) { break }
+            if (-not ($attributes -band [IO.FileAttributes]::ReparsePoint)) { continue }
+            $target = if ($attributes -band [IO.FileAttributes]::Directory) {
+                [IO.Directory]::ResolveLinkTarget($parent, $false)
+            } else {
+                [IO.File]::ResolveLinkTarget($parent, $false)
+            }
+            # Cloud placeholders can have a reparse tag without a link target.
+            if ($null -eq $target) { continue }
+            $suffix = $path.Substring($parent.Length).TrimStart([IO.Path]::DirectorySeparatorChar)
+            $path = [IO.Path]::GetFullPath([IO.Path]::Combine($target.FullName, $suffix))
+            $redirected = $true
+            break
+        }
+        if (-not $redirected) { return Resolve-RegularFile -Path $ProfilePath }
+    }
+    throw "Cannot resolve the linked PowerShell profile '$ProfilePath'. Inspect its links."
+}
+
 function Add-ManagedProfileLine {
     param([string]$ProfilePath, [string]$Destination, [string]$BackupRoot)
 
-    $file = Resolve-RegularFile -Path $ProfilePath
+    $file = Resolve-ProfileFile -ProfilePath $ProfilePath -Destination $Destination
     $line = Get-ManagedProfileLine -Destination $Destination
     if ($null -eq $file) {
         [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($ProfilePath))
@@ -70,10 +108,8 @@ function Add-ManagedProfileLine {
         return
     }
 
-    $runDirectory = New-BackupRun -BackupRoot $BackupRoot
+    $runDirectory = Backup-ExistingFile -Paths @($ProfilePath) -BackupRoot $BackupRoot -BeforeProfileEdit -PassThru
     $backup = Get-BackupPath -Path $ProfilePath -RunDirectory $runDirectory
-    Copy-VerifiedFile -Source $file.FullName -Destination $backup
-    Write-LogOk -Name backed-up -Detail "PowerShell profile: $backup"
     $newline = [regex]::Match($profileFile.Content, '\r\n|\n|\r').Value
     if (-not $newline) {
         $newline = [Environment]::NewLine
@@ -83,9 +119,12 @@ function Add-ManagedProfileLine {
         $append = $newline + $append
     }
     try {
-        # Append encoded bytes directly. AppendAllText can emit a preamble.
-        $stream = [IO.File]::Open($file.FullName, 'Append', 'Write', 'Read')
+        $current = Resolve-ProfileFile -ProfilePath $ProfilePath -Destination $Destination
+        if ($null -eq $current -or $current.FullName -ne $file.FullName) { throw 'The profile path changed during backup.' }
+        # Open an existing file only. Append mode would recreate a missing profile.
+        $stream = [IO.File]::Open($current.FullName, 'Open', 'Write', 'Read')
         try {
+            [void]$stream.Seek(0, 'End')
             $bytes = $profileFile.Encoding.GetBytes($append)
             $stream.Write($bytes, 0, $bytes.Length)
         } finally {
@@ -100,7 +139,7 @@ function Remove-ManagedProfileLine {
     [CmdletBinding(SupportsShouldProcess)]
     param([string]$ProfilePath, [string]$Destination, [Parameter(Mandatory)][string]$BackupPath)
 
-    $file = Resolve-RegularFile -Path $ProfilePath
+    $file = Resolve-ProfileFile -ProfilePath $ProfilePath -Destination $Destination
     if ($null -eq $file) {
         return
     }

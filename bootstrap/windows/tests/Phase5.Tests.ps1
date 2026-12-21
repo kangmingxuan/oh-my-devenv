@@ -472,6 +472,82 @@ class ChezmoiStub {
             Assert-FixtureUninstallFinished
         }
 
+        It 'rejects a junctioned destination before touching a direct child' {
+            $target = Join-Path $localData 'outside'
+            [IO.Directory]::Move($destination, $target)
+            $file = Join-Path $target '.gitconfig'
+            [IO.File]::WriteAllText($file, '# outside')
+            $null = New-Item -ItemType Junction -Path $destination -Target $target
+            try {
+                foreach ($apply in @($false, $true)) {
+                    $invocation = $command + $arguments
+                    if ($apply) { $invocation += '-Apply' }
+                    $result = Invoke-NativeCommand @options -Arguments $invocation -AllowFailure
+                    $result.ExitCode | Should -Be 1
+                    $result.Stderr | Should -Match ('reparse point ' + [regex]::Escape("'$destination'"))
+                    [IO.File]::ReadAllText($file) | Should -BeExactly '# outside'
+                    (Join-Path $localData 'backups') | Should -Not -Exist
+                }
+            } finally { [IO.Directory]::Delete($destination) }
+        }
+
+        It 'rechecks a parent redirected after verified backup' {
+            $source = [IO.Path]::GetFullPath((Join-Path $helpers '../..'))
+            $probe = [IO.Directory]::CreateDirectory((Join-Path $localData 'swap-source')).FullName
+            foreach ($entry in '.chezmoiignore', 'bootstrap', '.chezmoitemplates', 'dot_config') {
+                Copy-Item -LiteralPath (Join-Path $source $entry) -Destination $probe -Recurse
+            }
+            $scriptPath = Join-Path $probe 'bootstrap/windows/uninstall.ps1'
+            # Inject the swap only in the disposable copy, after the real backup returns.
+            $swap = @'
+    [IO.Directory]::Move($env:SWAP_PARENT, $env:SWAP_ORIGINAL)
+    $null = New-Item -ItemType Junction -Path $env:SWAP_PARENT -Target $env:SWAP_TARGET
+'@
+            $scriptText = [IO.File]::ReadAllText($scriptPath)
+            $boundary = '    if ($removeProfileLine) {' + "`n" + '        $profileBackup ='
+            $scriptText = $scriptText.Replace("`r`n", "`n").Replace($boundary, "$swap`n$boundary")
+            [IO.File]::WriteAllText($scriptPath, $scriptText)
+            $parent = [IO.Directory]::CreateDirectory((Join-Path $destination '.config/mise')).FullName
+            $original = Join-Path $localData 'pre-swap'
+            $outside = [IO.Directory]::CreateDirectory((Join-Path $localData 'outside')).FullName
+            $file = Join-Path $parent 'config.toml'
+            $other = Join-Path $outside 'config.toml'
+            [IO.File]::WriteAllText($file, '# managed')
+            [IO.File]::WriteAllText($other, '# outside')
+            try {
+                $environment = @{ SWAP_PARENT = $parent; SWAP_ORIGINAL = $original; SWAP_TARGET = $outside }
+                $invocation = @('-NoProfile', '-File', $scriptPath) + $arguments + '-Apply'
+                $result = Invoke-NativeCommand @options -Arguments $invocation -Environment $environment -AllowFailure
+                $result.ExitCode | Should -Be 1
+                $result.Stderr | Should -Match ('reparse point ' + [regex]::Escape("'$parent'"))
+                [IO.File]::ReadAllText($other) | Should -BeExactly '# outside'
+                [IO.File]::ReadAllText((Join-Path $original 'config.toml')) | Should -BeExactly '# managed'
+                $runs = [IO.Directory]::GetDirectories((Join-Path $localData 'backups'))
+                $runs.Length | Should -Be 1
+                [IO.File]::ReadAllText((Get-BackupPath -Path $file -RunDirectory $runs[0])) | Should -BeExactly '# managed'
+            } finally {
+                if ((Get-FileAttribute -Path $parent) -band [IO.FileAttributes]::ReparsePoint) { [IO.Directory]::Delete($parent) }
+            }
+        }
+
+        It 'refuses a profile overlay in both uninstall modes' {
+            $manifestPath = Join-Path $helpers '../manifests/local-overlays.tsv'
+            $slot = Read-LocalOverlay -Manifest $manifestPath | Where-Object Match -CEQ exact | Select-Object -First 1
+            $path = Join-Path $destination (Expand-LocalOverlayLocation -Location $slot.Location)
+            [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($path))
+            [IO.File]::WriteAllText($path, '# private')
+            $arguments[[array]::IndexOf($arguments, '-ProfilePath') + 1] = $path
+            foreach ($apply in @($false, $true)) {
+                $invocation = $command + $arguments
+                if ($apply) { $invocation += '-Apply' }
+                $result = Invoke-NativeCommand @options -Arguments $invocation -AllowFailure
+                $result.ExitCode | Should -Be 1
+                $result.Stderr | Should -Match 'user-owned overlay'
+                [IO.File]::ReadAllText($path) | Should -BeExactly '# private'
+                (Join-Path $localData 'backups') | Should -Not -Exist
+            }
+        }
+
         It 'refuses managed files behind a dangling bin junction in preview and apply' {
             $bin = Join-Path $destination '.local/bin'
             $junctionTarget = Join-Path $localData 'junction-target'

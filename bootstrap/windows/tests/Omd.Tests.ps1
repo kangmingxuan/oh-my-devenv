@@ -20,6 +20,9 @@ Describe 'omd' {
         $null = Invoke-NativeCommand -Executable $git -Arguments @('-C', $checkout, 'checkout', '--quiet', '-B', 'omd-fixture', 'HEAD')
         $null = Invoke-NativeCommand -Executable $git -Arguments @('-C', $checkout, 'update-ref', 'refs/remotes/origin/omd-fixture', 'HEAD')
         $null = Invoke-NativeCommand -Executable $git -Arguments @('-C', $checkout, 'branch', '--set-upstream-to=origin/omd-fixture')
+        $counterpartRelative = 'bootstrap/manifests/local-overlay-counterparts.tsv'
+        $counterpartPath = Join-Path $checkout $counterpartRelative
+        [IO.File]::Copy((Join-Path $source $counterpartRelative), $counterpartPath, $true)
         $dispatcher = Join-Path $checkout 'bootstrap/windows/omd.ps1'
         [IO.File]::Copy((Join-Path $source 'bootstrap/windows/omd.ps1'), $dispatcher, $true)
         [IO.File]::Copy((Join-Path $source 'bootstrap/windows/overlay-import.ps1'), (Join-Path $checkout 'bootstrap/windows/overlay-import.ps1'), $true)
@@ -137,9 +140,11 @@ exit $status
                     $examples.Add($example)
                 }
                 [IO.File]::WriteAllLines($manifest, $rows)
+                [IO.File]::WriteAllText($counterpartPath, "unix_id`twindows_id`nforeign`tfixture`n")
                 & $Exercise
             } finally {
                 [IO.File]::WriteAllBytes($manifest, $original)
+                [IO.File]::Copy((Join-Path $source $counterpartRelative), $counterpartPath, $true)
                 [IO.File]::WriteAllBytes($overlayHelper, $originalHelper)
                 [IO.File]::WriteAllBytes($auditHelper, $originalAudit)
                 foreach ($example in $examples) { [IO.File]::Delete($example) }
@@ -642,6 +647,84 @@ exit 19
         } finally { [IO.File]::WriteAllBytes($delegate, $original) }
     }
 
+    It 'validates the real counterpart pairs and lists Windows hints in manifest order' {
+        . (Join-Path $source 'bootstrap/windows/local-overlays.ps1')
+        $manifest = Join-Path $checkout 'bootstrap/manifests/local-overlays.tsv'
+        $original = [IO.File]::ReadAllBytes($manifest)
+        try {
+            [IO.File]::Copy((Join-Path $source 'bootstrap/manifests/local-overlays.tsv'), $manifest, $true)
+            $slots = @(Read-LocalOverlay -Manifest $manifest)
+            $unixIds = @($slots | Where-Object Platform -CEQ unix | ForEach-Object { $_.Id })
+            $windowsIds = @($slots | Where-Object Platform -CEQ windows | ForEach-Object { $_.Id })
+            $rows = [IO.File]::ReadAllLines($counterpartPath)
+            $rows.Count | Should -BeGreaterThan 1
+            $rows[0] | Should -BeExactly "unix_id`twindows_id"
+            $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+            $expected = @{}
+            foreach ($row in $rows[1..($rows.Count - 1)]) {
+                $fields = $row.Split([char]9)
+                $fields.Count | Should -Be 2
+                $seen.Add($row) | Should -BeTrue
+                ($fields[0] -cin $unixIds) | Should -BeTrue
+                ($fields[1] -cin $windowsIds) | Should -BeTrue
+                if (-not $expected.ContainsKey($fields[0])) { $expected[$fields[0]] = @() }
+                $expected[$fields[0]] += $fields[1]
+            }
+            $list = Invoke-TestOmd -Command @('overlay', 'list')
+            $list.ExitCode | Should -Be 0 -Because $list.Stderr
+            foreach ($id in $unixIds) {
+                $state = 'unavailable (unix)'
+                if ($expected[$id]) { $state += ". Try $($expected[$id] -join ', ')." }
+                $list.Stdout | Should -Match "(?m)^$id\t.*\t$([regex]::Escape($state))\r?$"
+            }
+        } finally { [IO.File]::WriteAllBytes($manifest, $original) }
+    }
+
+    It 'rejects invalid counterparts before listing or writing overlays' {
+        Invoke-TestOverlayFixture {
+            foreach ($row in "unknown`tfixture", "foreign`tforeign", "foreign`tssh_config", "fixture`tforeign",
+                "foreign`tfixture", "foreign`tfixture`t", "foreign`tfixture`r", '') {
+                [IO.File]::WriteAllText($counterpartPath, "unix_id`twindows_id`nforeign`tfixture`n$row`n")
+                $list = Invoke-TestOmd -Command @('overlay', 'list')
+                $list.ExitCode | Should -Be 1
+                $list.Stderr | Should -Match 'local-overlay-counterparts\.tsv'
+                $list.Stdout | Should -BeNullOrEmpty
+                (Invoke-TestOmd -Command @('overlay', 'init', 'fixture')).ExitCode | Should -Be 1
+                (Join-Path $homeDirectory '.omd-fixture') | Should -Not -Exist
+            }
+        }
+    }
+
+    It 'suggests only available Windows counterparts without accepting Unix IDs' {
+        Invoke-TestOverlayFixture {
+            $inventory = Join-Path $checkout 'bootstrap/manifests/local-overlays.tsv'
+            $rows = foreach ($id in 'secrets', 'zshrc', 'bashrc', 'env', 'powershell_secrets', 'powershell_profile') {
+                $platform = if ($id.StartsWith('powershell_')) { 'windows' } else { 'unix' }
+                "$id`t$id.example`t`$HOME/.$id`texact`t$platform`tstandard"
+            }
+            [IO.File]::AppendAllLines($inventory, [string[]]$rows)
+            [IO.File]::WriteAllText($counterpartPath, (@(
+                "unix_id`twindows_id"
+                "secrets`tpowershell_secrets"
+                "zshrc`tpowershell_profile"
+                "bashrc`tpowershell_profile"
+                "env`tpowershell_profile"
+            ) -join "`n"))
+            $list = Invoke-TestOmd -Command @('overlay', 'list')
+            $list.ExitCode | Should -Be 0 -Because $list.Stderr
+            $list.Stdout | Should -Match '(?m)^foreign\t.*\tunavailable \(unix\)\r?$'
+            foreach ($id in 'secrets', 'zshrc', 'bashrc', 'env') {
+                $hint = if ($id -ceq 'secrets') { 'powershell_secrets' } else { 'powershell_profile' }
+                $list.Stdout | Should -Match "(?m)^$id\t.*unavailable \(unix\)\. Try $hint\."
+                $result = Invoke-TestOmd -Command @('overlay', 'init', $id)
+                $result.ExitCode | Should -Be 2
+                $result.Stderr | Should -Match 'Usage: omd'
+                $result.Stderr | Should -Match "Try $hint\."
+                (Join-Path $homeDirectory ".$id") | Should -Not -Exist
+            }
+        }
+    }
+
     It 'lists and initializes exact and named overlays without overwriting' {
         Invoke-TestOverlayFixture {
             $list = Invoke-TestOmd -Command @('overlay', 'list')
@@ -653,8 +736,10 @@ exit 19
             $unknown = Invoke-TestOmd -Command @('overlay', 'init', 'unknown')
             $unknown.ExitCode | Should -Be 2
             $unknown.Stderr | Should -Match 'Windows IDs: fixture, ssh_config, git_hooks'
+            $foreign = Invoke-TestOmd -Command @('overlay', 'init', 'foreign')
+            $foreign.ExitCode | Should -Be 2
+            $foreign.Stderr | Should -Match 'Try fixture\.'
             foreach ($invalid in @(
-                @{ Items = @('foreign') }
                 @{ Items = @('fixture', '--name', 'stem') }
                 @{ Items = @('ssh_config') }
                 @{ Items = @('ssh_config', '--Name', 'stem') }

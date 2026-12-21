@@ -7,6 +7,47 @@ versioning and release policy lives in
 
 ## [Unreleased]
 
+### Added
+
+- Interactive Bash and Zsh load the direnv hook when the command is available.
+  In PowerShell with PSReadLine loaded, Up and Down search history by prefix.
+- `omd overlay list` and `omd overlay init` suggest available shell and secrets
+  counterparts on the current platform. The list adds a hint to the state
+  column only for unavailable slots with a counterpart.
+- Windows Hook 60 identifies PowerShell 7 (`pwsh`) and explains how to select
+  it when Windows Terminal opens Windows PowerShell 5.1.
+
+### Changed
+
+- **Breaking change.** Windows check reports replace `ecosystem.tools` with
+  `ecosystem.go` and `ecosystem.uv`. Update consumers to handle each tool
+  group and its skip status independently.
+- Windows `omd check --format json` now reports `chezmoi apply` repairs for
+  missing profile files or managed lines (`shell.profile`), user Path entries
+  (`shell.path`), SSH configuration (`system.ssh`), and Windows Terminal
+  fragments (`desktop.assets`).
+- On the next Windows apply, the backup helper hash triggers Hook 50 and,
+  when the desktop baseline is enabled, Hook 22. Hooks 15 and 60 still run
+  on every Windows apply. No Unix `run_onchange` hook gains a new input or
+  reruns because of these changes. Hook 10 remains a first-run hook.
+
+### Fixed
+
+- Windows apply repairs preserve explicit stack and desktop selections when
+  they differ from the saved settings. Failed managed file listings and
+  conflicting entries no longer suggest applying. On Unix, mise and Ghostty
+  checks also withhold apply repairs for links and other non-regular entries.
+  Inspect conflicting entries and move them aside before applying.
+- Windows uninstall checks the destination and candidate parents for reparse
+  points before collecting files and again before deletion. Use a non-linked
+  destination tree. Profile setup and uninstall reject direct and redirected
+  paths to user-owned overlay slots. Select a separate PowerShell profile.
+- New Windows backup runs restrict access to the current user before copying.
+  Profile setup publishes a snapshot only after the copy passes verification.
+  Existing backups retain their permissions.
+- Unix `omd restore` rejects linked ancestors of the backup directory under
+  `$HOME`. Restore the original directory before retrying.
+
 ## [0.19.0] - 2026-12-21
 
 ### Added

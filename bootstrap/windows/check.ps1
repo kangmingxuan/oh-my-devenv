@@ -118,7 +118,7 @@ if ($Config) { $chezmoiTargetArgs += ' ' + (Format-RepairArgument "--config=$Con
 if ($PSBoundParameters.ContainsKey('Destination')) {
     $chezmoiTargetArgs += ' ' + (Format-RepairArgument "--destination=$Destination")
 }
-$applyRepair = "chezmoi apply$chezmoiTargetArgs"
+$plainApplyRepair = "chezmoi apply$chezmoiTargetArgs"
 $commonScript = Format-RepairArgument $commonPath
 $packageScript = Format-RepairArgument $packagePath
 $miseScript = Format-RepairArgument $misePath
@@ -150,6 +150,7 @@ function Invoke-EnvironmentCheck {
     $checkName = 'Local overlay inventory'
     $checkId = 'overlay.audit'
     $checkRepair = $null
+    $applyRepair = $null
     $checkDetail = $null
     try {
         $overlays = @(Read-LocalOverlay -Manifest (Join-Path $manifestRoot 'local-overlays.tsv'))
@@ -213,11 +214,14 @@ function Invoke-EnvironmentCheck {
         Update-HookPath -Managed
         $chezmoi = Get-PathApplication -Name chezmoi
         $chezmoiArgs = @(if ($Config) { "--config=$Config" })
+        $explicitSelection = $hasEffectiveSelection -or $checkerParameters.ContainsKey('EnabledStacks') -or
+            $checkerParameters.ContainsKey('DesktopBaseline')
+        if (-not $explicitSelection) { $applyRepair = $plainApplyRepair }
         $checkName = 'Stack configuration'
         $checkRepair = @(
-            'For a reported boolean, set it with the first command, then apply with the second.'
+            'For a reported boolean, set it with chezmoi edit-config.'
             "chezmoi edit-config$chezmoiTargetArgs"
-            $applyRepair
+            if ($applyRepair) { $applyRepair }
             "If the config is missing, run chezmoi init$chezmoiTargetArgs."
             "Save a private config copy before using 'chezmoi init' as described in docs/03-maintenance.md#release--rollout."
         )
@@ -226,11 +230,36 @@ function Invoke-EnvironmentCheck {
         }
         if (-not $hasEffectiveSelection) { Assert-EnabledStack -EnabledStacks $EnabledStacks }
         $checkName = 'Desktop configuration'
-        if (-not $hasEffectiveSelection -and -not $checkerParameters.ContainsKey('DesktopBaseline')) {
+        $needsDesktop = -not $hasEffectiveSelection -and -not $checkerParameters.ContainsKey('DesktopBaseline')
+        try {
             $data = Invoke-NativeCommand -Executable $chezmoi.Source -Arguments ($chezmoiArgs + @('data', '--format=json'))
-            $savedDesktop = (ConvertFrom-Json -InputObject $data.Stdout -AsHashtable)['desktopBaseline']
-            if ($savedDesktop -isnot [bool]) { throw "chezmoi configuration requires a boolean desktopBaseline. Set it with 'chezmoi edit-config'." }
-            $DesktopBaseline = $savedDesktop
+            $saved = ConvertFrom-Json -InputObject $data.Stdout -AsHashtable -DateKind String
+        } catch {
+            if ($needsDesktop) { throw }
+            $saved = $null
+        }
+        if ($needsDesktop) {
+            if ($saved['desktopBaseline'] -isnot [bool]) { throw "chezmoi configuration requires a boolean desktopBaseline. Set it with 'chezmoi edit-config'." }
+            $DesktopBaseline = $saved['desktopBaseline']
+        }
+        $knownStacks = @(Get-KnownStack)
+        $stacks = [ordered]@{}
+        foreach ($stack in $knownStacks) { $stacks[$stack] = $stack -cin $EnabledStacks }
+        $override = ConvertTo-Json -InputObject ([ordered]@{ desktopBaseline = [bool]$DesktopBaseline; stacks = $stacks }) -Compress
+        $selectionDiffers = $false
+        if ($explicitSelection) {
+            $selectionDiffers = $saved -isnot [Collections.IDictionary] -or $saved['desktopBaseline'] -isnot [bool] -or
+                $saved['desktopBaseline'] -ne [bool]$DesktopBaseline
+            foreach ($stack in $knownStacks) {
+                if ($selectionDiffers -or $saved['stacks'] -isnot [Collections.IDictionary] -or
+                    $saved['stacks'][$stack] -isnot [bool] -or $saved['stacks'][$stack] -ne $stacks[$stack]) {
+                    $selectionDiffers = $true
+                    break
+                }
+            }
+            $applyRepair = if ($selectionDiffers) {
+                $plainApplyRepair + ' ' + (Format-RepairArgument "--override-data=$override")
+            } else { $plainApplyRepair }
         }
         Add-CheckFinding -Id config.selection -Status ok -Detail 'Enabled stacks and desktop selection verified.'
         $Go = 'go' -cin $EnabledStacks
@@ -242,11 +271,8 @@ function Invoke-EnvironmentCheck {
 
         $checkId = 'managed.files'
         $checkName = 'Managed files'
-        $checkRepair = $applyRepair
-        # Hook and explicit selections can differ from the saved configuration.
-        $stacks = @{}
-        foreach ($stack in Get-KnownStack) { $stacks[$stack] = $stack -cin $EnabledStacks }
-        $override = ConvertTo-Json -InputObject @{ desktopBaseline = [bool]$DesktopBaseline; stacks = $stacks } -Compress
+        $checkRepair = $null
+        $applyHint = if ($selectionDiffers) { 'Apply the selected configuration with the reported command.' } else { 'Run chezmoi apply.' }
         $fragment = Join-Path $Destination 'AppData/Local/Microsoft/Windows Terminal/Fragments/oh-my-devenv/desktop.json'
         $managedFiles = @(Get-ManagedFile -Executable $chezmoi.Source -Config $Config -Source $sourceRoot `
             -Destination $Destination -OverrideData $override | Where-Object {
@@ -254,12 +280,23 @@ function Invoke-EnvironmentCheck {
                 # Ignore future conditionally empty templates in .chezmoiignore or exclude them here.
                 $DesktopBaseline -or [IO.Path]::GetFullPath($_) -ne [IO.Path]::GetFullPath($fragment)
             })
-        if (-not $managedFiles.Count) { throw "No managed files found in '$sourceRoot'. Check the source and run chezmoi apply." }
+        if (-not $managedFiles.Count) {
+            $checkRepair = $applyRepair
+            throw "No managed files found in '$sourceRoot'. Check the source. $applyHint"
+        }
         foreach ($target in $managedFiles) {
             $relativePath = [IO.Path]::GetRelativePath($Destination, $target).Replace('\', '/')
             $checkName = "Managed file $relativePath"
-            if ($null -eq (Resolve-RegularFile -Path $target)) {
-                throw "Missing managed file '$target'. Run chezmoi apply."
+            try {
+                $managedFile = Resolve-RegularFile -Path $target
+            } catch {
+                $checkDetail = "Managed file '$relativePath': inspect the conflicting entry and move it aside before applying."
+                throw "$checkDetail $_"
+            }
+            if ($null -eq $managedFile) {
+                $checkRepair = $applyRepair
+                $checkDetail = "Missing managed file '$relativePath'. $applyHint"
+                throw "Missing managed file '$target'. $applyHint"
             }
             Write-LogOk -Name $relativePath
             Add-CheckFinding -Id managed.files -Status ok -Detail "Managed file ${relativePath}: verified."
@@ -281,13 +318,20 @@ function Invoke-EnvironmentCheck {
 
         $checkId = 'shell.profile'
         $checkName = 'PowerShell profile'
-        $checkRepair = $applyRepair
+        $checkRepair = $null
         if (-not $checkerParameters.ContainsKey('ProfilePath')) {
             $ProfilePath = Get-HookProfilePath -Destination $Destination -HomeDirectory $HOME
         }
-        if ($null -eq (Resolve-RegularFile -Path $ProfilePath) -or
+        try {
+            $profileFile = Resolve-RegularFile -Path $ProfilePath
+        } catch {
+            $checkDetail = "${checkName}: inspect the conflicting entry and move it aside before applying."
+            throw "$checkDetail $_"
+        }
+        if ($null -eq $profileFile -or
             (Read-ProfileFile -Path $ProfilePath).Content -cnotmatch (Get-ManagedProfilePattern -Destination $Destination)) {
-            throw "The managed line is missing from PowerShell profile '$ProfilePath'. Run chezmoi apply."
+            $checkRepair = $applyRepair
+            throw "The managed line is missing from PowerShell profile '$ProfilePath'. $applyHint"
         }
 
         $checkId = 'runtime.mise'
@@ -310,7 +354,7 @@ function Invoke-EnvironmentCheck {
         }
         $missingPath = @(Get-MissingUserPathEntry -PathValue $userPath -Entries $managedEntries)
         if ($missingPath.Count) {
-            throw "Missing directories in the user Path: $($missingPath -join '; '). Run chezmoi apply."
+            throw "Missing directories in the user Path: $($missingPath -join '; '). $applyHint"
         }
         Write-LogOk -Name 'User Path' -Detail 'Managed directories are present.'
         Add-CheckFinding -Id shell.path -Status ok -Detail 'Managed User Path entries are present.'
@@ -319,8 +363,8 @@ function Invoke-EnvironmentCheck {
         $checkRepair = $runtimeRepair
         $runtimes = @(Get-MiseProfileCommand -ConfigPath $configPath -ShimsDirectory $managedEntries[0])
         Add-CheckFinding -Id runtime.mise -Status ok -Detail 'mise profile commands: verified.'
-        $checkId = 'ecosystem.tools'
-        $checkName = 'Ecosystem tools'
+        $checkId = 'ecosystem.go'
+        $checkName = 'Go tools'
         $stackArgs = '@(' + (($EnabledStacks | ForEach-Object { Format-RepairArgument $_ }) -join ', ') + ')'
         $commands = $runtimes
         if ($Go) {
@@ -328,17 +372,23 @@ function Invoke-EnvironmentCheck {
             $goScript = Format-RepairArgument (Join-Path $PSScriptRoot 'install-go-tools.ps1')
             $checkRepair = "& $goScript -ManifestPath $(Format-RepairArgument $goManifest) -Destination $(Format-RepairArgument $Destination)"
             $commands += @(Confirm-EcosystemTool -GoManifest $goManifest -EnabledStacks $EnabledStacks)
+            Add-CheckFinding -Id ecosystem.go -Status ok -Detail 'Configured Go tools verified.'
+        } else {
+            Add-CheckFinding -Id ecosystem.go -Status skip -Detail 'The Go stack is disabled.'
         }
+        $checkId = 'ecosystem.uv'
+        $checkName = 'uv tools'
         $uvManifest = Join-Path $manifestRoot 'ecosystem/uv-tools.txt'
         $uvScript = Format-RepairArgument (Join-Path $PSScriptRoot 'install-uv-tools.ps1')
         $uvInstall = "& $uvScript -ManifestPath $(Format-RepairArgument $uvManifest) -EnabledStacks $stackArgs -Destination $(Format-RepairArgument $Destination)"
         $checkRepair = '& { $previousForce = $env:DOTFILES_FORCE_REINSTALL; try { $env:DOTFILES_FORCE_REINSTALL = ''1''; ' +
             $uvInstall + ' } finally { $env:DOTFILES_FORCE_REINSTALL = $previousForce } }'
-        $commands += @(Confirm-EcosystemTool -UvManifest $uvManifest -EnabledStacks $EnabledStacks)
-        if ($commands.Count -gt $runtimes.Count) {
-            Add-CheckFinding -Id ecosystem.tools -Status ok -Detail 'Configured ecosystem tools verified.'
+        $uvTools = @(Confirm-EcosystemTool -UvManifest $uvManifest -EnabledStacks $EnabledStacks)
+        if ($uvTools.Count) {
+            $commands += $uvTools
+            Add-CheckFinding -Id ecosystem.uv -Status ok -Detail 'Configured uv tools verified.'
         } else {
-            Add-CheckFinding -Id ecosystem.tools -Status skip -Detail 'No ecosystem tools are selected.'
+            Add-CheckFinding -Id ecosystem.uv -Status skip -Detail 'No uv tools are selected.'
         }
         if ('agents' -cin $EnabledStacks) {
             $checkId = 'agents.cli'
@@ -368,7 +418,7 @@ function Invoke-EnvironmentCheck {
         Add-CheckFinding -Id shell.completions -Status ok -Detail 'Managed completion files verified.'
         $checkId = 'shell.profile'
         $checkName = 'PowerShell profile'
-        $checkRepair = $applyRepair
+        $checkRepair = $null
         if (-not $checkerParameters.ContainsKey('ProbeFixtureBin')) {
             $ProbeFixtureBin = $env:OH_MY_DEVENV_WINDOWS_PROBE_BIN
         }
@@ -388,10 +438,17 @@ function Invoke-EnvironmentCheck {
         $checkDetail = $null
         Write-LogOk -Name 'SSH executable' -Detail $ssh.Source
 
-        $checkRepair = $applyRepair
+        $checkRepair = $null
         $sshConfig = Join-Path $Destination '.ssh/config'
-        if ($null -eq (Resolve-RegularFile -Path $sshConfig)) {
-            throw "Missing managed SSH config '$sshConfig'. Run chezmoi apply."
+        try {
+            $sshFile = Resolve-RegularFile -Path $sshConfig
+        } catch {
+            $checkDetail = "${checkName}: inspect the conflicting entry and move it aside before applying."
+            throw "$checkDetail $_"
+        }
+        if ($null -eq $sshFile) {
+            $checkRepair = $applyRepair
+            throw "Missing managed SSH config '$sshConfig'. $applyHint"
         }
         # -G reads configuration without connecting. Omit -F to exercise the user's
         # default path and the same permission checks as a normal connection.
@@ -435,9 +492,16 @@ function Invoke-EnvironmentCheck {
             $manifest = Read-DesktopFontManifest -Path $fontManifest
             Confirm-DesktopFont -Manifest $manifest @target
             $checkName = 'Windows Terminal fragment'
-            $checkRepair = $applyRepair
-            if ($null -eq (Resolve-RegularFile -Path $fragment)) {
-                throw "Missing Windows Terminal fragment '$fragment'. Run chezmoi apply."
+            $checkRepair = $null
+            try {
+                $fragmentFile = Resolve-RegularFile -Path $fragment
+            } catch {
+                $checkDetail = "${checkName}: inspect the conflicting entry and move it aside before applying."
+                throw "$checkDetail $_"
+            }
+            if ($null -eq $fragmentFile) {
+                $checkRepair = $applyRepair
+                throw "Missing Windows Terminal fragment '$fragment'. $applyHint"
             }
             Confirm-TerminalFragment -Path $fragment -Family $manifest.Family
             Add-CheckFinding -Id desktop.assets -Status ok -Detail 'Desktop font and Terminal fragment verified.'
@@ -473,13 +537,15 @@ function Invoke-EnvironmentCheck {
         if ($jsonFormat -and -not ($checkId -cin 'agents.cli', 'system.packages' -and $checkRecords.Count -and
             $checkRecords[$checkRecords.Count - 1].status -ceq 'error')) {
             $repair = switch ($checkId) {
-                'managed.files' { $applyRepair }
+                'ecosystem.go' { $checkRepair }
+                'ecosystem.uv' { $checkRepair }
                 'shell.completions' { $checkRepair }
                 'overlay.audit' {
                     if ($checkRepair -is [string] -and $checkRepair.StartsWith('icacls ', [StringComparison]::Ordinal)) {
                         $checkRepair
                     }
                 }
+                default { if ($checkRepair -is [string] -and $checkRepair -ceq $applyRepair) { $checkRepair } }
             }
             Add-CheckFinding -Id $checkId -Status error -Detail ($checkDetail ?? "${checkName}: check failed. See diagnostics.") -Repair $repair
         }

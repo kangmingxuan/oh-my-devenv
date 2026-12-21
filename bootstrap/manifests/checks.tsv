@@ -5,9 +5,8 @@ config.selection	user	both
 config.xdg	user	unix
 desktop.assets	baseline	both
 desktop.packages	baseline	both
-ecosystem.go	baseline	unix
-ecosystem.tools	baseline	windows
-ecosystem.uv	baseline	unix
+ecosystem.go	baseline	both
+ecosystem.uv	baseline	both
 managed.files	baseline	both
 managed.omd	baseline	unix
 overlay.audit	user	both

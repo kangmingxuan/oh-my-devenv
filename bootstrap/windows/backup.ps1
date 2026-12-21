@@ -94,6 +94,19 @@ function Get-BackupRunName {
     '{0:yyyyMMddTHHmmssfffZ}-{1}' -f (Get-Date -AsUTC), (New-Guid)
 }
 
+function Protect-BackupRun {
+    param([string]$Path)
+
+    $acl = [Security.AccessControl.DirectorySecurity]::new()
+    $acl.SetAccessRuleProtection($true, $false)
+    $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+    try {
+        $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new(
+            $identity.User, 'FullControl', 'ContainerInherit, ObjectInherit', 'None', 'Allow'))
+    } finally { $identity.Dispose() }
+    Set-Acl -LiteralPath $Path -AclObject $acl
+}
+
 function New-BackupRun {
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '',
         Justification = 'Internal backup allocation must succeed before any target change.')]
@@ -144,9 +157,11 @@ function Copy-VerifiedFile {
 }
 
 function Backup-ExistingFile {
-    param([string[]]$Paths, [string]$BackupRoot, [switch]$BeforeUninstall, [switch]$PassThru)
+    param([string[]]$Paths, [string]$BackupRoot, [switch]$BeforeUninstall, [switch]$BeforeProfileEdit, [switch]$PassThru)
 
-    $purpose = if ($BeforeUninstall) { 'Pre-uninstall backup' } else { 'First-run backup' }
+    $purpose = if ($BeforeUninstall) { 'Pre-uninstall backup' }
+        elseif ($BeforeProfileEdit) { 'Pre-edit profile backup' }
+        else { 'First-run backup' }
     $runDirectory = $null
     $staging = $null
     try {
@@ -154,24 +169,16 @@ function Backup-ExistingFile {
             try {
                 # Validate the local-drive path before touching it.
                 $null = Get-BackupPath -Path $path -RunDirectory $BackupRoot
-                $file = Resolve-RegularFile -Path $path -SkipDangling:(-not $BeforeUninstall)
+                $file = Resolve-RegularFile -Path $path -SkipDangling:(-not ($BeforeUninstall -or $BeforeProfileEdit))
                 if ($null -eq $file) {
-                    if ($BeforeUninstall) {
-                        throw 'The uninstall candidate no longer exists.'
-                    }
+                    if ($BeforeUninstall) { throw 'The uninstall candidate no longer exists.' }
+                    if ($BeforeProfileEdit) { throw 'The profile no longer exists.' }
                     continue
                 }
                 if (-not $runDirectory) {
                     $runDirectory = New-BackupRun -BackupRoot $BackupRoot -Staging:(-not $BeforeUninstall)
-                    if (-not $BeforeUninstall) {
-                        $staging = $runDirectory
-                        $acl = [Security.AccessControl.DirectorySecurity]::new()
-                        $acl.SetAccessRuleProtection($true, $false)
-                        $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User
-                        $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new(
-                            $sid, 'FullControl', 'ContainerInherit, ObjectInherit', 'None', 'Allow'))
-                        Set-Acl -LiteralPath $staging -AclObject $acl
-                    }
+                    if (-not $BeforeUninstall) { $staging = $runDirectory }
+                    Protect-BackupRun -Path $runDirectory
                 }
                 $destination = Get-BackupPath -Path $path -RunDirectory $runDirectory
                 Copy-VerifiedFile -Source $file.FullName -Destination $destination
@@ -186,7 +193,8 @@ function Backup-ExistingFile {
                 [IO.Directory]::Move($staging, $runDirectory)
                 $staging = $null
             } catch {
-                throw "Could not publish first-run snapshot '$runDirectory'. $_"
+                $kind = if ($BeforeProfileEdit) { 'profile' } else { 'first-run' }
+                throw "Could not publish $kind snapshot '$runDirectory'. $_"
             }
         }
     } finally {
@@ -199,7 +207,7 @@ function Backup-ExistingFile {
         }
     }
     if ($runDirectory) {
-        if ($BeforeUninstall) {
+        if ($BeforeUninstall -or $BeforeProfileEdit) {
             Write-LogOk -Name backed-up -Detail "$runDirectory"
         } else {
             Write-LogWarn -Message "${purpose} completed: $runDirectory"

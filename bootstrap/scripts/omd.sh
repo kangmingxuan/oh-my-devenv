@@ -254,15 +254,56 @@ prepare_overlay_environment() {
     || fail "Expected a regular inventory in '$repo_root/bootstrap/manifests/local-overlays.tsv'."
 }
 
+read_overlay_counterparts() {
+  local LC_ALL=C manifest="$repo_root/bootstrap/manifests/local-overlay-counterparts.tsv"
+  local id example location match platform sensitivity unix_ids=' ' windows_ids=' '
+  local content='' row unix_id windows_id seen=$'\n' line=0
+  local pattern=$'^[a-z][a-z0-9_]*\t[a-z][a-z0-9_]*$'
+  [[ -f "$manifest" && ! -L "$manifest" && -r "$manifest" ]] || fail "Expected a readable regular file at '$manifest'."
+  while IFS=$'\t' read -r id example location match platform sensitivity; do
+    case "$platform" in
+      unix) unix_ids+="$id " ;;
+      windows) windows_ids+="$id " ;;
+    esac
+  done <<<"$1"
+  if IFS= read -r -d '' content <"$manifest"; then fail "Unexpected NUL byte in '$manifest'."; fi
+  while IFS= read -r row; do
+    line=$((line + 1))
+    if [[ "$line" == 1 ]]; then
+      [[ "$row" == $'unix_id\twindows_id' ]] || fail "Invalid overlay counterpart header in '$manifest'."
+      continue
+    fi
+    unix_id="${row%%$'\t'*}"
+    windows_id="${row#*$'\t'}"
+    if [[ ! "$row" =~ $pattern ]] || [[ "$unix_ids" != *" $unix_id "* || "$windows_ids" != *" $windows_id "*
+      || "$seen" == *$'\n'"$row"$'\n'* ]]; then
+      fail "$manifest:$line: expected a unique Unix and Windows overlay pair."
+    fi
+    seen+="$row"$'\n'
+  done <<<"${content%$'\n'}"
+  ((line > 1)) || fail "Missing overlay counterpart pairs in '$manifest'."
+  printf '%s' "${seen#$'\n'}"
+}
+
+overlay_counterpart_hint() {
+  local unix_id windows_id choices=''
+  while IFS=$'\t' read -r unix_id windows_id; do
+    if [[ "$windows_id" == "$1" ]]; then choices="${choices:+$choices, }$unix_id"; fi
+  done <<<"$2"
+  if [[ -n "$choices" ]]; then printf ' Try %s.' "$choices"; fi
+}
+
 list_overlays() {
-  local row id example location match platform sensitivity target state
+  local id example location match platform sensitivity target state hint pairs
+  pairs="$(read_overlay_counterparts "$1")" || exit 1
   printf 'id\tplatform\tmatch\ttarget\texample\tstate\n'
   while IFS=$'\t' read -r id example location match platform sensitivity; do
     target="$(local_overlay_expand "$location" exact)" || exit 1
     if local_overlay_platform_matches "$platform" unix; then
       state="$(overlay_state "$id" "$target" "$match" "$sensitivity")" || exit 1
     else
-      state="unavailable ($platform)"
+      hint="$(overlay_counterpart_hint "$id" "$pairs")"
+      state="unavailable ($platform)${hint:+.$hint}"
     fi
     printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$id" "$platform" "$match" "$target" "$example" "$state"
   done <<<"$1"
@@ -285,7 +326,8 @@ overlay_file_mode() {
 init_overlay() {
   local LC_ALL=C
   local wanted="$1" name="$2" row id example location match platform sensitivity selected='' valid_ids=''
-  local target pattern suffix source_file parent placeholder_lines mode
+  local target pattern suffix source_file parent placeholder_lines mode pairs
+  pairs="$(read_overlay_counterparts "$3")" || exit 1
   while IFS= read -r row; do
     IFS=$'\t' read -r id example location match platform sensitivity <<<"$row"
     if local_overlay_platform_matches "$platform" unix; then valid_ids="${valid_ids:+$valid_ids, }$id"; fi
@@ -293,7 +335,7 @@ init_overlay() {
   done <<<"$3"
   [[ -n "$selected" ]] || usage_error "Unknown overlay '$wanted'. Unix IDs: $valid_ids"
   IFS=$'\t' read -r id example location match platform sensitivity <<<"$selected"
-  local_overlay_platform_matches "$platform" unix || usage_error "Overlay '$id' is unavailable on Unix ($platform only)."
+  local_overlay_platform_matches "$platform" unix || usage_error "Overlay '$id' is unavailable on Unix ($platform only).$(overlay_counterpart_hint "$id" "$pairs")"
   target="$(local_overlay_expand "$location" exact)" || exit 1
   if [[ "$match" == exact ]]; then
     [[ -z "$name" ]] || usage_error "Overlay '$id' does not accept --name."
@@ -469,6 +511,10 @@ run_restore() {
     load_backup_state_home || exit 1
     oh_my_devenv_first_run_backup_root
   )" || exit 1
+  local unsafe_parent
+  if unsafe_parent="$(local_overlay_first_unsafe_parent "$backup_root")"; then
+    fail "Unsafe backup directory '$unsafe_parent'. Move it aside before retrying."
+  fi
   [[ ! -L "$backup_root" ]] || fail "First-run backup root is a link: '$backup_root'."
   if [[ -e "$backup_root" ]]; then
     [[ -d "$backup_root" && -r "$backup_root" && -x "$backup_root" ]] \
