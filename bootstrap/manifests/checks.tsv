@@ -8,7 +8,7 @@ desktop.packages	baseline	both
 ecosystem.go	baseline	unix
 ecosystem.tools	baseline	windows
 ecosystem.uv	baseline	unix
-managed.files	baseline	windows
+managed.files	baseline	both
 managed.omd	baseline	unix
 overlay.audit	user	both
 runtime.mise	baseline	both

@@ -332,6 +332,13 @@ is `ok`, `warn`, `error`, or `skip`. A skip includes the reason a probe did
 not run. When `repair` is present, it contains one exact runnable command.
 Otherwise its value is JSON `null`.
 
+`managed.files` checks presence and type only. On Unix, each selected file
+must exist as a regular file. A symbolic link at that path fails the check.
+The Unix checker excludes intentional symlink targets and files that
+chezmoi renders for removal. `managed.omd` also checks the Unix launcher's
+executable bit and its resolution on `PATH`. On Windows, a path through a
+symbolic link or junction passes if it resolves to a regular file.
+
 JSON output is UTF-8. On Unix, invalid byte sequences in `detail` become
 U+FFFD. A repair command with invalid UTF-8 becomes `null`, with a manual
 instruction in `detail`. PowerShell supplies UTF-16 strings, and its JSON

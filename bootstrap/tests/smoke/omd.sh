@@ -44,6 +44,49 @@ smoke_phase "Testing the Unix omd launcher and dispatcher..."
         cmp "$check_json" "$check_root/$data_case.json"
       fi
     done
+    managed_target="$check_root/home/.fixture-last"
+    mv "$managed_target" "$managed_target.saved"
+    for kind in missing symlink dangling directory; do
+      case "$kind" in
+        symlink) ln -s "$managed_target.saved" "$managed_target" ;;
+        dangling) ln -s "$managed_target.absent" "$managed_target" ;;
+        directory) mkdir "$managed_target" ;;
+      esac
+      result=0
+      run_check_fixture "$darwin_chezmoi_data" "${check_args[@]}" >"$check_json" 2>"$check_stderr" || result=$?
+      if [[ "$result" != 1 ]] || ! validate_check_fixture_rows; then
+        fail_test "$entry missed $kind managed file or returned invalid JSON"
+      fi
+      assert_file_contains "$check_root/check.tsv" $'managed.files\tmanaged\tbaseline\terror\t'
+      # shellcheck disable=SC2016
+      managed_repair="$(chezmoi --config="$check_config" execute-template --with-stdin \
+        '{{ range (mustFromJson .chezmoi.stdin).checks }}{{ if and (eq .id "managed.files") (eq .status "error") }}{{ .repair | mustToJson }}{{ end }}{{ end }}' <"$check_json")"
+      if [[ "$kind" == missing ]]; then
+        managed_diagnostic="Missing managed file '.fixture-last'. Run chezmoi apply."
+        assert_file_contains "$check_root/check.tsv" $'managed.files\tmanaged\tbaseline\terror\tmissing'
+        printf -v expected_managed_repair '%q apply %q %q' "$check_stub_bin/chezmoi" "--source=$check_root" "--config=$check_config"
+        [[ "$managed_repair" == "$(json_string "$expected_managed_repair")" ]] \
+          || fail_test "$entry missing managed file emitted wrong repair: $managed_repair"
+      else
+        managed_diagnostic="Managed file '.fixture-last' is not a regular file. Move any conflicting entry aside before applying."
+        [[ "$managed_repair" == null ]] \
+          || fail_test "$entry $kind managed file emitted unexpected repair: $managed_repair"
+        if [[ "$entry" == direct ]]; then
+          text_exit=0
+          run_check_fixture "$darwin_chezmoi_data" bash "$check_root/bootstrap/scripts/check.sh" "$check_config" \
+            >"$check_root/managed-$kind.log" 2>&1 || text_exit=$?
+          [[ "$text_exit" == 1 ]] || fail_test "direct text check accepted $kind managed file"
+          assert_file_not_contains "$check_root/managed-$kind.log" 'Repair commands for failed checks'
+        fi
+      fi
+      assert_file_contains "$check_json" "$managed_diagnostic"
+      assert_file_contains "$check_stderr" "$managed_diagnostic"
+      case "$kind" in
+        symlink | dangling) rm "$managed_target" ;;
+        directory) rmdir "$managed_target" ;;
+      esac
+    done
+    mv "$managed_target.saved" "$managed_target"
   done
   for kind in invalid linked; do
     if [[ "$kind" == invalid ]]; then
