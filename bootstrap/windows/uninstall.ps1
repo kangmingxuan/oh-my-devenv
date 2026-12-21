@@ -16,7 +16,7 @@ param(
     [switch]$Apply,
     [string]$Config,
     [string]$Destination = $HOME,
-    [string]$ProfilePath = $PROFILE.CurrentUserAllHosts,
+    [string]$ProfilePath,
     [string]$BackupRoot,
     [string]$RegistryPath,
     [string]$StatePath,
@@ -174,6 +174,19 @@ function Update-UninstallUserPath {
 }
 
 $chezmoi = Get-PathApplication -Name chezmoi
+if (-not $PSBoundParameters.ContainsKey('ProfilePath')) {
+    # Match hook 15 even when the override exists only in the selected config.
+    $scriptEnv = Get-ConfiguredScriptEnvironment -Executable $chezmoi.Source -Config $Config
+    $originalProfilePath = $env:OH_MY_DEVENV_WINDOWS_PROFILE_PATH
+    try {
+        if ($scriptEnv.Contains('OH_MY_DEVENV_WINDOWS_PROFILE_PATH')) {
+            $env:OH_MY_DEVENV_WINDOWS_PROFILE_PATH = $scriptEnv['OH_MY_DEVENV_WINDOWS_PROFILE_PATH']
+        }
+        $ProfilePath = Get-HookProfilePath -Destination $Destination -HomeDirectory $HOME
+    } finally {
+        $env:OH_MY_DEVENV_WINDOWS_PROFILE_PATH = $originalProfilePath
+    }
+}
 $source = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
 $manifest = Join-Path $source 'bootstrap/manifests/local-overlays.tsv'
 $overlays = @(Read-LocalOverlay -Manifest $manifest)

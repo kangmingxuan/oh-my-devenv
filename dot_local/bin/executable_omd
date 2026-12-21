@@ -46,7 +46,9 @@ if [[ ! -f "$xdg_helper" || -L "$xdg_helper" ]]; then
 fi
 # shellcheck source=../share/oh-my-devenv/xdg.sh
 source "$xdg_helper"
-shims="$(XDG_DATA_HOME="$(oh_my_devenv_resolve_xdg_data_home)" oh_my_devenv_mise_shims_dir)"
+lookup_mode=''
+if [[ "$head_arg" == check ]]; then lookup_mode=quiet; fi
+shims="$(XDG_DATA_HOME="$(oh_my_devenv_resolve_xdg_data_home "$lookup_mode")" oh_my_devenv_mise_shims_dir)"
 if [[ "$OSTYPE" == darwin* ]] && brew_bin="$(oh_my_devenv_brew_command)"; then
   prepend_path "${brew_bin%/*}"
 fi

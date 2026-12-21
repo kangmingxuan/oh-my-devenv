@@ -90,10 +90,14 @@ function Resolve-RegularFile {
     [IO.FileInfo]::new($Path)
 }
 
+function Get-BackupRunName {
+    '{0:yyyyMMddTHHmmssfffZ}-{1}' -f (Get-Date -AsUTC), (New-Guid)
+}
+
 function New-BackupRun {
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '',
         Justification = 'Internal backup allocation must succeed before any target change.')]
-    param([string]$BackupRoot)
+    param([string]$BackupRoot, [switch]$Staging)
 
     # Inspect from the drive root down before creating any missing directories.
     $BackupRoot = [IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetFullPath($BackupRoot))
@@ -109,7 +113,7 @@ function New-BackupRun {
         }
     }
     [void][IO.Directory]::CreateDirectory($BackupRoot)
-    $name = '{0:yyyyMMddTHHmmssfffZ}-{1}' -f (Get-Date -AsUTC), (New-Guid)
+    $name = if ($Staging) { ".staging-$(New-Guid)" } else { Get-BackupRunName }
     $directory = Join-Path $BackupRoot $name
     # Directory.CreateDirectory also succeeds on an existing directory.
     (New-Item -Path $directory -ItemType Directory -ErrorAction Stop).FullName
@@ -144,24 +148,54 @@ function Backup-ExistingFile {
 
     $purpose = if ($BeforeUninstall) { 'Pre-uninstall backup' } else { 'First-run backup' }
     $runDirectory = $null
-    foreach ($path in $Paths) {
-        try {
-            # Validate the local-drive path before touching it.
-            $null = Get-BackupPath -Path $path -RunDirectory $BackupRoot
-            $file = Resolve-RegularFile -Path $path -SkipDangling:(-not $BeforeUninstall)
-            if ($null -eq $file) {
-                if ($BeforeUninstall) {
-                    throw 'The uninstall candidate no longer exists.'
+    $staging = $null
+    try {
+        foreach ($path in $Paths) {
+            try {
+                # Validate the local-drive path before touching it.
+                $null = Get-BackupPath -Path $path -RunDirectory $BackupRoot
+                $file = Resolve-RegularFile -Path $path -SkipDangling:(-not $BeforeUninstall)
+                if ($null -eq $file) {
+                    if ($BeforeUninstall) {
+                        throw 'The uninstall candidate no longer exists.'
+                    }
+                    continue
                 }
-                continue
+                if (-not $runDirectory) {
+                    $runDirectory = New-BackupRun -BackupRoot $BackupRoot -Staging:(-not $BeforeUninstall)
+                    if (-not $BeforeUninstall) {
+                        $staging = $runDirectory
+                        $acl = [Security.AccessControl.DirectorySecurity]::new()
+                        $acl.SetAccessRuleProtection($true, $false)
+                        $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User
+                        $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new(
+                            $sid, 'FullControl', 'ContainerInherit, ObjectInherit', 'None', 'Allow'))
+                        Set-Acl -LiteralPath $staging -AclObject $acl
+                    }
+                }
+                $destination = Get-BackupPath -Path $path -RunDirectory $runDirectory
+                Copy-VerifiedFile -Source $file.FullName -Destination $destination
+            } catch {
+                throw "$purpose failed for '$path' under '$BackupRoot'. $_"
             }
-            if (-not $runDirectory) {
-                $runDirectory = New-BackupRun -BackupRoot $BackupRoot
+        }
+        if ($staging) {
+            # Restore ignores staging names. Directory.Move rejects an occupied destination.
+            $runDirectory = Join-Path ([IO.Path]::GetDirectoryName($staging)) (Get-BackupRunName)
+            try {
+                [IO.Directory]::Move($staging, $runDirectory)
+                $staging = $null
+            } catch {
+                throw "Could not publish first-run snapshot '$runDirectory'. $_"
             }
-            $destination = Get-BackupPath -Path $path -RunDirectory $runDirectory
-            Copy-VerifiedFile -Source $file.FullName -Destination $destination
-        } catch {
-            throw "$purpose failed for '$path' under '$BackupRoot'. $_"
+        }
+    } finally {
+        if ($staging) {
+            try {
+                [IO.Directory]::Delete($staging, $true)
+            } catch {
+                Write-Warning -Message "Could not remove backup staging directory '$staging'. $_" -WarningAction Continue
+            }
         }
     }
     if ($runDirectory) {

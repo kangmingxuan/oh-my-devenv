@@ -1031,7 +1031,7 @@ class Fixture {
 
     It 'keeps only owned completers usable after the redirected profile with the explicit probe' {
         Copy-Item -LiteralPath (Join-Path $profileSource 'profile.ps1'), (Join-Path $profileSource 'completions.ps1'),
-            (Join-Path $profileSource 'init-cache.ps1') `
+            (Join-Path $profileSource 'init-cache.ps1'), (Join-Path $profileSource 'overlay-audit.ps1') `
             -Destination $localData
         [IO.File]::WriteAllText((Join-Path $localData 'environment.ps1'), @'
 function Read-ManagedGoStack { param([string]$Path) $false }

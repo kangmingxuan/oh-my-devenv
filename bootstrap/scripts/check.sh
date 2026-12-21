@@ -43,16 +43,17 @@ if [[ "$check_format" == json ]]; then
   }
 fi
 
+inherited_data_home="${XDG_DATA_HOME:-}"
 bootstrap_env_path=""
 bootstrap_status=0
 # shellcheck disable=SC1091
 source "$scripts_dir/common.sh" 3>&- || bootstrap_status=$?
-if ((bootstrap_status != 0)); then
-  # The overlay audit can still report an unsafe bootstrap parent. The loader
-  # resolved the inventory and paths before it rejected the parent.
-  if [[ -z "${bootstrap_env_path:-}" ]] || ! local_overlay_first_unsafe_parent "$bootstrap_env_path" >/dev/null; then
-    exit "$bootstrap_status"
-  fi
+# Only load_bootstrap_env runs after common.sh resolves the overlay path.
+if ((bootstrap_status != 0)) && [[ -z "${bootstrap_env_path:-}" ]]; then
+  exit "$bootstrap_status"
+fi
+if [[ -n "$inherited_data_home" && "$inherited_data_home" != "$XDG_DATA_HOME" ]]; then
+  report_check config.xdg warn 'Ignored relative XDG_DATA_HOME. Unset it or export an absolute path.'
 fi
 # shellcheck disable=SC1091
 source "$scripts_dir/desktop-font.sh" 3>&-
@@ -193,6 +194,13 @@ check_local_overlays() {
     path="$(local_overlay_expand "$location" exact)"
     directory="${path%/*}"
     check_local_overlay_parents "$id" "$path" || continue
+    if ((bootstrap_status != 0)) && [[ "$path" == "$bootstrap_env_path" ]]; then
+      # The loader already logged the specific failure. Do not read the file again.
+      overlay_probe_ran=true
+      report_check overlay.audit error "Overlay $id: check bootstrap.env permissions and syntax or move it aside. See diagnostics."
+      errors=$((errors + 1))
+      continue
+    fi
     if [[ "$match" == exact ]]; then
       check_overlay_file "$id" "$path" "$sensitivity" "Overlay $id"
       continue

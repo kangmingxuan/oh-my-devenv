@@ -66,8 +66,8 @@ done
   || fail_test "CI and the maintenance guide must use ubuntu:$ubuntu_floor for the desktop job"
 
 smoke_phase "Checking documented backup roots..."
-first_root="$(sed -n 's@.*XDG_STATE_HOME:.*}/\([^/"]*\)"$@\1@p' "$bootstrap_dir/scripts/common.sh")"
-uninstall_root="$(sed -n 's@.*backup_root=.*}/\([^/]*\)/[$]ts"$@\1@p' "$bootstrap_dir/scripts/uninstall.sh")"
+first_root="$(sed -n 's@.*XDG_STATE_HOME:.*}/\([^/"]*\)"$@\1@p' "$xdg_resolver")"
+uninstall_root="$(sed -n 's@.*backup_base=.*}/\([^/"]*\)"$@\1@p' "$bootstrap_dir/scripts/uninstall.sh")"
 [[ -n "$first_root" && -n "$uninstall_root"
   && "$(sed -n "s/.*Get-LocalBackupRoot -Name '\\([^']*\\)'$/\\1/p" "$bootstrap_dir/windows/common.ps1")" == "$first_root"
   && "$(sed -n "s/.*Get-LocalBackupRoot -Name '\\([^']*\\)'$/\\1/p" "$bootstrap_dir/windows/uninstall.ps1")" == "$uninstall_root" ]] \

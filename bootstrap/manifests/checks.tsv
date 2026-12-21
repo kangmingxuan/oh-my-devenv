@@ -2,6 +2,7 @@ layers	agents	config	desktop	ecosystem	managed	overlay	runtime	shell	system
 owners	baseline	user
 agents.cli	user	both
 config.selection	user	both
+config.xdg	user	unix
 desktop.assets	baseline	both
 desktop.packages	baseline	both
 ecosystem.go	baseline	unix

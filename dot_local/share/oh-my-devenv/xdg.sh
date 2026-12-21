@@ -15,6 +15,10 @@ oh_my_devenv_setup_xdg_config_home() {
   export XDG_CONFIG_HOME
 }
 
+oh_my_devenv_first_run_backup_root() {
+  printf '%s\n' "${XDG_STATE_HOME:-$HOME/.local/state}/chezmoi-first-run-backup"
+}
+
 oh_my_devenv_resolve_xdg_data_home() {
   case "${XDG_DATA_HOME:-}" in
     "")
@@ -24,8 +28,11 @@ oh_my_devenv_resolve_xdg_data_home() {
       printf '%s\n' "$XDG_DATA_HOME"
       ;;
     *)
-      printf 'WARNING: ignoring relative XDG_DATA_HOME=%s; using %s/.local/share\n' \
-        "$XDG_DATA_HOME" "$HOME" >&2
+      # Intermediate lookups defer the warning to the checker.
+      if [ "${1:-}" != quiet ]; then
+        printf 'WARNING: ignoring relative XDG_DATA_HOME=%s; using %s/.local/share\n' \
+          "$XDG_DATA_HOME" "$HOME" >&2
+      fi
       printf '%s\n' "$HOME/.local/share"
       ;;
   esac

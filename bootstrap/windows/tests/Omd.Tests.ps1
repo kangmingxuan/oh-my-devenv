@@ -1165,7 +1165,7 @@ if ($path -eq 'fixture') { $oid = '0' * 40 }
             $quotedSource = Join-Path $restoreFixture "source $([char]0x2019)$([char]0x201c) checkout"
             $null = Invoke-NativeCommand -Executable $git -Arguments @('clone', '--quiet', '--shared', $source, $quotedSource)
             $quotedHelpers = Join-Path $quotedSource 'bootstrap/windows'
-            foreach ($name in @('omd.ps1', 'uninstall.ps1')) {
+            foreach ($name in @('omd.ps1', 'uninstall.ps1', 'backup.ps1')) {
                 [IO.File]::Copy((Join-Path $source "bootstrap/windows/$name"), (Join-Path $quotedHelpers $name), $true)
             }
             # The same-HOME path normally uses the real LocalAppData known folder.
@@ -1208,12 +1208,36 @@ $ErrorActionPreference = 'Stop'
 $options = @{
     Config = $Config; Destination = $HOME; BackupRoot = $Rollback; RegistryPath = $Registry
     StatePath = Join-Path $HOME 'user-path-fixture.json'
-    ProfilePath = $env:OMD_TEST_PROFILE
 }
+$PROFILE = [pscustomobject]@{ CurrentUserAllHosts = $env:OMD_TEST_PROFILE }
+if ($env:OMD_PREVIEW_PROFILE) {
+    if ($env:OMD_PREVIEW_PROFILE -eq 'explicit') { $options.ProfilePath = $env:OMD_TEST_PROFILE }
+    & $Script @options
+    exit $LASTEXITCODE
+}
+$options.ProfilePath = $env:OMD_TEST_PROFILE
 & $Script @options -Apply -Confirm:$false
 exit $LASTEXITCODE
 '@)
             $argument = @('-NoProfile', '-File', $wrapper, (Join-Path $quotedHelpers 'uninstall.ps1'), $quotedConfig, $rollback, $registry)
+            $custom = Join-Path $restoreFixture 'custom profile.ps1'
+            foreach ($choice in 'default', 'custom', 'scriptEnv', 'explicit') {
+                $previewEnv = $restoreEnvironment.Clone()
+                $previewEnv.OMD_PREVIEW_PROFILE = $choice
+                if ($choice -ne 'default') { $previewEnv.OH_MY_DEVENV_WINDOWS_PROFILE_PATH = $custom }
+                $previewArgs = $argument.Clone()
+                $expected = $redirectedProfile
+                if ($choice -eq 'custom') { $expected = $custom }
+                if ($choice -eq 'scriptEnv') {
+                    $expected = Join-Path $restoreFixture 'configured profile.ps1'
+                    $configured = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($quotedConfig)) -AsHashtable
+                    $configured.scriptEnv.OH_MY_DEVENV_WINDOWS_PROFILE_PATH = $expected
+                    $previewArgs[4] = Join-Path $restoreFixture 'preview.json'
+                    [IO.File]::WriteAllText($previewArgs[4], (ConvertTo-Json -Depth 4 -InputObject $configured))
+                }
+                $preview = Invoke-NativeCommand -Executable $pwsh -Arguments $previewArgs -Environment $previewEnv
+                $preview.Stdout.Contains("the managed line from '$expected'") | Should -BeTrue
+            }
             $originalAcl = Get-Acl -LiteralPath $restoreBackup
             try {
                 if ($Denied) {

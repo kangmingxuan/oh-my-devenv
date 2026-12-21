@@ -1943,7 +1943,7 @@ if [[ "${3:-}" == restore ]]; then
   [[ "$4" == fixture && -f "$HOME/uninstalled" ]]
   if [[ "${5:-}" == --apply ]]; then
     source "${0%/*}/common.sh"
-    backup="$(first_run_backup_root)/$4$HOME"
+    backup="$(oh_my_devenv_first_run_backup_root)/$4$HOME"
     cp "$backup/.zshrc" "$HOME/"
     cp "$backup/.config/mise/config.toml" "$HOME/.config/mise/"
     if [[ "$CI_PROBE_BAD_REPORT" == corrupt ]]; then printf 'extra\n' >>"$HOME/.zshrc"; fi

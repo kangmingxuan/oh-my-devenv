@@ -345,9 +345,19 @@ done <<<"$backup_listing"
 HOME="$backup_home" XDG_CONFIG_HOME="$backup_home/.config" \
   chezmoi --config="$backup_config" --source="$backup_source" execute-template \
   --file "$repo_root/.chezmoiscripts/run_once_before_10-bootstrap.sh.tmpl" >"$tmp_dir/backup-hook.sh"
-env -i HOME="$backup_home" PATH="$tmp_dir/backup-bin:/usr/bin:/bin" \
-  XDG_CONFIG_HOME="$backup_home/.config" XDG_STATE_HOME="$backup_home/.local/state" \
-  bash -x "$tmp_dir/backup-hook.sh" >"$tmp_dir/backup-hook.log" 2>"$tmp_dir/backup-hook.trace"
+(
+  umask 022
+  env -i HOME="$backup_home" PATH="$tmp_dir/backup-bin:/usr/bin:/bin" \
+    XDG_CONFIG_HOME="$backup_home/.config" XDG_STATE_HOME="$backup_home/.local/state" \
+    bash -x "$tmp_dir/backup-hook.sh" >"$tmp_dir/backup-hook.log" 2>"$tmp_dir/backup-hook.trace"
+)
+backup_root_fixture="$(HOME="$backup_home" XDG_STATE_HOME="" oh_my_devenv_first_run_backup_root)"
+for parent in "$backup_home/.local" "$backup_home/.local/state" "$backup_root_fixture"; do
+  [[ "$(oh_my_devenv_regular_file_mode "$parent")" == 755 ]] || fail_test "Hook 10 changed the caller's umask for $parent"
+done
+for snapshot in "$backup_root_fixture"/*; do
+  [[ "$(oh_my_devenv_regular_file_mode "$snapshot")" == 700 ]] || fail_test "Expected private snapshot directory: $snapshot"
+done
 if [[ "$(uname -s)" == Darwin ]]; then
   assert_file_contains "$tmp_dir/backup-hook.trace" "printf '%s\n' $backup_brew"
 fi
@@ -360,7 +370,6 @@ while IFS= read -r backup_target; do
 done <<<"$backup_listing"
 
 # Force the next backup to collide with an occupied timestamp.
-backup_root_fixture="$(HOME="$backup_home" XDG_STATE_HOME="" first_run_backup_root)"
 backup_stamp=20260101T010203Z
 cat >"$tmp_dir/backup-bin/date" <<'STUB'
 #!/bin/sh
@@ -371,6 +380,24 @@ else
 fi
 STUB
 chmod +x "$tmp_dir/backup-bin/date"
+# Fail only after one file was copied. Restore must have no snapshot to select.
+cat >"$tmp_dir/backup-bin/cp" <<'STUB'
+#!/bin/sh
+if [ -e "$HOME/copied" ]; then exit 29; fi
+/bin/cp "$@" && touch "$HOME/copied"
+STUB
+chmod +x "$tmp_dir/backup-bin/cp"
+expect_failure "$tmp_dir/backup-copy.err" env -i HOME="$backup_home" PATH="$tmp_dir/backup-bin:/usr/bin:/bin" \
+  BACKUP_STAMP="$backup_stamp" XDG_STATE_HOME="$tmp_dir/failed-state" bash "$tmp_dir/backup-hook.sh"
+assert_file_contains "$tmp_dir/backup-copy.err" 'failed to back up'
+failed_root="$(XDG_STATE_HOME="$tmp_dir/failed-state" oh_my_devenv_first_run_backup_root)"
+[[ -f "$backup_home/copied" && -d "$failed_root" && -z "$(ls -A "$failed_root")" ]] \
+  || fail_test 'Hook 10 left a partial snapshot or staging directory'
+while IFS= read -r backup_target; do
+  cmp "$tmp_dir/backup-expected/${backup_target#"$backup_home/"}" "$backup_target"
+done <<<"$backup_listing"
+rm "$tmp_dir/backup-bin/cp"
+
 backup_sentinel="$backup_root_fixture/$backup_stamp$backup_target"
 mkdir -p "${backup_sentinel%/*}"
 printf 'preserve previous bytes\n' >"$backup_sentinel"
@@ -479,7 +506,7 @@ mkdir -p "$(dirname "$uninstall_custom_plugin")"
 printf '# keep existing custom plugin\n' >"$uninstall_custom_plugin"
 # shellcheck disable=SC2016
 uninstall_first_run_backups="$(with_uninstall_fixture bash -c \
-  'source "$1"; first_run_backup_root' _ "$script_dir/common.sh")"
+  'source "$1"; oh_my_devenv_first_run_backup_root' _ "$script_dir/common.sh")"
 mkdir -p "$uninstall_first_run_backups/fixture"
 cp "$tmp_dir/uninstall-file.expected" "$uninstall_first_run_backups/fixture/original"
 # shellcheck disable=SC2016
@@ -653,6 +680,33 @@ done
 uninstall_backup_stub_bin="$tmp_dir/uninstall-backup-stub-bin"
 uninstall_real_tar="$(command -v tar)"
 mkdir -p "$uninstall_backup_stub_bin"
+(
+  uninstall_state_home="$uninstall_home/test-state"
+  backup_base="$uninstall_state_home/$(sed -n "s/.*Get-LocalBackupRoot -Name '\\([^']*\\)'$/\\1/p" "$bootstrap_dir/windows/uninstall.ps1")"
+  mkdir -p "$uninstall_state_home" "$tmp_dir/backup-outside"
+  cp "$tmp_dir/backup-bin/date" "$uninstall_backup_stub_bin/date"
+  expect_uninstall_refusal() {
+    expect_failure "$tmp_dir/uninstall-refusal.err" with_uninstall_fixture env PATH="$uninstall_backup_stub_bin:$PATH" \
+      BACKUP_STAMP="$backup_stamp" bash "$script_dir/uninstall.sh" --confirm
+    assert_file_contains "$tmp_dir/uninstall-refusal.err" "$1"
+    cmp "$uninstall_main_file" "$tmp_dir/uninstall-file.expected"
+    cmp "$uninstall_owned_directory/smoke-owned" "$tmp_dir/uninstall-tree.expected"
+  }
+  ln -s "$tmp_dir/backup-outside" "$backup_base"
+  expect_uninstall_refusal "$backup_base"
+  rm "$backup_base"
+  rmdir "$uninstall_state_home"
+  ln -s "$tmp_dir/backup-outside" "$uninstall_state_home"
+  expect_uninstall_refusal "$uninstall_state_home"
+  rm "$uninstall_state_home"
+  rmdir "$tmp_dir/backup-outside"
+  mkdir -p "$backup_base/$backup_stamp"
+  sentinel="$backup_base/$backup_stamp/managed-files.tgz"
+  printf 'original archive\n' >"$sentinel"
+  expect_uninstall_refusal "$backup_base/$backup_stamp"
+  [[ "$(<"$sentinel")" == 'original archive' ]] || fail_test 'Uninstall overwrote a previous archive'
+  rm "$uninstall_backup_stub_bin/date"
+)
 cat >"$uninstall_backup_stub_bin/tar" <<'STUB'
 #!/usr/bin/env bash
 set -euo pipefail
@@ -663,9 +717,12 @@ exec "$UNINSTALL_TEST_TAR" "$@"
 STUB
 chmod +x "$uninstall_backup_stub_bin/tar"
 uninstall_log="$tmp_dir/uninstall-confirm.log"
-with_uninstall_fixture env PATH="$uninstall_backup_stub_bin:$PATH" \
-  UNINSTALL_TEST_TAR="$uninstall_real_tar" UNINSTALL_TEST_COMPLETION="$uninstall_replaced_completion" \
-  bash "$script_dir/uninstall.sh" --confirm >"$uninstall_log" 2>&1
+(
+  umask 022
+  with_uninstall_fixture env PATH="$uninstall_backup_stub_bin:$PATH" \
+    UNINSTALL_TEST_TAR="$uninstall_real_tar" UNINSTALL_TEST_COMPLETION="$uninstall_replaced_completion" \
+    bash "$script_dir/uninstall.sh" --confirm >"$uninstall_log" 2>&1
+)
 assert_file_contains "$uninstall_log" "$uninstall_inventory_warning"
 assert_file_contains "$uninstall_log" "$uninstall_recovery_hint"
 assert_file_contains "$uninstall_log" "First-run backups stay in $(printf '%q' "$uninstall_first_run_backups")."
@@ -690,6 +747,9 @@ fi
 [[ ! -e "$uninstall_owned_directory" ]] || fail_test "confirmed uninstall left an owned directory"
 uninstall_tree_archive="$(awk -v prefix="  $plain_ok_label backed-up " 'index($0,prefix)==1 {print substr($0,length(prefix)+1)}' "$uninstall_log" | sed -n '/\/tree-.*\.tgz$/p')"
 [[ -f "$uninstall_tree_archive" ]] || fail_test "confirmed uninstall did not back up the owned directory"
+for archive in "$uninstall_archive" "$uninstall_tree_archive"; do
+  [[ "$(oh_my_devenv_regular_file_mode "$archive")" == 600 ]] || fail_test "Expected mode 0600 for $archive"
+done
 tar -tzf "$uninstall_tree_archive" | grep -F '/smoke-owned' >/dev/null \
   || fail_test "uninstall tree archive omitted the owned directory contents"
 if ! tar -xOzf "$uninstall_tree_archive" "${uninstall_owned_directory##*/}/smoke-owned" >"$tmp_dir/uninstall-tree.restored" \
@@ -720,7 +780,7 @@ for uninstall_selection in invalid-desktop missing-desktop invalid-stack; do
   uninstall_state_home="$uninstall_overlay_state_home"
   # shellcheck disable=SC2016
   uninstall_overlay_backups="$(with_uninstall_fixture bash -c \
-    'source "$1"; first_run_backup_root' _ "$script_dir/common.sh")"
+    'source "$1"; oh_my_devenv_first_run_backup_root' _ "$script_dir/common.sh")"
   [[ "$uninstall_overlay_backups" == "$uninstall_overlay_state_home/"* ]] \
     || fail_test "XDG_STATE_HOME did not move the first-run backup root"
   mkdir -p "$uninstall_overlay_backups/fixture"
@@ -820,7 +880,7 @@ ln -s "$uninstall_owned_directory" "$uninstall_font_alias"
 uninstall_state_home="$uninstall_font_alias"
 # shellcheck disable=SC2016
 uninstall_nested_backups="$(with_uninstall_fixture bash -c \
-  'source "$1"; first_run_backup_root' _ "$script_dir/common.sh")"
+  'source "$1"; oh_my_devenv_first_run_backup_root' _ "$script_dir/common.sh")"
 mkdir -p "$uninstall_nested_backups/fixture"
 cp "$tmp_dir/uninstall-file.expected" "$uninstall_nested_backups/fixture/original"
 uninstall_nested_skip="font directory contains the first-run backup root $uninstall_nested_backups: $uninstall_owned_directory"
