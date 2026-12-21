@@ -807,7 +807,7 @@ fi
 if ! cmp -s "$tmp_dir/completion-preserved" "$synthetic_completion_data/zsh/site-functions/_uv"; then
   fail_test "failed completion generation replaced the previous valid asset"
 fi
-if find "$synthetic_completion_data" -name '*.tmp.*' | grep -q .; then
+if find "$synthetic_completion_data" -name '*.tmp.*' | grep . >/dev/null; then
   fail_test "failed completion generation left temporary files behind"
 fi
 
@@ -842,7 +842,7 @@ assert_file_contains "$completion_marker_failure_log" "smoke-marker-copy-failure
 if ! cmp -s "$tmp_dir/completion-preserved" "$synthetic_completion_data/zsh/site-functions/_uv"; then
   fail_test "failed completion marker step replaced the previous valid asset"
 fi
-if find "$synthetic_completion_data" -name '*.tmp.*' | grep -q .; then
+if find "$synthetic_completion_data" -name '*.tmp.*' | grep . >/dev/null; then
   fail_test "failed completion marker step left temporary files behind"
 fi
 run_completion_installer "$synthetic_completion_data" install darwin "$synthetic_completion_manifest"
