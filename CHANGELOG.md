@@ -7,21 +7,23 @@ versioning and release policy lives in
 
 ## [Unreleased]
 
+## [0.19.0] - 2026-12-21
+
 ### Added
 
-- Unix `omd check` now verifies the files selected by `chezmoi managed`
-  under `managed.files`. On Unix, a missing file, symbolic link, or other
-  non-regular entry at an expected file path fails the check. This change
-  causes no additional `run_onchange_` hooks to rerun.
-- Install shfmt for the current user on native Windows through WinGet. On the
-  next apply, Windows hook 20 reruns once because its WinGet manifest changed.
+- Unix `omd check` now checks the presence and type of expected regular files
+  under `managed.files`. It excludes managed symlinks and files rendered for
+  removal. On Unix, a missing file, symbolic link, or other non-regular entry
+  at an expected file path fails the check. Conflicting non-regular targets in
+  `managed.files` and `managed.omd` report `repair: null` and require moving
+  the entry aside before applying. When explicit desktop or stack overrides
+  passed to `check.sh` differ from saved configuration, apply-based repairs
+  include `--override-data` with the effective selection.
+- Install shfmt for the current user on native Windows through WinGet.
 - Check Bash and POSIX shell formatting in pre-commit and Linux CI using the
   repository's `.editorconfig`.
-
-### Changed
-
-- Formatting changes the shared Unix bootstrap hashes. Enabled Unix hooks 20,
-  22, 25, 30, 40, 50, and 51 rerun once on the next apply.
+- Document the `1.x` public API, SemVer bump rules, and release procedure in
+  [`docs/design/01-release-and-versioning.en.md`](docs/design/01-release-and-versioning.en.md).
 
 ### Fixed
 
@@ -45,11 +47,15 @@ versioning and release policy lives in
   regular file. Windows uninstall honors `OH_MY_DEVENV_WINDOWS_PROFILE_PATH`.
   The installer now names `-Preset` in its existing-config error.
 
-The next Unix apply reruns `run_once_` hook 10 once. Existing managed files
-produce an extra backup. Unix `run_onchange_` hooks 20, 25, 30, 40, and 50
-rerun, plus 22 with the desktop baseline and 51 with the agent stack.
-Windows reruns `run_onchange_` hook 50 and, with the desktop baseline, 22.
-Windows `run_once_` hook 10 does not rerun.
+The next Unix apply reruns `run_once_` hook 10 once; existing managed files
+produce an extra first-run backup directory. Because shared Unix bootstrap
+files changed, Unix `run_onchange_` hooks 20, 25, 30, 40, and 50 rerun once,
+plus hook 22 when the desktop baseline is enabled and hook 51 when the `agents`
+stack is enabled. On Unix platforms without desktop support, hook 22 only
+warns. On native Windows, the next apply reruns `run_onchange_` hook 20 (for
+the updated WinGet manifest), hook 50, and hook 22 when the desktop baseline
+is enabled; Windows `run_once_` hook 10 and `run_onchange_` hooks 30, 40, and
+51 do not rerun.
 
 ## [0.18.5] - 2026-12-20
 
@@ -1242,7 +1248,8 @@ Before the next apply, migrate manually:
   again when the mise configuration changes, and the environment check reports
   stale uv tool environments.
 
-[Unreleased]: https://github.com/kangmingxuan/oh-my-devenv/compare/v0.18.5...HEAD
+[Unreleased]: https://github.com/kangmingxuan/oh-my-devenv/compare/v0.19.0...HEAD
+[0.19.0]: https://github.com/kangmingxuan/oh-my-devenv/compare/v0.18.5...v0.19.0
 [0.18.5]: https://github.com/kangmingxuan/oh-my-devenv/compare/v0.18.4...v0.18.5
 [0.18.4]: https://github.com/kangmingxuan/oh-my-devenv/compare/v0.18.3...v0.18.4
 [0.18.3]: https://github.com/kangmingxuan/oh-my-devenv/compare/v0.18.2...v0.18.3
