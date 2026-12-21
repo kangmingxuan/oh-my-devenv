@@ -536,6 +536,38 @@ assert_file_not_contains "$check_json" '.fixture-link'
 run_json_check "$darwin_chezmoi_data" "$check_config" '' false || fail_test 'Explicit opt-out failed'
 assert_managed_selection false "$(stack_fixture_data json false)"
 assert_file_not_contains "$check_json" '.fixture-desktop'
+
+# When explicit overrides differ from saved configuration, every apply-based
+# check must emit the same effective override command (never a conflicting plain apply).
+write_checker_config false false
+mv "$check_root/home/.fixture-desktop" "$check_root/home/.fixture-desktop.saved"
+mv "$check_root/home/.config/ghostty/config.ghostty" "$check_root/home/.config/ghostty/config.ghostty.saved"
+mv "$check_root/home/.config/mise/config.toml" "$check_root/home/.config/mise/config.toml.saved"
+json_exit=0
+run_json_check "$darwin_chezmoi_data" "$check_config" "$full_stacks" true || json_exit=$?
+[[ "$json_exit" == 1 ]] || fail_test 'Missing override-selected files passed JSON check'
+validate_check_fixture_rows || fail_test 'Invalid report for missing override-selected files'
+assert_file_contains "$check_root/check.tsv" $'managed.files\tmanaged\tbaseline\terror\tmissing'
+printf -v expected_override_repair '%q apply %q %q %q' \
+  "$check_stub_bin/chezmoi" "--source=$check_root" "--config=$check_config" \
+  "--override-data=$(<"$check_root/selection.json")"
+# shellcheck disable=SC2016
+override_repairs="$(chezmoi --config="$check_config" execute-template --with-stdin \
+  '{{ range (mustFromJson .chezmoi.stdin).checks }}{{ if and (eq .status "error") (or (eq .id "managed.files") (eq .id "runtime.mise")) }}{{ printf "%s\t%s\n" .id .repair }}{{ end }}{{ end }}' <"$check_json")"
+expected_override_repairs="$(printf '%s\t%s\n%s\t%s' managed.files "$expected_override_repair" runtime.mise "$expected_override_repair")"
+[[ "$override_repairs" == "$expected_override_repairs" ]] \
+  || fail_test "Explicit-override JSON repairs mismatched: $override_repairs"
+assert_file_contains "$check_json" "Missing managed file '.fixture-desktop'. Apply the selected baseline configuration with the reported command."
+text_exit=0
+run_check_fixture "$darwin_chezmoi_data" bash "$check_root/bootstrap/scripts/check.sh" \
+  "$check_config" "$full_stacks" true >"$check_root/override-repair.log" 2>&1 || text_exit=$?
+[[ "$text_exit" == 1 ]] || fail_test 'Missing override-selected files passed text check'
+assert_checker_repair "$check_root/override-repair.log" 1 "$expected_override_repair"
+assert_file_not_contains "$check_root/override-repair.log" "$plain_next_label 2."
+mv "$check_root/home/.fixture-desktop.saved" "$check_root/home/.fixture-desktop"
+mv "$check_root/home/.config/ghostty/config.ghostty.saved" "$check_root/home/.config/ghostty/config.ghostty"
+mv "$check_root/home/.config/mise/config.toml.saved" "$check_root/home/.config/mise/config.toml"
+write_checker_config true true
 for listing_problem in managed-empty managed-failure managed-render; do
   json_exit=0
   FAIL_CHECK="$listing_problem" run_json_check "$darwin_chezmoi_data" "$check_config" || json_exit=$?
@@ -971,18 +1003,38 @@ done
 checker_omd="$check_root/home/.local/bin/omd"
 printf -v checker_omd_repair '%q apply %q %q' "$check_stub_bin/chezmoi" "--source=$check_root" "--config=$check_config"
 mv "$checker_omd" "$checker_omd.saved"
-for invalid_omd in missing symlink non-executable; do
+for invalid_omd in missing non-executable symlink directory; do
   case "$invalid_omd" in
     symlink) ln -s "$checker_omd.saved" "$checker_omd" ;;
+    directory) mkdir "$checker_omd" ;;
     non-executable)
       cp "$checker_omd.saved" "$checker_omd"
       chmod 0644 "$checker_omd"
       ;;
   esac
   expect_completed_check_failure "$check_root/omd-$invalid_omd.log" '1 failed check'
-  assert_file_contains "$check_root/omd-$invalid_omd.log" "Expected an executable omd launcher at '$checker_omd'."
-  assert_checker_repair "$check_root/omd-$invalid_omd.log" 1 "$checker_omd_repair"
-  rm -f "$checker_omd"
+  json_exit=0
+  run_json_check "$darwin_chezmoi_data" "$check_config" || json_exit=$?
+  [[ "$json_exit" == 1 ]] || fail_test "JSON checker accepted $invalid_omd omd launcher"
+  validate_check_fixture_rows || fail_test "Invalid JSON report for $invalid_omd omd launcher"
+  # shellcheck disable=SC2016
+  omd_json_repair="$(chezmoi --config="$check_config" execute-template --with-stdin \
+    '{{ range (mustFromJson .chezmoi.stdin).checks }}{{ if eq .id "managed.omd" }}{{ .repair | mustToJson }}{{ end }}{{ end }}' <"$check_json")"
+  if [[ "$invalid_omd" == symlink || "$invalid_omd" == directory ]]; then
+    assert_file_contains "$check_root/omd-$invalid_omd.log" "Expected an executable regular file for omd launcher at '$checker_omd'. Move any conflicting entry aside before applying."
+    assert_file_not_contains "$check_root/omd-$invalid_omd.log" 'Repair commands for failed checks'
+    [[ "$omd_json_repair" == null ]] || fail_test "Conflicting $invalid_omd omd launcher emitted repair: $omd_json_repair"
+    assert_file_contains "$check_json" 'Managed omd launcher: move the conflicting entry aside before applying.'
+  else
+    assert_file_contains "$check_root/omd-$invalid_omd.log" "Expected an executable omd launcher at '$checker_omd'."
+    assert_checker_repair "$check_root/omd-$invalid_omd.log" 1 "$checker_omd_repair"
+    [[ "$omd_json_repair" == "$(json_string "$checker_omd_repair")" ]] \
+      || fail_test "Missing/non-executable $invalid_omd omd launcher emitted wrong repair: $omd_json_repair"
+  fi
+  case "$invalid_omd" in
+    directory) rmdir "$checker_omd" ;;
+    *) rm -f "$checker_omd" ;;
+  esac
 done
 mv "$checker_omd.saved" "$checker_omd"
 

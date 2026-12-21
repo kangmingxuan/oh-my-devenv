@@ -114,12 +114,12 @@ assert_uninstalled_check() {
         next
       }
       !($1 in metadata) || metadata[$1] != $2 FS $3 || $4 !~ /^(ok|warn|error|skip)$/ { exit 1 }
-      $4 == "error" && $1 == "managed.files" { files = 1 }
+      $4 == "error" && $1 == "managed.files" && $5 == "missing" { files = 1 }
       $4 == "error" && $1 == "managed.omd" { launcher = 1 }
       $4 == "error" && $1 == "runtime.mise" && $5 == "mise toolchain:" { toolchain = 1 }
       END { if (!files || !launcher || !toolchain) exit 1 }
     ' "$work_dir/check-catalog.tsv" "$work_dir/uninstalled.tsv"; then
-    log_error "Expected exit 1 and errors for managed.files, managed.omd and runtime.mise (mise toolchain) after uninstall. Exit $status."
+    log_error "Expected exit 1 and errors for managed.files (missing), managed.omd and runtime.mise (mise toolchain) after uninstall. Exit $status."
     return 1
   fi
 }
@@ -390,10 +390,8 @@ if [[ "$drill" == true ]]; then
   record_recovery_phase diagnosis
   step "Preview and restore the first-run backup"
   verify_restore "$snapshot"
-elif bash "$script_dir/check.sh" >"$work_dir/check-after-uninstall.log" 2>&1; then
-  cat "$work_dir/check-after-uninstall.log"
-  log_error "the environment check passed after uninstall."
-  exit 1
+else
+  assert_uninstalled_check
 fi
 
 step "Reapply the baseline"

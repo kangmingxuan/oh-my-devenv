@@ -143,6 +143,10 @@ check_report_rows() {
       {{- $subject := "" -}}
       {{- if eq $record.id "agents.cli" -}}
         {{- $subject = regexFind "^Agent CLI [^[:space:][:cntrl:]:]+:" $record.detail -}}
+      {{- else if eq $record.id "managed.files" -}}
+        {{- if hasPrefix "Missing managed file " $record.detail -}}
+          {{- $subject = "missing" -}}
+        {{- end -}}
       {{- else if or (eq $record.id "system.version") (eq $record.id "runtime.mise") -}}
         {{- $subject = regexFind "^[a-z][a-z0-9 .-]*:" $record.detail -}}
       {{- end -}}

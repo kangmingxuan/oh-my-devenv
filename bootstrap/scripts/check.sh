@@ -71,6 +71,7 @@ repair_commands=()
 
 record_repair() {
   local command="$1" existing=""
+  [[ -n "$command" ]] || return 0
   for existing in ${repair_commands[@]+"${repair_commands[@]}"}; do
     [[ "$existing" != "$command" ]] || return 0
   done
@@ -283,7 +284,9 @@ print_selection_recovery() {
   log_next 'Re-run the environment check after repairing.'
 }
 
+has_explicit_selection=false
 if [[ $# -ge 2 ]]; then
+  has_explicit_selection=true
   enabled_stacks="$2"
 else
   enabled_stacks="$(capture_probe read_configured_stacks "$chezmoi_bin" "$repo_root" "$config_file" 3>&-)" || {
@@ -295,11 +298,11 @@ else
 fi
 validate_enabled_stacks "$enabled_stacks" 3>&-
 
-# Use the effective desktop choice from apply, or the saved choice for direct checks.
-desktop_probe='{{ if kindIs "bool" (index . "desktopBaseline") }}{{ .desktopBaseline }}{{ end }}'
+# Read the saved desktop choice too so explicit overrides can be detected.
+desktop_override=""
 if [[ $# -eq 3 ]]; then
   case "$3" in
-    true | false) desktop_probe="$3" ;;
+    true | false) desktop_override="$3" ;;
     *)
       log_error "Invalid desktop baseline choice: $3. Expected true or false."
       exit 2
@@ -309,14 +312,19 @@ fi
 platform_facts="$(
   # shellcheck disable=SC2016
   capture_probe "$chezmoi_bin" ${chezmoi_config_args[@]+"${chezmoi_config_args[@]}"} --source="$repo_root" execute-template \
-    '{{ includeTemplate "system-package-manager" . }}|{{ includeTemplate "desktop-platform-supported" . }}|'"$desktop_probe"'|{{ .chezmoi.os }}|{{ .chezmoi.configFile }}' 3>&-
+    '{{ includeTemplate "system-package-manager" . }}|{{ includeTemplate "desktop-platform-supported" . }}|{{ if kindIs "bool" (index . "desktopBaseline") }}{{ .desktopBaseline }}{{ end }}|{{ .chezmoi.os }}|{{ .chezmoi.configFile }}' 3>&-
 )" || {
   probe_status=$?
   log_error "Could not read the chezmoi configuration." "$platform_facts"
   log_next 'Correct the reported configuration error and re-run the environment check.'
   exit "$probe_status"
 }
-IFS='|' read -r package_manager desktop_platform_supported desktop_baseline platform config_file <<<"$platform_facts"
+IFS='|' read -r package_manager desktop_platform_supported saved_desktop platform config_file <<<"$platform_facts"
+if [[ -n "$desktop_override" ]]; then
+  desktop_baseline="$desktop_override"
+else
+  desktop_baseline="$saved_desktop"
+fi
 if [[ -z "$desktop_baseline" ]]; then
   log_error "chezmoi configuration requires a boolean desktopBaseline."
   print_selection_recovery
@@ -325,6 +333,40 @@ fi
 include_desktop=false
 if [[ "$desktop_baseline" == true && "$desktop_platform_supported" == true ]]; then include_desktop=true; fi
 report_check config.selection ok 'Enabled stacks and desktop selection verified.'
+
+managed_selection_override_json() {
+  local target_desktop="$1" target_stacks="$2" known stack selected stack_json=''
+  known="$(read_known_stacks)" || return 1
+  while IFS= read -r stack; do
+    [[ -n "$stack" ]] || continue
+    selected=false
+    if [[ " $target_stacks " == *" $stack "* ]]; then selected=true; fi
+    stack_json+="${stack_json:+,}\"$stack\":$selected"
+  done <<<"$known"
+  printf '{"desktopBaseline":%s,"stacks":{%s}}\n' "$target_desktop" "$stack_json"
+}
+
+managed_override_json=''
+managed_override_error=''
+selection_differs_from_saved=false
+if ! managed_override_json="$(capture_probe managed_selection_override_json "$desktop_baseline" "$enabled_stacks" 3>&-)"; then
+  managed_override_error="$managed_override_json"
+  managed_override_json=''
+  if [[ "$has_explicit_selection" == true ]]; then apply_repair=''; fi
+elif [[ "$has_explicit_selection" == true ]]; then
+  if [[ "$saved_desktop" != true && "$saved_desktop" != false ]]; then
+    selection_differs_from_saved=true
+  elif ! saved_stacks="$(capture_probe read_configured_stacks "$chezmoi_bin" "$repo_root" "$config_file" 3>&-)"; then
+    selection_differs_from_saved=true
+  elif ! saved_override_json="$(capture_probe managed_selection_override_json "$saved_desktop" "$saved_stacks" 3>&-)"; then
+    selection_differs_from_saved=true
+  elif [[ "$managed_override_json" != "$saved_override_json" ]]; then
+    selection_differs_from_saved=true
+  fi
+  if [[ "$selection_differs_from_saved" == true ]]; then
+    printf -v apply_repair '%s %q' "$apply_repair" "--override-data=$managed_override_json"
+  fi
+fi
 go_executable=""
 go_bin_dir=""
 if [[ " $enabled_stacks " == *" go "* ]] \
@@ -378,16 +420,8 @@ check_path() {
 }
 
 list_managed_files() (
-  local known stack selected stack_json='' override_json listing_state target
+  local override_json="$1" listing_state target
   local -a args listing_cmd targets=()
-  known="$(read_known_stacks)" || return 1
-  while IFS= read -r stack; do
-    [[ -n "$stack" ]] || continue
-    selected=false
-    if [[ " $enabled_stacks " == *" $stack "* ]]; then selected=true; fi
-    stack_json+="${stack_json:+,}\"$stack\":$selected"
-  done <<<"$known"
-  override_json="{\"desktopBaseline\":$desktop_baseline,\"stacks\":{$stack_json}}"
 
   # Hook 60 runs while apply holds the normal state lock.
   listing_state="$(mktemp -d)" || return 1
@@ -413,7 +447,14 @@ list_managed_files() (
 
 check_managed_files() {
   local listing relative target problem='' repair=''
-  if ! listing="$(capture_probe list_managed_files)"; then
+  if [[ -z "$managed_override_json" ]]; then
+    problem='Could not list managed files. Check the source and configuration.'
+    log_error "$problem" "$managed_override_error"
+    report_check managed.files error "$problem"
+    errors=$((errors + 1))
+    return 0
+  fi
+  if ! listing="$(capture_probe list_managed_files "$managed_override_json")"; then
     problem='Could not list managed files. Check the source and configuration.'
   elif [[ -z "$listing" ]]; then
     problem='No managed files found. Check the source and configuration.'
@@ -433,13 +474,19 @@ check_managed_files() {
       report_check managed.files ok "Managed file $relative: verified."
     else
       if [[ ! -e "$target" && ! -L "$target" ]]; then
-        problem="Missing managed file '$relative'. Run chezmoi apply."
+        if [[ "$selection_differs_from_saved" == true ]]; then
+          problem="Missing managed file '$relative'. Apply the selected baseline configuration with the reported command."
+        else
+          problem="Missing managed file '$relative'. Run chezmoi apply."
+        fi
+        log_error "$problem"
+        report_check managed.files error "$problem" "$apply_repair"
+        record_repair "$apply_repair"
       else
         problem="Managed file '$relative' is not a regular file. Move any conflicting entry aside before applying."
+        log_error "$problem"
+        report_check managed.files error "$problem"
       fi
-      log_error "$problem"
-      report_check managed.files error "$problem" "$apply_repair"
-      record_repair "$apply_repair"
       errors=$((errors + 1))
     fi
   done <<<"$listing"
@@ -843,14 +890,23 @@ fi
 check_managed_files 3>&-
 before="$errors"
 omd_path="$HOME/.local/bin/omd"
-if [[ ! -f "$omd_path" || -L "$omd_path" || ! -x "$omd_path" ]]; then
+omd_conflict=false
+if [[ -L "$omd_path" || (-e "$omd_path" && ! -f "$omd_path") ]]; then
+  log_error "Expected an executable regular file for omd launcher at '$omd_path'. Move any conflicting entry aside before applying."
+  omd_conflict=true
+  errors=$((errors + 1))
+elif [[ ! -f "$omd_path" || ! -x "$omd_path" ]]; then
   log_error "Expected an executable omd launcher at '$omd_path'."
   record_repair "$apply_repair"
   errors=$((errors + 1))
 else
   check_cmd omd "${omd_path%/*}" "$apply_repair" || true
 fi
-report_result managed.omd "$before" 'Managed omd launcher' "$apply_repair"
+if [[ "$omd_conflict" == true ]]; then
+  report_check managed.omd error 'Managed omd launcher: move the conflicting entry aside before applying.'
+else
+  report_result managed.omd "$before" 'Managed omd launcher' "$apply_repair"
+fi
 check_mise_toolchain 3>&-
 
 # Ecosystem tools

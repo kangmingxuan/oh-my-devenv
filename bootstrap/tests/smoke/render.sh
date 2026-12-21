@@ -1925,11 +1925,6 @@ map_smoke_brew_prefixes "$xdg_resolver" "$ci_probe" >"$ci_probe/dot_local/share/
 printf '%s\n' $'fixture-core\thttps://installer.invalid/sh\thttps://installer.invalid/ps1\talways' \
   $'fixture-ui\thttps://installer.invalid/sh\thttps://installer.invalid/ps1\tdesktop' \
   >"$ci_probe/bootstrap/manifests/ecosystem/agent-clis.txt"
-cat >"$ci_probe_scripts/check.sh" <<'EOF'
-#!/bin/bash
-echo '==> Running environment checks...'
-[[ ! -f "$HOME/uninstalled" ]]
-EOF
 cat >"$ci_probe_scripts/omd.sh" <<'EOF'
 #!/bin/bash
 set -euo pipefail
@@ -1973,7 +1968,11 @@ check_records=()
 check_catalog="$(read_check_catalog "${0%/*}/../manifests/checks.tsv")"
 if [[ -f "$HOME/uninstalled" ]]; then
   report_check system.version error 'Unrelated failure.'
-  if [[ "$CI_PROBE_BAD_REPORT" != missing-files-error ]]; then report_check managed.files error 'Missing managed file.'; fi
+  if [[ "$CI_PROBE_BAD_REPORT" == managed-files-enum-error ]]; then
+    report_check managed.files error 'Could not list managed files. Check the source and configuration.'
+  elif [[ "$CI_PROBE_BAD_REPORT" != missing-files-error ]]; then
+    report_check managed.files error "Missing managed file '.fixture'. Run chezmoi apply."
+  fi
   if [[ "$CI_PROBE_BAD_REPORT" != wrong-id ]]; then report_check managed.omd error 'Missing launcher.'; fi
   if [[ "$CI_PROBE_BAD_REPORT" == wrong-status ]]; then
     report_check runtime.mise warn 'mise toolchain: missing config.'
@@ -2087,7 +2086,7 @@ recovery_summary pass
 assert_file_contains "$ci_probe/summary-pass" '| fixture | pass | pass | pass | pass | pass | pass | pass |'
 expect_failure "$ci_probe/summary.err" recovery_summary ''
 assert_file_contains "$ci_probe/summary-" '| missing |'
-for invalid in wrong-id missing-files-error wrong-status wrong-subject empty wrong-exit writes new-directory edits-unmanaged corrupt; do
+for invalid in wrong-id missing-files-error managed-files-enum-error wrong-status wrong-subject empty wrong-exit writes new-directory edits-unmanaged corrupt; do
   expect_failure "$ci_probe/$invalid.err" run_ci_recovery_probe "$invalid"
   case "$invalid" in
     writes | new-directory | edits-unmanaged)
@@ -2155,7 +2154,7 @@ assert_file_contains "$ci_probe/missing-ui.err" 'The standalone check did not co
 expect_failure "$ci_probe/missing-core.err" run_ci_agent_probe missing-core false "$ci_probe/agents-false.log" core
 assert_file_contains "$ci_probe/missing-core.err" 'The standalone check did not confirm fixture-core.'
 for bad_report in invalid exit managed.files managed.omd ecosystem.go ecosystem.uv skipped-required missing-mise-current duplicate-mise \
-  missing-git missing-ghostty duplicate-version schema-1.0 schema-1e0 schema-0.99999999999999999; do
+  missing-git missing-ghostty duplicate-version missing-files-error managed-files-enum-error schema-1.0 schema-1e0 schema-0.99999999999999999; do
   expect_failure "$ci_probe/$bad_report.err" run_ci_desktop_probe "$bad_report" "$desktop_hook_log" false "$bad_report"
 done
 expect_failure "$ci_probe/unexpected-agent.err" run_ci_agent_probe unexpected-agent false "$ci_probe/agents-true.log"
