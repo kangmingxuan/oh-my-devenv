@@ -19,6 +19,34 @@ versioning and release policy lives in
 - Formatting changes the shared Unix bootstrap hashes. Enabled Unix hooks 20,
   22, 25, 30, 40, 50, and 51 rerun once on the next apply.
 
+### Fixed
+
+- Unix uninstall writes private `0600` archives inside a `0700` timestamp
+  directory. When creating a backup, it rejects relative `XDG_STATE_HOME`
+  paths and paths with a `..` component, and stops before removal if the
+  backup base or a parent at or below `$HOME` is linked. Use an absolute
+  `XDG_STATE_HOME` without `..` segments and restore a real directory before
+  retrying. If the timestamp is occupied, retry later. Check permissions on
+  earlier archives separately.
+- Unix and Windows hook 10 publish first-run snapshots only after all copies
+  succeed. New snapshot directories grant access only to the owner with
+  mode `0700` on Unix or a protected current-user ACL on Windows.
+  Restore ignores incomplete staging directories.
+- Unix `omd where` and `omd restore` work with an invalid `bootstrap.env`.
+  The checker reports an `overlay.audit` error for that file. A relative
+  `XDG_DATA_HOME` now produces one `config.xdg` warning in JSON and one
+  diagnostic on stderr.
+- PowerShell skips local secrets and profile overlays under linked parents.
+  Restore real directories. A standard profile overlay may still link to a
+  regular file. Windows uninstall honors `OH_MY_DEVENV_WINDOWS_PROFILE_PATH`.
+  The installer now names `-Preset` in its existing-config error.
+
+The next Unix apply reruns `run_once_` hook 10 once. Existing managed files
+produce an extra backup. Unix `run_onchange_` hooks 20, 25, 30, 40, and 50
+rerun, plus 22 with the desktop baseline and 51 with the agent stack.
+Windows reruns `run_onchange_` hook 50 and, with the desktop baseline, 22.
+Windows `run_once_` hook 10 does not rerun.
+
 ## [0.18.5] - 2026-12-20
 
 ### Fixed

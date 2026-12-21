@@ -457,6 +457,42 @@ Describe 'First-run backup' {
         $root = Join-Path $TestDrive 'collision'
         $null = New-BackupRun -BackupRoot $root
         { New-BackupRun -BackupRoot $root } | Should -Throw
+        $source = Join-Path $TestDrive 'collision-source'
+        [IO.File]::WriteAllText($source, 'original')
+        { Backup-ExistingFile -Paths @($source) -BackupRoot $root } | Should -Throw '*Could not publish first-run snapshot*'
+        [IO.Directory]::GetDirectories($root).Length | Should -Be 1
+        [IO.Directory]::GetFileSystemEntries([IO.Directory]::GetDirectories($root)[0]).Length | Should -Be 0
+    }
+
+    It 'warns about failed cleanup without replacing the copy error' -Skip:(-not $IsWindows) {
+        $source = Join-Path $TestDrive 'cleanup-source'
+        [IO.File]::WriteAllText($source, 'original')
+        $fixtureStaging = [IO.Directory]::CreateDirectory((Join-Path $TestDrive 'cleanup-staging')).FullName
+        Mock New-BackupRun { $fixtureStaging }
+        Mock Copy-VerifiedFile {
+            # Simulate staging disappearing before the cleanup attempt.
+            [IO.Directory]::Delete($fixtureStaging)
+            throw 'Fixture copy failure'
+        }
+        Mock Write-Warning {}
+        { Backup-ExistingFile -Paths @($source) -BackupRoot $TestDrive } | Should -Throw '*Fixture copy failure*'
+        Should -Invoke Write-Warning -Times 1 -Exactly -ParameterFilter { $Message.Contains($fixtureStaging) }
+        [IO.File]::ReadAllText($source) | Should -BeExactly 'original'
+    }
+
+    It 'removes the entire staging directory when a second copy fails' -Skip:(-not $IsWindows) {
+        $root = Join-Path $TestDrive 'failed-backup'
+        $first = Join-Path $TestDrive 'first-original'
+        $second = Join-Path $TestDrive 'second-original'
+        [IO.File]::WriteAllText($first, 'first')
+        [IO.File]::WriteAllText($second, 'second')
+        Mock Copy-Item { [IO.File]::Copy($LiteralPath, $Destination) }
+        Mock Copy-Item { throw 'Second copy failed' } -ParameterFilter { $LiteralPath -eq $second }
+        { Backup-ExistingFile -Paths @($first, $second) -BackupRoot $root } |
+            Should -Throw '*Second copy failed*'
+        [IO.Directory]::GetFileSystemEntries($root).Length | Should -Be 0
+        [IO.File]::ReadAllText($first) | Should -BeExactly 'first'
+        [IO.File]::ReadAllText($second) | Should -BeExactly 'second'
     }
 
     It 'copies a file link, skips a dangling link, and rejects a directory link' -Skip:(-not $IsWindows) {
@@ -747,6 +783,24 @@ if (-not $IsWindows) {
             } else {
                 $result.Stderr | Should -BeNullOrEmpty
             }
+            if ($IsWindows -and $Expected -eq 'loaded') {
+                $fixtureHome = [IO.Directory]::CreateDirectory((Join-Path $TestDrive 'profile-home')).FullName
+                $link = Join-Path $fixtureHome 'linked-config'
+                $null = New-Item -ItemType Junction -Path $link -Target $directory
+                try {
+                    $linkedRunner = Join-Path $link 'check-secrets-startup.ps1'
+                    $result = Invoke-NativeCommand -Executable $pwsh -Arguments @('-NoProfile', '-File', $linkedRunner) -CloseStandardInput -Environment @{
+                        USERPROFILE = $fixtureHome
+                        FIXTURE_SECRETS = $null
+                        OH_MY_DEVENV_TEST_LOAD_SECRETS = '1'
+                        OH_MY_DEVENV_PROBE_PROMPT = $null
+                        OH_MY_DEVENV_PROBE_COMPLETION_LOCAL_DATA = $directory
+                    }
+                    $result.Stdout | Should -BeNullOrEmpty
+                    $result.Stderr | Should -Match 'Skipped unsafe secrets overlay .*secrets\.local\.ps1'
+                    $result.Stderr | Should -Match 'Skipped unsafe profile overlay .*profile\.local\.ps1'
+                } finally { [IO.Directory]::Delete($link) }
+            }
         } finally {
             if ($null -ne $originalAcl) {
                 Set-Acl -LiteralPath $secretsPath -AclObject $originalAcl
@@ -858,6 +912,7 @@ if (-not $IsWindows) {
         $source = Join-Path $PSScriptRoot '../../../dot_config/oh-my-devenv/powershell/profile.ps1'
         [IO.File]::Copy($source, $body, $true)
         [IO.File]::Copy((Join-Path (Split-Path $source) 'init-cache.ps1'), (Join-Path $TestDrive 'init-cache.ps1'), $true)
+        [IO.File]::Copy((Join-Path (Split-Path $source) 'overlay-audit.ps1'), (Join-Path $TestDrive 'overlay-audit.ps1'), $true)
         [IO.File]::WriteAllText((Join-Path $TestDrive 'environment.ps1'), @'
 function Read-ManagedGoStack { param([string]$Path) [bool]::Parse([IO.File]::ReadAllText($Path)) }
 function Get-ManagedProfilePathEntry {
@@ -896,7 +951,7 @@ if ($env:GOBIN -or $env:GOPATH) { throw 'The managed profile exported Go default
         @{ Probe = $null }
     ) {
         $source = Join-Path $PSScriptRoot '../../../dot_config/oh-my-devenv/powershell'
-        foreach ($file in 'profile.ps1', 'completions.ps1', 'init-cache.ps1') {
+        foreach ($file in 'profile.ps1', 'completions.ps1', 'init-cache.ps1', 'overlay-audit.ps1') {
             [IO.File]::Copy((Join-Path $source $file), (Join-Path $TestDrive $file), $true)
         }
         [IO.File]::WriteAllText((Join-Path $TestDrive 'environment.ps1'), @'
@@ -983,6 +1038,7 @@ if ([Environment]::CurrentDirectory -ne $PSScriptRoot) { throw 'Profile used a r
         $body = Join-Path $TestDrive 'profile.ps1'
         [IO.File]::Copy($source, $body, $true)
         [IO.File]::Copy((Join-Path (Split-Path $source) 'init-cache.ps1'), (Join-Path $TestDrive 'init-cache.ps1'), $true)
+        [IO.File]::Copy((Join-Path (Split-Path $source) 'overlay-audit.ps1'), (Join-Path $TestDrive 'overlay-audit.ps1'), $true)
         [IO.File]::WriteAllText((Join-Path $TestDrive 'environment.ps1'), @'
 function Read-ManagedGoStack { param([string]$Path) $false }
 function Get-ManagedProfilePathEntry { param([switch]$Go) }
@@ -1022,7 +1078,7 @@ if (Get-Module -Name PSReadLine) {
         $themes = @(Get-ChildItem -LiteralPath $source -Filter '*.omp.json' -File)
         $themes.Count | Should -Be 1
         $theme = $themes[0].Name
-        foreach ($file in @('profile.ps1', $theme, 'completions.ps1', 'init-cache.ps1')) {
+        foreach ($file in @('profile.ps1', $theme, 'completions.ps1', 'init-cache.ps1', 'overlay-audit.ps1')) {
             [IO.File]::Copy((Join-Path $source $file), (Join-Path $directory $file), $true)
         }
         $profileAst = [Management.Automation.Language.Parser]::ParseFile((Join-Path $source 'profile.ps1'), [ref]$null, [ref]$null)
@@ -1610,7 +1666,7 @@ Describe 'Managed file listing' {
 Describe 'Lazy native completions' {
     BeforeEach {
         $source = Join-Path $PSScriptRoot '../../../dot_config/oh-my-devenv/powershell'
-        foreach ($file in 'profile.ps1', 'completions.ps1', 'init-cache.ps1') {
+        foreach ($file in 'profile.ps1', 'completions.ps1', 'init-cache.ps1', 'overlay-audit.ps1') {
             [IO.File]::Copy((Join-Path $source $file), (Join-Path $TestDrive $file), $true)
         }
         [IO.File]::WriteAllText((Join-Path $TestDrive 'environment.ps1'), @'

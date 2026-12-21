@@ -465,8 +465,8 @@ run_json_check() {
 }
 validate_check_fixture_rows() {
   [[ "$(wc -l <"$check_json" | tr -d '[:space:]')" == 1 ]] || return 1
-  check_report_rows "$check_config" <"$check_json" >"$check_root/check.tsv"
-  read_check_catalog "$check_root/bootstrap/manifests/checks.tsv" >"$check_root/check-catalog.tsv"
+  check_report_rows "$check_config" <"$check_json" >"$check_root/check.tsv" || return 1
+  read_check_catalog "$check_root/bootstrap/manifests/checks.tsv" >"$check_root/check-catalog.tsv" || return 1
   awk -F '\t' '
     NR == FNR { if ($4 == "both" || $4 == "unix") allowed[$1] = $2 FS $3; next }
     !($1 in allowed) || allowed[$1] != $2 FS $3 { exit 1 }
@@ -1327,6 +1327,25 @@ for bootstrap_kind in regular malformed; do
 done
 rm "$checker_bootstrap_parent"
 mkdir "$checker_bootstrap_parent"
+
+for bootstrap_kind in symlink invalid; do
+  if [[ "$bootstrap_kind" == symlink ]]; then
+    ln -s "$check_root/bootstrap-target" "$checker_bootstrap_path"
+  else
+    printf 'invalid private-sentinel\n' >"$checker_bootstrap_path"
+  fi
+  expect_overlay_check_failure
+  assert_file_contains "$check_root/overlay.log" '1 failed overlay check'
+  bootstrap_status=0
+  run_json_check "$darwin_chezmoi_data" "$check_config" || bootstrap_status=$?
+  [[ "$bootstrap_status" == 1 ]] || fail_test "Expected exit 1 for $bootstrap_kind bootstrap.env"
+  validate_check_fixture_rows || fail_test "Invalid report for $bootstrap_kind bootstrap.env"
+  assert_file_contains "$check_root/check.tsv" $'overlay.audit\toverlay\tuser\terror\t'
+  assert_file_contains "$check_json" 'Overlay bootstrap_env:'
+  assert_file_not_contains "$check_json" 'private-sentinel'
+  assert_file_not_contains "$check_stderr" 'private-sentinel'
+  rm "$checker_bootstrap_path"
+done
 
 for bootstrap_kind in symlink dangling directory fifo missing regular; do
   case "$bootstrap_kind" in

@@ -20,6 +20,21 @@ function Get-OverlayFileAudit {
     param([string]$Path, [switch]$Secrets, [switch]$AllowSymlink)
 
     try {
+        # Check from HOME down before probing the leaf. Alternate checker
+        # destinations have their own parent walk rooted at the destination.
+        $parent = [IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetFullPath($HOME))
+        $relative = [IO.Path]::GetRelativePath($parent, $Path)
+        if (-not [IO.Path]::IsPathRooted($relative) -and $relative -notmatch '^\.\.([\\/]|$)') {
+            foreach ($segment in $relative -split '[\\/]') {
+                $attributes = [IO.File]::GetAttributes($parent)
+                if (-not ($attributes -band [IO.FileAttributes]::Directory) -or
+                    (($attributes -band [IO.FileAttributes]::ReparsePoint) -and
+                        $null -ne [IO.Directory]::ResolveLinkTarget($parent, $false))) {
+                    throw "Expected a regular directory at '$parent'. Move it aside before retrying."
+                }
+                $parent = [IO.Path]::Combine($parent, $segment)
+            }
+        }
         $attributes = [IO.File]::GetAttributes($Path)
     } catch [IO.FileNotFoundException], [IO.DirectoryNotFoundException] {
         return

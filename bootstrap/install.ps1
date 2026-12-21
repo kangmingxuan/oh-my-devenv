@@ -20,7 +20,7 @@ function Invoke-Checked([string]$Executable, [string[]]$Arguments) {
 }
 function Assert-NoPresetConfig([string]$Preset, [string]$ConfigFile) {
     if ($Preset -and (Get-Item -LiteralPath $ConfigFile -Force -ErrorAction SilentlyContinue)) {
-        throw "Existing chezmoi configuration found at $ConfigFile. '--preset' seeds first-time initialization only. Use 'chezmoi edit-config' and 'chezmoi apply' to change saved choices."
+        throw "Existing chezmoi configuration found at $ConfigFile. '-Preset' seeds first-time initialization only. Use 'chezmoi edit-config' and 'chezmoi apply' to change saved choices."
     }
 }
 function Assert-Checkout([string]$SourceDir, [string]$Repo, [string]$Branch) {

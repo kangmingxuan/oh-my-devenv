@@ -19,7 +19,9 @@ Run `bash bootstrap/install.sh --help` for the Unix options. Run
 `pwsh -NoProfile -File bootstrap/install.ps1 -Help` for the Windows options.
 Both accept a preset, branch, repository URL, Git author name and email. Use
 `--dry-run` or `-DryRun` to see the selected repository and branch without
-installing packages, cloning, or writing to the home directory. The installer
+installing packages, cloning, or writing to the home directory. A preview does
+not validate the preset name. Both installers look up the name in the selected
+checkout when you run the installation. The installer
 checks an existing source checkout's origin, branch, and cleanliness. It
 installs missing bootstrap prerequisites. First install uses `chezmoi init --apply`.
 With an existing config, the installer uses `chezmoi apply`. A manual `chezmoi init`
@@ -73,6 +75,8 @@ absolute path beneath
 `${XDG_STATE_HOME:-$HOME/.local/state}/chezmoi-first-run-backup/<timestamp>/`.
 On Windows, the first-run backup uses `oh-my-devenv/chezmoi-first-run-backup`
 under the effective LocalApplicationData folder. See [Windows backups and profile](01-onboarding.md#backups-and-profile).
+On both platforms, hook 10 publishes the timestamped directory only after all
+copies succeed. `omd restore` ignores leftover `.staging-*` directories.
 Ghostty and Fontconfig templates render empty when inactive. chezmoi then removes
 previously deployed files. Local overlays remain user-owned.
 
@@ -263,6 +267,8 @@ fails, inspect previously created files before retrying.
 Use `--config <path>` or `--config=<path>` before the subcommand. `omd where`
 and `omd restore` use the selected configuration's `scriptEnv` for the
 first-run backup root.
+On Unix, both commands work even if `bootstrap.env` needs repair. They still
+require `XDG_CONFIG_HOME` to be unset or equal to `$HOME/.config`.
 The setting is `OH_MY_DEVENV_WINDOWS_BACKUP_ROOT` on Windows or
 `XDG_STATE_HOME` on Unix. Unix `omd uninstall` also uses this state directory
 and requires the same config file and destination as the uninstaller's
@@ -342,6 +348,12 @@ checker invocations in JSON mode. Each report is one UTF-8 JSON line.
 | Fatal failure before a report | `1` | Empty (0 bytes) | Fatal diagnostic |
 | Usage error | `2` | Empty (0 bytes) | Usage diagnostic |
 
+On Unix, a relative `XDG_DATA_HOME` produces one `config.xdg` warning and one
+stderr diagnostic. The checker uses `$HOME/.local/share`. Unset the variable
+or export an absolute path. An unsafe or invalid `bootstrap.env` produces an
+`overlay.audit` error. Follow the diagnostic to repair the file or move it
+aside before you rerun the check.
+
 Run `omd check` in text mode for the full progress transcript. Capture the
 JSON-mode streams separately. Validate the report and its exit code before
 using the findings.
@@ -362,8 +374,21 @@ backups, and `~/.oh-my-zsh`. See [disposable environment reset](03-maintenance.m
 for manual Oh My Zsh removal. On Unix, uninstall archives removed files,
 including dangling symlinks, unless you pass `--no-backup`. Windows rejects
 `--no-backup` and stops before deletion on a dangling link.
-It clears the main chezmoi `scriptState` and `entryState` buckets after removal
-so a later `chezmoi apply` or `chezmoi init --apply` can rerun the bootstrap hooks.
+
+On Unix, uninstall creates a new private timestamp directory and writes
+archives with mode `0600`. It stops before deletion if the backup base is
+linked, a parent under or at HOME is linked, or the timestamp is in use.
+
+Windows uninstall uses the same PowerShell profile as hook 15. An explicit
+`-ProfilePath` takes priority. Otherwise, the selected chezmoi configuration's
+`scriptEnv` setting for `OH_MY_DEVENV_WINDOWS_PROFILE_PATH` overrides the
+inherited variable. With no override, uninstall uses
+`$PROFILE.CurrentUserAllHosts`. For an alternate destination, pass
+`-ProfilePath` explicitly to `bootstrap/windows/uninstall.ps1`.
+
+On both platforms, uninstall clears the main chezmoi `scriptState` and
+`entryState` buckets after removal so a later `chezmoi apply` or
+`chezmoi init --apply` can rerun the bootstrap hooks.
 The dry run reports these state resets without performing them.
 
 ## Environment variables and flags

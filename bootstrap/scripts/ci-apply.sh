@@ -347,7 +347,7 @@ if [[ "$agents" == true ]]; then
 fi
 
 step "Check the first-run backup and unmanaged files"
-backup_root="$(first_run_backup_root)"
+backup_root="$(oh_my_devenv_first_run_backup_root)"
 grep -Fxq '# pre-existing zshrc' "$backup_root"/*"$HOME/.zshrc"
 # The managed mise config replaced the seeded file after the backup.
 grep -Fxq 'unmanaged_sentinel = true' "$backup_root"/*"$default_config_root/mise/config.toml"

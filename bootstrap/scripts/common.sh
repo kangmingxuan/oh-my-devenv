@@ -196,16 +196,11 @@ require_sudo() {
   fi
 }
 
-# Call after this file has resolved XDG_STATE_HOME and loaded bootstrap.env.
-first_run_backup_root() {
-  printf '%s\n' "${XDG_STATE_HOME:-$HOME/.local/state}/chezmoi-first-run-backup"
-}
-
 # Shared "what to try next" text for the error trap and the final check.
 diagnostic_hints() {
   local backup_root=""
 
-  backup_root="$(first_run_backup_root)"
+  backup_root="$(oh_my_devenv_first_run_backup_root)"
 
   printf '%s\n' "What to try next:
 1. Re-run with verbose output: chezmoi apply --verbose --debug

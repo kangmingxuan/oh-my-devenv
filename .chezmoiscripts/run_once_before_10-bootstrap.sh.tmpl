@@ -48,36 +48,49 @@ backup_existing_managed_configs() {
     fi
 
     if [[ -z "$backup_dir" ]]; then
-      backup_root="$(first_run_backup_root)"
+      backup_root="$(oh_my_devenv_first_run_backup_root)"
       backup_dir="$backup_root/$(date -u +%Y%m%dT%H%M%SZ)"
       if unsafe_parent="$(local_overlay_first_unsafe_parent "$backup_dir")" || [[ -L "$backup_root" ]]; then
         log_error "Unsafe backup directory '${unsafe_parent:-$backup_root}'. Move it aside before retrying."
         return 1
       fi
       mkdir -p "$backup_root"
-      if ! mkdir "$backup_dir"; then
+      umask 077
+      # Reserve this timestamp while copying. Restore ignores staging names.
+      staging="$backup_root/.staging-${backup_dir##*/}"
+      if [[ -e "$backup_dir" || -L "$backup_dir" ]] || ! mkdir -m 0700 "$staging"; then
         log_error "Cannot reserve snapshot '$backup_dir'. Check permissions or retry at a new timestamp."
+        return 1
+      fi
+      trap 'rm -rf -- "$staging"' EXIT
+      if ! chmod 0700 "$staging"; then
+        log_error "Cannot set private permissions on '$staging'."
         return 1
       fi
       log_warn "Found pre-existing managed config files. Backing them up before chezmoi overwrites them..."
     fi
 
-    mkdir -p "$backup_dir$(dirname "$existing_path")"
-    if ! cp -Lp "$existing_path" "$backup_dir$existing_path"; then
-      log_error "failed to back up $existing_path to $backup_dir$existing_path (check permissions and available disk space)"
+    mkdir -p "$staging$(dirname "$existing_path")"
+    if ! cp -Lp "$existing_path" "$staging$existing_path"; then
+      log_error "failed to back up $existing_path to $staging$existing_path (check permissions and available disk space)"
       return 1
     fi
-    log_ok backed-up "$existing_path to $backup_dir$existing_path"
+    log_ok staged "$existing_path"
   done <<<"$main_paths"
 
   if [[ -n "$backup_dir" ]]; then
+    if [[ -e "$backup_dir" || -L "$backup_dir" ]] || ! mv "$staging" "$backup_dir"; then
+      log_error "Cannot publish snapshot '$backup_dir'. Check permissions or retry at a new timestamp."
+      return 1
+    fi
+    trap - EXIT
     log_warn "First-run backup completed. Review $backup_dir after chezmoi finishes if you need to merge any old settings."
   else
     log_skip "No pre-existing managed config files detected."
   fi
 }
 
-backup_existing_managed_configs
+(backup_existing_managed_configs)
 
 {{ if eq $packageManager "pacman" -}}
 if ! command -v curl >/dev/null 2>&1 || ! command -v git >/dev/null 2>&1; then

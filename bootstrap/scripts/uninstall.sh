@@ -185,7 +185,7 @@ completion_candidates="$(list_owned_completions)" || {
 candidates+=$'\n'"$completion_candidates"
 
 font_directory="$(maple_mono_font_dir)"
-first_run_backups="$(first_run_backup_root)"
+first_run_backups="$(oh_my_devenv_first_run_backup_root)"
 if is_whitelist_dir "$font_directory"; then
   candidates+=$'\n'"$font_directory"
 fi
@@ -245,9 +245,23 @@ fi
 # --- Backup ---------------------------------------------------------------
 
 if ((NO_BACKUP == 0)); then
+  umask 077
   ts="$(date -u +%Y%m%dT%H%M%SZ)"
-  backup_root="${XDG_STATE_HOME:-$HOME/.local/state}/chezmoi-uninstall-backup/$ts"
-  mkdir -p "$backup_root"
+  state_home="${XDG_STATE_HOME:-$HOME/.local/state}"
+  if [[ "$state_home" != /* || "/$state_home/" == */../* ]]; then
+    log_error "Unsupported XDG_STATE_HOME='$state_home'. Use an absolute path without '..' segments."
+    exit 1
+  fi
+  backup_base="${state_home}/chezmoi-uninstall-backup"
+  backup_root="$backup_base/$ts"
+  if unsafe_parent="$(local_overlay_first_unsafe_parent "$backup_root")" || [[ -L "$backup_base" ]]; then
+    log_error "Unsafe uninstall backup directory '${unsafe_parent:-$backup_base}'. Restore a real directory before retrying."
+    exit 1
+  fi
+  if ! mkdir -p "$backup_base" || ! mkdir -m 0700 "$backup_root" || ! chmod 0700 "$backup_root"; then
+    log_error "Cannot reserve uninstall backup '$backup_root'. Check permissions or retry at a new timestamp."
+    exit 1
+  fi
   listfile="$(mktemp)"
   trap 'rm -f "$listfile"' EXIT
 
@@ -259,6 +273,8 @@ if ((NO_BACKUP == 0)); then
 
   if [[ -s "$listfile" ]]; then
     backup_archive="$backup_root/managed-files.tgz"
+    : >"$backup_archive"
+    chmod 0600 "$backup_archive"
     tar -P -czf "$backup_archive" -T "$listfile"
     log_ok backed-up "$backup_archive"
   fi
@@ -266,6 +282,8 @@ if ((NO_BACKUP == 0)); then
   for d in ${rem_dirs[@]+"${rem_dirs[@]}"}; do
     can_remove_whitelist_dir "$d" || continue
     arc="$backup_root/tree-$(basename "$d").tgz"
+    : >"$arc"
+    chmod 0600 "$arc"
     tar -czf "$arc" -C "$(dirname "$d")" "$(basename "$d")"
     log_ok backed-up "$arc"
   done

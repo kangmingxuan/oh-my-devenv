@@ -321,7 +321,7 @@ exit /b 42
         Remove-Item -LiteralPath $initLog
         $output = & pwsh -NoProfile -File $installer -Repo $remote -Branch $branch -Preset $headless 2>&1 | Out-String
         $LASTEXITCODE | Should -Be 1
-        $output | Should -Match 'seeds first-time initialization only'
+        $output | Should -MatchExactly "'-Preset' seeds first-time initialization only"
         Test-Path -LiteralPath $initLog | Should -BeFalse
         $preview = & pwsh -NoProfile -File $installer -Repo $remote -Branch $branch -DryRun 2>&1 | Out-String
         $LASTEXITCODE | Should -Be 0

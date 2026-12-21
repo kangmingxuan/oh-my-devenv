@@ -110,6 +110,7 @@ require_git_root() {
 
 show_location() {
   local location source_path config_path destination backup branch revision sha config_exists=false
+  prepare_overlay_environment
   resolve_chezmoi
   location="$("$chezmoi_bin" ${config_args[@]+"${config_args[@]}"} execute-template \
     '{{ .chezmoi.sourceDir }}{{ "\n" }}{{ .chezmoi.configFile }}{{ "\n" }}{{ .chezmoi.destDir }}')" || exit 1
@@ -122,9 +123,7 @@ show_location() {
   if [[ -f "$config_path" ]]; then config_exists=true; fi
   backup="$(
     load_backup_state_home || exit 1
-    # shellcheck source=common.sh
-    source "$omd_script_dir/common.sh" >&2 || exit 1
-    first_run_backup_root
+    oh_my_devenv_first_run_backup_root
   )" || exit 1
   require_git_root || fail "Expected a Git checkout at '$repo_root'."
   branch="$(git_source symbolic-ref --quiet --short HEAD)" || branch=detached
@@ -468,9 +467,7 @@ run_restore() {
   fi
   backup_root="$(
     load_backup_state_home || exit 1
-    # shellcheck source=common.sh
-    source "$omd_script_dir/common.sh" >&2 || exit 1
-    first_run_backup_root
+    oh_my_devenv_first_run_backup_root
   )" || exit 1
   [[ ! -L "$backup_root" ]] || fail "First-run backup root is a link: '$backup_root'."
   if [[ -e "$backup_root" ]]; then
@@ -629,7 +626,7 @@ case "${1:-}" in
     chezmoi_bin="$(
       # shellcheck source=../../dot_local/share/oh-my-devenv/xdg.sh
       source "$repo_root/dot_local/share/oh-my-devenv/xdg.sh" || exit 1
-      oh_my_devenv_setup_xdg_data_home
+      XDG_DATA_HOME="$(oh_my_devenv_resolve_xdg_data_home quiet)" || exit 1
       # Keep the lookup Path local to this command.
       # shellcheck disable=SC2031
       PATH="$(oh_my_devenv_managed_tool_path):$PATH" resolve_chezmoi

@@ -1,6 +1,64 @@
 # shellcheck shell=bash
 
 smoke_phase "Testing the Unix omd launcher and dispatcher..."
+# Reuse the healthy checker fixture for both ways into the real checker.
+(
+  # The dispatcher uses pwd -P. Match its spelling in the literal path stubs.
+  check_root="$(cd "$check_root" && pwd -P)"
+  cp "$script_dir/omd.sh" "$check_root/bootstrap/scripts/"
+  mkdir -p "$check_root/home/.local/share/oh-my-devenv"
+  cp "$check_root/dot_local/share/oh-my-devenv/xdg.sh" "$check_root/home/.local/share/oh-my-devenv/"
+  ln -s "$check_root/data/mise" "$check_root/home/.local/share/mise"
+  printf 'sourceDir = "%s"\n' "$check_root" >"$check_root/omd.toml"
+  cat "$check_config" >>"$check_root/omd.toml"
+  check_config="$check_root/omd.toml"
+  for entry in direct launcher; do
+    if [[ "$entry" == direct ]]; then
+      check_args=(bash "$check_root/bootstrap/scripts/check.sh" --format json "$check_config")
+    else
+      check_args=("$checker_omd" --config "$check_config" check --format json)
+    fi
+    for data_case in unset absolute relative; do
+      case "$data_case" in
+        unset) data_args=(-u XDG_DATA_HOME) ;;
+        absolute) data_args=("XDG_DATA_HOME=$check_root/data") ;;
+        relative) data_args=(XDG_DATA_HOME=relative/data) ;;
+      esac
+      result=0
+      run_check_fixture "$darwin_chezmoi_data" env "${data_args[@]}" "${check_args[@]}" >"$check_json" 2>"$check_stderr" || result=$?
+      if [[ "$result" != 0 ]] || ! validate_check_fixture_rows; then
+        cat "$check_stderr" >&2
+        fail_test "$entry $data_case XDG_DATA_HOME returned $result or invalid JSON"
+      fi
+      diagnostics="$(awk -F '\t' '$4=="warn" || $4=="error" {print $1, $4}' "$check_root/check.tsv")"
+      if [[ "$data_case" == relative ]]; then
+        [[ "$diagnostics" == 'config.xdg warn' ]] || fail_test "$entry unexpected findings: $diagnostics"
+        printf 'WARNING: ignoring relative XDG_DATA_HOME=relative/data; using %s/.local/share\n' "$check_root/home" \
+          | cmp - "$check_stderr"
+      else
+        [[ -z "$diagnostics" && ! -s "$check_stderr" ]] || fail_test "$entry $data_case produced diagnostics"
+      fi
+      if [[ "$entry" == direct ]]; then
+        cp "$check_json" "$check_root/$data_case.json"
+      else
+        cmp "$check_json" "$check_root/$data_case.json"
+      fi
+    done
+  done
+  for kind in invalid linked; do
+    if [[ "$kind" == invalid ]]; then
+      printf 'bad assignment\n' >"$checker_bootstrap_path"
+    else ln -s "$check_root/bootstrap-target" "$checker_bootstrap_path"; fi
+    result=0
+    run_check_fixture "$darwin_chezmoi_data" "${check_args[@]}" >"$check_json" 2>"$check_stderr" || result=$?
+    [[ "$result" == 1 && -s "$check_stderr" ]] || fail_test "Launcher missed $kind bootstrap.env"
+    validate_check_fixture_rows || fail_test "Invalid report for $kind bootstrap.env"
+    assert_file_contains "$check_root/check.tsv" $'overlay.audit\toverlay\tuser\terror\t'
+    assert_file_contains "$check_json" 'Overlay bootstrap_env:'
+    rm "$checker_bootstrap_path"
+  done
+)
+
 test_omd_update_config() (
   fixture="$tmp_dir/omd update"
   publisher="$fixture/publisher"
@@ -89,13 +147,14 @@ test_omd() (
   git -C "$omd_source" checkout --quiet -B omd-fixture HEAD
   git -C "$omd_source" update-ref refs/remotes/origin/omd-fixture HEAD
   git -C "$omd_source" branch --set-upstream-to=origin/omd-fixture >/dev/null
-  cp "$repo_root/bootstrap/scripts/omd.sh" "$omd_source/bootstrap/scripts/"
+  cp "$repo_root"/bootstrap/scripts/{omd,common,uninstall}.sh "$omd_source/bootstrap/scripts/"
+  cp "$repo_root/.chezmoiscripts/run_once_before_10-bootstrap.sh.tmpl" "$omd_source/.chezmoiscripts/"
   cp "$repo_root/dot_local/share/oh-my-devenv/xdg.sh" "$omd_source/dot_local/share/oh-my-devenv/"
-  # The fixture uses the worktree dispatcher. Test update's dirty check with
-  # changes to other tracked files, without staging the dispatcher.
-  git -C "$omd_source" update-index --assume-unchanged bootstrap/scripts/omd.sh dot_local/share/oh-my-devenv/xdg.sh
   mkdir -p "$omd_source/dot_local/bin"
   cp "$repo_root"/dot_local/bin/* "$omd_source/dot_local/bin/"
+  # Exercise worktree code. Test update's dirty check with other tracked files.
+  git -C "$omd_source" update-index --assume-unchanged bootstrap/scripts/{omd,common,uninstall}.sh \
+    .chezmoiscripts/run_once_before_10-bootstrap.sh.tmpl dot_local/bin/executable_omd dot_local/share/oh-my-devenv/xdg.sh
   {
     printf 'sourceDir = "%s"\npersistentState = "%s/state.boltdb"\n' "$omd_source" "$omd_fixture"
     printf '[data]\ndesktopBaseline = false\n'
@@ -723,7 +782,7 @@ STUB
 
   # Capture the backup location from its owner, as Hook 10 does.
   # shellcheck disable=SC2016
-  restore_root="$(omd_xdg_state="$omd_hook_state" omd_env "$BASH" -c 'source "$1"; first_run_backup_root' _ "$omd_source/bootstrap/scripts/common.sh")"
+  restore_root="$(omd_xdg_state="$omd_hook_state" omd_env "$BASH" -c 'source "$1"; oh_my_devenv_first_run_backup_root' _ "$omd_source/bootstrap/scripts/common.sh")"
   omd_expect 0 restore
   assert_file_contains "$omd_fixture/stdout" 'No first-run backups found'
   assert_file_contains "$omd_fixture/stdout" "$(printf '%q' "$restore_root")"
@@ -734,6 +793,8 @@ STUB
   omd_expect 2 restore 20260101T000000Z 20260102T000000Z
   omd_expect 2 restore --all
   for unsupported_xdg in "$omd_fixture/another-config" relative ''; do
+    omd_xdg_config="$unsupported_xdg" omd_expect 1 --config "$omd_config" where
+    assert_file_contains "$omd_fixture/stderr" 'Unsupported XDG_CONFIG_HOME'
     omd_xdg_config="$unsupported_xdg" omd_expect 1 --config "$omd_config" restore
     assert_file_contains "$omd_fixture/stderr" 'Unsupported XDG_CONFIG_HOME'
   done
@@ -757,6 +818,16 @@ STUB
   cp "$unchanged_target" "$first_snapshot$unchanged_target"
   printf 'original different\n' >"$first_snapshot$conflict_target"
   printf 'current different\n' >"$conflict_target"
+  for kind in invalid linked; do
+    if [[ "$kind" == invalid ]]; then
+      printf 'bad assignment\n' >"$bootstrap_overlay"
+    else ln -s "$omd_fixture/overlay-target" "$bootstrap_overlay"; fi
+    omd_expect 0 --config "$omd_config" where
+    assert_file_contains "$omd_fixture/stdout" "backup_root: $restore_root"
+    omd_expect 0 --config "$omd_config" restore
+    assert_file_contains "$omd_fixture/stdout" 'Summary: restore=1 unchanged=1 conflict=1'
+    rm "$bootstrap_overlay"
+  done
   omd_expect 0 --config "$omd_config" restore
   assert_file_contains "$omd_fixture/stdout" 'Summary: restore=1 unchanged=1 conflict=1'
   assert_file_contains "$omd_fixture/stdout" "restore $first_stamp --apply"
@@ -908,7 +979,6 @@ STUB
   recovery_copy="$(find "$restore_root" -type f -path "*/${recovery_target#"$omd_home/"}")"
   cmp "$recovery_target" "$recovery_copy"
   printf 'managed file\n' >"$recovery_target"
-  cp "$repo_root/bootstrap/scripts/uninstall.sh" "$omd_source/bootstrap/scripts/"
   omd_expect 0 uninstall --no-backup --confirm
   [[ ! -e "$launcher" && -f "$omd_home/.ssh/config.d/fragment.conf" && -x "$omd_bin/chezmoi" ]] \
     || fail_test 'omd uninstall did not remove itself and preserve unowned files'

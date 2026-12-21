@@ -220,10 +220,20 @@ if ($env:OH_MY_DEVENV_PROBE_PROMPT -cne '1' -and
     Remove-Variable -Name ohMyDevenvLocalSecrets, ohMyDevenvLoadSecrets
 }
 $ohMyDevenvLocalProfile = Join-Path $PSScriptRoot 'profile.local.ps1'
-if (Test-Path -LiteralPath $ohMyDevenvLocalProfile -PathType Leaf) {
+$ohMyDevenvLoadProfile = & {
+    $ErrorActionPreference = 'Stop'
+    try {
+        . (Join-Path $PSScriptRoot 'overlay-audit.ps1')
+        $null -ne (Get-OverlayFileAudit -Path $ohMyDevenvLocalProfile -AllowSymlink)
+    } catch {
+        Write-Warning "Skipped unsafe profile overlay '$ohMyDevenvLocalProfile'."
+        $false
+    }
+}
+if ($ohMyDevenvLoadProfile) {
     . $ohMyDevenvLocalProfile
 }
-Remove-Variable -Name ohMyDevenvLocalProfile
+Remove-Variable -Name ohMyDevenvLocalProfile, ohMyDevenvLoadProfile
 & {
     . (Join-Path $PSScriptRoot 'environment.ps1')
     $pathKeys = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
