@@ -26,9 +26,9 @@ The user made these decisions on 2026-11-20, except where another date is stated
 | Use the current repository | Do not start a separate repository. |
 | Share runtimes and ecosystem tools | On 2026-11-21, the user confirmed that Windows uses the shared mise language versions and ecosystem tool manifests. Select Windows system packages for their usefulness on Windows. |
 | Install Oh My Posh by default | On 2026-11-21, the user chose Oh My Posh as the PowerShell counterpart of oh-my-zsh. |
-| Approve the Windows system inventory | On 2026-11-21, the user approved Claude's five-package proposal in section 10. Claude selected tools that are useful on Windows, run well there, and are widely used. |
+| Approve the Windows system inventory | On 2026-11-21, the user approved Claude's initial five-package proposal. Later PRs expanded it to the current [system manifest](../../bootstrap/manifests/system/winget-packages.json) listed in section 10. |
 | Scope Windows as a general development baseline | Windows content stays public and general. Employer-specific content stays out of the repository. |
-| Defer the Windows tool inventory | The user has not collected the full set of daily Windows tools yet. Start with the approved Windows system inventory. |
+| Defer the Windows tool inventory | The user had not collected the full set of daily Windows tools. Start with the approved Windows system inventory. |
 | Use the current-user, all-hosts PowerShell profile | Claude proposed this target and the user approved it. |
 | Ask for design reviews from Gemini 4 Argon and Kimi K3.1 Pro | The user asked Claude to weigh these reviews together with the Codex fact-checks. |
 | Persist the managed directories in the user `Path` | The user decided this on 2026-11-21, so that applications started outside PowerShell find the managed tools. Claude designed the mechanism in section 7. |
@@ -84,7 +84,7 @@ bootstrap/
 └── windows/                           # new; PowerShell helpers and tests
 dot_config/
 ├── mise/config.toml.tmpl              # shared target
-└── oh-my-devenv/powershell/           # PowerShell profile, environment, init-cache.ps1, completion loader, and theme
+└── oh-my-devenv/powershell/           # profile, environment, init cache, overlay audit, completion loader, theme, and stack-go.txt.tmpl
 AppData/Local/Microsoft/Windows Terminal/Fragments/oh-my-devenv/  # new; desktop only
 ```
 
@@ -102,7 +102,7 @@ Keep the platform decisions in the same places that the Unix platforms use:
 
 - `.chezmoitemplates/system-package-manager` returns `winget` when `.chezmoi.os` is `windows`.
 - `.chezmoitemplates/desktop-platform-supported` returns `true` on Windows.
-- `.chezmoi.toml.tmpl` defaults the desktop-baseline prompt to yes on Windows, and its prompt text names the Windows contents (PowerToys, Windows Terminal settings, and Maple Mono NF CN).
+- `.chezmoi.toml.tmpl` defaults the desktop-baseline prompt to yes on Windows. Its platform-neutral prompt text is `Install desktop baseline`. [What gets installed](../02-reference.md#what-gets-installed) lists each platform bundle.
 
 Gate both hooks and deployed files through `.chezmoiignore`:
 
@@ -303,7 +303,7 @@ chezmoi could compute the target path from config data through `.chezmoiexternal
 
 The body mirrors the Unix env templates where they apply on Windows:
 
-- When PSReadLine is loaded, set its edit mode to Emacs and bind Tab to `MenuComplete` before any other initialization. Interactive hosts load PSReadLine before the profile; script hosts skip this step. PSReadLine defaults to the Windows edit mode on Windows. The Unix baseline uses Oh My Zsh, which selects Emacs key bindings and menu completion. The user chose this on 2026-11-23. The local overlay can override both settings. [PSReadLine options](https://learn.microsoft.com/powershell/module/psreadline/set-psreadlineoption), [PSReadLine key handlers](https://learn.microsoft.com/powershell/module/psreadline/set-psreadlinekeyhandler), [Oh My Zsh key bindings](https://github.com/ohmyzsh/ohmyzsh/blob/master/lib/key-bindings.zsh), [Oh My Zsh completion](https://github.com/ohmyzsh/ohmyzsh/blob/master/lib/completion.zsh)
+- When PSReadLine is loaded, set its edit mode to Emacs and bind Tab to `MenuComplete` before mise activation. It also binds `UpArrow` and `DownArrow` to `HistorySearchBackward` and `HistorySearchForward` for prefix history search, matching Oh My Zsh on Unix. Interactive hosts load PSReadLine before the profile; script hosts skip this step. PSReadLine defaults to the Windows edit mode on Windows. The Unix baseline uses Oh My Zsh, which selects Emacs key bindings and menu completion. The user chose Emacs mode and menu completion on 2026-11-23. The local overlay can override these settings. [PSReadLine options](https://learn.microsoft.com/powershell/module/psreadline/set-psreadlineoption), [PSReadLine key handlers](https://learn.microsoft.com/powershell/module/psreadline/set-psreadlinekeyhandler), [Oh My Zsh key bindings](https://github.com/ohmyzsh/ohmyzsh/blob/master/lib/key-bindings.zsh), [Oh My Zsh completion](https://github.com/ohmyzsh/ohmyzsh/blob/master/lib/completion.zsh)
 - The original profile set `GOPATH` to `~/go` and `GOBIN` to the `bin` directory under the first workspace when these variables were unset. The 2026-12-04 decision in Section 7 supersedes those profile exports.
 - Prepend the mise shims directory and `~/.local/bin` to `PATH`. When the Go stack is enabled, also prepend the Go directory derived from inherited `GOBIN`, the first `GOPATH` entry, or Go's default workspace under the home directory.
 - Set `BAT_THEME` to the same value as the Unix env templates.
@@ -316,7 +316,7 @@ The body mirrors the Unix env templates where they apply on Windows:
 - With PSReadLine loaded and `fzf` on `PATH`, the profile binds Ctrl+R, Ctrl+T, and Alt+C after setting Emacs edit mode. The bindings require fzf 0.52.0 or later for Ctrl+R's `--highlight-line` option. Ctrl+R searches PSReadLine history and replaces the buffer without executing it. It preserves multiline entries. Ctrl+T inserts selected paths at the cursor and quotes them as needed. Alt+C changes to the selected directory and redraws the prompt. The path walkers include hidden entries and follow links. fzf reads `FZF_DEFAULT_OPTS` directly. [fzf changelog](https://github.com/junegunn/fzf/blob/0.52.0/CHANGELOG.md), [fzf Zsh key bindings](https://github.com/junegunn/fzf/blob/v0.75.0/shell/key-bindings.zsh)
 - The Unix fzf bindings default to `--height 40%`, and the Windows bindings use fullscreen (`--no-height`) because fzf requires it for non-ASCII input on Windows. [fzf 0.54.2 changelog](https://github.com/junegunn/fzf/blob/v0.54.2/CHANGELOG.md#0542), [issue #3799](https://github.com/junegunn/fzf/issues/3799)
 - Before the overlay, register a native argument completer for each owned completion file if both console streams are unredirected or `OH_MY_DEVENV_PROBE_PROMPT=1`. The first Tab for a command rechecks ownership and dot-sources its script in a module session scope. It repeats completion with the original input and cursor position. The generated completer retains its helper functions for later requests. Reloading the profile registers fresh loaders. The checker enables the probe flag in a fresh redirected process and uses `TabExpansion2` to verify subcommands for each supported probe (`chezmoi` and `uv`) selected and available on `PATH`.
-- Load the local overlay at `~/.config/oh-my-devenv/powershell/profile.local.ps1` when it exists. It can rebind keys and choose the prompt that the session displays. The final zoxide step controls the tracking wrapper and defines its default `z` and `zi` aliases after the overlay.
+- In an interactive console, audit and load `secrets.local.ps1` before `profile.local.ps1`. Warn and skip unsafe files or parents, including linked secrets or a broad secrets ACL grant. The standard profile overlay may link to a readable regular file. The profile overlay also loads in redirected hosts and can rebind keys or choose the prompt. The final zoxide step controls the tracking wrapper and defines its default `z` and `zi` aliases after the overlay.
 - After the optional overlay, prepend any missing managed directories, including the effective `GOBIN` when the Go stack is enabled, on every profile load. Preserve the existing `PATH` order and entries.
 - If `zoxide` is on `PATH` after that restoration, the profile reuses an eligible cached script or calls `zoxide init powershell`. The profile executes the script as its last prompt step to wrap the final prompt for directory tracking. On reload, reset zoxide's initialization guard if an earlier step replaced the wrapper. The guard preserves an active wrapper, including one installed by the overlay. [zoxide PowerShell template](https://github.com/ajeetdsouza/zoxide/blob/v0.10.0/templates/powershell.txt#L86-L98)
 - When `zoxide` is on `PATH` and `_ZO_FZF_OPTS` is unset or empty, set session options for `zi` to the zoxide 0.10.0 defaults with fullscreen enabled for non-ASCII input. Preserve any nonempty `_ZO_FZF_OPTS` value. zoxide passes `_ZO_FZF_OPTS` to fzf as `FZF_DEFAULT_OPTS`, so `zi` does not read the user's `FZF_DEFAULT_OPTS`. zoxide adds no preview on Windows. [zoxide picker defaults](https://github.com/ajeetdsouza/zoxide/blob/v0.10.0/src/cmd/query.rs#L93-L119), [preview](https://github.com/ajeetdsouza/zoxide/blob/v0.10.0/src/util.rs#L54-L58)
@@ -375,7 +375,8 @@ WinGet applies the manifest's user scope to the Oh My Posh MSIX.
 
 | Excluded or deferred tools | Reason |
 | --- | --- |
-| `yq`, `shellcheck` | YAML editing and shell linting have limited use in this Windows baseline. |
+| `yq` | YAML editing has limited use in this Windows baseline. |
+| `shellcheck` | Windows has no managed Bash or Zsh scripts to lint on-host. `shfmt` is installed (section 10, #185); repository pre-commit supplies its own `shellcheck` package for linting. |
 | Everything | Fast NTFS indexing without elevation uses a service that requires administrator rights to install. [Everything Service](https://www.voidtools.com/support/everything/everything_service/) |
 | 7-Zip | Windows 11 24H2 extracts ordinary 7z and RAR archives in File Explorer. [Microsoft Support](https://support.microsoft.com/en-gb/windows/experience/storage-filemanagement/zip-and-unzip-files) |
 | DevToys | The current DevToys app catalog entry is a 2.0 preview. [WinGet catalog](https://github.com/microsoft/winget-pkgs/tree/master/manifests/d/DevToys-app/DevToys) |
@@ -385,7 +386,7 @@ WinGet applies the manifest's user scope to the Oh My Posh MSIX.
 | `ca-certificates`, `bash-completion`, `zsh` | These Unix packages do not apply to the Windows baseline. |
 | `direnv` | It evaluates `.envrc` in Bash. [Upstream implementation](https://github.com/direnv/direnv#how-it-works) |
 | Native build toolchains | Install them as project prerequisites. See [Native build prerequisites](../05-windows-dev-setup.md#native-build-prerequisites). |
-| Multiplexer, `gnupg`, `pinentry` | Decide after the Windows tool inventory. |
+| Multiplexer, `gnupg`, `pinentry` | In the 2026-12-21 cross-platform parity review, Claude recommended these as post-1.0 additive minor-release candidates within the user-approved alignment scope; they do not block 1.0. |
 
 ## 11. Desktop Baseline
 
@@ -414,7 +415,7 @@ Windows bootstrap reads the `bootstrap_env` overlay for ecosystem tools and
 Maple Mono downloads. The `env`, `secrets`, `zshrc`, `bashrc`, and `ghostty`
 overlays apply to Unix.
 
-Add one Windows overlay, `profile.local.ps1` (section 9), in phase 2 together with the profile that loads it. Add it to `local-overlays.tsv` and `docs/local-overlay-examples/`, and update every reader of `local-overlays.tsv` in the same change.
+The [overlay inventory](../../bootstrap/manifests/local-overlays.tsv) defines two Windows slots: `powershell_profile` for `profile.local.ps1` and `powershell_secrets` for `secrets.local.ps1`. Section 9 describes their audit and load order.
 
 ## 13. Validation
 
@@ -443,7 +444,7 @@ Add one Windows overlay, `profile.local.ps1` (section 9), in phase 2 together wi
 
 | Phase | Scope | Exit criterion |
 | --- | --- | --- |
-| 1 | Windows tool inventory (user) | The user confirms the starting lists in sections 10 and 8, or changes them. This can run in parallel with phase 2. |
+| 1 | Windows tool inventory (user) | The initial system proposal was approved. In the 2026-12-21 cross-platform parity review, Claude recommended further optional additions as post-1.0 additive minor-release candidates within the user-approved alignment scope; they do not block 1.0. |
 | 2 | Configuration only: platform dispatch, `.gitattributes`, hooks 00, 10, 15, and 60, PowerShell profile and its overlay, shared Git, SSH, and mise targets, minimal uninstall (remove the managed profile line and the managed targets), Windows smoke and apply jobs, repository rules | An apply on Windows deploys the configuration, and `check.ps1` passes for the delivered layers. Unix output does not change. |
 | 3 | System packages and the desktop baseline | Hooks 20 and 22 install their manifests, and `check.ps1` checks them. |
 | 4 | mise, runtimes, and ecosystem tools, and the persistent user `Path` entries | Hooks 30, 40, and 50 install the shared inventories. Hook 15 adds the user `Path` entries, and the uninstall removes them. `check.ps1` checks them. |

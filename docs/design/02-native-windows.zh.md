@@ -26,9 +26,9 @@ WSL 不属于本设计。WSL 是 Linux 环境，继续走现有的 Linux 路径�
 | 使用当前仓库 | 不另开仓库。 |
 | 共享运行时和生态工具 | 用户于 2026-11-21 确认，Windows 使用共享的 mise 语言版本和生态工具清单。按工具在 Windows 上的实用性选定系统包。 |
 | 默认安装 Oh My Posh | 用户于 2026-11-21 选用 Oh My Posh，作为 PowerShell 中对应 oh-my-zsh 的提示符工具。 |
-| 批准 Windows 系统包清单 | 用户于 2026-11-21 批准第 10 节中 Claude 提出的五个系统包。Claude 选择了对 Windows 实用、运行良好且广泛使用的工具。 |
+| 批准 Windows 系统包清单 | 用户于 2026-11-21 批准 Claude 最初提出的五个系统包。后续 PR 将其扩充为第 10 节所列的当前[系统包清单](../../bootstrap/manifests/system/winget-packages.json)。 |
 | Windows 定位为通用开发环境基线 | Windows 内容保持公开、通用。雇主特定的内容不进入本仓库。 |
-| Windows 工具盘点延后 | 用户尚未收集完整的 Windows 日常工具。以已批准的 Windows 系统包清单为起点。 |
+| Windows 工具盘点延后 | 用户当时尚未收集完整的 Windows 日常工具。以已批准的 Windows 系统包清单为起点。 |
 | 使用当前用户、所有宿主的 PowerShell profile | 由 Claude 提出，用户批准。 |
 | 请 Gemini 4 Argon 和 Kimi K3.1 Pro 做设计评审 | 用户要求 Claude 把这两份评审与 Codex 的事实核查一起权衡。 |
 | 把受管目录持久化写入用户 `Path` | 用户于 2026-11-21 做出这一决定，让 PowerShell 之外启动的应用也能找到受管工具。Claude 在第 7 节设计了具体机制。 |
@@ -81,7 +81,7 @@ bootstrap/
 └── windows/                           # 新增；PowerShell 辅助脚本与测试
 dot_config/
 ├── mise/config.toml.tmpl              # 共享目标
-└── oh-my-devenv/powershell/           # PowerShell profile、环境辅助脚本、init-cache.ps1、补全加载器和主题
+└── oh-my-devenv/powershell/           # profile、环境辅助脚本、init 缓存、overlay 审计、补全加载器、主题和 stack-go.txt.tmpl
 AppData/Local/Microsoft/Windows Terminal/Fragments/oh-my-devenv/  # 新增；仅桌面基线
 ```
 
@@ -99,7 +99,7 @@ AppData/Local/Microsoft/Windows Terminal/Fragments/oh-my-devenv/  # 新增；仅
 
 - `.chezmoi.os` 为 `windows` 时，`.chezmoitemplates/system-package-manager` 返回 `winget`。
 - `.chezmoitemplates/desktop-platform-supported` 在 Windows 上返回 `true`。
-- `.chezmoi.toml.tmpl` 在 Windows 上把桌面基线提示的默认值设为是，提示文字写明 Windows 上的内容：PowerToys、Windows Terminal 设置和 Maple Mono NF CN。
+- `.chezmoi.toml.tmpl` 在 Windows 上把桌面基线提示的默认值设为是。跨平台的提示文字为 `Install desktop baseline`。[安装内容](../02-reference.md#what-gets-installed)列出各平台的桌面包。
 
 hook 和部署文件都通过 `.chezmoiignore` 做门控：
 
@@ -285,7 +285,7 @@ chezmoi 可以通过 `.chezmoiexternal` 用配置数据计算目标路径。Clau
 
 主体在适用于 Windows 的范围内对齐 Unix env 模板：
 
-- 已加载 PSReadLine 时，先于其他初始化把编辑模式设为 Emacs，并把 Tab 绑定到 `MenuComplete`。交互式宿主在运行 profile 前加载 PSReadLine；脚本宿主跳过这一步。PSReadLine 在 Windows 上默认使用 Windows 编辑模式。Unix 基线使用 Oh My Zsh，它选用 Emacs 键位和菜单式补全。用户于 2026-11-23 做出这个选择。本地 overlay 可以覆盖这两项设置。[PSReadLine 选项](https://learn.microsoft.com/powershell/module/psreadline/set-psreadlineoption)、[PSReadLine 按键处理](https://learn.microsoft.com/powershell/module/psreadline/set-psreadlinekeyhandler)、[Oh My Zsh 键位](https://github.com/ohmyzsh/ohmyzsh/blob/master/lib/key-bindings.zsh)、[Oh My Zsh 补全](https://github.com/ohmyzsh/ohmyzsh/blob/master/lib/completion.zsh)
+- 已加载 PSReadLine 时，在激活 mise 之前把编辑模式设为 Emacs，并把 Tab 绑定到 `MenuComplete`。它还将 `UpArrow` 和 `DownArrow` 分别绑定到 `HistorySearchBackward` 和 `HistorySearchForward`，按前缀搜索历史记录，与 Unix Oh My Zsh 一致。交互式宿主在运行 profile 前加载 PSReadLine；脚本宿主跳过这一步。PSReadLine 在 Windows 上默认使用 Windows 编辑模式。Unix 基线使用 Oh My Zsh，它选用 Emacs 键位和菜单式补全。用户于 2026-11-23 选择了 Emacs 模式和菜单式补全。本地 overlay 可以覆盖这些设置。[PSReadLine 选项](https://learn.microsoft.com/powershell/module/psreadline/set-psreadlineoption)、[PSReadLine 按键处理](https://learn.microsoft.com/powershell/module/psreadline/set-psreadlinekeyhandler)、[Oh My Zsh 键位](https://github.com/ohmyzsh/ohmyzsh/blob/master/lib/key-bindings.zsh)、[Oh My Zsh 补全](https://github.com/ohmyzsh/ohmyzsh/blob/master/lib/completion.zsh)
 - 原设计在变量未设置时，将 `GOPATH` 设为 `~/go`，并将 `GOBIN` 设为第一个工作区下的 `bin` 目录。第 7 节中 2026-12-04 的决定取代了这两项 profile 导出。
 - 把 mise shims 目录和 `~/.local/bin` 放到 `PATH` 最前面。启用 Go 栈时，也加入根据继承的 `GOBIN`、第一个 `GOPATH` 条目或主目录下的 Go 默认工作区推导出的 Go 目录。
 - 把 `BAT_THEME` 设为与 Unix env 模板相同的值。
@@ -298,7 +298,7 @@ chezmoi 可以通过 `.chezmoiexternal` 用配置数据计算目标路径。Clau
 - 已加载 PSReadLine 且 `fzf` 位于 `PATH` 上时，profile 在设置 Emacs 编辑模式后绑定 Ctrl+R、Ctrl+T 和 Alt+C。Ctrl+R 的 `--highlight-line` 选项要求 fzf 0.52.0 或更高版本。Ctrl+R 搜索 PSReadLine 历史记录，用所选命令替换缓冲区，保留多行内容且不执行命令。Ctrl+T 在光标处插入所选路径，按需加引号。Alt+C 切换到所选目录并重绘提示符。路径遍历包含隐藏条目并跟随链接。fzf 直接读取 `FZF_DEFAULT_OPTS`。[fzf 更新日志](https://github.com/junegunn/fzf/blob/0.52.0/CHANGELOG.md)、[fzf Zsh 键位](https://github.com/junegunn/fzf/blob/v0.75.0/shell/key-bindings.zsh)
 - Unix 的 fzf 键位默认使用 `--height 40%`，Windows 的 fzf 键位使用全屏（`--no-height`），因为 fzf 在 Windows 上仅能在全屏模式下读取非 ASCII 输入。[fzf 0.54.2 更新日志](https://github.com/junegunn/fzf/blob/v0.54.2/CHANGELOG.md#0542)、[问题 #3799](https://github.com/junegunn/fzf/issues/3799)
 - 当控制台输入和输出均未重定向，或 `OH_MY_DEVENV_PROBE_PROMPT=1` 时，profile 在加载本地 overlay 之前为每个受管补全文件注册原生命令参数补全器。首次为某个命令按 Tab 时，补全器重新检查文件归属，在模块会话作用域中点入该脚本，再用原始输入和光标位置请求补全。后续补全仍可调用脚本定义的辅助函数。重新加载 profile 会重新注册。检查器在新的重定向进程中设置探测标志，并用 `TabExpansion2` 验证已选中且在 `PATH` 上可用的受支持命令（`chezmoi` 和 `uv`）的子命令补全。
-- 本地 overlay `~/.config/oh-my-devenv/powershell/profile.local.ps1` 存在时加载它。overlay 可以重绑键位，也可以指定会话显示的提示符。最后的 zoxide 步骤负责目录跟踪的包装，并在 overlay 之后定义默认的 `z` 和 `zi` 别名。
+- 在交互式控制台中，先审计并加载 `secrets.local.ps1`，再审计并加载 `profile.local.ps1`。文件或父目录不安全时警告并跳过，包括 secrets 文件是链接或其 ACL 授权范围过宽的情况。普通 profile overlay 可以链接到可读的普通文件。重定向宿主也会加载 profile overlay，它可以重绑键位或指定提示符。最后的 zoxide 步骤负责目录跟踪的包装，并在 overlay 之后定义默认的 `z` 和 `zi` 别名。
 - 每次加载 profile 时，在可选的 overlay 步骤后，把缺失的受管目录放到 `PATH` 最前面，包括启用 Go 栈时实际生效的 `GOBIN`。保留已有的 `PATH` 条目及其顺序。
 - 恢复 `PATH` 后，如果能找到 `zoxide`，profile 复用符合条件的脚本缓存，或调用 `zoxide init powershell` 生成脚本。profile 在提示符初始化的最后一步执行该脚本，包装最终的提示符以跟踪目录切换。重新加载 profile 时，如果前面的步骤已替换该包装，则重置 zoxide 的初始化标志。现有包装仍生效时，初始化标志会保留它，包括由 overlay 安装的包装。[zoxide PowerShell 模板](https://github.com/ajeetdsouza/zoxide/blob/v0.10.0/templates/powershell.txt#L86-L98)
 - `zoxide` 位于 `PATH` 上且 `_ZO_FZF_OPTS` 未设置或为空时，在当前会话中为 `zi` 使用 zoxide 0.10.0 的默认选项，并启用全屏以支持非 ASCII 输入。保留现有的非空 `_ZO_FZF_OPTS` 值。zoxide 把 `_ZO_FZF_OPTS` 作为 `FZF_DEFAULT_OPTS` 传给 fzf，因此 `zi` 不读取用户的 `FZF_DEFAULT_OPTS`。zoxide 在 Windows 上不添加预览。[zoxide 选择器默认选项](https://github.com/ajeetdsouza/zoxide/blob/v0.10.0/src/cmd/query.rs#L93-L119)、[预览](https://github.com/ajeetdsouza/zoxide/blob/v0.10.0/src/util.rs#L54-L58)
@@ -357,7 +357,8 @@ WinGet 将清单要求的用户范围应用到 Oh My Posh MSIX。
 
 | 未纳入或待讨论的工具 | 原因 |
 | --- | --- |
-| `yq`、`shellcheck` | 此 Windows 基线较少需要编辑 YAML 或检查 Shell 脚本。 |
+| `yq` | 此 Windows 基线较少需要编辑 YAML。 |
+| `shellcheck` | Windows 没有需要在本机检查的受管 Bash 或 Zsh 脚本。`shfmt` 已纳入安装（第 10 节，#185）；仓库 pre-commit 自带 `shellcheck` 包用于检查。 |
 | Everything | 非提升权限下的 NTFS 快速索引依赖一项需要管理员权限才能安装的服务。[Everything 服务](https://www.voidtools.com/support/everything/everything_service/) |
 | 7-Zip | Windows 11 24H2 的文件资源管理器可解压普通 7z 和 RAR 归档。[Microsoft 支持](https://support.microsoft.com/en-gb/windows/experience/storage-filemanagement/zip-and-unzip-files) |
 | DevToys | 当前 DevToys 应用的目录条目是 2.0 预览版。[WinGet 目录](https://github.com/microsoft/winget-pkgs/tree/master/manifests/d/DevToys-app/DevToys) |
@@ -367,7 +368,7 @@ WinGet 将清单要求的用户范围应用到 Oh My Posh MSIX。
 | `ca-certificates`、`bash-completion`、`zsh` | 这些 Unix 包不适用于 Windows 基线。 |
 | `direnv` | 它用 Bash 执行 `.envrc`。[上游实现](https://github.com/direnv/direnv#how-it-works) |
 | 原生构建工具链 | 按项目需要安装。见[原生构建前置条件](../05-windows-dev-setup.md#native-build-prerequisites)。 |
-| 终端复用器、`gnupg`、`pinentry` | 完成 Windows 工具盘点后再决定。 |
+| 终端复用器、`gnupg`、`pinentry` | 在 2026-12-21 跨平台一致性评审中，Claude 在用户批准的一致性工作范围内建议将这些工具列为 1.0 之后的增量次版本候选项；它们不阻塞 1.0。 |
 
 ## 11. 桌面基线
 
@@ -394,7 +395,7 @@ SSH 客户端的可选设置见 [Windows 上的 Git SSH](../05-windows-dev-setup
 Windows 引导通过 `bootstrap_env` overlay 读取工具和 Maple Mono 下载设置。
 `env`、`secrets`、`zshrc`、`bashrc` 和 `ghostty` overlay 适用于 Unix。
 
-在阶段 2 中，随加载它的 profile 一起新增一个 Windows overlay：`profile.local.ps1`（第 9 节）。把它加入 `local-overlays.tsv` 和 `docs/local-overlay-examples/`，并在同一次改动中更新 `local-overlays.tsv` 的所有读取方。
+[overlay 清单](../../bootstrap/manifests/local-overlays.tsv)定义两个 Windows 槽位：`powershell_profile` 对应 `profile.local.ps1`，`powershell_secrets` 对应 `secrets.local.ps1`。第 9 节说明审计与加载顺序。
 
 ## 13. 验证
 
@@ -421,7 +422,7 @@ Windows 引导通过 `bootstrap_env` overlay 读取工具和 Maple Mono 下载�
 
 | 阶段 | 范围 | 退出条件 |
 | --- | --- | --- |
-| 1 | Windows 工具盘点（用户） | 用户确认或修改第 10 节和第 8 节的起始清单。可与阶段 2 并行。 |
+| 1 | Windows 工具盘点（用户） | 最初的系统包方案已获批准。在 2026-12-21 跨平台一致性评审中，Claude 在用户批准的一致性工作范围内建议将其他可选工具列为 1.0 之后的增量次版本候选项；它们不阻塞 1.0。 |
 | 2 | 仅配置：平台分派，`.gitattributes`，hook 00、10、15、60，PowerShell profile 及其 overlay，共享的 Git、SSH、mise 目标，最小卸载（移除受管 profile 行和受管目标），Windows smoke 与 apply job，仓库规则 | 在 Windows 上 apply 能部署配置，`check.ps1` 对已交付的层通过；Unix 输出不变。 |
 | 3 | 系统包与桌面基线 | hook 20 和 22 安装各自的 manifest，`check.ps1` 检查它们。 |
 | 4 | mise、运行时与生态工具，以及持久化用户 `Path` 条目 | hook 30、40、50 安装共享清单。hook 15 添加用户 `Path` 条目，卸载移除它们。`check.ps1` 检查它们。 |

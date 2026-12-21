@@ -366,18 +366,22 @@ chezmoi ownership.
 Replace `<agent-command>` with an installed command from the first column of
 the [agent CLI manifest](../../bootstrap/manifests/ecosystem/agent-clis.txt).
 
-On Unix, keep local automation tokens in `secrets.sh`. Set its file mode to
-`0600` before adding tokens. Interactive shells source it automatically. To
-start a tool with tokens in a non-interactive shell, source the file first.
+On Unix, keep local automation tokens in `secrets.sh`. `omd overlay init secrets`
+creates it with user-only permissions. If you copy the example by hand, run
+`omd check` before adding tokens; if it reports a mode error, apply the
+suggested repair and check again.
+Interactive shells source it automatically. To start a tool with tokens in a non-interactive shell, source the file first.
 
 ```bash
 source "$XDG_CONFIG_HOME/oh-my-devenv/secrets.sh"
 <agent-command>
 ```
 
-On Windows, keep tokens in `secrets.local.ps1`. Follow the SID-based NTFS
-permission steps in [the PowerShell example](secrets.local.ps1.example) before
-adding tokens. PowerShell loads the file before `profile.local.ps1` when the
+On Windows, keep tokens in `secrets.local.ps1`. `omd overlay init powershell_secrets`
+creates it with the same protected DACL as the commands in the example: access
+for SYSTEM, Administrators, and the current user only. If you copy the example by hand,
+follow the SID-based NTFS permission steps in [the PowerShell example](secrets.local.ps1.example)
+before adding tokens. PowerShell loads the file before `profile.local.ps1` when the
 console input and output are both unredirected. Startup warns and skips
 secrets files that fail the file type or NTFS permission check. To use tokens
 in a non-interactive session, dot-source the file before starting the tool.

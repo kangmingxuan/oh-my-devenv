@@ -15,9 +15,10 @@ You still need **SSH or HTTPS access** to the Git host that holds this repositor
 The public baseline does not hard-code private Git rewrites. If your environment needs private-host rewrites, SSH aliases, or host-specific guardrails, keep them in the XDG-based overlays under `$XDG_CONFIG_HOME/oh-my-devenv/` or the other tool-owned slots documented under `docs/local-overlay-examples/`.
 
 The desktop choice is one platform-specific bundle rather than a set of
-component switches. On macOS it installs Ghostty and Maple Mono NF CN; on
-supported Ubuntu machines it installs the terminal, font, and required
-Fontconfig rule.
+component switches. macOS installs Ghostty and Maple Mono NF CN. Supported
+Ubuntu and Arch Linux desktops install Ghostty and the font. Supported Ubuntu
+installs a Fontconfig rule as well. Native Windows installs PowerToys, the font,
+and a Windows Terminal fragment. See [What gets installed](02-reference.md#what-gets-installed).
 
 ## Release channels
 
@@ -299,14 +300,16 @@ shells warn once and use `$HOME/.config`.
 
 ### How to tell it worked
 
-The last hook calls `bootstrap/scripts/check.sh`. Run the same check directly at any time:
+The last hook calls `bootstrap/scripts/check.sh`. After you reload or open a
+new shell, run the same check at any time:
 
 ```bash
-bash "$(chezmoi source-path)/bootstrap/scripts/check.sh"
+omd check
 ```
 
-The script resolves the repository from its own location. You can run it from
-any directory. Apply uses the same check and adds next steps after the summary.
+Before reloading, or as a fallback, run
+`bash "$(chezmoi source-path)/bootstrap/scripts/check.sh"` directly. The script
+resolves the repository from its own location, so you can run it from any directory. Apply uses the same check and adds next steps after the summary.
 For example, the end of a successful apply can look like this in plain mode:
 
 ```text
@@ -322,14 +325,14 @@ If a check fails, the script exits with a nonzero status and prints diagnostics.
 ### Restricted network on macOS and Linux
 
 - Put persistent Go settings in `$XDG_CONFIG_HOME/oh-my-devenv/env.sh`
-- Put bootstrap endpoint overrides such as `GOPROXY`, `UV_INDEX_URL`, or the Homebrew domains in `$XDG_CONFIG_HOME/oh-my-devenv/bootstrap.env` as literal `KEY=VALUE` entries. Use `--repo` to select the initial checkout in the Unix installer.
+- Put bootstrap endpoint overrides such as `GOPROXY`, `UV_INDEX_URL`, `DOTFILES_GITHUB_BASE_URL`, or the Homebrew domains in `$XDG_CONFIG_HOME/oh-my-devenv/bootstrap.env` as literal `KEY=VALUE` entries. Use `--repo` to select the initial checkout in the Unix installer.
 - If the public Python package hosts are blocked, point uv at your organization's package index in `$XDG_CONFIG_HOME/uv/uv.toml`. Use the same `[[index]]` block as the [Windows example](#restricted-network-on-windows).
   - uv discovers this user-level configuration by default, including when the apply hooks install uv tools.
   - Make sure the index serves package files at reachable URLs, not just package listings.
   - A `UV_INDEX_URL` entry in `bootstrap.env` applies to bootstrap and its child processes.
   - Use one default index setting. If you use `uv.toml`, remove a conflicting `UV_INDEX_URL` from `bootstrap.env`.
   - uv does not read `pip.conf` or `PIP_INDEX_URL`.
-- On Ubuntu, the pinned Maple Mono archive uses a resumable download and SHA-256 verification. If GitHub Releases is unavailable, set **`DOTFILES_MAPLE_MONO_URL`** to an alternate URL serving the exact same archive.
+- On Ubuntu and Arch Linux, the pinned Maple Mono archive uses a resumable download and SHA-256 verification. If GitHub Releases is unavailable, set **`DOTFILES_MAPLE_MONO_URL`** to an alternate URL serving the exact same archive.
 
 ### Reload your shell
 
@@ -337,13 +340,25 @@ If a check fails, the script exits with a nonzero status and prints diagnostics.
 
 ### Troubleshoot on macOS and Linux
 
-1. Run **`bash "$(chezmoi source-path)/bootstrap/scripts/check.sh"`** and capture its diagnostics. This command does not apply or install changes.
+1. Run **`omd check`** and capture its diagnostics. As a fallback, run **`bash "$(chezmoi source-path)/bootstrap/scripts/check.sh"`**. Neither command applies or installs changes.
 2. Re-run with **`chezmoi apply --verbose --debug`** and capture the failing step.
 3. If the bootstrap warned about overwriting existing files, inspect backups under **`${XDG_STATE_HOME:-$HOME/.local/state}/chezmoi-first-run-backup/<timestamp>/`**, where each file keeps its original absolute path.
 
 Uninstall keeps these first-run backups in place, including with `--no-backup`.
 To restore a saved file, copy it from a timestamped directory at the path
 printed by uninstall to its original path.
+
+### Update and uninstall on macOS and Linux
+
+Use `omd update` for routine updates. If `omd` is unavailable, use
+`chezmoi update` with the same source and config. See the
+[rollout guide](03-maintenance.md#release--rollout).
+
+Preview removal with `omd uninstall`, then run `omd uninstall --confirm` after
+review. As a direct-script fallback, run
+`bash "$(chezmoi source-path)/bootstrap/scripts/uninstall.sh"` for preview and
+add `--confirm` for removal. See the [uninstall guide](03-maintenance.md#disposable-environment-reset)
+for backup and recovery details.
 
 ## Native Windows
 
@@ -381,6 +396,10 @@ runtimes in the shared mise configuration, the selected Go and uv tools in
 `bootstrap/manifests/ecosystem/`.
 
 ### Prompt and completions
+
+Open a PowerShell 7 (`pwsh`) tab to load the managed profile. If Windows
+Terminal opens Windows PowerShell by default, set **Settings → Startup → Default
+profile** to **PowerShell**.
 
 The system baseline installs Oh My Posh. A new PowerShell terminal loads its
 managed robbyrussell theme from disk. The profile also sets Emacs line editing
@@ -493,11 +512,21 @@ core tool versions before the summary. Apply then prints the steps to load the
 managed profile and find local settings.
 
 ```powershell
-$source = chezmoi source-path
-& (Join-Path $source 'bootstrap/windows/check.ps1')
-& (Join-Path $source 'bootstrap/windows/uninstall.ps1')  # Preview
-& (Join-Path $source 'bootstrap/windows/uninstall.ps1') -Apply
+omd check
+omd uninstall             # Preview
+omd uninstall --confirm   # Remove after review
 ```
+
+As direct-script fallbacks, run these commands from any directory:
+
+```powershell
+& (Join-Path (chezmoi source-path) 'bootstrap/windows/check.ps1')
+& (Join-Path (chezmoi source-path) 'bootstrap/windows/uninstall.ps1')  # Preview
+& (Join-Path (chezmoi source-path) 'bootstrap/windows/uninstall.ps1') -Apply
+```
+
+See [Day-to-day commands](02-reference.md#day-to-day-commands) for `omd update`
+and the direct update fallback.
 
 Close editors and wait for running Git commands to finish before uninstall
 because the pre-delete backup holds the content seen when it ran.
@@ -506,7 +535,7 @@ Review the verified backup under `%LOCALAPPDATA%\oh-my-devenv\chezmoi-uninstall-
 If backup fails, uninstall stops before it changes the profile or removes
 files. The preview lists managed configuration, recorded user `Path` entries,
 owned initialization cache files, completion scripts and fonts, and recorded
-font registrations that still point to those fonts. With `-Apply`, uninstall
+font registrations that still point to those fonts. With `--confirm` (script: `-Apply`), uninstall
 backs up owned cache files and checks their ownership again before removal.
 The environment check and both uninstall modes accept an absent cache. They stop
 if a cache directory is unsafe or any `*.ps1` entry is unowned, damaged, or a
@@ -515,14 +544,16 @@ Uninstall keeps the first-run backups, installed packages, mise, runtimes, Go
 tools, uv tools, unowned completion scripts, and pre-existing matching fonts.
 If uninstall owns the user `Path` entry for `%USERPROFILE%\.local\bin` and the
 directory is non-empty, it keeps the entry and its ownership record.
-Pass `-Apply -RemoveNonEmptyBinPath` to remove the recorded entry while keeping
-the files. You can also run uninstall again after the directory is empty.
+To remove the recorded entry while keeping the files, pass
+`-Apply -RemoveNonEmptyBinPath` to the direct script. `-RemoveNonEmptyBinPath`
+is available only on the direct script. You can also run uninstall again after
+the directory is empty.
 Close applications that are using a font if uninstall reports that it cannot
 delete the file.
 After removal, uninstall resets chezmoi's script and entry state so that the
 next `chezmoi apply` backs up any files that already exist at managed targets.
-If apply used a custom configuration file, pass the same file to uninstall with
-`-Config`.
+If apply used a custom configuration file, pass the same file with
+`omd --config <path> uninstall` (script: `-Config`).
 
 ### Native Windows and WSL
 

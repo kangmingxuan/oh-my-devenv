@@ -124,7 +124,8 @@ warn and enumerate targets using the current repository inventory. They retry
 only for a single boolean error on `desktopBaseline` or a known stack. They
 leave the saved config in place and print the commands to restore the baseline.
 
-Users on `stable` receive tagged releases through `chezmoi update`. The
+Users on `stable` receive tagged releases through `omd update`, which runs
+`chezmoi update`. If `omd` is unavailable, use `chezmoi update` directly. The
 maintainer and testers can use `main` as the edge branch. Prefer:
 
 - Small, reviewable merge requests.
