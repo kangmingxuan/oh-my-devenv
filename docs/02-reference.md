@@ -105,7 +105,8 @@ is the source of truth for exact packages and pinned versions.
 
 Linux installs nano as a terminal editor. The baseline does not set `EDITOR`;
 you can select an editor in your local environment. Unix interactive shells
-initialize zoxide when it is available, providing `z` and `zi`.
+initialize zoxide when it is available, providing `z` and `zi`, and hook
+direnv when it is available.
 
 All stacks are enabled by default. See the onboarding guide for
 [Go](01-onboarding.md#go-toolchain-stack),
@@ -599,6 +600,7 @@ common slots:
 - `$XDG_CONFIG_HOME/oh-my-devenv/bootstrap.env` — non-secret settings read only by bootstrap scripts.
 - `$XDG_CONFIG_HOME/oh-my-devenv/secrets.sh` — secrets read by interactive shells only.
 - `$HOME/.config/oh-my-devenv/powershell/secrets.local.ps1` — secrets read before `profile.local.ps1` in an interactive Windows console.
+- `$HOME/.config/oh-my-devenv/powershell/profile.local.ps1` — the `powershell_profile` slot for local PowerShell settings and prompt overrides.
 - `$XDG_CONFIG_HOME/oh-my-devenv/git/config` — user-owned Git preferences and overrides for the managed identity and defaults. See [Git configuration and hooks](local-overlay-examples/README.md#git-configuration-and-hooks).
 - `$XDG_CONFIG_HOME/oh-my-devenv/git/hooks/*` — optional Git 2.54+ configured hooks that coexist with repository-local `.git/hooks/*`.
 - `~/.ssh/config.d/*.conf` — extra SSH hosts.
