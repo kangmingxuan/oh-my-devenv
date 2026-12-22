@@ -12,6 +12,8 @@ versioning and release policy lives in
 - CI runs the macOS smoke suite in `apply-macos` and removes the
   `smoke-tests-macos` job. Each run needs one hosted macOS runner instead of
   two.
+- CI reuses the Go build cache in the Windows apply jobs, except in the weekly
+  run.
 
 ## [0.20.0] - 2026-12-22
 
