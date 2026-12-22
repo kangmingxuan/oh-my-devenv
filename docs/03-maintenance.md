@@ -545,9 +545,11 @@ the pull request cannot merge.
 - `apply-linux-minimal` uses `ubuntu-latest`. It starts with the public
   unattended init options and sets the desktop baseline and every stack to
   `false`. It runs the same round trip without a Go build cache.
-- `smoke-tests-windows` lints the PowerShell helpers, profile, and rendered
-  hooks, runs Pester, and applies the configuration to a temporary destination
-  with fixture profile and backup paths.
+- `unit-tests-windows` lints the PowerShell helpers, profile, and rendered
+  hooks, and runs Pester.
+- `smoke-tests-windows` applies the configuration to a temporary destination
+  with fixture profile and backup paths. It runs in parallel with
+  `unit-tests-windows`.
 - `apply-windows` applies, reapplies, uninstalls, and restores the configuration
   under the hosted runner user's home. It uses native OpenSSH and checks rejection
   of unsafe ACLs on a managed config and a local drop-in. Both Windows apply jobs
@@ -557,8 +559,8 @@ the pull request cannot merge.
   C++ runtime, and registers Windows Terminal again for the runner user.
 - All Windows jobs install chezmoi with WinGet, as the README does, and check
   that the resolved chezmoi matches the runner architecture.
-- All Windows jobs log the effective PowerShell execution policy, rendered home
-  paths, and the Git include origin.
+- All Windows jobs log the effective PowerShell execution policy and rendered
+  home paths. The smoke and apply jobs also log the Git include origin.
 
 `ci-apply.sh` runs the following round trip on macOS and Linux.
 

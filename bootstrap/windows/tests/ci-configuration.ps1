@@ -1,7 +1,7 @@
 [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingWriteHost', '',
     Justification = 'Fixture diagnostics are written to the hosted CI log.')]
 param(
-    [Parameter(Mandatory)][ValidateSet('smoke', 'apply')][string]$Mode,
+    [Parameter(Mandatory)][ValidateSet('unit', 'smoke', 'apply')][string]$Mode,
     [switch]$Agents
 )
 
@@ -1201,7 +1201,7 @@ try {
     $env:GOPATH = $null
     $env:GOBIN = $null
     Update-HookPath
-    if ($Mode -eq 'smoke') {
+    if ($Mode -ne 'apply') {
         $destination = Join-Path $fixture "home with spaces [test] and 'quote’"
         $profilePath = Join-Path $fixture 'redirected Documents/PowerShell/profile.ps1'
         $fixtureConfig.scriptEnv.OH_MY_DEVENV_WINDOWS_PROFILE_PATH = $profilePath
@@ -1281,7 +1281,7 @@ try {
     Assert-FixturePrerequisiteFailure -Prerequisite ssh
     Assert-FixturePrerequisiteFailure -Prerequisite redistributable
     $gitConfig = Join-Path $destination '.gitconfig'
-    if ($Mode -eq 'smoke') {
+    if ($Mode -ne 'apply') {
         $env:GIT_CONFIG_GLOBAL = $gitConfig
     }
     $overlayManifest = Join-Path $source 'bootstrap/manifests/local-overlays.tsv'
@@ -1296,7 +1296,7 @@ try {
     $miseVersions = (Invoke-FixtureChezmoi -Arguments @(
         '--override-data', ($fixtureConfig.data | ConvertTo-Json -Compress), 'execute-template', $miseTools
     )).Stdout | ConvertFrom-Json -AsHashtable
-    if ($Mode -eq 'smoke') {
+    if ($Mode -ne 'apply') {
         Initialize-FixtureMiseInventory -Versions $miseVersions
     }
     $profileBody = Join-Path $destination '.config/oh-my-devenv/powershell/profile.ps1'
@@ -1368,7 +1368,9 @@ function prompt {{ 'overlay prompt> ' }}
     Write-Host "Git overlay: $gitOverlay"
     Write-Host "CurrentUserAllHosts profile: $profilePath"
 
-    if ($Mode -eq 'smoke') {
+    # Lint and Pester use the fixture environment but not its applied state, so
+    # CI runs them in a separate job.
+    if ($Mode -eq 'unit') {
         $renderedRoot = Join-Path $fixture 'rendered'
         $renderData = @{ desktopBaseline = $true; stacks = $allStacks } | ConvertTo-Json -Compress
         foreach ($hook in Get-ChildItem -LiteralPath (Join-Path $source '.chezmoiscripts') -Filter '*.ps1.tmpl') {
@@ -1403,9 +1405,14 @@ function prompt {{ 'overlay prompt> ' }}
             throw 'PSScriptAnalyzer found problems.'
         }
         Push-Location $fixture
-        try { Invoke-Pester -Path $PSScriptRoot -Output Detailed -CI }
+        try { $pester = Invoke-Pester -Path $PSScriptRoot -Output Detailed -CI -PassThru }
         finally { Pop-Location }
+        # Pester reports success when the test files register no tests.
+        if (-not $pester -or $pester.PassedCount -eq 0) { throw 'Pester ran no passing test.' }
+        return
+    }
 
+    if ($Mode -eq 'smoke') {
         Assert-FixtureGitFloorFailure
 
         # An alternate desktop destination must fail before writing the fragment or reaching the installer.
@@ -2194,7 +2201,7 @@ if ($env:OH_MY_DEVENV_PROFILE_LOADED -cne '1' -or $env:OH_MY_DEVENV_POSH_CONFIG 
                 Assert-FixturePathSnapshot -RegistryPath $pathTarget.RegistryPath -Expected $pathSnapshot
                 if ([IO.File]::Exists($pathTarget.StatePath)) { [IO.File]::Delete($pathTarget.StatePath) }
                 Send-UserPathChange
-            } elseif ($pathTarget -and $Mode -eq 'smoke') {
+            } elseif ($pathTarget -and $Mode -ne 'apply') {
                 [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree($pathTarget.RegistryPath, $false)
             }
         }

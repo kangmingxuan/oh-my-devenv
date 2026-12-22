@@ -290,6 +290,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - name: unit-tests
+            mode: unit
+            runner: windows-2025
           - name: smoke-tests
             mode: smoke
             runner: windows-2025
@@ -372,7 +375,7 @@ jobs:
         env:
           CI_RECOVERY_DRILL: ${{ matrix.name == 'apply' }}
         run: |
-          if ('${{ matrix.mode }}' -eq 'smoke') {
+          if ('${{ matrix.mode }}' -eq 'unit') {
             $modules = @{ PSScriptAnalyzer = '1.25.0'; Pester = '6.3.0' }
             foreach ($name in $modules.Keys) {
               Install-Module -Name $name -RequiredVersion $modules[$name] -Scope CurrentUser -Force
