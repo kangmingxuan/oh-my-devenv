@@ -156,8 +156,11 @@ jobs:
           echo "shfmt probe passed for bootstrap/install.sh and README.md"
 
           "$pre_commit" run shfmt --all-files
-          "$pre_commit" run actionlint --all-files
-          "$pre_commit" run zizmor --all-files
+          # pre-commit also succeeds when a hook matches no file.
+          for hook in actionlint zizmor; do
+            "$pre_commit" run "$hook" --all-files | tee "$probe/output"
+            grep -q 'Passed$' "$probe/output"
+          done
       - name: Run smoke tests
         run: bash bootstrap/scripts/run-smoke-tests.sh
 
