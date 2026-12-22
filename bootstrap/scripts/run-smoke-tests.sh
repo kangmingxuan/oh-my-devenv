@@ -2,6 +2,15 @@
 # shellcheck source-path=SCRIPTDIR
 set -euo pipefail
 
+if [[ $# == 0 ]]; then
+  docs_only=false
+elif [[ $# == 1 && "$1" == --docs ]]; then
+  docs_only=true
+else
+  printf 'Usage: %s [--docs]\n' "${0##*/}" >&2
+  exit 2
+fi
+
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 bootstrap_dir="$(cd "$script_dir/.." && pwd)"
 bash "$bootstrap_dir/tests/check-smoke-phase-registration.sh"
@@ -28,27 +37,20 @@ map_smoke_brew_prefixes() {
     -e "s|/usr/local/bin/brew|$fixture_root/usr/local/bin/brew|g" "$input"
 }
 
-# Run standalone scripts and executable hook renders from an isolated source.
-smoke_source="$tmp_dir/bootstrap-source"
-mkdir -p "$smoke_source"
-cp -R "$repo_root"/{.chezmoi.toml.tmpl,.chezmoiignore,.chezmoiscripts,.chezmoitemplates,AppData,bootstrap,dot_*,private_dot_*} \
-  "$smoke_source/"
-script_dir="$smoke_source/bootstrap/scripts"
 xdg_resolver="$repo_root/dot_local/share/oh-my-devenv/xdg.sh"
-smoke_xdg_resolver="$smoke_source/dot_local/share/oh-my-devenv/xdg.sh"
-map_smoke_brew_prefixes "$xdg_resolver" "$smoke_source" >"$smoke_xdg_resolver"
+if [[ "$docs_only" == false ]]; then
+  # Run standalone scripts and executable hook renders from an isolated source.
+  smoke_source="$tmp_dir/bootstrap-source"
+  mkdir -p "$smoke_source"
+  cp -R "$repo_root"/{.chezmoi.toml.tmpl,.chezmoiignore,.chezmoiscripts,.chezmoitemplates,AppData,bootstrap,dot_*,private_dot_*} \
+    "$smoke_source/"
+  script_dir="$smoke_source/bootstrap/scripts"
+  smoke_xdg_resolver="$smoke_source/dot_local/share/oh-my-devenv/xdg.sh"
+  map_smoke_brew_prefixes "$xdg_resolver" "$smoke_source" >"$smoke_xdg_resolver"
+fi
 
 # shellcheck source=/dev/null
 source "$script_dir/common.sh"
-# shellcheck source=/dev/null
-source "$script_dir/desktop-font.sh"
-# shellcheck source=/dev/null
-source "$script_dir/go-tools.sh"
-# shellcheck source=/dev/null
-source "$script_dir/stack-selection.sh"
-# shellcheck source=/dev/null
-source "$script_dir/uv-tools.sh"
-full_stacks="$(read_known_stacks | paste -sd ' ' -)"
 
 require_command() {
   local command_name="$1"
@@ -59,6 +61,28 @@ require_command() {
   fi
 }
 
+require_command git
+# shellcheck source=../tests/smoke/common.sh
+source "$bootstrap_dir/tests/smoke/common.sh"
+# shellcheck source=../tests/smoke/docs.sh
+source "$bootstrap_dir/tests/smoke/docs.sh"
+if [[ "$docs_only" == true ]]; then
+  log_phase_done
+  log_summary "Documentation smoke tests passed."
+  exit 0
+fi
+
+# shellcheck source=/dev/null
+source "$script_dir/desktop-font.sh"
+# shellcheck source=/dev/null
+source "$script_dir/go-tools.sh"
+# shellcheck source=/dev/null
+source "$script_dir/stack-selection.sh"
+# shellcheck source=/dev/null
+source "$script_dir/uv-tools.sh"
+full_stacks="$(read_known_stacks | paste -sd ' ' -)"
+full_stacks_json="$(stack_fixture_data json true)"
+
 # CI sets SMOKE_SHELLCHECK=false on all but one platform. The platform loop below
 # lints every rendered Bash template for every platform arm on any host.
 if [[ "${SMOKE_SHELLCHECK:-true}" == false ]]; then
@@ -68,13 +92,10 @@ else
 fi
 require_command chezmoi
 require_command bash
-require_command git
 require_command zsh
 require_command sh
 require_command script
 
-# shellcheck source=../tests/smoke/common.sh
-source "$bootstrap_dir/tests/smoke/common.sh"
 # shellcheck source=../tests/smoke/output.sh
 source "$bootstrap_dir/tests/smoke/output.sh"
 

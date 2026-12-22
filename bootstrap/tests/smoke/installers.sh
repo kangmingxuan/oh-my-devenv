@@ -490,7 +490,6 @@ assert_file_contains "$bootstrap_fixture/tag.err" 'no current branch'
 rm -rf "$bootstrap_checkout"
 mv "$bootstrap_checkout-real" "$bootstrap_checkout"
 bootstrap_brew_order="$(grep -oE '/opt/homebrew/bin/brew|/usr/local/bin/brew' "$bootstrap_dir/install.sh" | head -2)"
-owner_brew_order="$(grep -oE '/opt/homebrew/bin/brew|/usr/local/bin/brew' "$xdg_resolver" | head -2)"
 [[ "$bootstrap_brew_order" == "$owner_brew_order" ]] || fail_test 'Bootstrap Homebrew lookup order differs from the XDG owner'
 brew_fixture="$bootstrap_fixture/brew"
 mkdir -p "$brew_fixture/opt/homebrew/bin" "$brew_fixture/usr/local/bin" "$brew_fixture/path-one" "$brew_fixture/path-two"

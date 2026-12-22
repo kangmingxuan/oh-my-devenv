@@ -217,7 +217,6 @@ rm "$git_guard_manifest"
 expect_failure "$git_guard_error" confirm_git_version "$git_guard_manifest"
 assert_file_contains "$git_guard_error" "Invalid Git minimum version manifest '$git_guard_manifest'."
 
-git_minimum="$(<"$repo_root/bootstrap/manifests/git-min-version.txt")"
 expect_failure "$git_guard_error" env -i PATH="$git_guard_bin:$PATH" HOME="$banner_home" \
   GIT_GUARD_OUTPUT='git version 0.0' chezmoi --config="$banner_config" \
   --source="$banner_source" --destination="$banner_home" \

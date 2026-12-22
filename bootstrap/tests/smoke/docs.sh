@@ -1,0 +1,161 @@
+# shellcheck shell=bash
+# Documentation contracts and checkout owner checks.
+
+smoke_phase "Checking documented Git minimum versions..."
+git_minimum="$(<"$repo_root/bootstrap/manifests/git-min-version.txt")"
+for git_minimum_doc in README.md README.zh.md docs/01-onboarding.md \
+  docs/local-overlay-examples/README.md docs/local-overlay-examples/git-config.example; do
+  documented_git_versions="$(awk '/zdiff3/ {
+    while (match($0, /Git [0-9]+\.[0-9]+(\.[0-9]+)?/)) {
+      print substr($0, RSTART + 4, RLENGTH - 4)
+      $0 = substr($0, RSTART + RLENGTH)
+    }
+  }' "$repo_root/$git_minimum_doc")"
+  [[ -n "$documented_git_versions" ]] \
+    || fail_test "$git_minimum_doc must document Git $git_minimum as the minimum for zdiff3"
+  while IFS= read -r documented_git_minimum; do
+    [[ "$documented_git_minimum" == "$git_minimum" ]] \
+      || fail_test "$git_minimum_doc documents Git $documented_git_minimum as the minimum for zdiff3, expected $git_minimum"
+  done <<<"$documented_git_versions"
+done
+
+smoke_phase "Checking manual bootstrap prerequisites..."
+# installers.sh also verifies the lookup behavior against the owner.
+owner_brew_order="$(grep -oE '/opt/homebrew/bin/brew|/usr/local/bin/brew' "$xdg_resolver" | head -2)"
+prerequisites="$(sed -n 's/^for tool in \([^"]*\); do command -v .*/\1/p' "$bootstrap_dir/install.sh" | sort -u)"
+[[ -n "$owner_brew_order" && -n "$prerequisites" && "$prerequisites" != *$'\n'* ]] \
+  || fail_test 'Cannot identify the Homebrew order or a single bootstrap prerequisite list'
+for setup_doc in README.md README.zh.md; do
+  setup_path="$repo_root/$setup_doc"
+  brew_tests="$(sed -En 's@^(if|elif) \[\[ -x ([^ ]+) \]\]; then$@\2@p' "$setup_path")"
+  brew_calls="$(sed -n 's@^  eval "[$](\([^ ]*\) shellenv)"$@\1@p' "$setup_path")"
+  [[ "$brew_tests" == "$owner_brew_order" && "$brew_calls" == "$owner_brew_order" ]] \
+    || fail_test "$setup_doc Homebrew probes or shellenv calls differ from $xdg_resolver"
+  # The apt instructions install chezmoi separately from the distribution packages.
+  [[ "$(sed -n 's/^brew install //p' "$setup_path")" == "$prerequisites"
+    && "$(sed -n 's/^sudo pacman -Syu --needed //p' "$setup_path")" == "$prerequisites"
+    && "$(sed -n 's/^sudo apt-get install -y //p' "$setup_path") chezmoi" == "$prerequisites"
+    && "$(sed -n 's/^command -v //p' "$setup_path")" == "$(printf '%s\n' "$prerequisites" "$prerequisites" "$prerequisites")" ]] \
+    || fail_test "$setup_doc manual installation or command probes differ from bootstrap/install.sh"
+  assert_file_contains "$setup_path" "sh -c \"\$(curl -fsLS get.chezmoi.io)\""
+done
+
+smoke_phase "Checking documented PowerShell and Ubuntu desktop minimums..."
+ps_floor="$(sed -En "s/.*[$]PSVersionTable\\.PSVersion -lt \\[version\\]'([0-9.]+)'.*/\\1/p" \
+  "$repo_root/.chezmoiscripts/run_before_00-banner.ps1.tmpl")"
+ubuntu_floor="$(awk -F '"' '/semverCompare ">=[0-9]+\.[0-9]+\.0"/ {
+  split(substr($2, 3), version, "[.]")
+  printf "%d.%02d\n", version[1], version[2]
+}' "$repo_root/.chezmoitemplates/desktop-platform-supported")"
+[[ -n "$ps_floor" && -n "$ubuntu_floor" ]] || fail_test 'Cannot read the PowerShell or Ubuntu desktop minimum'
+for floor_doc in README.md README.zh.md docs/01-onboarding.md docs/02-reference.md; do
+  documented_floor="$(awk '/PowerShell [0-9]|PowerShell.*pwsh/ && match($0, /[0-9]+\.[0-9]+(\.[0-9]+)*/) {
+    print substr($0, RSTART, RLENGTH)
+  }' "$repo_root/$floor_doc" | sort -u)"
+  [[ "$documented_floor" == "$ps_floor" ]] || fail_test "$floor_doc must require PowerShell $ps_floor"
+done
+for floor_doc in docs/01-onboarding.md docs/02-reference.md docs/03-maintenance.md bootstrap/manifests/desktop/apt-packages.txt; do
+  # Onboarding also names Ubuntu releases that satisfy the Git prerequisite.
+  documented_floor="$(awk '!/satisfied by/ && match($0, /Ubuntu [0-9]+\.[0-9]+(\.[0-9]+)*/) {
+    print substr($0, RSTART + 7, RLENGTH - 7)
+  }' "$repo_root/$floor_doc" | sort -u)"
+  [[ "$documented_floor" == "$ubuntu_floor" ]] || fail_test "$floor_doc must require Ubuntu $ubuntu_floor for desktop"
+done
+[[ "$(awk '/- platform: ubuntu-desktop$/ { desktop = 1; next }
+  /- platform:/ { desktop = 0 }
+  desktop && $1 == "container:" { print $2 }' "$repo_root/.github/workflows/ci.yml")" == "ubuntu:$ubuntu_floor"
+  && "$(grep -oE 'ubuntu:[[:alnum:]_.-]+' "$repo_root/docs/03-maintenance.md")" == "ubuntu:$ubuntu_floor" ]] \
+  || fail_test "CI and the maintenance guide must use ubuntu:$ubuntu_floor for the desktop job"
+
+smoke_phase "Checking documented backup roots..."
+first_root="$(sed -n 's@.*XDG_STATE_HOME:.*}/\([^/"]*\)"$@\1@p' "$xdg_resolver")"
+uninstall_root="$(sed -n 's@.*backup_base=.*}/\([^/"]*\)"$@\1@p' "$bootstrap_dir/scripts/uninstall.sh")"
+[[ -n "$first_root" && -n "$uninstall_root"
+  && "$(sed -n "s/.*Get-LocalBackupRoot -Name '\\([^']*\\)'$/\\1/p" "$bootstrap_dir/windows/common.ps1")" == "$first_root"
+  && "$(sed -n "s/.*Get-LocalBackupRoot -Name '\\([^']*\\)'$/\\1/p" "$bootstrap_dir/windows/uninstall.ps1")" == "$uninstall_root" ]] \
+  || fail_test 'Unix and Windows first-run or uninstall backup roots differ'
+for backup_doc in README.md README.zh.md docs/01-onboarding.md docs/02-reference.md docs/03-maintenance.md; do
+  expected_roots="$first_root"
+  case "$backup_doc" in
+    docs/01-* | docs/02-*) expected_roots+=$'\n'"$first_root" ;; # Windows first-run path
+  esac
+  case "$backup_doc" in
+    docs/01-* | docs/03-*) expected_roots+=$'\n'"$uninstall_root" ;;
+  esac
+  [[ "$(grep -oE 'chezmoi-[[:alnum:]_-]*backup[[:alnum:]_-]*' "$repo_root/$backup_doc")" == "$expected_roots" ]] \
+    || fail_test "$backup_doc backup roots differ from the bootstrap helpers"
+done
+
+smoke_phase "Checking bootstrap checkout defaults..."
+# The Unix installer owns these defaults. The standalone Windows installer
+# and the copyable init commands need their values before a checkout exists.
+bootstrap_default_branch="$(sed -n 's/^branch=//p' "$bootstrap_dir/install.sh")"
+bootstrap_default_repo="$(sed -n 's/^repo=//p' "$bootstrap_dir/install.sh")"
+[[ -n "$bootstrap_default_branch" && -n "$bootstrap_default_repo" ]] \
+  || fail_test 'Cannot read the Unix installer checkout defaults'
+[[ "$(sed -n "s/^[$]branch = '\\([^']*\\)'$/\\1/p" "$bootstrap_dir/install.ps1")" == "$bootstrap_default_branch"
+  && "$(sed -n "s/^[$]repo = '\\([^']*\\)'$/\\1/p" "$bootstrap_dir/install.ps1")" == "$bootstrap_default_repo" ]] \
+  || fail_test 'Windows installer checkout defaults differ from the Unix installer'
+for bootstrap_doc in README.md README.zh.md docs/02-reference.md; do
+  documented_branches="$(sed -En 's/^chezmoi init --(apply|no-tty) --branch ([^ ]+).*/\2/p' "$repo_root/$bootstrap_doc" | sort -u)"
+  documented_repos="$(sed -En 's@^(chezmoi init --apply --branch [^ ]+ |  )(https://[^ ]+)( </dev/null)?$@\2@p' "$repo_root/$bootstrap_doc" | sort -u)"
+  [[ "$documented_branches" == "$bootstrap_default_branch" && "$documented_repos" == "$bootstrap_default_repo" ]] \
+    || fail_test "$bootstrap_doc HTTPS init examples differ from the Unix installer checkout defaults"
+done
+demo_dir="$repo_root/docs/assets/demo"
+[[ "$(sed -n 's@^      "\(https://[^"]*\)"$@\1@p' "$demo_dir/Dockerfile")" == "$bootstrap_default_repo"
+  && "$(sed -n 's@^Type "chezmoi init --apply \(https://[^"]*\)"$@\1@p' "$demo_dir/demo.tape.tmpl")" == "$bootstrap_default_repo" ]] \
+  || fail_test 'README demo repository differs from the Unix installer'
+
+smoke_phase "Checking GitHub checkout owners..."
+# Keep the Git command cache out of later Bash 3.2 PATH fixtures.
+(
+  check_checkout_owner() {
+    local root="$1" repo owner references status=0
+    repo="$(sed -n 's/^repo=//p' "$root/bootstrap/install.sh")" || return 1
+    [[ "$repo" =~ ^https://github\.com/([a-zA-Z0-9_.-]+)/oh-my-devenv\.git$ ]] || return 1
+    owner="${BASH_REMATCH[1]}"
+    # Match each occurrence separately, including SSH examples and badge URLs.
+    references="$(git -c safe.directory="$root" -C "$root" grep -I -i -n -o -E \
+      'github[.]com[/:][a-zA-Z0-9_.-]+/oh-my-devenv([.]git)?[.]?([^a-zA-Z0-9_.-]|$)' \
+      -- . ':!docs/design/*.md' ':!CHANGELOG.md')" || status=$?
+    [[ "$status" == 0 ]] || return 1
+    awk -v owner="$owner" '{
+      match(tolower($0), /github[.]com[:\/]/)
+      ref = substr($0, RSTART + RLENGTH)
+      sub(/\/.*/, "", ref)
+      if (tolower(ref) != tolower(owner)) { print "Expected GitHub owner " owner " in " $0; invalid = 1 }
+    } END { exit invalid }' <<<"$references"
+  }
+  check_checkout_owner "$repo_root" || fail_test 'Check the Unix installer repository and GitHub references. See docs/forking.md.'
+  owner_fixture="$tmp_dir/fork"
+  git init -q "$owner_fixture"
+  mkdir -p "$owner_fixture/bootstrap"
+  for fixture_owner in original-owner new-fork; do
+    fixture_slug="$fixture_owner/oh-my-devenv"
+    printf 'repo=https://github.com/%s.git\n' "$fixture_slug" >"$owner_fixture/bootstrap/install.sh"
+    printf 'git@github.com:%s.git https://github.com/%s/actions\n' "$fixture_slug" "$fixture_slug" >"$owner_fixture/README.md"
+    git -C "$owner_fixture" add .
+    check_checkout_owner "$owner_fixture" || fail_test 'Owner check rejected consistent fork references'
+  done
+  GIT_TEST_ASSUME_DIFFERENT_OWNER=1 check_checkout_owner "$owner_fixture" \
+    || fail_test 'Owner check failed for a checkout with a different filesystem owner'
+  stale_slug=original-owner/oh-my-devenv
+  printf 'https://github.com/%s-extra https://github.com/%s.docs https://github.com/%s.\n' \
+    "$stale_slug" "$stale_slug" "NEW-FORK/oh-my-devenv" >"$owner_fixture/README.md"
+  check_checkout_owner "$owner_fixture" || fail_test 'Owner check rejected another repository or mixed-case owner'
+  for ending in . .git. ',' ')' ';' ':'; do
+    printf 'See https://github.com/%s%s\n' "$stale_slug" "$ending" >"$owner_fixture/README.md"
+    if check_checkout_owner "$owner_fixture" >"$tmp_dir/stale-owner"; then fail_test "Owner check missed stale link ending in $ending"; fi
+    assert_file_contains "$tmp_dir/stale-owner" 'README.md'
+  done
+  git -C "$owner_fixture" restore README.md
+  printf 'https://github.com/%s https://github.com/%s.git\n' "$fixture_slug" "$stale_slug" >>"$owner_fixture/README.md"
+  if check_checkout_owner "$owner_fixture" >"$tmp_dir/stale-owner"; then fail_test 'Owner check accepted a stale second URL'; fi
+  assert_file_contains "$tmp_dir/stale-owner" 'README.md'
+  git -C "$owner_fixture" restore README.md
+  printf 'git@github.com:%s.git\n' "$stale_slug" >"$owner_fixture/.hidden"
+  git -C "$owner_fixture" add .hidden
+  if check_checkout_owner "$owner_fixture" >"$tmp_dir/stale-owner"; then fail_test 'Owner check accepted stale SSH'; fi
+  assert_file_contains "$tmp_dir/stale-owner" '.hidden'
+)

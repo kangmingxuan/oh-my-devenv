@@ -18,6 +18,8 @@ versioning and release policy lives in
   parallel with the fixture round trip in `smoke-tests-windows`.
 - Check the GitHub Actions workflow with actionlint and zizmor in pre-commit
   and Linux CI. Pin each action to a commit SHA.
+- Pull requests that change only allowlisted prose run documentation checks
+  without the Unix and Windows smoke and apply jobs.
 
 ## [0.20.0] - 2026-12-22
 

@@ -157,8 +157,6 @@ stack_fixture_data() {
   fi
 }
 
-full_stacks_json="$(stack_fixture_data json true)" || exit 1
-
 # Override only user data and the native platform facts. Templates obtain
 # desktop support and the font family from the main source.
 desktop_override_data() {
