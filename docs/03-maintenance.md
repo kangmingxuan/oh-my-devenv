@@ -550,7 +550,8 @@ the pull request cannot merge.
   with fixture profile and backup paths.
 - `apply-windows` applies, reapplies, uninstalls, and restores the configuration
   under the hosted runner user's home. It uses native OpenSSH and checks rejection
-  of unsafe ACLs on a managed config and a local drop-in.
+  of unsafe ACLs on a managed config and a local drop-in. Both Windows apply jobs
+  use the Go build cache under the same rules as the Unix apply jobs.
 - `apply-arm64-windows` runs the same round trip on the native ARM64
   `windows-11-arm` runner. A prior step provisions WinGet and the ARM64 Visual
   C++ runtime, and registers Windows Terminal again for the runner user.

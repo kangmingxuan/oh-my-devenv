@@ -360,6 +360,13 @@ jobs:
           $expected = if ($arm64) { 'arm64' } else { 'amd64' }
           $arch = chezmoi execute-template '{{ .chezmoi.arch }}'
           if ($LASTEXITCODE -ne 0 -or $arch -cne $expected) { throw "Expected the $expected chezmoi. Found '$arch'." }
+      # As in the Unix apply jobs, cache only the build output, and never in the weekly run.
+      - name: Restore the Go tool build cache
+        if: matrix.mode == 'apply' && github.event_name != 'schedule'
+        uses: actions/cache@v6
+        with:
+          path: ~/AppData/Local/go-build
+          key: go-tools-${{ matrix.name }}-windows-${{ hashFiles('bootstrap/manifests/ecosystem/go-tools.txt', 'dot_config/mise/config.toml.tmpl') }}
       - name: Validate the Windows configuration
         id: roundtrip
         env:
