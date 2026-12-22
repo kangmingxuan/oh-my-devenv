@@ -7,6 +7,8 @@ versioning and release policy lives in
 
 ## [Unreleased]
 
+## [0.20.0] - 2026-12-22
+
 ### Added
 
 - Interactive Bash and Zsh load the direnv hook when the command is available.
@@ -24,35 +26,47 @@ versioning and release policy lives in
   group and its skip status independently.
 - Windows `omd check --format json` now reports `chezmoi apply` repairs for
   missing profiles or managed lines (`shell.profile`) and user Path entries
-  (`shell.path`) at Hook 15 targets. It also reports repairs for missing SSH
-  configuration (`system.ssh`) and missing or invalid Windows Terminal
-  fragments (`desktop.assets`).
-- On the next Windows apply, the backup and ecosystem helper hashes trigger
-  Hook 50. The backup helper hash also triggers Hook 22 when the desktop
-  baseline is enabled. Hooks 15 and 60 still run
-  on every Windows apply. No Unix `run_onchange` hook gains a new input or
-  reruns because of these changes. Hook 10 remains a first-run hook.
+  (`shell.path`) at Hook 15 targets, honoring configured `scriptEnv` overrides.
+  Missing managed SSH configs and enabled Windows Terminal fragments normally
+  report the apply repair under `managed.files`; if detected later, the
+  respective checks report it under `system.ssh` and `desktop.assets`. Invalid
+  Windows Terminal fragments report it under `desktop.assets`.
+- On the next Windows apply, the backup and ecosystem helper hashes rerun
+  `run_onchange_` hook 50 once, and the backup helper hash reruns
+  `run_onchange_` hook 22 once when the desktop baseline is enabled. Windows
+  `run_once_` hook 10 and `run_onchange_` hooks 20, 30, 40, and 51 do not
+  rerun; hooks 15 and 60 still run on every Windows apply. No Unix `run_once_`
+  or `run_onchange_` hook gains a new input or reruns because of these changes.
 
 ### Fixed
 
-- Windows checks isolate saved selection reads from the apply state lock.
-  Apply repairs preserve explicit stack and desktop selections. Empty or
-  failed managed file listings and conflicting entries no longer suggest
-  applying. Go and uv checks omit installer commands for invalid or unreadable
+- The Windows checker uses temporary persistent state for `chezmoi data` so
+  Hook 60 can compare saved and effective selections during apply. Apply
+  repairs preserve explicit stack and desktop selections. Empty or failed
+  managed file listings and conflicting entries no longer suggest applying.
+  Windows JSON reports now include the Go or uv installer command for
+  repairable tool failures; both formats omit it for invalid or unreadable
   inventories and PATH shadowing.
 - On Unix, mise and Ghostty checks withhold apply repairs for links and
-  other non-regular entries.
-  Inspect conflicting entries and move them aside before applying.
-- Windows uninstall checks every parent from the drive root for reparse
-  points before collecting files and again before deletion. Use a non-linked
-  destination tree. Profile setup, checks, and uninstall reject shared paths
-  and links in either direction between the profile and a user-owned overlay.
-  Select a separate PowerShell profile.
+  other non-regular entries. Inspect conflicting entries and move them aside
+  before applying.
+- Windows uninstall checks parents from the drive root for reparse points when
+  collecting managed files and before deleting managed files or PowerShell
+  completions. Before removing the managed profile line, it backs up the
+  profile under its resolved path and verifies that the path still resolves to
+  the same file location. Use a non-linked destination tree. Profile setup,
+  checks, and uninstall reject shared paths, profile links to user-owned
+  overlays, links from Windows or shared overlays to the profile, regular-file
+  profile ancestors, and linked or non-directory parent directories of Windows
+  or shared user-owned overlays. Select a separate PowerShell profile or
+  restore regular directories before applying.
 - New Windows backup runs restrict access to the current user before copying.
   Profile setup publishes a snapshot only after the copy passes verification.
   Existing backups retain their permissions.
 - Unix `omd restore` rejects relative paths and `..` components in
-  `XDG_STATE_HOME`. Use an absolute path. Restore any linked ancestors of
+  `XDG_STATE_HOME` and checks backup-directory parents at or below either
+  spelling of `$HOME` (logical or physical) after normalizing repeated slashes
+  and `.` segments. Use an absolute path and restore any linked ancestors of
   the backup directory under `$HOME` to regular directories before retrying.
 
 ## [0.19.0] - 2026-12-21
@@ -1296,7 +1310,8 @@ Before the next apply, migrate manually:
   again when the mise configuration changes, and the environment check reports
   stale uv tool environments.
 
-[Unreleased]: https://github.com/kangmingxuan/oh-my-devenv/compare/v0.19.0...HEAD
+[Unreleased]: https://github.com/kangmingxuan/oh-my-devenv/compare/v0.20.0...HEAD
+[0.20.0]: https://github.com/kangmingxuan/oh-my-devenv/compare/v0.19.0...v0.20.0
 [0.19.0]: https://github.com/kangmingxuan/oh-my-devenv/compare/v0.18.5...v0.19.0
 [0.18.5]: https://github.com/kangmingxuan/oh-my-devenv/compare/v0.18.4...v0.18.5
 [0.18.4]: https://github.com/kangmingxuan/oh-my-devenv/compare/v0.18.3...v0.18.4
