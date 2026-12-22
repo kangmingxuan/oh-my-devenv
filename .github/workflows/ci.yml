@@ -376,7 +376,7 @@ jobs:
       # As in the Unix apply jobs, cache only the build output, and never in the weekly run.
       - name: Restore the Go tool build cache
         if: matrix.mode == 'apply' && github.event_name != 'schedule'
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/AppData/Local/go-build
           key: go-tools-${{ matrix.name }}-windows-${{ hashFiles('bootstrap/manifests/ecosystem/go-tools.txt', 'dot_config/mise/config.toml.tmpl') }}
