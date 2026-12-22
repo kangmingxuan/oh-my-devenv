@@ -75,6 +75,54 @@ assert_ci_needs_checks full $'dot_local/bin/executable_omd\n'
 assert_ci_needs_checks full $'bootstrap/scripts/omd.sh\n'
 assert_ci_needs_checks full $'bootstrap/manifests/local-overlay-counterparts.tsv\n'
 assert_ci_needs_checks full ''
+
+smoke_phase "Checking which tests read paths that skip full CI..."
+# Use the same one-path-per-line format as the workflow's git diff --name-only.
+git -c safe.directory="$repo_root" -C "$repo_root" ls-files >"$tmp_dir/ci-tracked"
+while IFS= read -r ci_path; do
+  ci_scope="$(bash "$ci_needs_checks" <<<"$ci_path")"
+  case "$ci_scope" in
+    full) continue ;;
+    none | docs) ;;
+    *) fail_test "Unknown CI scope for $ci_path: $ci_scope" ;;
+  esac
+  if grep -Fxq -- "$repo_root/$ci_path" <<<"$bash_sources"; then
+    fail_test "Bash source $ci_path requires full CI, got $ci_scope"
+  fi
+  printf '%s\t%s\n' "$ci_scope" "$ci_path"
+done <"$tmp_dir/ci-tracked" >"$tmp_dir/ci-paths"
+for ci_scope in none docs; do
+  grep -q "^$ci_scope"$'\t' "$tmp_dir/ci-paths" || fail_test "No tracked paths with CI scope $ci_scope"
+done
+
+# Match literal paths, including Windows separators. Check each occurrence so
+# a diagnostic link or a Git exclusion cannot hide a file read on the same line.
+(
+  cd "$repo_root" || exit 1
+  LC_ALL=C find bootstrap/tests bootstrap/windows/tests -type f \
+    -exec awk -F '\t' '
+      FNR == NR { scope[$2] = $1; next }
+      FILENAME == "bootstrap/tests/smoke/contracts.sh" && $0 ~ /^[[:space:]]*assert_ci_needs_checks[[:space:]]/ { next }
+      {
+        docs = (FILENAME == "bootstrap/tests/smoke/docs.sh")
+        gsub(/\\/, "/")
+        for (path in scope) {
+          if (docs && scope[path] == "docs") continue
+          rest = $0
+          while ((pos = index(rest, path))) {
+            prefix = substr(rest, 1, pos - 1)
+            rest = substr(rest, pos + length(path))
+            if (docs && prefix ~ /:!$/) continue
+            if (prefix ~ /[[:alnum:]_]$/ || rest ~ /^[#[:alnum:]]/) continue
+            printf "%s:%d references %s (CI scope %s)\n", FILENAME, FNR, path, scope[path]
+            invalid = 1
+          }
+        }
+      }
+      END { if (invalid) exit 1 }
+    ' "$tmp_dir/ci-paths" {} +
+) || fail_test "A test references a path that skips it. Update ci-needs-checks.sh."
+
 [[ "$(printf '%s\n' README.md bootstrap/manifests/ecosystem/go-tools.txt | bash "$script_dir/ci-needs-agents.sh")" == false ]] \
   || fail_test 'Unrelated pull request paths enabled real agent installs'
 for agent_ci_path in bootstrap/manifests/ecosystem/agent-clis.txt bootstrap/windows/install-agent-clis.ps1 \

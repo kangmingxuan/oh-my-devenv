@@ -79,11 +79,12 @@ A reviewable change is ready to merge when all of the following hold:
 
 - The CI pipeline is green. `ci-gate` is the only required status check on
   `main`. It passes only when every applicable job succeeds. See [CI](#ci).
-
-  The `apply-macos` job covers routine macOS installation validation. Use the
-  manual [`docs/04-macos-preflight.md`](04-macos-preflight.md) checklist only
-  for concerns that the hosted runner cannot cover, as defined by the
-  [validation policy](../CONTRIBUTING.md#local-validation).
+- Pull requests skip `apply-macos`. For changes to macOS installation behavior,
+  run `gh workflow run ci.yml --ref <branch>` as required by the
+  [validation policy](../CONTRIBUTING.md#local-validation). Before merging,
+  verify that `apply-macos` passed at the reviewed SHA. Record the SHA and
+  result in the pull request. Use the [manual macOS preflight](04-macos-preflight.md)
+  only for concrete concerns that the hosted runner cannot cover.
 - At least one maintainer has approved the change.
 - The review description follows the repository's normal template and the change
   is in scope for the baseline.
@@ -543,13 +544,13 @@ the pull request cannot merge.
   The Linux job also runs the pinned shfmt, actionlint, and zizmor hooks from
   `.pre-commit-config.yaml`. actionlint and zizmor check the workflow. zizmor
   requires each action to be pinned to a full commit SHA. Dependabot updates
-  the SHA and its version comment together.
+  the SHA and its version comment together. [`.github/dependabot.yml`](../.github/dependabot.yml)
+  sets a cooldown for `github-actions` version updates.
 - `apply-macos` runs on `main`, weekly, and manual runs, but not on pull
   requests. Hosted Apple Silicon runners are scarce, and GitHub cancels a job
-  that gets none. A defect that only this job finds therefore appears after the
-  merge. To run it before the merge, push the branch to this repository and run
-  `gh workflow run ci.yml --ref <branch>`. Do this for a change to macOS install
-  behavior. When the job on `main` is cancelled without a runner, rerun it.
+  that gets none. For changes to macOS installation behavior, push the branch
+  to this repository and follow the [pre-merge checks](#review-expectations).
+  When the job on `main` is cancelled without a runner, rerun it.
 - `apply-linux`, `apply-ubuntu-desktop`, `apply-arch`, and `apply-macos` run in
   parallel with the smoke jobs. Each runs `bootstrap/scripts/ci-apply.sh` on a
   clean runner. Each tries to restore the Go build cache and saves it after a
