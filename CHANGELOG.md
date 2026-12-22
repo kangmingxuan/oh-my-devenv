@@ -9,7 +9,7 @@ versioning and release policy lives in
 
 ### Changed
 
-- CI runs `smoke-tests-macos` on a hosted Intel runner. Each run needs one
+- CI runs `smoke-tests-macos` on a hosted Intel runner. Each full run needs one
   hosted Apple Silicon runner instead of two.
 - CI reuses the Go build cache in the Windows apply jobs, except in the weekly
   run.
