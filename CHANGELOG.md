@@ -14,6 +14,8 @@ versioning and release policy lives in
   two.
 - CI reuses the Go build cache in the Windows apply jobs, except in the weekly
   run.
+- CI runs the PowerShell lint and Pester tests in `unit-tests-windows`, in
+  parallel with the fixture round trip in `smoke-tests-windows`.
 
 ## [0.20.0] - 2026-12-22
 
