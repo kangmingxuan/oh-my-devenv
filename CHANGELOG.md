@@ -12,12 +12,16 @@ versioning and release policy lives in
 - CI runs `smoke-tests-macos` on a hosted Intel runner.
 - CI runs `apply-macos` on `main`, weekly, and manual runs, but not on pull
   requests. Pull requests no longer wait for a hosted Apple Silicon runner.
+  For changes to macOS installation behavior, [run CI manually](CONTRIBUTING.md#local-validation)
+  and record a passing `apply-macos` result at the reviewed SHA before merging.
 - CI reuses the Go build cache in the Windows apply jobs, except in the weekly
   run.
 - CI runs the PowerShell lint and Pester tests in `unit-tests-windows`, in
   parallel with the fixture round trip in `smoke-tests-windows`.
 - Check the GitHub Actions workflow with actionlint and zizmor in pre-commit
   and Linux CI. Pin each action to a commit SHA.
+- [Dependabot](.github/dependabot.yml) now uses a 7-day cooldown for
+  `github-actions` version updates.
 - Pull requests that change only allowlisted prose run documentation checks
   without the Unix and Windows smoke and apply jobs.
 

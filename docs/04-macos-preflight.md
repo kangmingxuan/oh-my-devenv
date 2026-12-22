@@ -4,10 +4,10 @@ The `smoke-tests-macos` GitHub Actions job runs source-level checks on a hosted
 Intel Mac with the system `/bin/bash` (Bash 3.2). The `apply-macos` job runs a
 full apply with the desktop baseline and the Go, Node.js, and Python tools
 stacks enabled on `macos-latest`. It does not run on pull requests. It enables
-the agents stack on the weekly schedule and on manual dispatch. To run it for a
-branch, use `gh workflow run ci.yml --ref <branch>`. It installs and checks the
-system and desktop Brewfiles, mise runtimes, Go/uv tools, Ghostty, and Maple
-Mono NF CN. It runs `bootstrap/scripts/check.sh` directly after the apply.
+the agents stack on the weekly schedule and on manual dispatch. It installs
+and checks the system and desktop Brewfiles, mise runtimes, Go/uv tools,
+Ghostty, and Maple Mono NF CN. It runs `bootstrap/scripts/check.sh` directly
+after the apply.
 
 Use this manual checklist only for a concrete concern that the hosted runner
 cannot cover. Examples include specific hardware, a different macOS or Xcode CLT
@@ -28,9 +28,13 @@ Use the canonical [`CONTRIBUTING.md` validation
 policy](../CONTRIBUTING.md#local-validation) to select checks. Identify the
 concern that `apply-macos` cannot cover before running the full checklist.
 
-Routine Homebrew manifest, installer, runtime, activation, and post-install
-check changes do not require manual preflight when `apply-macos` covers them.
-The same rule applies to shared version pins and ecosystem sync hooks.
+For changes to macOS installation behavior, run
+`gh workflow run ci.yml --ref <branch>` because pull requests skip `apply-macos`.
+Before merging, verify that `apply-macos` passed at the reviewed SHA and record
+the SHA and result in the pull request. This applies to Homebrew manifests,
+installers, runtimes, activation, post-install checks, shared version pins, and
+ecosystem sync hooks that affect macOS installation. If the hosted job covers
+the change, no manual preflight is required.
 
 Pure prose, links, comments, and render-only configuration changes use the
 lighter checks in the policy even when they mention or target macOS. If the
