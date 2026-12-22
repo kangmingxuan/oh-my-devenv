@@ -45,3 +45,4 @@ preserve release history and links to past CI runs. Check those files
 manually for new links. Review owner handles, contact URLs, generated media,
 and dynamically constructed URLs separately. If you change the repository
 name or host, update the check and its synthetic fork tests too.
+
