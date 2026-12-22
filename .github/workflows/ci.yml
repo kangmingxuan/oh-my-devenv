@@ -30,11 +30,12 @@ jobs:
       needs-checks: ${{ steps.classify.outputs.needs-checks }}
       agents: ${{ steps.classify.outputs.agents }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: github.event_name == 'pull_request'
         with:
           # The merge commit and its base-branch parent.
           fetch-depth: 2
+          persist-credentials: false
       - id: classify
         shell: bash
         run: |
@@ -56,7 +57,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Run gitleaks (repository scan)
         # The gitleaks rev in .pre-commit-config.yaml is the only version pin.
         # The pre-commit hook only scans staged changes, so CI scans the whole tree.
@@ -108,8 +111,10 @@ jobs:
     steps:
       - name: Prepare the platform
         run: ${{ matrix.setup }}
-      - uses: actions/checkout@v7
-      - name: Check shell formatting
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check shell formatting and workflows
         if: matrix.platform == 'linux'
         shell: bash
         run: |
@@ -117,12 +122,12 @@ jobs:
           log_error() { printf 'ERROR: %s\n' "$*" >&2; }
           source bootstrap/scripts/stack-selection.sh
           source bootstrap/scripts/uv-tools.sh
-          requirements="$(read_uv_tool_requirements bootstrap/manifests/ecosystem/uv-tools.txt '')"
+          core_requirements="$(read_uv_tool_requirements bootstrap/manifests/ecosystem/uv-tools.txt '')"
           requirement="$(awk -F '==' '{
             name = tolower($1)
             gsub(/[._-]+/, "-", name)
             if (name == "pre-commit") print
-          }' <<<"$requirements")"
+          }' <<<"$core_requirements")"
           if [[ -z "$requirement" ]]; then
             echo "ERROR: expected a core pre-commit requirement in uv-tools.txt" >&2
             exit 1
@@ -151,6 +156,11 @@ jobs:
           echo "shfmt probe passed for bootstrap/install.sh and README.md"
 
           "$pre_commit" run shfmt --all-files
+          # pre-commit also succeeds when a hook matches no file.
+          for hook in actionlint zizmor; do
+            "$pre_commit" run "$hook" --all-files | tee "$probe/output"
+            grep -q 'Passed$' "$probe/output"
+          done
       - name: Run smoke tests
         run: bash bootstrap/scripts/run-smoke-tests.sh
 
@@ -213,7 +223,7 @@ jobs:
     steps:
       - name: Prepare the platform
         run: ${{ matrix.setup }}
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       # gopls and dlv have no official prebuilt binaries, and compiling them is
@@ -222,7 +232,7 @@ jobs:
       # The weekly run stays uncached and also proves a clean build.
       - name: Restore the Go tool build cache
         if: github.event_name != 'schedule'
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ matrix.go-build-cache }}
           key: go-tools-${{ matrix.platform }}-${{ hashFiles('bootstrap/manifests/ecosystem/go-tools.txt', 'dot_config/mise/config.toml.tmpl') }}
@@ -249,7 +259,7 @@ jobs:
         if: ${{ !cancelled() && (success() || steps.macos-smoke.outcome == 'failure') }}
         env:
           CI_RECOVERY_DRILL: ${{ matrix.platform == 'linux' }}
-        run: bash bootstrap/scripts/ci-apply.sh "${{ matrix.desktop }}" "${{ needs.changes.outputs.agents }}"
+        run: bash bootstrap/scripts/ci-apply.sh "${{ matrix.desktop }}" "$CI_AGENTS"
       - name: Verify recovery evidence
         if: always() && matrix.platform == 'linux'
         shell: bash
@@ -274,7 +284,7 @@ jobs:
           mkdir -p "$HOME/.local/bin"
           sh -c "$(curl -fsLS get.chezmoi.io)" -- -b "$HOME/.local/bin"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Run the minimal-server round trip
@@ -307,7 +317,7 @@ jobs:
       run:
         shell: pwsh
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       # Install chezmoi with WinGet, as the README does. The ARM64 image also lacks
@@ -366,7 +376,7 @@ jobs:
       # As in the Unix apply jobs, cache only the build output, and never in the weekly run.
       - name: Restore the Go tool build cache
         if: matrix.mode == 'apply' && github.event_name != 'schedule'
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/AppData/Local/go-build
           key: go-tools-${{ matrix.name }}-windows-${{ hashFiles('bootstrap/manifests/ecosystem/go-tools.txt', 'dot_config/mise/config.toml.tmpl') }}
@@ -374,6 +384,7 @@ jobs:
         id: roundtrip
         env:
           CI_RECOVERY_DRILL: ${{ matrix.name == 'apply' }}
+          CI_AGENTS: ${{ needs.changes.outputs.agents }}
         run: |
           if ('${{ matrix.mode }}' -eq 'unit') {
             $modules = @{ PSScriptAnalyzer = '1.25.0'; Pester = '6.3.0' }
@@ -382,7 +393,7 @@ jobs:
               Import-Module -Name $name -RequiredVersion $modules[$name]
             }
           }
-          ./bootstrap/windows/tests/ci-configuration.ps1 -Mode '${{ matrix.mode }}' -Agents:('${{ needs.changes.outputs.agents }}' -ceq 'true')
+          ./bootstrap/windows/tests/ci-configuration.ps1 -Mode '${{ matrix.mode }}' -Agents:($env:CI_AGENTS -ceq 'true')
       - name: Verify recovery evidence
         if: always() && matrix.name == 'apply'
         env:

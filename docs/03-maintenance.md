@@ -530,7 +530,10 @@ the pull request cannot merge.
   The runner sources the phases in `bootstrap/tests/smoke/` in order.
   Only `smoke-tests-linux` runs ShellCheck. The suite renders each Bash template
   for every platform arm, so one host lints all of them.
-  The Linux job also runs the pinned shfmt hook from `.pre-commit-config.yaml`.
+  The Linux job also runs the pinned shfmt, actionlint, and zizmor hooks from
+  `.pre-commit-config.yaml`. actionlint and zizmor check the workflow. zizmor
+  requires each action to be pinned to a full commit SHA. Dependabot updates
+  the SHA and its version comment together.
 - `apply-linux`, `apply-ubuntu-desktop`, `apply-arch`, and `apply-macos` run in
   parallel with the smoke jobs. Each runs `bootstrap/scripts/ci-apply.sh` on a
   clean runner. Each tries to restore the Go build cache and saves it after a

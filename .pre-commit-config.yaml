@@ -20,6 +20,12 @@ repos:
           bash -c 'bash bootstrap/tests/check-smoke-phase-registration.sh &&
           shellcheck -x -a bootstrap/scripts/run-smoke-tests.sh'
         pass_filenames: false
+  - repo: https://github.com/zizmorcore/zizmor-pre-commit
+    rev: v1.33.1
+    hooks:
+      - id: zizmor
+        # Without network access, the result depends only on the commit.
+        args: [--no-progress, --offline]
   - repo: local
     hooks:
       - id: shfmt
@@ -30,3 +36,10 @@ repos:
         # Pass tracked files to shfmt so .editorconfig selects the shell sources.
         types: [file]
         args: [--apply-ignore, --diff, --]
+      # actionlint also runs ShellCheck on `run` scripts when it is on PATH.
+      - id: actionlint
+        name: actionlint
+        entry: actionlint
+        language: python
+        additional_dependencies: [actionlint-py==1.7.12.25]
+        files: ^\.github/workflows/[^/]+\.ya?ml$

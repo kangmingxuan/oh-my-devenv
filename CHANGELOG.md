@@ -16,6 +16,8 @@ versioning and release policy lives in
   run.
 - CI runs the PowerShell lint and Pester tests in `unit-tests-windows`, in
   parallel with the fixture round trip in `smoke-tests-windows`.
+- Check the GitHub Actions workflow with actionlint and zizmor in pre-commit
+  and Linux CI. Pin each action to a commit SHA.
 
 ## [0.20.0] - 2026-12-22
 
