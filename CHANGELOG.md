@@ -7,6 +7,12 @@ versioning and release policy lives in
 
 ## [Unreleased]
 
+### Changed
+
+- CI runs the macOS smoke suite in `apply-macos` and removes the
+  `smoke-tests-macos` job. Each run needs one hosted macOS runner instead of
+  two.
+
 ## [0.20.0] - 2026-12-22
 
 ### Added
