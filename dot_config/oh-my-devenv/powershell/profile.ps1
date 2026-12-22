@@ -52,36 +52,45 @@ if ($ohMyDevenvMiseActivation) {
 Remove-Variable -Name ohMyDevenvMiseActivation
 
 $env:OH_MY_DEVENV_POSH_CONFIG = $null
-$ohMyDevenvPoshActivation = & {
-    Set-StrictMode -Version Latest
-    $ErrorActionPreference = 'Stop'
+$ohMyDevenvPreviousErrorAction = $ErrorActionPreference
+try {
+    $ohMyDevenvPoshActivation = & {
+        Set-StrictMode -Version Latest
+        $ErrorActionPreference = 'Stop'
 
-    # Script hosts with redirected streams do not need a prompt.
-    if (-not $ohMyDevenvInteractive) { return }
+        # Script hosts with redirected streams do not need a prompt.
+        if (-not $ohMyDevenvInteractive) { return }
 
-    . (Join-Path $PSScriptRoot 'environment.ps1')
-    $posh = Get-PathApplication -Name oh-my-posh -Optional
-    if ($posh) {
-        $theme = Join-Path $PSScriptRoot 'robbyrussell.omp.json'
-        if (-not (Test-Path -LiteralPath $theme -PathType Leaf)) {
-            throw "Oh My Posh theme '$theme' is missing. Run chezmoi apply."
+        . (Join-Path $PSScriptRoot 'environment.ps1')
+        $posh = Get-PathApplication -Name oh-my-posh -Optional
+        if ($posh) {
+            . (Join-Path $PSScriptRoot 'init-cache.ps1')
+            $theme = Join-Path $PSScriptRoot 'robbyrussell.omp.json'
+            if (-not (Test-Path -LiteralPath $theme -PathType Leaf)) {
+                throw "Oh My Posh theme '$theme' is missing. Run chezmoi apply."
+            }
+            $activation = Get-NativeToolInitScript -Executable $posh.Source -Arguments @('init', 'pwsh', '--config', $theme)
+            if ([string]::IsNullOrWhiteSpace($activation)) { throw 'Oh My Posh returned an empty init script.' }
+            $activation
         }
-        $PSNativeCommandUseErrorActionPreference = $false
-        $activation = & $posh.Source init pwsh --config $theme
-        if ($LASTEXITCODE -ne 0) { throw "Oh My Posh init pwsh exited with code $LASTEXITCODE." }
-        $activation -join "`n"
     }
-}
-if ($ohMyDevenvPoshActivation) {
-    $ohMyDevenvPreviousPrompt = $Function:prompt
-    Invoke-Expression -Command $ohMyDevenvPoshActivation
-    # Capture the init script's resolved config before the local overlay can replace the prompt.
-    if ($env:POSH_SESSION_ID -and $Function:prompt -ne $ohMyDevenvPreviousPrompt) {
+    if ($ohMyDevenvPoshActivation) {
+        $ohMyDevenvPreviousPrompt = $Function:prompt
+        $ErrorActionPreference = 'Stop'
+        Invoke-Expression -Command $ohMyDevenvPoshActivation
+        if (-not $env:POSH_SESSION_ID -or -not $env:POSH_CONFIG -or $Function:prompt -eq $ohMyDevenvPreviousPrompt) {
+            throw 'Oh My Posh did not set the session, theme, or prompt.'
+        }
+        # Capture the init script's resolved config before the local overlay can replace the prompt.
         $env:OH_MY_DEVENV_POSH_CONFIG = $env:POSH_CONFIG
     }
-    Remove-Variable -Name ohMyDevenvPreviousPrompt
+} catch {
+    $env:OH_MY_DEVENV_POSH_CONFIG = $null
+    Write-Warning "Skipped Oh My Posh initialization. $($_.Exception.Message)"
+} finally {
+    $ErrorActionPreference = $ohMyDevenvPreviousErrorAction
+    Remove-Variable -Name ohMyDevenvPoshActivation, ohMyDevenvPreviousPrompt, ohMyDevenvPreviousErrorAction -ErrorAction Ignore
 }
-Remove-Variable -Name ohMyDevenvPoshActivation
 
 if (Get-Module -Name PSReadLine) {
     & {

@@ -25,6 +25,13 @@ versioning and release policy lives in
 - Pull requests that change only allowlisted prose run documentation checks
   without the Unix and Windows smoke and apply jobs.
 
+### Fixed
+
+- On Windows, the PowerShell profile reports the system error when a native
+  initialization tool fails to start. If Oh My Posh initialization fails, the
+  profile warns and continues. The profile check reports that the managed
+  theme did not load and includes the startup warning.
+
 ## [0.20.0] - 2026-12-22
 
 ### Added

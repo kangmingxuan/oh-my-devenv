@@ -721,6 +721,91 @@ Describe 'Go binary directory' {
 }
 
 Describe 'Fresh profile probe' {
+    Context 'Oh My Posh startup failures' -Skip:(-not $IsWindows) {
+        BeforeAll {
+            $source = Join-Path $PSScriptRoot '../../../dot_config/oh-my-devenv/powershell'
+            $destination = Join-Path $TestDrive 'broken prompt'
+            $directory = [IO.Directory]::CreateDirectory((Join-Path $destination '.config/oh-my-devenv/powershell')).FullName
+            foreach ($file in @('profile.ps1', 'environment.ps1', 'init-cache.ps1', 'completions.ps1', 'overlay-audit.ps1', (Get-ManagedPoshThemeName))) {
+                [IO.File]::Copy((Join-Path $source $file), (Join-Path $directory $file))
+            }
+            $body = Join-Path $directory 'profile.ps1'
+            $localData = Join-Path $destination 'local data'
+            $broken = Join-Path $directory 'oh-my-posh.exe'
+            [IO.File]::WriteAllBytes($broken, [byte[]]::new(0))
+            [IO.File]::WriteAllText((Join-Path $directory 'stack-go.txt'), 'false')
+            [IO.File]::AppendAllText((Join-Path $directory 'environment.ps1'), @'
+
+function Get-PathApplication {
+    param([string]$Name, [switch]$Optional)
+    switch ($Name) {
+        'oh-my-posh' { @{ Source = Join-Path $PSScriptRoot ($env:PROFILE_FIXTURE_POSH_TOOL ?? 'oh-my-posh.exe') } }
+        'zoxide' { @{ Source = Join-Path $PSScriptRoot 'zoxide.ps1' } }
+    }
+}
+'@)
+            [IO.File]::WriteAllText((Join-Path $directory 'oh-my-posh.ps1'), @'
+$global:LASTEXITCODE = 0
+'Write-Error "fixture activation failed"'
+'function prompt { "partial prompt" }'
+'$env:POSH_SESSION_ID = "fixture"'
+"`$env:POSH_CONFIG = '$($args[-1])'"
+'@)
+            [IO.File]::WriteAllText((Join-Path $directory 'profile.local.ps1'), '$env:PATH = "fixture-overlay-bin"')
+            [IO.File]::WriteAllText((Join-Path $directory 'zoxide.ps1'), @'
+$global:LASTEXITCODE = 0
+'function Test-FixtureZoxide { $true }'
+'@)
+        }
+
+        It 'warns and finishes the overlay, PATH restoration, and zoxide after <Tool> fails' -ForEach @(
+            @{ Tool = 'oh-my-posh.exe' }
+            @{ Tool = 'oh-my-posh.ps1' }
+        ) {
+            $command = {
+                Set-StrictMode -Version Latest
+                $ErrorActionPreference = 'Continue'
+                . $env:FIXTURE_PROFILE
+                @{
+                    Config = $env:OH_MY_DEVENV_POSH_CONFIG
+                    Loaded = $env:OH_MY_DEVENV_PROFILE_LOADED
+                    Completions = $env:OH_MY_DEVENV_COMPLETIONS_LOADED
+                    Path = $env:PATH
+                    Zoxide = Test-FixtureZoxide
+                    ErrorAction = $ErrorActionPreference.ToString()
+                } | ConvertTo-Json -Compress
+            }
+            $result = Invoke-NativeCommand -Executable (Join-Path $PSHOME 'pwsh.exe') -Arguments @('-NoProfile', '-Command', $command.ToString()) -Environment @{
+                FIXTURE_PROFILE = $body
+                PROFILE_FIXTURE_POSH_TOOL = $Tool
+                OH_MY_DEVENV_PROBE_PROMPT = '1'
+                OH_MY_DEVENV_PROBE_COMPLETION_LOCAL_DATA = $localData
+                OH_MY_DEVENV_POSH_CONFIG = 'inherited-theme'
+                OH_MY_DEVENV_PROFILE_LOADED = $null
+                OH_MY_DEVENV_COMPLETIONS_LOADED = $null
+            }
+            $result.Stderr | Should -BeNullOrEmpty
+            $reason = if ($Tool -eq 'oh-my-posh.exe') { "Could not start '$broken': " } else { 'fixture activation failed' }
+            $result.Stdout | Should -Match ([regex]::Escape("WARNING: Skipped Oh My Posh initialization. $reason"))
+            $result.Stdout | Should -Not -Match 'StandardOutputEncoding'
+            $state = ConvertFrom-Json -InputObject ($result.Stdout.TrimEnd() -split '\r?\n')[-1]
+            $state.Config | Should -BeNullOrEmpty
+            $state.Loaded | Should -BeExactly '1'
+            $state.Completions | Should -BeExactly '1'
+            $state.Path | Should -BeExactly ((@(Get-ManagedProfilePathEntry) + 'fixture-overlay-bin') -join ';')
+            $state.Zoxide | Should -BeTrue
+            $state.ErrorAction | Should -BeExactly 'Continue'
+        }
+
+        It 'reports the probe exit code, missing theme, and native launch warning to the checker' {
+            $failure = try { Confirm-ManagedProfile -ProfilePath $body -Destination $destination -CompletionLocalData $localData } catch { $_ }
+            $failure.Exception.InnerException.Data['NativeExitCode'] | Should -Be 1
+            $failure.Exception.Message | Should -Match 'Oh My Posh did not load the managed theme'
+            $failure.Exception.Message | Should -Match ([regex]::Escape("WARNING: Skipped Oh My Posh initialization. Could not start '$broken': ") + '\S')
+            $failure.Exception.Message | Should -Not -Match 'StandardOutputEncoding'
+        }
+    }
+
     It 'checks secrets startup with test load <Load>, probe <Probe>, and broad write grant <Unsafe>' -ForEach @(
         @{ Load = '1'; Probe = $null; Unsafe = $false; Expected = 'loaded' }
         @{ Load = '1'; Probe = '1'; Unsafe = $false; Expected = 'skipped' }
@@ -1365,6 +1450,41 @@ Describe 'PowerShell init cache' -Skip:(-not $IsWindows) {
         (Read-InitCacheEntry $target).Key | Should -Not -Be $first
         $null = Get-ToolInitScript @options
         [IO.File]::ReadAllLines((Join-Path $aliasDirectory 'calls')).Count | Should -Be 2
+    }
+
+    It 'preserves the Windows launch error and console encoding for an invalid executable' {
+        $broken = Join-Path $bin 'bad.exe'
+        [IO.File]::WriteAllBytes($broken, [byte[]]::new(0))
+        $encoding = [Console]::OutputEncoding.CodePage
+        $failure = try { Get-NativeToolInitScript -Executable $broken } catch { $_ }
+        $failure.Exception.InnerException | Should -BeOfType ([ComponentModel.Win32Exception])
+        $failure.Exception.Message | Should -BeExactly "Could not start '$broken': $($failure.Exception.InnerException.Message)"
+        $failure.Exception.Message | Should -Not -Match 'StandardOutputEncoding'
+        [Console]::OutputEncoding.CodePage | Should -Be $encoding
+    }
+
+    It 'decodes executable output as UTF-8 and preserves LF, the working directory, and exit status' {
+        $pwsh = Join-Path $PSHOME 'pwsh.exe'
+        $encoding = [Console]::OutputEncoding
+        Push-Location -LiteralPath $bin
+        try {
+            [Console]::OutputEncoding = [Text.Encoding]::ASCII
+            $command = '[Console]::OutputEncoding = [Text.Encoding]::UTF8; [Console]::Write("café`r`n$([Environment]::CurrentDirectory)`r`n`r`n")'
+            $global:LASTEXITCODE = 7
+            Get-NativeToolInitScript $pwsh @('-NoProfile', '-Command', $command) | Should -BeExactly "café`n$bin`n"
+            $LASTEXITCODE | Should -Be 0
+            [Console]::OutputEncoding.CodePage | Should -Be ([Text.Encoding]::ASCII.CodePage)
+
+            $command = '[Console]::OutputEncoding = [Text.Encoding]::UTF8; [Console]::Error.WriteLine("  café  "); exit 23'
+            $arguments = @('-NoProfile', '-Command', $command)
+            $failure = try { Get-NativeToolInitScript $pwsh $arguments } catch { $_ }
+            $failure.Exception.Message | Should -BeExactly "pwsh $arguments exited with code 23.`ncafé"
+            $LASTEXITCODE | Should -Be 23
+            [Console]::OutputEncoding.CodePage | Should -Be ([Text.Encoding]::ASCII.CodePage)
+        } finally {
+            Pop-Location
+            [Console]::OutputEncoding = $encoding
+        }
     }
 
     It 'decodes native UTF-8 output and restores the host encoding after success or failure' {
