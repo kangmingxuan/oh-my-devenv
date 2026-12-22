@@ -559,8 +559,8 @@ the pull request cannot merge.
   C++ runtime, and registers Windows Terminal again for the runner user.
 - All Windows jobs install chezmoi with WinGet, as the README does, and check
   that the resolved chezmoi matches the runner architecture.
-- All Windows jobs log the effective PowerShell execution policy, rendered home
-  paths, and the Git include origin.
+- All Windows jobs log the effective PowerShell execution policy and rendered
+  home paths. The smoke and apply jobs also log the Git include origin.
 
 `ci-apply.sh` runs the following round trip on macOS and Linux.
 

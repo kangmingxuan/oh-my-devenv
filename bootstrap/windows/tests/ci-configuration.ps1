@@ -1405,8 +1405,10 @@ function prompt {{ 'overlay prompt> ' }}
             throw 'PSScriptAnalyzer found problems.'
         }
         Push-Location $fixture
-        try { Invoke-Pester -Path $PSScriptRoot -Output Detailed -CI }
+        try { $pester = Invoke-Pester -Path $PSScriptRoot -Output Detailed -CI -PassThru }
         finally { Pop-Location }
+        # Pester reports success when the test files register no tests.
+        if (-not $pester -or $pester.PassedCount -eq 0) { throw 'Pester ran no passing test.' }
         return
     }
 
