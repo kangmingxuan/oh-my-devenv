@@ -527,11 +527,11 @@ the pull request cannot merge.
   Smoke tests use fixture installers regardless of the event.
 - `secret-scan` runs `gitleaks` over the repository tree in every scope to catch
   committed secrets.
-- `smoke-tests-linux` and `smoke-tests-arch` run `run-smoke-tests.sh` on
-  `ubuntu-latest` and in an `archlinux:base` container. `apply-macos` runs the
-  same suite with the system `/bin/bash` (Bash 3.2) before its round trip, so
-  each CI run needs only one hosted macOS runner. The round trip still runs when
-  the suite fails, and either failure fails the job. The suite
+- `smoke-tests-linux`, `smoke-tests-macos`, and `smoke-tests-arch` run
+  `run-smoke-tests.sh` on `ubuntu-latest`, on a hosted Intel Mac with the system
+  `/bin/bash` (Bash 3.2), and in an `archlinux:base` container. The suite does
+  not depend on the Mac architecture, and hosted Apple Silicon runners are
+  scarce, so only `apply-macos` uses one. The suite
   renders and syntax-checks the baseline, validates contracts and deployment
   boundaries, and exercises selected behavior with stubs and temporary roots.
   The runner sources the phases in `bootstrap/tests/smoke/` in order, including

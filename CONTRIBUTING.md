@@ -99,7 +99,7 @@ The Linux smoke job runs the same hook.
 All repository Bash code, including rendered `.chezmoiscripts/` hooks, Linux-only
 scripts, and managed Bash dotfiles, must be compatible with Bash 3.2, the macOS
 `/bin/bash`. Do not use Bash 4+ features; under `set -u`, expand potentially
-empty arrays with `${arr[@]+"${arr[@]}"}`. The smoke step in `apply-macos` puts a
+empty arrays with `${arr[@]+"${arr[@]}"}`. The `smoke-tests-macos` job puts a
 `bash` symlink to `/bin/bash` first on `PATH`, so the suite and every script it
 executes run on Bash 3.2. For code the suite does not execute, it runs `bash -n`
 and rejects Bash 4+ builtins and expansions such as `mapfile` and associative
