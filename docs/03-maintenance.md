@@ -514,15 +514,17 @@ the pull request cannot merge.
   - `none` skips documentation and platform jobs for changelog and design prose.
   - `docs` runs `docs-checks` for allowlisted prose. The job runs
     `bash bootstrap/scripts/run-smoke-tests.sh --docs` on `ubuntu-latest`.
-  - `full` runs the Unix and Windows smoke and apply jobs. It covers paths
-    outside the allowlist, including documents read by other tests. An empty
-    path list also selects `full`.
+  - `full` runs the Unix and Windows smoke and apply jobs, except that a pull
+    request skips `apply-macos`. It covers paths outside the allowlist,
+    including documents read by other tests. An empty path list also selects
+    `full`.
 
   A pull request that changes paths from several scopes uses the broadest
   scope. Pushes to `main`, weekly runs, and manual runs use `full`.
   `bootstrap/scripts/ci-needs-agents.sh` selects real agent installs for pull
   requests touching the integration, including hook 22, desktop manifests,
   and their apt, pacman, or Homebrew installers. Scheduled and manual runs enable agents.
+  On macOS, only those two run real agent installs.
   Other pull requests and pushes to `main` disable them for full apply.
   Smoke tests use fixture installers regardless of the event.
 - `secret-scan` runs `gitleaks` over the repository tree in every scope to catch
@@ -542,6 +544,12 @@ the pull request cannot merge.
   `.pre-commit-config.yaml`. actionlint and zizmor check the workflow. zizmor
   requires each action to be pinned to a full commit SHA. Dependabot updates
   the SHA and its version comment together.
+- `apply-macos` runs on `main`, weekly, and manual runs, but not on pull
+  requests. Hosted Apple Silicon runners are scarce, and GitHub cancels a job
+  that gets none. A defect that only this job finds therefore appears after the
+  merge. To run it before the merge, push the branch to this repository and run
+  `gh workflow run ci.yml --ref <branch>`. Do this for a change to macOS install
+  behavior. When the job on `main` is cancelled without a runner, rerun it.
 - `apply-linux`, `apply-ubuntu-desktop`, `apply-arch`, and `apply-macos` run in
   parallel with the smoke jobs. Each runs `bootstrap/scripts/ci-apply.sh` on a
   clean runner. Each tries to restore the Go build cache and saves it after a

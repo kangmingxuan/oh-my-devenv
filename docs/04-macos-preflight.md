@@ -1,13 +1,13 @@
 # macOS Preflight Checklist
 
-The `smoke-tests-macos` GitHub Actions job runs source-level checks on
-a hosted Intel Mac with the system `/bin/bash` (Bash 3.2). The `apply-macos` job
-runs a full apply with the desktop baseline and the Go, Node.js, and Python
-tools stacks enabled on `macos-latest`. It enables the agents stack on pull
-requests that touch the agent integration, on the weekly schedule, and on
-manual dispatch. It installs and checks the system and desktop Brewfiles,
-mise runtimes, Go/uv tools, Ghostty, and Maple Mono NF CN. It runs
-`bootstrap/scripts/check.sh` directly after the apply.
+The `smoke-tests-macos` GitHub Actions job runs source-level checks on a hosted
+Intel Mac with the system `/bin/bash` (Bash 3.2). The `apply-macos` job runs a
+full apply with the desktop baseline and the Go, Node.js, and Python tools
+stacks enabled on `macos-latest`. It does not run on pull requests. It enables
+the agents stack on the weekly schedule and on manual dispatch. To run it for a
+branch, use `gh workflow run ci.yml --ref <branch>`. It installs and checks the
+system and desktop Brewfiles, mise runtimes, Go/uv tools, Ghostty, and Maple
+Mono NF CN. It runs `bootstrap/scripts/check.sh` directly after the apply.
 
 Use this manual checklist only for a concrete concern that the hosted runner
 cannot cover. Examples include specific hardware, a different macOS or Xcode CLT
