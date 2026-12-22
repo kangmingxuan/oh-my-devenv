@@ -739,45 +739,66 @@ Describe 'Fresh profile probe' {
 function Get-PathApplication {
     param([string]$Name, [switch]$Optional)
     switch ($Name) {
-        'oh-my-posh' { @{ Source = Join-Path $PSScriptRoot ($env:PROFILE_FIXTURE_POSH_TOOL ?? 'oh-my-posh.exe') } }
-        'zoxide' { @{ Source = Join-Path $PSScriptRoot 'zoxide.ps1' } }
+        'oh-my-posh' {
+            $tool = if ($env:PROFILE_FIXTURE_POSH_FAILURE -eq 'launch') { 'oh-my-posh.exe' } else { 'oh-my-posh.ps1' }
+            @{ Source = Join-Path $PSScriptRoot $tool }
+        }
+        'zoxide' { if ($env:PROFILE_FIXTURE_NO_PROMPT -ne '1') { @{ Source = Join-Path $PSScriptRoot 'zoxide.ps1' } } }
     }
 }
 '@)
             [IO.File]::WriteAllText((Join-Path $directory 'oh-my-posh.ps1'), @'
 $global:LASTEXITCODE = 0
-'Write-Error "fixture activation failed"'
-'function prompt { "partial prompt" }'
+if ($env:PROFILE_FIXTURE_POSH_FAILURE -eq 'early') { 'Write-Error "fixture activation failed"' }
 '$env:POSH_SESSION_ID = "fixture"'
 "`$env:POSH_CONFIG = '$($args[-1])'"
+if ($env:PROFILE_FIXTURE_POSH_FAILURE -eq 'deleted') {
+    'Remove-Item -LiteralPath Function:\prompt'
+} else {
+    'function prompt { "partial prompt" }'
+    'throw "late fixture failure"'
+}
 '@)
             [IO.File]::WriteAllText((Join-Path $directory 'profile.local.ps1'), '$env:PATH = "fixture-overlay-bin"')
             [IO.File]::WriteAllText((Join-Path $directory 'zoxide.ps1'), @'
 $global:LASTEXITCODE = 0
-'function Test-FixtureZoxide { $true }'
+'$fixtureZoxidePrompt = $Function:prompt'
+'function prompt { "zoxide[$(& $fixtureZoxidePrompt)]" }'
 '@)
         }
 
-        It 'warns and finishes the overlay, PATH restoration, and zoxide after <Tool> fails' -ForEach @(
-            @{ Tool = 'oh-my-posh.exe' }
-            @{ Tool = 'oh-my-posh.ps1' }
+        It 'preserves prompt and session state and finishes the profile after <Failure> failure with prior prompt=<HadPrompt>' -ForEach @(
+            @{ Failure = 'launch'; HadPrompt = $true }
+            @{ Failure = 'early'; HadPrompt = $true }
+            @{ Failure = 'late'; HadPrompt = $true }
+            @{ Failure = 'late'; HadPrompt = $false }
+            @{ Failure = 'deleted'; HadPrompt = $true }
         ) {
             $command = {
                 Set-StrictMode -Version Latest
                 $ErrorActionPreference = 'Continue'
+                if ($env:PROFILE_FIXTURE_NO_PROMPT -eq '1') { Remove-Item -LiteralPath 'Function:\prompt' }
+                else { function prompt { 'prior' } }
                 . $env:FIXTURE_PROFILE
+                $hasPrompt = Test-Path -LiteralPath 'Function:\prompt'
                 @{
                     Config = $env:OH_MY_DEVENV_POSH_CONFIG
                     Loaded = $env:OH_MY_DEVENV_PROFILE_LOADED
                     Completions = $env:OH_MY_DEVENV_COMPLETIONS_LOADED
                     Path = $env:PATH
-                    Zoxide = Test-FixtureZoxide
+                    HasPrompt = $hasPrompt
+                    Prompt = if ($hasPrompt) { prompt }
+                    Session = $env:POSH_SESSION_ID
+                    Theme = $env:POSH_CONFIG
                     ErrorAction = $ErrorActionPreference.ToString()
                 } | ConvertTo-Json -Compress
             }
             $result = Invoke-NativeCommand -Executable (Join-Path $PSHOME 'pwsh.exe') -Arguments @('-NoProfile', '-Command', $command.ToString()) -Environment @{
                 FIXTURE_PROFILE = $body
-                PROFILE_FIXTURE_POSH_TOOL = $Tool
+                PROFILE_FIXTURE_POSH_FAILURE = $Failure
+                PROFILE_FIXTURE_NO_PROMPT = if (-not $HadPrompt) { '1' }
+                POSH_SESSION_ID = if ($HadPrompt) { 'previous-session' }
+                POSH_CONFIG = if ($HadPrompt) { 'previous-theme' }
                 OH_MY_DEVENV_PROBE_PROMPT = '1'
                 OH_MY_DEVENV_PROBE_COMPLETION_LOCAL_DATA = $localData
                 OH_MY_DEVENV_POSH_CONFIG = 'inherited-theme'
@@ -785,23 +806,47 @@ $global:LASTEXITCODE = 0
                 OH_MY_DEVENV_COMPLETIONS_LOADED = $null
             }
             $result.Stderr | Should -BeNullOrEmpty
-            $reason = if ($Tool -eq 'oh-my-posh.exe') { "Could not start '$broken': " } else { 'fixture activation failed' }
+            $reason = switch ($Failure) {
+                'launch' { "Could not start '$broken': " }
+                'early' { 'fixture activation failed' }
+                'late' { 'late fixture failure' }
+                'deleted' { 'Oh My Posh did not set the session, theme, or prompt.' }
+            }
             $result.Stdout | Should -Match ([regex]::Escape("WARNING: Skipped Oh My Posh initialization. $reason"))
             $result.Stdout | Should -Not -Match 'StandardOutputEncoding'
             $state = ConvertFrom-Json -InputObject ($result.Stdout.TrimEnd() -split '\r?\n')[-1]
-            $state.Config | Should -BeNullOrEmpty
+            $state.Config | Should -Be $null
             $state.Loaded | Should -BeExactly '1'
             $state.Completions | Should -BeExactly '1'
             $state.Path | Should -BeExactly ((@(Get-ManagedProfilePathEntry) + 'fixture-overlay-bin') -join ';')
-            $state.Zoxide | Should -BeTrue
+            $state.HasPrompt | Should -Be $HadPrompt
+            if ($HadPrompt) {
+                $state.Prompt | Should -BeExactly 'zoxide[prior]'
+                $state.Session | Should -BeExactly 'previous-session'
+                $state.Theme | Should -BeExactly 'previous-theme'
+            } else {
+                $state.Session | Should -Be $null
+                $state.Theme | Should -Be $null
+            }
             $state.ErrorAction | Should -BeExactly 'Continue'
         }
 
-        It 'reports the probe exit code, missing theme, and native launch warning to the checker' {
-            $failure = try { Confirm-ManagedProfile -ProfilePath $body -Destination $destination -CompletionLocalData $localData } catch { $_ }
+        It 'reports the probe exit code, missing theme, and <Mode> warning to the checker' -ForEach @(
+            @{ Mode = 'launch' }
+            @{ Mode = 'deleted' }
+        ) {
+            $previousMode = $env:PROFILE_FIXTURE_POSH_FAILURE
+            $failure = try {
+                $env:PROFILE_FIXTURE_POSH_FAILURE = $Mode
+                Confirm-ManagedProfile -ProfilePath $body -Destination $destination -CompletionLocalData $localData
+            } catch {
+                $_
+            } finally { $env:PROFILE_FIXTURE_POSH_FAILURE = $previousMode }
             $failure.Exception.InnerException.Data['NativeExitCode'] | Should -Be 1
             $failure.Exception.Message | Should -Match 'Oh My Posh did not load the managed theme'
-            $failure.Exception.Message | Should -Match ([regex]::Escape("WARNING: Skipped Oh My Posh initialization. Could not start '$broken': ") + '\S')
+            $reason = if ($Mode -eq 'launch') { [regex]::Escape("Could not start '$broken': ") + '\S' }
+            else { [regex]::Escape('Oh My Posh did not set the session, theme, or prompt.') }
+            $failure.Exception.Message | Should -Match ([regex]::Escape('WARNING: Skipped Oh My Posh initialization. ') + $reason)
             $failure.Exception.Message | Should -Not -Match 'StandardOutputEncoding'
         }
     }
@@ -1466,12 +1511,21 @@ Describe 'PowerShell init cache' -Skip:(-not $IsWindows) {
     It 'decodes executable output as UTF-8 and preserves LF, the working directory, and exit status' {
         $pwsh = Join-Path $PSHOME 'pwsh.exe'
         $encoding = [Console]::OutputEncoding
+        $hadLastExitCode = $null -ne (Get-Variable -Name LASTEXITCODE -Scope Global -ErrorAction Ignore)
+        $previousLastExitCode = if ($hadLastExitCode) { $global:LASTEXITCODE }
         Push-Location -LiteralPath $bin
         try {
             [Console]::OutputEncoding = [Text.Encoding]::ASCII
-            $command = '[Console]::OutputEncoding = [Text.Encoding]::UTF8; [Console]::Write("café`r`n$([Environment]::CurrentDirectory)`r`n`r`n")'
+            $command = {
+                [Console]::OutputEncoding = [Text.Encoding]::UTF8
+                [Console]::Error.WriteLine('  avertissement é  ')
+                [Console]::Write("café`r`n$([Environment]::CurrentDirectory)`r`n`r`n")
+            }
             $global:LASTEXITCODE = 7
-            Get-NativeToolInitScript $pwsh @('-NoProfile', '-Command', $command) | Should -BeExactly "café`n$bin`n"
+            $body = Get-NativeToolInitScript $pwsh @('-NoProfile', '-Command', $command.ToString()) -WarningVariable warnings
+            $body | Should -BeExactly "café`n$bin`n"
+            $warnings.Count | Should -Be 1
+            $warnings[0].Message | Should -BeExactly 'avertissement é'
             $LASTEXITCODE | Should -Be 0
             [Console]::OutputEncoding.CodePage | Should -Be ([Text.Encoding]::ASCII.CodePage)
 
@@ -1482,6 +1536,8 @@ Describe 'PowerShell init cache' -Skip:(-not $IsWindows) {
             $LASTEXITCODE | Should -Be 23
             [Console]::OutputEncoding.CodePage | Should -Be ([Text.Encoding]::ASCII.CodePage)
         } finally {
+            if ($hadLastExitCode) { $global:LASTEXITCODE = $previousLastExitCode }
+            else { Remove-Variable -Name LASTEXITCODE -Scope Global -ErrorAction Ignore }
             Pop-Location
             [Console]::OutputEncoding = $encoding
         }

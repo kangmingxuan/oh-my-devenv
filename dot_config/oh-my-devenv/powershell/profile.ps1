@@ -53,6 +53,7 @@ Remove-Variable -Name ohMyDevenvMiseActivation
 
 $env:OH_MY_DEVENV_POSH_CONFIG = $null
 $ohMyDevenvPreviousErrorAction = $ErrorActionPreference
+$ohMyDevenvActivatingPosh = $false
 try {
     $ohMyDevenvPoshActivation = & {
         Set-StrictMode -Version Latest
@@ -75,21 +76,35 @@ try {
         }
     }
     if ($ohMyDevenvPoshActivation) {
-        $ohMyDevenvPreviousPrompt = $Function:prompt
+        $ohMyDevenvHadPrompt = Test-Path -LiteralPath 'Function:\prompt'
+        $ohMyDevenvPreviousPrompt = if ($ohMyDevenvHadPrompt) { $Function:prompt } else { $null }
+        $ohMyDevenvPreviousPoshSessionId = $env:POSH_SESSION_ID
+        $ohMyDevenvPreviousPoshConfig = $env:POSH_CONFIG
         $ErrorActionPreference = 'Stop'
+        $ohMyDevenvActivatingPosh = $true
         Invoke-Expression -Command $ohMyDevenvPoshActivation
-        if (-not $env:POSH_SESSION_ID -or -not $env:POSH_CONFIG -or $Function:prompt -eq $ohMyDevenvPreviousPrompt) {
+        $ohMyDevenvCurrentPrompt = if (Test-Path -LiteralPath 'Function:\prompt') { $Function:prompt } else { $null }
+        if (-not $env:POSH_SESSION_ID -or -not $env:POSH_CONFIG -or
+            $null -eq $ohMyDevenvCurrentPrompt -or $ohMyDevenvCurrentPrompt -eq $ohMyDevenvPreviousPrompt) {
             throw 'Oh My Posh did not set the session, theme, or prompt.'
         }
         # Capture the init script's resolved config before the local overlay can replace the prompt.
         $env:OH_MY_DEVENV_POSH_CONFIG = $env:POSH_CONFIG
     }
 } catch {
+    if ($ohMyDevenvActivatingPosh) {
+        if ($ohMyDevenvHadPrompt) { $Function:prompt = $ohMyDevenvPreviousPrompt }
+        elseif (Test-Path -LiteralPath 'Function:\prompt') { Remove-Item -LiteralPath 'Function:\prompt' -ErrorAction Ignore }
+        $env:POSH_SESSION_ID = $ohMyDevenvPreviousPoshSessionId
+        $env:POSH_CONFIG = $ohMyDevenvPreviousPoshConfig
+    }
     $env:OH_MY_DEVENV_POSH_CONFIG = $null
     Write-Warning "Skipped Oh My Posh initialization. $($_.Exception.Message)"
 } finally {
     $ErrorActionPreference = $ohMyDevenvPreviousErrorAction
-    Remove-Variable -Name ohMyDevenvPoshActivation, ohMyDevenvPreviousPrompt, ohMyDevenvPreviousErrorAction -ErrorAction Ignore
+    Remove-Variable -Name ohMyDevenvActivatingPosh, ohMyDevenvPoshActivation, ohMyDevenvHadPrompt,
+        ohMyDevenvPreviousPrompt, ohMyDevenvCurrentPrompt, ohMyDevenvPreviousPoshSessionId,
+        ohMyDevenvPreviousPoshConfig, ohMyDevenvPreviousErrorAction -ErrorAction Ignore
 }
 
 if (Get-Module -Name PSReadLine) {

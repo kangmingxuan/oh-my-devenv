@@ -29,7 +29,8 @@ versioning and release policy lives in
 
 - On Windows, the PowerShell profile reports the system error when a native
   initialization tool fails to start. If Oh My Posh initialization fails, the
-  profile warns and continues. The profile check reports that the managed
+  profile restores the previous prompt and Oh My Posh session and theme settings,
+  warns, and continues. The profile check reports that the managed
   theme did not load and includes the startup warning.
 
 ## [0.20.0] - 2026-12-22

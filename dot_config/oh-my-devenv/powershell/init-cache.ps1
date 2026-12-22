@@ -135,6 +135,7 @@ function Get-MiseInitContext {
 }
 
 function Get-NativeToolInitScript {
+    [CmdletBinding()]
     param([string]$Executable, [string[]]$Arguments = @())
 
     if ($IsWindows -and [IO.Path]::GetExtension($Executable) -ieq '.exe') {
@@ -169,6 +170,7 @@ function Get-NativeToolInitScript {
             if ($stderr) { $message += "`n$stderr" }
             throw $message
         }
+        if ($stderr) { Write-Warning $stderr }
         return ($stdout -creplace '\r?\n\z', '').ReplaceLineEndings("`n")
     }
 
