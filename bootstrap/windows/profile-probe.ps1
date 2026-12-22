@@ -27,7 +27,7 @@ foreach ($entry in Get-ManagedProfilePathEntry -Go:$Go) {
 }
 if (-not $env:OH_MY_DEVENV_POSH_CONFIG -or
     (ConvertTo-PathKey -Path $env:OH_MY_DEVENV_POSH_CONFIG) -cne (ConvertTo-PathKey -Path $ExpectedPoshConfig)) {
-    throw "Oh My Posh did not load the managed theme.`nExpected '$ExpectedPoshConfig'. Check that oh-my-posh is on PATH and run chezmoi apply."
+    throw "Oh My Posh did not load the managed theme.`nExpected '$ExpectedPoshConfig'. Check that oh-my-posh runs from PATH. Repair or reinstall it if needed, then run chezmoi apply."
 }
 if ($env:OH_MY_DEVENV_PROBE_COMMANDS) {
     $commands = ConvertFrom-Json -InputObject $env:OH_MY_DEVENV_PROBE_COMMANDS -AsHashtable

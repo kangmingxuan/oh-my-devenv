@@ -135,7 +135,44 @@ function Get-MiseInitContext {
 }
 
 function Get-NativeToolInitScript {
-    param([string]$Executable, [string[]]$Arguments)
+    [CmdletBinding()]
+    param([string]$Executable, [string[]]$Arguments = @())
+
+    if ($IsWindows -and [IO.Path]::GetExtension($Executable) -ieq '.exe') {
+        # Start directly so a shell-execute retry cannot mask the Windows launch error.
+        $start = [Diagnostics.ProcessStartInfo]::new($Executable)
+        $start.UseShellExecute = $false
+        $start.RedirectStandardOutput = $true
+        $start.RedirectStandardError = $true
+        $start.StandardOutputEncoding = [Text.UTF8Encoding]::new($false)
+        $start.StandardErrorEncoding = $start.StandardOutputEncoding
+        $cwd = $ExecutionContext.SessionState.Path.CurrentFileSystemLocation.ProviderPath
+        if ($cwd -and [IO.Directory]::Exists($cwd)) { $start.WorkingDirectory = $cwd }
+        foreach ($argument in $Arguments) { $start.ArgumentList.Add($argument) }
+
+        try { $process = [Diagnostics.Process]::Start($start) }
+        catch [Management.Automation.MethodInvocationException] {
+            $cause = $_.Exception.InnerException
+            throw [InvalidOperationException]::new("Could not start '$Executable': $($cause.Message)", $cause)
+        }
+        try {
+            $stdoutRead = $process.StandardOutput.ReadToEndAsync()
+            $stderrRead = $process.StandardError.ReadToEndAsync()
+            $process.WaitForExit()
+            $exitCode = $process.ExitCode
+            $global:LASTEXITCODE = $exitCode
+            $stdout = $stdoutRead.GetAwaiter().GetResult()
+            $stderr = $stderrRead.GetAwaiter().GetResult().Trim()
+        } finally { $process.Dispose() }
+
+        if ($exitCode -ne 0) {
+            $message = "$([IO.Path]::GetFileNameWithoutExtension($Executable)) $Arguments exited with code $exitCode."
+            if ($stderr) { $message += "`n$stderr" }
+            throw $message
+        }
+        if ($stderr) { Write-Warning $stderr }
+        return ($stdout -creplace '\r?\n\z', '').ReplaceLineEndings("`n")
+    }
 
     $PSNativeCommandUseErrorActionPreference = $false
     $encoding = [Console]::OutputEncoding
