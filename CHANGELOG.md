@@ -9,9 +9,9 @@ versioning and release policy lives in
 
 ### Changed
 
-- CI runs the macOS smoke suite in `apply-macos` and removes the
-  `smoke-tests-macos` job. Each run needs one hosted macOS runner instead of
-  two.
+- CI runs `smoke-tests-macos` on a hosted Intel runner.
+- CI runs `apply-macos` on `main`, weekly, and manual runs, but not on pull
+  requests. Pull requests no longer wait for a hosted Apple Silicon runner.
 - CI reuses the Go build cache in the Windows apply jobs, except in the weekly
   run.
 - CI runs the PowerShell lint and Pester tests in `unit-tests-windows`, in

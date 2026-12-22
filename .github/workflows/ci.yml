@@ -85,15 +85,15 @@ jobs:
       - run: bash bootstrap/scripts/run-smoke-tests.sh --docs
 
   # Source-level checks: render templates, validate contracts, and exercise
-  # selected behavior with stubs and temporary roots. The macOS suite runs in
-  # apply-macos.
+  # selected behavior with stubs and temporary roots.
   smoke:
     name: smoke-tests-${{ matrix.platform }}
     needs: changes
     if: needs.changes.outputs.scope == 'full'
     runs-on: ${{ matrix.runner }}
     container: ${{ matrix.container }}
-    timeout-minutes: 15
+    # The suite takes 9 to 11 minutes on the Intel runner.
+    timeout-minutes: ${{ matrix.platform == 'macos' && 20 || 15 }}
     env:
       SMOKE_SHELLCHECK: ${{ matrix.shellcheck }}
     strategy:
@@ -111,6 +111,20 @@ jobs:
               mkdir -p "$HOME/.local/bin"
               sh -c "$(curl -fsLS get.chezmoi.io)" -- -b "$HOME/.local/bin"
               echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          - platform: macos
+            # Apple Silicon runners are scarce, and GitHub cancels a job that gets
+            # none. This suite does not depend on the architecture.
+            runner: macos-26-intel
+            shellcheck: false
+            # Every `bash` the suite starts resolves to macOS /bin/bash, the
+            # oldest Bash the baseline supports.
+            setup: |
+              mkdir -p "$HOME/.local/bin"
+              sh -c "$(curl -fsLS get.chezmoi.io)" -- -b "$HOME/.local/bin"
+              echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+              mkdir -p "$RUNNER_TEMP/system-bash"
+              ln -s /bin/bash "$RUNNER_TEMP/system-bash/bash"
+              echo "$RUNNER_TEMP/system-bash" >> "$GITHUB_PATH"
           - platform: arch
             runner: ubuntu-latest
             container: archlinux:base
@@ -170,6 +184,9 @@ jobs:
             "$pre_commit" run "$hook" --all-files | tee "$probe/output"
             grep -q 'Passed$' "$probe/output"
           done
+      - name: Verify the system Bash
+        if: matrix.platform == 'macos'
+        run: bash -c '[[ "$BASH" -ef /bin/bash && "${BASH_VERSINFO[0]}.${BASH_VERSINFO[1]}" == 3.2 ]]'
       - name: Run smoke tests
         run: bash bootstrap/scripts/run-smoke-tests.sh
 
@@ -180,8 +197,7 @@ jobs:
     if: needs.changes.outputs.scope == 'full'
     runs-on: ${{ matrix.runner }}
     container: ${{ matrix.container }}
-    # macOS adds the 15-minute limit of its smoke step.
-    timeout-minutes: ${{ matrix.platform == 'macos' && 60 || 45 }}
+    timeout-minutes: 45
     env:
       CI_AGENTS: ${{ needs.changes.outputs.agents }}
     strategy:
@@ -192,7 +208,6 @@ jobs:
           - platform: linux
             runner: ubuntu-latest
             desktop: false
-            go-build-cache: ~/.cache/go-build
             setup: |
               mkdir -p "$HOME/.local/bin"
               sh -c "$(curl -fsLS get.chezmoi.io)" -- -b "$HOME/.local/bin"
@@ -201,7 +216,6 @@ jobs:
             runner: ubuntu-latest
             container: ubuntu:26.04
             desktop: true
-            go-build-cache: ~/.cache/go-build
             setup: |
               # A disposable container does not need dpkg to fsync every file.
               echo force-unsafe-io > /etc/dpkg/dpkg.cfg.d/force-unsafe-io
@@ -216,19 +230,9 @@ jobs:
             runner: ubuntu-latest
             container: archlinux:base
             desktop: true
-            go-build-cache: ~/.cache/go-build
             setup: |
               pacman -Syu --needed --noconfirm git curl chezmoi sudo
               if [ "$CI_AGENTS" = true ]; then pacman -S --needed --noconfirm file; fi
-          - platform: macos
-            runner: macos-latest
-            desktop: true
-            go-build-cache: ~/Library/Caches/go-build
-            setup: |
-              mkdir -p "$HOME/.local/bin"
-              sh -c "$(curl -fsLS get.chezmoi.io)" -- -b "$HOME/.local/bin"
-              echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-              echo "HOMEBREW_NO_INSTALL_CLEANUP=1" >> "$GITHUB_ENV"
     steps:
       - name: Prepare the platform
         run: ${{ matrix.setup }}
@@ -243,29 +247,10 @@ jobs:
         if: github.event_name != 'schedule'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ${{ matrix.go-build-cache }}
+          path: ~/.cache/go-build
           key: go-tools-${{ matrix.platform }}-${{ hashFiles('bootstrap/manifests/ecosystem/go-tools.txt', 'dot_config/mise/config.toml.tmpl') }}
-      # Hosted macOS runners are scarce, and GitHub cancels a job that gets none.
-      # Run the macOS suite here so that each run needs only one macOS runner.
-      - name: Run smoke tests with the system Bash
-        id: macos-smoke
-        if: matrix.platform == 'macos'
-        timeout-minutes: 15
-        env:
-          SMOKE_SHELLCHECK: false
-        run: |
-          # Every `bash` the suite starts resolves to macOS /bin/bash, the oldest
-          # Bash the baseline supports. Do not use GITHUB_PATH: it would also
-          # change the Bash of the round trip.
-          mkdir -p "$RUNNER_TEMP/system-bash"
-          ln -s /bin/bash "$RUNNER_TEMP/system-bash/bash"
-          export PATH="$RUNNER_TEMP/system-bash:$PATH"
-          bash -c '[[ "${BASH_VERSINFO[0]}.${BASH_VERSINFO[1]}" == 3.2 ]]'
-          bash bootstrap/scripts/run-smoke-tests.sh
-      # A smoke failure must not hide the result of the round trip.
       - name: Run the clean-machine round trip
         id: roundtrip
-        if: ${{ !cancelled() && (success() || steps.macos-smoke.outcome == 'failure') }}
         env:
           CI_RECOVERY_DRILL: ${{ matrix.platform == 'linux' }}
         run: bash bootstrap/scripts/ci-apply.sh "${{ matrix.desktop }}" "$CI_AGENTS"
@@ -281,6 +266,35 @@ jobs:
           REAPPLY: ${{ steps.roundtrip.outputs.reapply }}
           FINAL: ${{ steps.roundtrip.outputs.final }}
         run: bash bootstrap/scripts/ci-recovery-summary.sh apply-linux
+
+  # Apple Silicon runners are scarce, and a pull request can wait for one until
+  # GitHub cancels the job. Run this round trip on main, weekly, and manual runs.
+  apply-macos:
+    needs: changes
+    if: needs.changes.outputs.scope == 'full' && github.event_name != 'pull_request'
+    runs-on: macos-latest
+    timeout-minutes: 45
+    env:
+      CI_AGENTS: ${{ needs.changes.outputs.agents }}
+    steps:
+      - name: Prepare the platform
+        run: |
+          mkdir -p "$HOME/.local/bin"
+          sh -c "$(curl -fsLS get.chezmoi.io)" -- -b "$HOME/.local/bin"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          echo "HOMEBREW_NO_INSTALL_CLEANUP=1" >> "$GITHUB_ENV"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The cache policy of the apply job also applies here.
+      - name: Restore the Go tool build cache
+        if: github.event_name != 'schedule'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/Library/Caches/go-build
+          key: go-tools-macos-${{ hashFiles('bootstrap/manifests/ecosystem/go-tools.txt', 'dot_config/mise/config.toml.tmpl') }}
+      - name: Run the clean-machine round trip
+        run: bash bootstrap/scripts/ci-apply.sh true "$CI_AGENTS"
 
   apply-linux-minimal:
     needs: changes
@@ -441,7 +455,7 @@ jobs:
   # protection cannot require the platform jobs directly. always() keeps this
   # job from being skipped, because a skipped required check counts as passing.
   ci-gate:
-    needs: [changes, secret-scan, docs-checks, smoke, apply, apply-linux-minimal, windows]
+    needs: [changes, secret-scan, docs-checks, smoke, apply, apply-macos, apply-linux-minimal, windows]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -451,6 +465,7 @@ jobs:
       DOCS_CHECKS: ${{ needs.docs-checks.result }}
       SMOKE: ${{ needs.smoke.result }}
       APPLY: ${{ needs.apply.result }}
+      APPLY_MACOS: ${{ needs.apply-macos.result }}
       APPLY_LINUX_MINIMAL: ${{ needs.apply-linux-minimal.result }}
       WINDOWS: ${{ needs.windows.result }}
       SCOPE: ${{ needs.changes.outputs.scope }}
@@ -458,7 +473,7 @@ jobs:
       - name: Require every job that had to run
         shell: bash
         run: |
-          echo "scope=$SCOPE changes=$CHANGES secret-scan=$SECRET_SCAN docs-checks=$DOCS_CHECKS smoke=$SMOKE apply=$APPLY apply-linux-minimal=$APPLY_LINUX_MINIMAL windows=$WINDOWS"
+          echo "scope=$SCOPE changes=$CHANGES secret-scan=$SECRET_SCAN docs-checks=$DOCS_CHECKS smoke=$SMOKE apply=$APPLY apply-macos=$APPLY_MACOS apply-linux-minimal=$APPLY_LINUX_MINIMAL windows=$WINDOWS"
           [[ "$CHANGES" == success && "$SECRET_SCAN" == success ]] || exit 1
           case "$SCOPE" in
             none) docs_result=skipped; platform_result=skipped ;;
@@ -466,6 +481,8 @@ jobs:
             full) docs_result=skipped; platform_result=success ;;
             *) exit 1 ;;
           esac
+          macos_result="$platform_result"
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then macos_result=skipped; fi
           [[ "$DOCS_CHECKS" == "$docs_result" && "$SMOKE" == "$platform_result" &&
-            "$APPLY" == "$platform_result" && "$APPLY_LINUX_MINIMAL" == "$platform_result" &&
-            "$WINDOWS" == "$platform_result" ]]
+            "$APPLY" == "$platform_result" && "$APPLY_MACOS" == "$macos_result" &&
+            "$APPLY_LINUX_MINIMAL" == "$platform_result" && "$WINDOWS" == "$platform_result" ]]
