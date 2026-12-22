@@ -502,24 +502,31 @@ weekly run catches upstream drift in unpinned layers when nobody pushes. A new
 push to a pull request cancels the previous run. Runs on `main` are never
 cancelled by a newer run, so every commit gets a complete run.
 
-`ci-gate` is the only required status check on `main`. It passes only when every
-job that had to run succeeded. Add a new job to its `needs` list. Renaming
+`ci-gate` is the only required status check on `main`. It requires success from
+each job selected by the scope and a skipped result from each excluded job.
+Add a new job to its `needs` list. Renaming
 `ci-gate` requires the same change in the branch protection rule. Do not add a
 workflow-level `paths` filter: a filtered workflow leaves `ci-gate` pending, and
 the pull request cannot merge.
 
-- `changes` lists the paths that a pull request changes.
-  `bootstrap/scripts/ci-needs-checks.sh` skips the smoke and apply jobs when
-  those jobs consume none of the paths. It accepts only an explicit list of
-  prose paths. `secret-scan` still runs. Pushes to `main`, weekly runs, and manual
-  runs never skip the smoke and apply jobs.
+- `changes` lists the paths that a pull request changes and runs
+  `bootstrap/scripts/ci-needs-checks.sh` to select a scope:
+  - `none` skips documentation and platform jobs for changelog and design prose.
+  - `docs` runs `docs-checks` for allowlisted prose. The job runs
+    `bash bootstrap/scripts/run-smoke-tests.sh --docs` on `ubuntu-latest`.
+  - `full` runs the Unix and Windows smoke and apply jobs. It covers paths
+    outside the allowlist, including documents read by other tests. An empty
+    path list also selects `full`.
+
+  A pull request that changes paths from several scopes uses the broadest
+  scope. Pushes to `main`, weekly runs, and manual runs use `full`.
   `bootstrap/scripts/ci-needs-agents.sh` selects real agent installs for pull
   requests touching the integration, including hook 22, desktop manifests,
   and their apt, pacman, or Homebrew installers. Scheduled and manual runs enable agents.
   Other pull requests and pushes to `main` disable them for full apply.
   Smoke tests use fixture installers regardless of the event.
-- `secret-scan` runs `gitleaks` over the repository tree to catch committed
-  secrets.
+- `secret-scan` runs `gitleaks` over the repository tree in every scope to catch
+  committed secrets.
 - `smoke-tests-linux` and `smoke-tests-arch` run `run-smoke-tests.sh` on
   `ubuntu-latest` and in an `archlinux:base` container. `apply-macos` runs the
   same suite with the system `/bin/bash` (Bash 3.2) before its round trip, so
@@ -527,7 +534,8 @@ the pull request cannot merge.
   the suite fails, and either failure fails the job. The suite
   renders and syntax-checks the baseline, validates contracts and deployment
   boundaries, and exercises selected behavior with stubs and temporary roots.
-  The runner sources the phases in `bootstrap/tests/smoke/` in order.
+  The runner sources the phases in `bootstrap/tests/smoke/` in order, including
+  the documentation checks.
   Only `smoke-tests-linux` runs ShellCheck. The suite renders each Bash template
   for every platform arm, so one host lints all of them.
   The Linux job also runs the pinned shfmt, actionlint, and zizmor hooks from

@@ -20,14 +20,12 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # Decide whether a pull request needs the platform jobs. This is a job and not
-  # a workflow-level paths filter, because a filtered workflow leaves its required
-  # checks pending forever. Pushes to main and scheduled runs always run them.
+  # Select the check scope in a job so the required gate runs for every event.
   changes:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
-      needs-checks: ${{ steps.classify.outputs.needs-checks }}
+      scope: ${{ steps.classify.outputs.scope }}
       agents: ${{ steps.classify.outputs.agents }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -39,18 +37,18 @@ jobs:
       - id: classify
         shell: bash
         run: |
-          needs_checks=true
+          scope=full
           agents=false
           if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
             # --no-renames lists both sides, so moving code into docs/ still counts.
             git diff --no-renames --name-only HEAD^1 HEAD >"$RUNNER_TEMP/changed-paths"
             cat "$RUNNER_TEMP/changed-paths"
-            needs_checks="$(bash bootstrap/scripts/ci-needs-checks.sh <"$RUNNER_TEMP/changed-paths")"
+            scope="$(bash bootstrap/scripts/ci-needs-checks.sh <"$RUNNER_TEMP/changed-paths")"
             agents="$(bash bootstrap/scripts/ci-needs-agents.sh <"$RUNNER_TEMP/changed-paths")"
           elif [[ "$GITHUB_EVENT_NAME" == schedule || "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
             agents=true
           fi
-          echo "needs-checks=$needs_checks" >>"$GITHUB_OUTPUT"
+          echo "scope=$scope" >>"$GITHUB_OUTPUT"
           echo "agents=$agents" >>"$GITHUB_OUTPUT"
 
   secret-scan:
@@ -75,13 +73,24 @@ jobs:
             | tar -xzf - gitleaks
           ./gitleaks dir --redact --verbose .
 
+  docs-checks:
+    needs: changes
+    if: needs.changes.outputs.scope == 'docs'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: bash bootstrap/scripts/run-smoke-tests.sh --docs
+
   # Source-level checks: render templates, validate contracts, and exercise
   # selected behavior with stubs and temporary roots. The macOS suite runs in
   # apply-macos.
   smoke:
     name: smoke-tests-${{ matrix.platform }}
     needs: changes
-    if: needs.changes.outputs.needs-checks == 'true'
+    if: needs.changes.outputs.scope == 'full'
     runs-on: ${{ matrix.runner }}
     container: ${{ matrix.container }}
     timeout-minutes: 15
@@ -168,7 +177,7 @@ jobs:
   apply:
     name: apply-${{ matrix.platform }}
     needs: changes
-    if: needs.changes.outputs.needs-checks == 'true'
+    if: needs.changes.outputs.scope == 'full'
     runs-on: ${{ matrix.runner }}
     container: ${{ matrix.container }}
     # macOS adds the 15-minute limit of its smoke step.
@@ -275,7 +284,7 @@ jobs:
 
   apply-linux-minimal:
     needs: changes
-    if: needs.changes.outputs.needs-checks == 'true'
+    if: needs.changes.outputs.scope == 'full'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -293,7 +302,7 @@ jobs:
   windows:
     name: ${{ matrix.name }}-windows
     needs: changes
-    if: needs.changes.outputs.needs-checks == 'true'
+    if: needs.changes.outputs.scope == 'full'
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
     strategy:
@@ -432,26 +441,31 @@ jobs:
   # protection cannot require the platform jobs directly. always() keeps this
   # job from being skipped, because a skipped required check counts as passing.
   ci-gate:
-    needs: [changes, secret-scan, smoke, apply, apply-linux-minimal, windows]
+    needs: [changes, secret-scan, docs-checks, smoke, apply, apply-linux-minimal, windows]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     env:
       CHANGES: ${{ needs.changes.result }}
       SECRET_SCAN: ${{ needs.secret-scan.result }}
+      DOCS_CHECKS: ${{ needs.docs-checks.result }}
       SMOKE: ${{ needs.smoke.result }}
       APPLY: ${{ needs.apply.result }}
       APPLY_LINUX_MINIMAL: ${{ needs.apply-linux-minimal.result }}
       WINDOWS: ${{ needs.windows.result }}
-      NEEDS_CHECKS: ${{ needs.changes.outputs.needs-checks }}
+      SCOPE: ${{ needs.changes.outputs.scope }}
     steps:
       - name: Require every job that had to run
         shell: bash
         run: |
-          echo "changes=$CHANGES secret-scan=$SECRET_SCAN smoke=$SMOKE apply=$APPLY apply-linux-minimal=$APPLY_LINUX_MINIMAL windows=$WINDOWS needs-checks=$NEEDS_CHECKS"
-          [[ "$CHANGES" == success && "$SECRET_SCAN" == success ]]
-          case "$NEEDS_CHECKS" in
-            true) [[ "$SMOKE" == success && "$APPLY" == success && "$APPLY_LINUX_MINIMAL" == success && "$WINDOWS" == success ]] ;;
-            false) [[ "$SMOKE" == skipped && "$APPLY" == skipped && "$APPLY_LINUX_MINIMAL" == skipped && "$WINDOWS" == skipped ]] ;;
+          echo "scope=$SCOPE changes=$CHANGES secret-scan=$SECRET_SCAN docs-checks=$DOCS_CHECKS smoke=$SMOKE apply=$APPLY apply-linux-minimal=$APPLY_LINUX_MINIMAL windows=$WINDOWS"
+          [[ "$CHANGES" == success && "$SECRET_SCAN" == success ]] || exit 1
+          case "$SCOPE" in
+            none) docs_result=skipped; platform_result=skipped ;;
+            docs) docs_result=success; platform_result=skipped ;;
+            full) docs_result=skipped; platform_result=success ;;
             *) exit 1 ;;
           esac
+          [[ "$DOCS_CHECKS" == "$docs_result" && "$SMOKE" == "$platform_result" &&
+            "$APPLY" == "$platform_result" && "$APPLY_LINUX_MINIMAL" == "$platform_result" &&
+            "$WINDOWS" == "$platform_result" ]]
