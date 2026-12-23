@@ -182,6 +182,7 @@ function Install-DesktopFont {
         [Parameter(Mandatory)][string]$StatePath
     )
 
+    Write-LogInfo -Message "Installing $($Manifest.Family) desktop fonts into '$FontDirectory'."
     $temp = [IO.Directory]::CreateTempSubdirectory('oh-my-devenv-font-').FullName
     try {
         $archivePath = Join-Path $temp 'font.zip'
@@ -231,7 +232,14 @@ function Install-DesktopFont {
                     $staged = Join-Path $FontDirectory ('.' + [guid]::NewGuid().ToString('N') + '.tmp')
                     try {
                         [IO.File]::Copy($source, $staged)
-                        [IO.File]::Move($staged, $target, $exists)
+                        try {
+                            [IO.File]::Move($staged, $target, $exists)
+                        } catch [UnauthorizedAccessException], [IO.IOException] {
+                            if (-not $exists) { throw }
+                            $detail = ($_.Exception.InnerException ?? $_.Exception).Message
+                            throw ("Could not replace desktop font '$target'. Uninstall the existing font in Windows Settings (Personalization > Fonts), " +
+                                "or close applications using the font, then reapply.`n$detail")
+                        }
                     } finally {
                         [IO.File]::Delete($staged)
                     }

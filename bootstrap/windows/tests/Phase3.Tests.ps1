@@ -294,6 +294,47 @@ Describe 'The Windows desktop layer' {
         [IO.File]::GetLastWriteTimeUtc($installed) | Should -Be $time
     }
 
+    It 'preserves an owned font and can retry when replacement fails due to <Blocker>' -Skip:(-not $IsWindows) -ForEach @(
+        @{ Blocker = 'an open read handle'; UseReadOnlyAttribute = $false }
+        @{ Blocker = 'a read-only file'; UseReadOnlyAttribute = $true }
+    ) {
+        $options = @{ Manifest = $manifest; FontDirectory = $fontDirectory; RegistryPath = $registryPath; StatePath = $statePath }
+        Install-DesktopFont @options
+        $file = Join-Path $fontDirectory 'Example-Regular.ttf'
+        $record = [IO.File]::ReadAllText($statePath)
+
+        $newBytes = [byte[]](3, 27, 255, 0)
+        [IO.File]::WriteAllBytes((Join-Path $sourceDirectory 'Example-Regular.ttf'), $newBytes)
+        [IO.File]::Delete($archive)
+        [IO.Compression.ZipFile]::CreateFromDirectory($sourceDirectory, $archive, 'Fastest', $true)
+        $manifest.Sha256 = (Get-FileHash -LiteralPath $archive).Hash
+
+        $locked = $null
+        try {
+            if ($UseReadOnlyAttribute) {
+                [IO.File]::SetAttributes($file, 'ReadOnly')
+            } else {
+                $locked = [IO.File]::Open($file, 'Open', 'Read', 'Read')
+            }
+            $escapedPath = [Management.Automation.WildcardPattern]::Escape($file)
+            { Install-DesktopFont @options } |
+                Should -Throw "Could not replace desktop font '$escapedPath'. Uninstall the existing font in Windows Settings (Personalization > Fonts), or close applications using the font, then reapply.*"
+            [Linq.Enumerable]::SequenceEqual[byte]([IO.File]::ReadAllBytes($file), $fontBytes) | Should -BeTrue
+            [IO.File]::ReadAllText($statePath) | Should -BeExactly $record
+            [IO.Directory]::GetFiles($fontDirectory, '.*.tmp').Count | Should -Be 0
+        } finally {
+            if ($UseReadOnlyAttribute) {
+                [IO.File]::SetAttributes($file, 'Normal')
+            } elseif ($null -ne $locked) {
+                $locked.Dispose()
+            }
+        }
+
+        Install-DesktopFont @options
+        [Linq.Enumerable]::SequenceEqual[byte]([IO.File]::ReadAllBytes($file), $newBytes) | Should -BeTrue
+        [IO.File]::ReadAllText($statePath) | Should -BeExactly $record
+    }
+
     It 'keeps an existing matching file and registration out of the ownership record' -Skip:(-not $IsWindows) {
         [void][IO.Directory]::CreateDirectory($fontDirectory)
         $file = Join-Path $fontDirectory 'Example-Regular.ttf'
