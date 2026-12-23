@@ -262,8 +262,8 @@ categories:
   membership and installer URLs. The installer and checker report architecture
   exclusions for selected rows. The vendor or the package manager that owns an
   existing copy controls its updates. The baseline refresh skips agent version
-  bumps. Use the local AI tool maintenance workflow to inventory installed
-  versions.
+  bumps. In human-readable mode, `omd check` shows the standard output of each
+  successful `--version` probe for an eligible launcher.
 
 ### uv tool requirements
 
