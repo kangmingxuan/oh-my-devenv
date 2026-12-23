@@ -264,6 +264,48 @@ function Get-ManagedPoshThemeName {
     $themes[0].Name
 }
 
+function Get-PoshProbeFailureMessage {
+    param([string]$ExpectedPoshConfig, [string]$ActualPoshConfig, [string]$ResolvedPoshSource)
+
+    $summary = 'Oh My Posh did not load the managed theme.'
+    if ($ActualPoshConfig) {
+        return "$summary`nExpected '$ExpectedPoshConfig', got '$ActualPoshConfig'. Check the managed theme and profile, then run chezmoi apply."
+    }
+
+    $lines = @(
+        $summary
+        "Expected '$ExpectedPoshConfig'."
+        if ($ResolvedPoshSource) {
+            $version = 'unavailable'
+            if ([IO.Path]::IsPathFullyQualified($ResolvedPoshSource) -and
+                $ResolvedPoshSource.EndsWith('.exe', [StringComparison]::OrdinalIgnoreCase) -and
+                [IO.File]::Exists($ResolvedPoshSource)) {
+                try {
+                    $result = Invoke-NativeCommand -Executable $ResolvedPoshSource -Arguments @('--version') `
+                        -CloseStandardInput -AllowFailure -TimeoutSeconds 3
+                    $observed = ([string]$result.Stdout).Trim()
+                    if ($result.ExitCode -eq 0 -and $observed.Length -le 64 -and
+                        $observed -cmatch '\Av?[0-9]+(?:\.[0-9]+){2}(?:[-+][0-9A-Za-z.-]+)*\z') {
+                        $version = $observed
+                    }
+                } catch {
+                    # Keep the original profile failure when the version query cannot run or times out.
+                    $version = 'unavailable'
+                }
+            }
+            "Init executable '$ResolvedPoshSource' (version $version)."
+        } else {
+            "Init did not run. If no startup warning appears and 'Get-Command oh-my-posh' finds nothing, oh-my-posh is not on the Machine or User PATH: install it or rerun 'chezmoi apply'."
+        }
+        'PowerShell init must set POSH_CONFIG to the managed theme (added in Oh My Posh v29.22.1).'
+        'Check any startup warning, theme readability, and CURSOR_AGENT (run outside Cursor agent mode if set).'
+        'Run ''Get-Command oh-my-posh -All -CommandType Application'' to check PATH shadowing, and repair or update the selected copy.'
+        'For WinGet, run ''winget list'' to find its package ID, then run "winget upgrade --id ''<package-id>'' --exact".'
+        'Open a new PowerShell session and run ''omd check'' (or rerun ''chezmoi apply'' if apply stopped).'
+    )
+    $lines -join "`n"
+}
+
 function Confirm-ManagedProfile {
     param([string]$ProfilePath, [string]$Destination, [hashtable[]]$Commands = @(), [string]$FixtureBin,
         [string]$CompletionLocalData, [string[]]$CompletionNames = @(), [switch]$Go, [switch]$PassThru)

@@ -401,9 +401,15 @@ Open a PowerShell 7 (`pwsh`) tab to load the managed profile. If Windows
 Terminal opens Windows PowerShell by default, set **Settings → Startup → Default
 profile** to **PowerShell**.
 
-The system baseline installs Oh My Posh. A new PowerShell terminal loads its
-managed robbyrussell theme from disk. The profile also sets Emacs line editing
-and binds Tab to a completion menu, matching the Unix Oh My Zsh baseline. The local
+The system baseline installs Oh My Posh. The managed PowerShell profile requires
+Oh My Posh 29.22.1 or later on PATH to load the robbyrussell theme from disk.
+Older versions do not export `POSH_CONFIG`, so the profile warns and keeps the
+previous prompt. In a new terminal with no prompt customization, this is the
+default PowerShell prompt. Follow the [WinGet update steps above](#what-apply-installs)
+if PATH selects an older WinGet installation.
+
+The profile also sets Emacs line editing and binds Tab to a completion menu,
+matching the Unix Oh My Zsh baseline. The local
 PowerShell overlay runs after initialization and can override the prompt and
 these key settings.
 
