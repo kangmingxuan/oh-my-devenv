@@ -1328,7 +1328,7 @@ if ([Environment]::CurrentDirectory -ne $PSScriptRoot) { throw 'Profile used a r
             }
             if ($command.GetCommandName() -ceq 'Set-PSReadLineOption') { $editMode = $values.EditMode }
             if ($command.GetCommandName() -ceq 'Set-PSReadLineKeyHandler') {
-                $bindings.Add($values.Chord, ($values.Function ?? $values.BriefDescription))
+                $bindings.Add($values['Chord'], ($values['Function'] ?? $values['BriefDescription']))
             }
         }
         $editMode | Should -Not -BeNullOrEmpty
