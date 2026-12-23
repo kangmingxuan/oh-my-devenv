@@ -458,7 +458,7 @@ Rationale:
 - For an official standalone core install, `herdr-core update` updates the core. Released GUI builds check for updates in the background. The app can also offer to install or update a core it cannot use.
 - A copy from another installer, such as Homebrew or npm, keeps that installer's update behavior.
 - The repository sets no update policy. The vendor installers can write their own channel or marker state. Machines can run different versions.
-- The local AI tool maintenance workflow remains the place to inventory and verify versions.
+- In human-readable mode, `omd check` shows the standard output of each successful `--version` probe for an eligible launcher. The JSON report gives the status and detail of each check. It omits the version string.
 
 ### B7. Side effects outside the command
 
