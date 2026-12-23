@@ -9,8 +9,6 @@ versioning and release policy lives in
 
 ### Changed
 
-### Changed
-
 - The [maintenance guide](docs/03-maintenance.md#dependencies) and the
   optional-stacks design name `omd check` as the place to see installed agent
   CLI versions. They no longer refer to a separate AI tool maintenance
