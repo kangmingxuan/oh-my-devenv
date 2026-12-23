@@ -7,6 +7,12 @@ versioning and release policy lives in
 
 ## [Unreleased]
 
+### Fixed
+
+- Windows hook 22 logs the start of font installation and reports the affected
+  file and recovery steps when replacement fails due to a lock or access denial.
+  The next Windows apply reruns hook 22 if the desktop baseline is enabled.
+
 ## [0.20.1] - 2026-12-23
 
 ### Changed

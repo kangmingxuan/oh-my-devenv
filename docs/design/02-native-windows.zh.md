@@ -383,6 +383,7 @@ WinGet 将清单要求的用户范围应用到 Oh My Posh MSIX。
 - 检查器要求每个字面的文件和注册项都存在。它解析已部署的 JSON，并验证 fragment 为 PowerShell 7 配置清单中的字体族。
 - `desktopBaseline` 为 false 时，fragment 模板渲染为空，chezmoi 在 apply 时删除该文件。`desktopBaseline` 缺失或类型不是布尔值时，apply 会停止。卸载也会移除受管 fragment。[Chezmoi 模板行为](https://www.chezmoi.io/reference/templates/)
 - hook 22 在写入字体文件或新增注册值之前，将对应归属写入 `%LOCALAPPDATA%\oh-my-devenv\fonts.json`。已有的匹配文件和注册值保留原归属。遇到冲突的非受管文件或注册值时，字体安装停止。若非受管文件冲突，请删除或重命名该文件后重新 apply。检查器会校验已有的归属记录。安装、检查和卸载使用共享的路径规范化逻辑来比较注册表路径。
+- hook 22 在开始安装字体时记录日志。如果 Windows 阻止替换已有字体，安装器会报告文件路径和系统错误。请在 Windows 的「设置 > 个性化 > 字体」中卸载已有字体，或关闭使用该字体的应用，然后重新 apply。
 - 卸载预览并移除已记录的字体文件，以及仍指向这些文件的已记录 HKCU 注册值。文件和注册值分别清理。没有剩余受管项时，删除归属记录。若有项移除失败，归属记录仅保留剩余的受管项，并汇总报告错误。若字体被占用，请关闭使用它的应用后重试卸载。
 - 卸载保留 WinGet 包、mise、mise 管理的运行时以及 Go 和 uv 工具。此规则沿用 Unix，因为 Git 等软件包可能已安装并由其他应用共享。两个卸载器均在原位保留首次运行备份。Unix 使用 `--confirm --no-backup` 时也会保留首次运行备份。
 
