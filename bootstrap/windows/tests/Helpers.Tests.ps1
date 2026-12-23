@@ -959,7 +959,7 @@ $global:LASTEXITCODE = 0
                 'missing-config' { [regex]::Escape('Oh My Posh init did not set POSH_CONFIG. Run omd check.') }
             }
             $failure.Exception.Message | Should -Match ([regex]::Escape('WARNING: Skipped Oh My Posh initialization. ') + $reason)
-            $normalizedMessage = $failure.Exception.Message -replace '\r?\n\|\s*', ' '
+            $normalizedMessage = ($failure.Exception.Message -replace '\x1b\[[0-9;]*[A-Za-z]', '') -replace '\s*\r?\n\s*\|\s*', ' '
             $normalizedMessage | Should -Match 'v29\.22\.1'
             $normalizedMessage | Should -Match 'Get-Command oh-my-posh -All -CommandType Application'
             $normalizedMessage | Should -Match ([regex]::Escape('"winget upgrade --id ''<package-id>'' --exact"'))
