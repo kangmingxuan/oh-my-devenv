@@ -12,6 +12,11 @@ versioning and release policy lives in
 - Windows hook 22 logs the start of font installation and reports the affected
   file and recovery steps when replacement fails due to a lock or access denial.
   The next Windows apply reruns hook 22 if the desktop baseline is enabled.
+- Windows PowerShell profile reloads require Oh My Posh to set fresh session
+  and theme values. When the theme marker is missing, the profile check can
+  report the init executable and its observed version. It explains the
+  `POSH_CONFIG` requirement introduced in v29.22.1 and gives PATH shadowing and
+  WinGet upgrade guidance. This change adds no hook input.
 
 ## [0.20.1] - 2026-12-23
 

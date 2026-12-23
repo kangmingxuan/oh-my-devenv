@@ -720,6 +720,84 @@ Describe 'Go binary directory' {
     }
 }
 
+Describe 'Get-PoshProbeFailureMessage' {
+    BeforeEach {
+        $expected = Join-Path $TestDrive 'managed.omp.json'
+        $selectedSource = Join-Path $TestDrive 'selected Oh My Posh.EXE'
+        [IO.File]::WriteAllBytes($selectedSource, [byte[]]::new(0))
+    }
+
+    It 'reports a wrong theme without querying the version' {
+        Mock Invoke-NativeCommand { throw 'Unexpected native command.' }
+        $actual = Join-Path $TestDrive 'alternate.omp.json'
+        $message = Get-PoshProbeFailureMessage -ExpectedPoshConfig $expected -ActualPoshConfig $actual -ResolvedPoshSource $selectedSource
+        $message | Should -BeExactly ("Oh My Posh did not load the managed theme.`n" +
+            "Expected '$expected', got '$actual'. Check the managed theme and profile, then run chezmoi apply.")
+        Should -Invoke Invoke-NativeCommand -Times 0 -Exactly
+    }
+
+    It 'omits executable details when init did not capture a source' {
+        Mock Invoke-NativeCommand { throw 'Unexpected native command.' }
+        $message = Get-PoshProbeFailureMessage -ExpectedPoshConfig $expected
+        $message | Should -Match ([regex]::Escape("Expected '$expected'."))
+        $message | Should -Not -Match 'Init executable'
+        ($message -split '\n') | Should -Contain "Init did not run. If no startup warning appears and 'Get-Command oh-my-posh' finds nothing, oh-my-posh is not on the Machine or User PATH: install it or rerun 'chezmoi apply'."
+        $message | Should -Match 'CURSOR_AGENT'
+        Should -Invoke Invoke-NativeCommand -Times 0 -Exactly
+    }
+
+    It 'reports observed version <Version> and gives recovery guidance' -ForEach @(
+        @{ Version = '29.22.0' }
+        @{ Version = '33.4.4' }
+    ) {
+        Mock Invoke-NativeCommand { @{ Stdout = " $Version`r`n"; Stderr = 'private version stderr'; ExitCode = 0 } }
+        $message = Get-PoshProbeFailureMessage -ExpectedPoshConfig $expected -ResolvedPoshSource $selectedSource
+        $message | Should -Match ([regex]::Escape("Init executable '$selectedSource' (version $Version)."))
+        $message | Should -Match 'v29\.22\.1'
+        $message | Should -Match 'Get-Command oh-my-posh -All -CommandType Application'
+        $message | Should -Match ([regex]::Escape('"winget upgrade --id ''<package-id>'' --exact"'))
+        $message | Should -Match 'omd check'
+        $message | Should -Not -Match 'outdated|private version stderr'
+        Should -Invoke Invoke-NativeCommand -Times 1 -Exactly -ParameterFilter {
+            $Executable -ceq $selectedSource -and ($Arguments -join ' ') -ceq '--version' -and
+                $CloseStandardInput -and $AllowFailure -and $TimeoutSeconds -eq 3
+        }
+    }
+
+    It 'reports version unavailable for <Case>' -ForEach @(
+        @{ Case = 'a launch exception'; Failure = [ComponentModel.Win32Exception]::new('private launch error'); ExitCode = 0; Output = '' }
+        @{ Case = 'a timeout'; Failure = 'private timeout error'; ExitCode = 0; Output = '' }
+        @{ Case = 'a failed exit'; Failure = $null; ExitCode = 1; Output = '33.4.4' }
+        @{ Case = 'multiline output'; Failure = $null; ExitCode = 0; Output = "33.4.4`nprivate output" }
+        @{ Case = 'empty output'; Failure = $null; ExitCode = 0; Output = "`r`n" }
+        @{ Case = 'garbage output'; Failure = $null; ExitCode = 0; Output = 'private output' }
+        @{ Case = 'a control character'; Failure = $null; ExitCode = 0; Output = "33.4.`t4" }
+        @{ Case = 'oversized output'; Failure = $null; ExitCode = 0; Output = ('33.4.4-' + 'x' * 58) }
+    ) {
+        Mock Invoke-NativeCommand {
+            if ($Failure) { throw $Failure }
+            @{ Stdout = $Output; Stderr = 'private version stderr'; ExitCode = $ExitCode }
+        }
+        $message = Get-PoshProbeFailureMessage -ExpectedPoshConfig $expected -ResolvedPoshSource $selectedSource
+        $message | Should -Match ([regex]::Escape("Init executable '$selectedSource' (version unavailable)."))
+        $message | Should -Not -Match 'outdated|private (?:launch|timeout|output|version)'
+        Should -Invoke Invoke-NativeCommand -Times 1 -Exactly
+    }
+
+    It 'reports version unavailable without running <Kind> sources' -ForEach @(
+        @{ Kind = 'script'; FileName = 'fixture.ps1'; Rooted = $true; Exists = $true }
+        @{ Kind = 'relative'; FileName = 'fixture.exe'; Rooted = $false; Exists = $false }
+        @{ Kind = 'missing'; FileName = 'missing.exe'; Rooted = $true; Exists = $false }
+    ) {
+        Mock Invoke-NativeCommand { throw 'Unexpected native command.' }
+        $source = if ($Rooted) { Join-Path $TestDrive $FileName } else { $FileName }
+        if ($Exists) { [IO.File]::WriteAllText($source, '') }
+        $message = Get-PoshProbeFailureMessage -ExpectedPoshConfig $expected -ResolvedPoshSource $source
+        $message | Should -Match ([regex]::Escape("Init executable '$source' (version unavailable)."))
+        Should -Invoke Invoke-NativeCommand -Times 0 -Exactly
+    }
+}
+
 Describe 'Fresh profile probe' {
     Context 'Oh My Posh startup failures' -Skip:(-not $IsWindows) {
         BeforeAll {
@@ -730,8 +808,10 @@ Describe 'Fresh profile probe' {
                 [IO.File]::Copy((Join-Path $source $file), (Join-Path $directory $file))
             }
             $body = Join-Path $directory 'profile.ps1'
+            $managedTheme = Join-Path $directory (Get-ManagedPoshThemeName)
             $localData = Join-Path $destination 'local data'
             $broken = Join-Path $directory 'oh-my-posh.exe'
+            $scriptSource = Join-Path $directory 'oh-my-posh.ps1'
             [IO.File]::WriteAllBytes($broken, [byte[]]::new(0))
             [IO.File]::WriteAllText((Join-Path $directory 'stack-go.txt'), 'false')
             [IO.File]::AppendAllText((Join-Path $directory 'environment.ps1'), @'
@@ -747,16 +827,21 @@ function Get-PathApplication {
     }
 }
 '@)
-            [IO.File]::WriteAllText((Join-Path $directory 'oh-my-posh.ps1'), @'
+            [IO.File]::WriteAllText($scriptSource, @'
 $global:LASTEXITCODE = 0
+$global:fixturePoshCalls = 1 + [int](Get-Variable -Name fixturePoshCalls -Scope Global -ValueOnly -ErrorAction Ignore)
+if ($env:PROFILE_FIXTURE_POSH_FAILURE -eq 'empty') { return }
 if ($env:PROFILE_FIXTURE_POSH_FAILURE -eq 'early') { 'Write-Error "fixture activation failed"' }
-'$env:POSH_SESSION_ID = "fixture"'
-"`$env:POSH_CONFIG = '$($args[-1])'"
+if ($env:PROFILE_FIXTURE_POSH_FAILURE -ne 'missing-session') { '$env:POSH_SESSION_ID = "fixture"' }
+if ($env:PROFILE_FIXTURE_POSH_FAILURE -ne 'missing-config') {
+    $theme = [Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($args[-1])
+    "`$env:POSH_CONFIG = '$theme'"
+}
 if ($env:PROFILE_FIXTURE_POSH_FAILURE -eq 'deleted') {
     'Remove-Item -LiteralPath Function:\prompt'
 } else {
     'function prompt { "partial prompt" }'
-    'throw "late fixture failure"'
+    if ($env:PROFILE_FIXTURE_POSH_FAILURE -in 'early', 'late') { 'throw "late fixture failure"' }
 }
 '@)
             [IO.File]::WriteAllText((Join-Path $directory 'profile.local.ps1'), '$env:PATH = "fixture-overlay-bin"')
@@ -768,15 +853,26 @@ $global:LASTEXITCODE = 0
         }
 
         It 'preserves prompt and session state and finishes the profile after <Failure> failure with prior prompt=<HadPrompt>' -ForEach @(
-            @{ Failure = 'launch'; HadPrompt = $true }
-            @{ Failure = 'early'; HadPrompt = $true }
-            @{ Failure = 'late'; HadPrompt = $true }
-            @{ Failure = 'late'; HadPrompt = $false }
-            @{ Failure = 'deleted'; HadPrompt = $true }
+            @{ Failure = 'launch'; HadPrompt = $true; InheritedTheme = 'other' }
+            @{ Failure = 'empty'; HadPrompt = $true; InheritedTheme = 'other' }
+            @{ Failure = 'early'; HadPrompt = $true; InheritedTheme = 'other' }
+            @{ Failure = 'late'; HadPrompt = $true; InheritedTheme = 'other' }
+            @{ Failure = 'late'; HadPrompt = $false; InheritedTheme = 'absent' }
+            @{ Failure = 'deleted'; HadPrompt = $true; InheritedTheme = 'other' }
+            @{ Failure = 'missing-config'; HadPrompt = $true; InheritedTheme = 'other' }
+            @{ Failure = 'missing-config'; HadPrompt = $true; InheritedTheme = 'managed' }
+            @{ Failure = 'missing-config'; HadPrompt = $false; InheritedTheme = 'absent' }
+            @{ Failure = 'missing-session'; HadPrompt = $true; InheritedTheme = 'managed' }
         ) {
+            $previousTheme = switch ($InheritedTheme) {
+                'other' { 'previous-theme' }
+                'managed' { $managedTheme }
+            }
             $command = {
                 Set-StrictMode -Version Latest
                 $ErrorActionPreference = 'Continue'
+                Set-Variable -Name fixturePoshCalls -Scope Global -Value 0
+                Set-Variable -Name ohMyDevenvProbePoshSource -Scope Global -Value 'stale-source.exe'
                 if ($env:PROFILE_FIXTURE_NO_PROMPT -eq '1') { Remove-Item -LiteralPath 'Function:\prompt' }
                 else { function prompt { 'prior' } }
                 . $env:FIXTURE_PROFILE
@@ -790,6 +886,8 @@ $global:LASTEXITCODE = 0
                     Prompt = if ($hasPrompt) { prompt }
                     Session = $env:POSH_SESSION_ID
                     Theme = $env:POSH_CONFIG
+                    PoshCalls = Get-Variable -Name fixturePoshCalls -Scope Global -ValueOnly
+                    Source = Get-Variable -Name ohMyDevenvProbePoshSource -Scope Global -ValueOnly -ErrorAction Ignore
                     ErrorAction = $ErrorActionPreference.ToString()
                 } | ConvertTo-Json -Compress
             }
@@ -798,7 +896,7 @@ $global:LASTEXITCODE = 0
                 PROFILE_FIXTURE_POSH_FAILURE = $Failure
                 PROFILE_FIXTURE_NO_PROMPT = if (-not $HadPrompt) { '1' }
                 POSH_SESSION_ID = if ($HadPrompt) { 'previous-session' }
-                POSH_CONFIG = if ($HadPrompt) { 'previous-theme' }
+                POSH_CONFIG = $previousTheme
                 OH_MY_DEVENV_PROBE_PROMPT = '1'
                 OH_MY_DEVENV_PROBE_COMPLETION_LOCAL_DATA = $localData
                 OH_MY_DEVENV_POSH_CONFIG = 'inherited-theme'
@@ -808,9 +906,12 @@ $global:LASTEXITCODE = 0
             $result.Stderr | Should -BeNullOrEmpty
             $reason = switch ($Failure) {
                 'launch' { "Could not start '$broken': " }
+                'empty' { 'Oh My Posh returned an empty init script.' }
                 'early' { 'fixture activation failed' }
                 'late' { 'late fixture failure' }
                 'deleted' { 'Oh My Posh did not set the session, theme, or prompt.' }
+                'missing-session' { 'Oh My Posh did not set the session, theme, or prompt.' }
+                'missing-config' { 'Oh My Posh init did not set POSH_CONFIG. Run omd check.' }
             }
             $result.Stdout | Should -Match ([regex]::Escape("WARNING: Skipped Oh My Posh initialization. $reason"))
             $result.Stdout | Should -Not -Match 'StandardOutputEncoding'
@@ -820,10 +921,17 @@ $global:LASTEXITCODE = 0
             $state.Completions | Should -BeExactly '1'
             $state.Path | Should -BeExactly ((@(Get-ManagedProfilePathEntry) + 'fixture-overlay-bin') -join ';')
             $state.HasPrompt | Should -Be $HadPrompt
+            if ($Failure -eq 'launch') {
+                $state.Source | Should -Be $null
+                $state.PoshCalls | Should -Be 0
+            } else {
+                $state.Source | Should -BeExactly $scriptSource
+                $state.PoshCalls | Should -Be 1
+            }
             if ($HadPrompt) {
                 $state.Prompt | Should -BeExactly 'zoxide[prior]'
                 $state.Session | Should -BeExactly 'previous-session'
-                $state.Theme | Should -BeExactly 'previous-theme'
+                $state.Theme | Should -BeExactly $previousTheme
             } else {
                 $state.Session | Should -Be $null
                 $state.Theme | Should -Be $null
@@ -834,6 +942,7 @@ $global:LASTEXITCODE = 0
         It 'reports the probe exit code, missing theme, and <Mode> warning to the checker' -ForEach @(
             @{ Mode = 'launch' }
             @{ Mode = 'deleted' }
+            @{ Mode = 'missing-config' }
         ) {
             $previousMode = $env:PROFILE_FIXTURE_POSH_FAILURE
             $failure = try {
@@ -844,10 +953,67 @@ $global:LASTEXITCODE = 0
             } finally { $env:PROFILE_FIXTURE_POSH_FAILURE = $previousMode }
             $failure.Exception.InnerException.Data['NativeExitCode'] | Should -Be 1
             $failure.Exception.Message | Should -Match 'Oh My Posh did not load the managed theme'
-            $reason = if ($Mode -eq 'launch') { [regex]::Escape("Could not start '$broken': ") + '\S' }
-            else { [regex]::Escape('Oh My Posh did not set the session, theme, or prompt.') }
+            $reason = switch ($Mode) {
+                'launch' { [regex]::Escape("Could not start '$broken': ") + '\S' }
+                'deleted' { [regex]::Escape('Oh My Posh did not set the session, theme, or prompt.') }
+                'missing-config' { [regex]::Escape('Oh My Posh init did not set POSH_CONFIG. Run omd check.') }
+            }
             $failure.Exception.Message | Should -Match ([regex]::Escape('WARNING: Skipped Oh My Posh initialization. ') + $reason)
+            $failure.Exception.Message | Should -Match 'v29\.22\.1'
+            $failure.Exception.Message | Should -Match 'Get-Command oh-my-posh -All -CommandType Application'
+            $failure.Exception.Message | Should -Match ([regex]::Escape('"winget upgrade --id ''<package-id>'' --exact"'))
+            if ($Mode -eq 'launch') {
+                $failure.Exception.Message | Should -Not -Match 'Init executable'
+            } else {
+                $failure.Exception.Message | Should -Match ([regex]::Escape("Init executable '$scriptSource' (version unavailable)."))
+            }
             $failure.Exception.Message | Should -Not -Match 'StandardOutputEncoding'
+        }
+
+        It 'runs init once and avoids a probe variable in interactive <Mode> startup' -ForEach @(
+            @{ Mode = 'success'; ExpectedWarning = $null }
+            @{ Mode = 'missing-config'; ExpectedWarning = 'Oh My Posh init did not set POSH_CONFIG. Run omd check.' }
+        ) {
+            # Simulate an interactive console in the redirected child. Keep cache and overlay access in the fixture.
+            $profileText = [IO.File]::ReadAllText($body)
+            $consoleCheck = '(-not [Console]::IsInputRedirected -and -not [Console]::IsOutputRedirected)'
+            $localDataLookup = "[Environment]::GetFolderPath('LocalApplicationData')"
+            $profileText.Contains($consoleCheck) | Should -BeTrue
+            $profileText.Contains($localDataLookup) | Should -BeTrue
+            $interactiveBody = Join-Path $directory 'interactive-profile.ps1'
+            [IO.File]::WriteAllText($interactiveBody, $profileText.Replace($consoleCheck, '$true').
+                Replace($localDataLookup, '$env:OH_MY_DEVENV_PROBE_COMPLETION_LOCAL_DATA'))
+            $command = {
+                Set-StrictMode -Version Latest
+                $ErrorActionPreference = 'Stop'
+                Set-Variable -Name fixturePoshCalls -Scope Global -Value 0
+                . $env:FIXTURE_PROFILE
+                @{
+                    ProbeSourceExists = [bool](Get-Variable -Name ohMyDevenvProbePoshSource -Scope Global -ErrorAction Ignore)
+                    PoshCalls = Get-Variable -Name fixturePoshCalls -Scope Global -ValueOnly
+                    Config = $env:OH_MY_DEVENV_POSH_CONFIG
+                } | ConvertTo-Json -Compress
+            }
+            $result = Invoke-NativeCommand -Executable (Join-Path $PSHOME 'pwsh.exe') -Arguments @('-NoProfile', '-Command', $command.ToString()) -Environment @{
+                FIXTURE_PROFILE = $interactiveBody
+                PROFILE_FIXTURE_POSH_FAILURE = $Mode
+                PROFILE_FIXTURE_NO_PROMPT = $null
+                OH_MY_DEVENV_PROBE_PROMPT = $null
+                OH_MY_DEVENV_PROBE_COMPLETION_LOCAL_DATA = $localData
+                POSH_SESSION_ID = $null
+                POSH_CONFIG = $null
+            }
+            $result.Stderr | Should -BeNullOrEmpty
+            $state = ConvertFrom-Json -InputObject ($result.Stdout.TrimEnd() -split '\r?\n')[-1]
+            $state.ProbeSourceExists | Should -BeFalse
+            $state.PoshCalls | Should -Be 1
+            if ($ExpectedWarning) {
+                $result.Stdout | Should -Match ([regex]::Escape("WARNING: Skipped Oh My Posh initialization. $ExpectedWarning"))
+                $state.Config | Should -BeNullOrEmpty
+            } else {
+                $result.Stdout | Should -Not -Match 'Skipped Oh My Posh initialization'
+                $state.Config | Should -BeExactly $managedTheme
+            }
         }
     }
 

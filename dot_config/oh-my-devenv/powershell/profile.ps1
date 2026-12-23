@@ -52,6 +52,9 @@ if ($ohMyDevenvMiseActivation) {
 Remove-Variable -Name ohMyDevenvMiseActivation
 
 $env:OH_MY_DEVENV_POSH_CONFIG = $null
+if ($env:OH_MY_DEVENV_PROBE_PROMPT -ceq '1') {
+    Set-Variable -Name ohMyDevenvProbePoshSource -Scope Global -Value $null
+}
 $ohMyDevenvPreviousErrorAction = $ErrorActionPreference
 $ohMyDevenvActivatingPosh = $false
 try {
@@ -71,6 +74,9 @@ try {
                 throw "Oh My Posh theme '$theme' is missing. Run chezmoi apply."
             }
             $activation = Get-NativeToolInitScript -Executable $posh.Source -Arguments @('init', 'pwsh', '--config', $theme)
+            if ($env:OH_MY_DEVENV_PROBE_PROMPT -ceq '1') {
+                Set-Variable -Name ohMyDevenvProbePoshSource -Scope Global -Value $posh.Source
+            }
             if ([string]::IsNullOrWhiteSpace($activation)) { throw 'Oh My Posh returned an empty init script.' }
             $activation
         }
@@ -82,12 +88,15 @@ try {
         $ohMyDevenvPreviousPoshConfig = $env:POSH_CONFIG
         $ErrorActionPreference = 'Stop'
         $ohMyDevenvActivatingPosh = $true
+        $env:POSH_SESSION_ID = $null
+        $env:POSH_CONFIG = $null
         Invoke-Expression -Command $ohMyDevenvPoshActivation
         $ohMyDevenvCurrentPrompt = if (Test-Path -LiteralPath 'Function:\prompt') { $Function:prompt } else { $null }
-        if (-not $env:POSH_SESSION_ID -or -not $env:POSH_CONFIG -or
+        if (-not $env:POSH_SESSION_ID -or
             $null -eq $ohMyDevenvCurrentPrompt -or $ohMyDevenvCurrentPrompt -eq $ohMyDevenvPreviousPrompt) {
             throw 'Oh My Posh did not set the session, theme, or prompt.'
         }
+        if (-not $env:POSH_CONFIG) { throw 'Oh My Posh init did not set POSH_CONFIG. Run omd check.' }
         # Capture the init script's resolved config before the local overlay can replace the prompt.
         $env:OH_MY_DEVENV_POSH_CONFIG = $env:POSH_CONFIG
     }
