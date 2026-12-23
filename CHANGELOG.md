@@ -7,6 +7,8 @@ versioning and release policy lives in
 
 ## [Unreleased]
 
+## [0.20.1] - 2026-12-23
+
 ### Changed
 
 - CI runs `smoke-tests-macos` on a hosted Intel runner.
@@ -27,11 +29,15 @@ versioning and release policy lives in
 
 ### Fixed
 
-- On Windows, the PowerShell profile reports the system error when a native
-  initialization tool fails to start. If Oh My Posh initialization fails, the
-  profile restores the previous prompt and Oh My Posh session and theme settings,
-  warns, and continues. The profile check reports that the managed
-  theme did not load and includes the startup warning.
+- On Windows, the PowerShell profile reports the system error if it cannot
+  start an `.exe` initialization tool. If the tool succeeds, the profile trims
+  stderr and warns if any text remains. If Oh My Posh
+  initialization fails, the profile restores the previous prompt and Oh My Posh
+  session and theme settings, warns, and continues. The profile check reports
+  that the managed theme did not load and includes the startup warning.
+
+No Unix or Windows `run_once_` or `run_onchange_` hook gains a new input or
+reruns because of these changes.
 
 ## [0.20.0] - 2026-12-22
 
@@ -1336,7 +1342,8 @@ Before the next apply, migrate manually:
   again when the mise configuration changes, and the environment check reports
   stale uv tool environments.
 
-[Unreleased]: https://github.com/kangmingxuan/oh-my-devenv/compare/v0.20.0...HEAD
+[Unreleased]: https://github.com/kangmingxuan/oh-my-devenv/compare/v0.20.1...HEAD
+[0.20.1]: https://github.com/kangmingxuan/oh-my-devenv/compare/v0.20.0...v0.20.1
 [0.20.0]: https://github.com/kangmingxuan/oh-my-devenv/compare/v0.19.0...v0.20.0
 [0.19.0]: https://github.com/kangmingxuan/oh-my-devenv/compare/v0.18.5...v0.19.0
 [0.18.5]: https://github.com/kangmingxuan/oh-my-devenv/compare/v0.18.4...v0.18.5
