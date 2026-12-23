@@ -286,6 +286,7 @@ chezmoi 可以通过 `.chezmoiexternal` 用配置数据计算目标路径。Clau
 主体在适用于 Windows 的范围内对齐 Unix env 模板：
 
 - 已加载 PSReadLine 时，在激活 mise 之前把编辑模式设为 Emacs，并把 Tab 绑定到 `MenuComplete`。它还将 `UpArrow` 和 `DownArrow` 分别绑定到 `HistorySearchBackward` 和 `HistorySearchForward`，按前缀搜索历史记录，与 Unix Oh My Zsh 一致。交互式宿主在运行 profile 前加载 PSReadLine；脚本宿主跳过这一步。PSReadLine 在 Windows 上默认使用 Windows 编辑模式。Unix 基线使用 Oh My Zsh，它选用 Emacs 键位和菜单式补全。用户于 2026-11-23 选择了 Emacs 模式和菜单式补全。本地 overlay 可以覆盖这些设置。[PSReadLine 选项](https://learn.microsoft.com/powershell/module/psreadline/set-psreadlineoption)、[PSReadLine 按键处理](https://learn.microsoft.com/powershell/module/psreadline/set-psreadlinekeyhandler)、[Oh My Zsh 键位](https://github.com/ohmyzsh/ohmyzsh/blob/master/lib/key-bindings.zsh)、[Oh My Zsh 补全](https://github.com/ohmyzsh/ohmyzsh/blob/master/lib/completion.zsh)
+- profile 在设为 Emacs 模式后绑定 Ctrl+E。光标在输入末尾之前时，Ctrl+E 调用 `EndOfLine`。光标在输入末尾时，Ctrl+E 调用 `AcceptSuggestion`，与 Unix 上 `zsh-autosuggestions` 的行内建议接受行为一致。本地 overlay 可以覆盖此绑定。用户于 2026-12-23 批准了此绑定。
 - 原设计在变量未设置时，将 `GOPATH` 设为 `~/go`，并将 `GOBIN` 设为第一个工作区下的 `bin` 目录。第 7 节中 2026-12-04 的决定取代了这两项 profile 导出。
 - 把 mise shims 目录和 `~/.local/bin` 放到 `PATH` 最前面。启用 Go 栈时，也加入根据继承的 `GOBIN`、第一个 `GOPATH` 条目或主目录下的 Go 默认工作区推导出的 Go 目录。
 - 把 `BAT_THEME` 设为与 Unix env 模板相同的值。

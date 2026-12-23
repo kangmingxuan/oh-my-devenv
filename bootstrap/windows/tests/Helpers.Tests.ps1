@@ -1321,11 +1321,14 @@ if ([Environment]::CurrentDirectory -ne $PSScriptRoot) { throw 'Profile used a r
             $elements = $command.CommandElements
             $values = @{}
             for ($i = 1; $i -lt $elements.Count - 1; $i += 2) {
-                $values[$elements[$i].ParameterName] = $elements[$i + 1].Extent.Text
+                $value = $elements[$i + 1]
+                if ($value -is [Management.Automation.Language.StringConstantExpressionAst]) {
+                    $values[$elements[$i].ParameterName] = $value.Value
+                }
             }
             if ($command.GetCommandName() -ceq 'Set-PSReadLineOption') { $editMode = $values.EditMode }
             if ($command.GetCommandName() -ceq 'Set-PSReadLineKeyHandler') {
-                $bindings.Add($values.Chord, $values.Function)
+                $bindings.Add($values.Chord, ($values.Function ?? $values.BriefDescription))
             }
         }
         $editMode | Should -Not -BeNullOrEmpty
@@ -1362,6 +1365,39 @@ if (Get-Module -Name PSReadLine) {
         $pwsh = Join-Path $PSHOME $(if ($IsWindows) { 'pwsh.exe' } else { 'pwsh' })
         $result = Invoke-NativeCommand -Executable $pwsh -Arguments @('-NoProfile', '-File', $runner)
         $result.Stdout | Should -BeExactly $expected
+    }
+
+    It 'dispatches Ctrl+E to <Action> when the cursor is <Position>' -ForEach @(
+        @{ Position = 'inside the line'; Buffer = 'Get-Item'; Cursor = 3; Action = 'EndOfLine' }
+        @{ Position = 'at a newline'; Buffer = "Get-Item`nGet-Date"; Cursor = 8; Action = 'EndOfLine' }
+        @{ Position = 'at the end of the buffer'; Buffer = 'Get-Item'; Cursor = 8; Action = 'AcceptSuggestion' }
+        @{ Position = 'in an empty buffer'; Buffer = ''; Cursor = 0; Action = 'AcceptSuggestion' }
+    ) {
+        $source = Join-Path $PSScriptRoot '../../../dot_config/oh-my-devenv/powershell/profile.ps1'
+        $ast = [Management.Automation.Language.Parser]::ParseFile((Resolve-Path $source), [ref]$null, [ref]$null)
+        $command = $ast.Find({
+            param($node)
+            $node -is [Management.Automation.Language.CommandAst] -and
+                $node.GetCommandName() -ceq 'Set-PSReadLineKeyHandler' -and
+                $node.CommandElements[1].ParameterName -ceq 'Chord' -and
+                $node.CommandElements[2].Value -ceq 'Ctrl+e'
+        }, $true)
+        $handler = $command.Find({ $args[0] -is [Management.Automation.Language.ScriptBlockExpressionAst] }, $false)
+        $handlerText = $handler.ScriptBlock.Extent.Text
+
+        # Substitute the console calls so the real handler can run with redirected streams.
+        $readLine = [pscustomobject]@{ Buffer = $Buffer; Cursor = $Cursor }
+        $readLine | Add-Member -MemberType ScriptMethod -Name GetBufferState -Value {
+            param([ref]$line, [ref]$cursor)
+            $line.Value = $this.Buffer
+            $cursor.Value = $this.Cursor
+        }
+        $readLine | Add-Member -MemberType ScriptMethod -Name EndOfLine -Value { 'EndOfLine' }
+        $readLine | Add-Member -MemberType ScriptMethod -Name AcceptSuggestion -Value { 'AcceptSuggestion' }
+        $body = $handlerText.Substring(1, $handlerText.Length - 2).Replace('[Microsoft.PowerShell.PSConsoleReadLine]::', '$readLine.')
+        $calls = @(& ([scriptblock]::Create($body)))
+        $calls.Count | Should -Be 1
+        $calls[0] | Should -BeExactly $Action
     }
 
     It 'loads optional shell tools <Loads> time(s) with PSReadLine=<ReadLine>, fzf=<Fzf>, zoxide=<Zoxide>, overlay init=<OverlayInit>, zi options=<OptionsCase>' -ForEach @(

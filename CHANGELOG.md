@@ -7,6 +7,12 @@ versioning and release policy lives in
 
 ## [Unreleased]
 
+### Changed
+
+- In PowerShell 7 on Windows, with PSReadLine loaded, Ctrl+E moves to the end of
+  the line or accepts an inline suggestion at the end of the input. This change
+  adds no hook input.
+
 ### Fixed
 
 - Windows hook 22 logs the start of font installation and reports the affected
