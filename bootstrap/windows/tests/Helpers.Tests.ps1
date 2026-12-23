@@ -746,13 +746,13 @@ Describe 'Get-PoshProbeFailureMessage' {
         Should -Invoke Invoke-NativeCommand -Times 0 -Exactly
     }
 
-    It 'reports observed version <Version> and gives recovery guidance' -ForEach @(
-        @{ Version = '29.22.0' }
-        @{ Version = '33.4.4' }
+    It 'reports observed version <ExpectedVersion> and gives recovery guidance' -ForEach @(
+        @{ ExpectedVersion = '29.22.0' }
+        @{ ExpectedVersion = '33.4.4' }
     ) {
-        Mock Invoke-NativeCommand { @{ Stdout = " $Version`r`n"; Stderr = 'private version stderr'; ExitCode = 0 } }
+        Mock Invoke-NativeCommand { @{ Stdout = " $ExpectedVersion`r`n"; Stderr = 'private version stderr'; ExitCode = 0 } }
         $message = Get-PoshProbeFailureMessage -ExpectedPoshConfig $expected -ResolvedPoshSource $selectedSource
-        $message | Should -Match ([regex]::Escape("Init executable '$selectedSource' (version $Version)."))
+        $message | Should -Match ([regex]::Escape("Init executable '$selectedSource' (version $ExpectedVersion)."))
         $message | Should -Match 'v29\.22\.1'
         $message | Should -Match 'Get-Command oh-my-posh -All -CommandType Application'
         $message | Should -Match ([regex]::Escape('"winget upgrade --id ''<package-id>'' --exact"'))
@@ -959,13 +959,14 @@ $global:LASTEXITCODE = 0
                 'missing-config' { [regex]::Escape('Oh My Posh init did not set POSH_CONFIG. Run omd check.') }
             }
             $failure.Exception.Message | Should -Match ([regex]::Escape('WARNING: Skipped Oh My Posh initialization. ') + $reason)
-            $failure.Exception.Message | Should -Match 'v29\.22\.1'
-            $failure.Exception.Message | Should -Match 'Get-Command oh-my-posh -All -CommandType Application'
-            $failure.Exception.Message | Should -Match ([regex]::Escape('"winget upgrade --id ''<package-id>'' --exact"'))
+            $normalizedMessage = $failure.Exception.Message -replace '\r?\n\|\s*', ' '
+            $normalizedMessage | Should -Match 'v29\.22\.1'
+            $normalizedMessage | Should -Match 'Get-Command oh-my-posh -All -CommandType Application'
+            $normalizedMessage | Should -Match ([regex]::Escape('"winget upgrade --id ''<package-id>'' --exact"'))
             if ($Mode -eq 'launch') {
-                $failure.Exception.Message | Should -Not -Match 'Init executable'
+                $normalizedMessage | Should -Not -Match 'Init executable'
             } else {
-                $failure.Exception.Message | Should -Match ([regex]::Escape("Init executable '$scriptSource' (version unavailable)."))
+                $normalizedMessage | Should -Match ([regex]::Escape("Init executable '$scriptSource' (version unavailable)."))
             }
             $failure.Exception.Message | Should -Not -Match 'StandardOutputEncoding'
         }
