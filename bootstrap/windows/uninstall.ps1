@@ -42,6 +42,7 @@ if (-not $IsWindows) {
 . (Join-Path $PSScriptRoot 'profile.ps1')
 . (Join-Path $PSScriptRoot 'local-overlays.ps1')
 . (Join-Path $PSScriptRoot 'user-path.ps1')
+. (Join-Path $PSScriptRoot 'configured-user-path.ps1')
 . (Join-Path $PSScriptRoot 'desktop.ps1')
 . (Join-Path $PSScriptRoot 'completions.ps1')
 . (Join-Path $PSScriptRoot 'stack-selection.ps1')
@@ -50,11 +51,9 @@ if (-not $IsWindows) {
 if ($PSVersionTable.PSVersion -lt [version]'7.6') {
     throw "PowerShell 7.6 or later is required. Running $($PSVersionTable.PSVersion)."
 }
-$pathTarget = if ($RegistryPath -or $StatePath) {
-    if (-not $RegistryPath -or -not $StatePath) { throw 'Specify both -RegistryPath and -StatePath.' }
-    @{ RegistryPath = $RegistryPath; StatePath = $StatePath }
-} else {
-    Get-HookUserPathTarget -Destination $Destination -HomeDirectory $HOME
+$explicitPathTarget = $PSBoundParameters.ContainsKey('RegistryPath') -or $PSBoundParameters.ContainsKey('StatePath')
+if ($explicitPathTarget -and ([string]::IsNullOrWhiteSpace($RegistryPath) -or [string]::IsNullOrWhiteSpace($StatePath))) {
+    throw 'Specify both -RegistryPath and -StatePath.'
 }
 if ([IO.Path]::GetFullPath($Destination) -ne [IO.Path]::GetFullPath($HOME)) {
     if (-not $PSBoundParameters.ContainsKey('ProfilePath') -or ($Apply -and (-not $BackupRoot -or -not $Config))) {
@@ -200,9 +199,26 @@ function Update-UninstallUserPath {
 }
 
 $chezmoi = Get-PathApplication -Name chezmoi
-if (-not $PSBoundParameters.ContainsKey('ProfilePath')) {
+if (-not $Config) {
+    $configurationPath = Invoke-NativeCommand -Executable $chezmoi.Source -Arguments @(
+        'execute-template', '{{ .chezmoi.configFile }}'
+    )
+    $Config = $configurationPath.Stdout.TrimEnd("`r`n")
+}
+if (-not [IO.File]::Exists($Config)) {
+    throw "Cannot read the chezmoi configuration at '$Config'. Restore the config used for apply and retry uninstall."
+}
+$explicitProfile = $PSBoundParameters.ContainsKey('ProfilePath')
+if (-not $explicitPathTarget -or -not $explicitProfile) {
     # Match hook 15 even when the override exists only in the selected config.
     $scriptEnv = Get-ConfiguredScriptEnvironment -Executable $chezmoi.Source -Config $Config
+}
+$pathTarget = if ($explicitPathTarget) {
+    @{ RegistryPath = $RegistryPath; StatePath = $StatePath }
+} else {
+    Get-ConfiguredHookUserPathTarget -ScriptEnvironment $scriptEnv -Destination $Destination -HomeDirectory $HOME
+}
+if (-not $explicitProfile) {
     $originalProfilePath = $env:OH_MY_DEVENV_WINDOWS_PROFILE_PATH
     try {
         if ($scriptEnv.Contains('OH_MY_DEVENV_WINDOWS_PROFILE_PATH')) {
@@ -361,9 +377,7 @@ Write-LogNext -Message $next
 if ($root -eq [IO.Path]::GetFullPath($HOME) -and (Test-UninstallRecoveryAvailable -Executable $chezmoi.Source -Config $Config)) {
     $restoreScript = [Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent(
         (Join-Path $source 'bootstrap/windows/omd.ps1'))
-    $restoreConfig = if ($Config) {
-        " --config '$([Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($Config))'"
-    } else { '' }
+    $restoreConfig = " --config '$([Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($Config))'"
     Write-LogNext -Message "To recover pre-baseline files, preview: pwsh -NoProfile -File '$restoreScript'$restoreConfig restore"
     Write-LogNext -Message 'Add --apply after reviewing the preview.'
 }

@@ -346,6 +346,19 @@ HOME="$backup_home" XDG_CONFIG_HOME="$backup_home/.config" \
   chezmoi --config="$backup_config" --source="$backup_source" execute-template \
   --file "$repo_root/.chezmoiscripts/run_once_before_10-bootstrap.sh.tmpl" >"$tmp_dir/backup-hook.sh"
 (
+  cd "$backup_home"
+  for invalid_state in relative-state "$backup_home/created/../escaped-state" "$backup_home/created/.."; do
+    status=0
+    env -i HOME="$backup_home" PATH="$tmp_dir/backup-bin:/usr/bin:/bin" \
+      XDG_STATE_HOME="$invalid_state" bash -x "$tmp_dir/backup-hook.sh" >"$tmp_dir/backup-invalid.out" 2>"$tmp_dir/backup-invalid.err" || status=$?
+    [[ "$status" == 1 ]] || fail_test "Hook 10 accepted XDG_STATE_HOME='$invalid_state'"
+    assert_file_contains "$tmp_dir/backup-invalid.err" "Unsupported XDG_STATE_HOME='$invalid_state'. Use an absolute path without '..' segments."
+    assert_file_not_contains "$tmp_dir/backup-invalid.err" '+ cp -Lp '
+    [[ ! -e relative-state && ! -e created && ! -e escaped-state && ! -e chezmoi-first-run-backup ]] \
+      || fail_test 'Hook 10 created an invalid backup directory'
+  done
+)
+(
   umask 022
   env -i HOME="$backup_home" PATH="$tmp_dir/backup-bin:/usr/bin:/bin" \
     XDG_CONFIG_HOME="$backup_home/.config" XDG_STATE_HOME="$backup_home/.local/state" \
@@ -651,6 +664,18 @@ uninstall_omz_quoted="$(printf '%q' "$uninstall_omz_dir")"
 uninstall_help="$(with_uninstall_fixture bash "$script_dir/uninstall.sh" --help)"
 assert_file_contains <(printf '%s\n' "$uninstall_help") "Oh My Zsh stays in $uninstall_omz_quoted."
 assert_file_contains <(printf '%s\n' "$uninstall_help") "First-run backups stay in place, including with --no-backup."
+uninstall_exit=0
+with_uninstall_fixture bash "$script_dir/uninstall.sh" --unknown >"$tmp_dir/uninstall-usage.log" 2>&1 || uninstall_exit=$?
+[[ "$uninstall_exit" == 2 ]] || fail_test "Expected uninstall usage exit 2, got $uninstall_exit"
+assert_file_contains "$tmp_dir/uninstall-usage.log" 'unknown argument: --unknown'
+for invalid_state in relative-state "$uninstall_home/state/.."; do
+  uninstall_exit=0
+  uninstall_state_home="$invalid_state" with_uninstall_fixture bash "$script_dir/uninstall.sh" --confirm --no-backup \
+    >"$tmp_dir/uninstall-invalid-root.log" 2>&1 || uninstall_exit=$?
+  [[ "$uninstall_exit" == 1 ]] || fail_test "Uninstall accepted XDG_STATE_HOME='$invalid_state'"
+  assert_file_contains "$tmp_dir/uninstall-invalid-root.log" "Unsupported XDG_STATE_HOME='$invalid_state'"
+  cmp "$tmp_dir/uninstall-file.expected" "$uninstall_main_file"
+done
 assert_file_contains <(printf '%s\n' "$uninstall_preview") "rm -r -- $uninstall_omz_quoted"
 assert_file_not_contains <(printf '%s\n' "$uninstall_preview") "$plain_would_label remove directory (whitelist): $uninstall_omz_dir"
 for uninstall_bucket in scriptState entryState; do

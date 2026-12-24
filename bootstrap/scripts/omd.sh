@@ -51,6 +51,7 @@ fail() {
 
 omd_script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 repo_root="$(cd -- "$omd_script_dir/../.." && pwd -P)"
+source "$omd_script_dir/backup-root.sh"
 config=
 config_args=()
 case "${1:-}" in
@@ -123,7 +124,7 @@ show_location() {
   if [[ -f "$config_path" ]]; then config_exists=true; fi
   backup="$(
     load_backup_state_home || exit 1
-    oh_my_devenv_first_run_backup_root
+    resolve_backup_root
   )" || exit 1
   require_git_root || fail "Expected a Git checkout at '$repo_root'."
   branch="$(git_source symbolic-ref --quiet --short HEAD)" || branch=detached
@@ -382,7 +383,7 @@ init_overlay() {
   fi
   printf 'Created %s\n' "$target"
   if overlay_is_standard_git_hook "$id" "$sensitivity"; then
-    printf '[next] Review the hook and register it with the managed Git dispatcher. See docs/local-overlay-examples/README.md.\n'
+    printf '[next] Review the hook and register it in your local Git config. See docs/local-overlay-examples/README.md.\n'
   fi
   if placeholder_lines="$(local_overlay_placeholder_line_numbers "$source_file")" && [[ -n "$placeholder_lines" ]]; then
     printf '[next] Edit the placeholders in this overlay before running omd check.\n'
@@ -519,11 +520,8 @@ run_restore() {
   fi
   backup_root="$(
     load_backup_state_home || exit 1
-    oh_my_devenv_first_run_backup_root
+    resolve_backup_root
   )" || exit 1
-  if [[ "$backup_root" != /* || "/$backup_root/" == */../* ]]; then
-    fail "Unsupported XDG_STATE_HOME for backup root '$backup_root'. Use an absolute path without '..' segments."
-  fi
   local unsafe_parent physical_home
   backup_root="$(normalize_restore_path "$backup_root")"
   physical_home="$(cd -P -- "$HOME" 2>/dev/null && pwd -P)" || fail "Cannot resolve HOME '$HOME'."

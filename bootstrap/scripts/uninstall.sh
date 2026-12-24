@@ -14,6 +14,8 @@ source "$script_dir/common.sh"
 source "$script_dir/desktop-font.sh"
 # shellcheck disable=SC1091
 source "$script_dir/stack-selection.sh"
+# shellcheck source=bootstrap/scripts/backup-root.sh
+source "$script_dir/backup-root.sh"
 
 oh_my_zsh_dir="$(oh_my_devenv_oh_my_zsh_dir)"
 oh_my_zsh_dir_quoted="$(printf '%q' "$oh_my_zsh_dir")"
@@ -46,13 +48,14 @@ while [[ $# -gt 0 ]]; do
       ;;
     *)
       log_error "unknown argument: $1" "Usage: uninstall.sh [--confirm] [--no-backup]"
-      exit 1
+      exit 2
       ;;
   esac
   shift
 done
 
 install_error_trap "$0"
+first_run_backups="$(resolve_backup_root)" || exit 1
 if ((CONFIRM)); then
   log_phase "Uninstalling the baseline..."
 else
@@ -185,7 +188,6 @@ completion_candidates="$(list_owned_completions)" || {
 candidates+=$'\n'"$completion_candidates"
 
 font_directory="$(maple_mono_font_dir)"
-first_run_backups="$(oh_my_devenv_first_run_backup_root)"
 if is_whitelist_dir "$font_directory"; then
   candidates+=$'\n'"$font_directory"
 fi
@@ -247,12 +249,7 @@ fi
 if ((NO_BACKUP == 0)); then
   umask 077
   ts="$(date -u +%Y%m%dT%H%M%SZ)"
-  state_home="${XDG_STATE_HOME:-$HOME/.local/state}"
-  if [[ "$state_home" != /* || "/$state_home/" == */../* ]]; then
-    log_error "Unsupported XDG_STATE_HOME='$state_home'. Use an absolute path without '..' segments."
-    exit 1
-  fi
-  backup_base="${state_home}/chezmoi-uninstall-backup"
+  backup_base="$(resolve_backup_root uninstall)" || exit 1
   backup_root="$backup_base/$ts"
   if unsafe_parent="$(local_overlay_first_unsafe_parent "$backup_root")" || [[ -L "$backup_base" ]]; then
     log_error "Unsafe uninstall backup directory '${unsafe_parent:-$backup_base}'. Restore a real directory before retrying."

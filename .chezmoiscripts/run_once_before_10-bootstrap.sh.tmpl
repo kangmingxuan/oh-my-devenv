@@ -14,6 +14,7 @@ bootstrap_dir={{ includeTemplate "shell-literal" (joinPath .chezmoi.sourceDir "b
 scripts_dir="$bootstrap_dir/scripts"
 
 source "$scripts_dir/common.sh"
+source "$scripts_dir/backup-root.sh"
 install_error_trap "$0"
 
 log_phase "Bootstrap: ensuring prerequisites..."
@@ -48,7 +49,7 @@ backup_existing_managed_configs() {
     fi
 
     if [[ -z "$backup_dir" ]]; then
-      backup_root="$(oh_my_devenv_first_run_backup_root)"
+      backup_root="$(resolve_backup_root)" || return 1
       backup_dir="$backup_root/$(date -u +%Y%m%dT%H%M%SZ)"
       if unsafe_parent="$(local_overlay_first_unsafe_parent "$backup_dir")" || [[ -L "$backup_root" ]]; then
         log_error "Unsafe backup directory '${unsafe_parent:-$backup_root}'. Move it aside before retrying."
