@@ -159,7 +159,10 @@ for the push details.
 ### Upgrade checklist
 
 1. Run `omd where` to check the current revision, branch, and config path.
-   If `omd` is unavailable, run `git -C "$(chezmoi source-path)" describe --tags`.
+   If `omd` is unavailable, inspect the checkout with
+   `git -C "$(chezmoi source-path)" describe --always --dirty --match 'v[0-9]*'`
+   and `git -C "$(chezmoi source-path)" symbolic-ref --quiet --short HEAD`
+   (step 2 prints the config path).
 2. Save a private copy of the selected chezmoi config outside the checkout.
    If `omd` is unavailable, find the config path with
    `chezmoi execute-template '{{ .chezmoi.configFile }}'`.

@@ -72,12 +72,14 @@ platform and invocation requirements. Upstream tool settings such as
 includes them.
 
 The strict exit-code contract of `0` for success, `1` for operational
-failure, and `2` for usage errors governs statuses set by `omd`, the entry
-installers, and the checkers. `omd update`, `omd check`, and `omd uninstall`
-forward delegated exit statuses. The Unix entry installer and text-mode
-checkers can also return delegated failure statuses. For direct uninstall and
-repair helpers, `0` means success and any nonzero status means failure unless
-the helper documents specific codes.
+failure, and `2` for usage errors governs statuses produced directly by `omd`,
+the entry installers, and the checkers. `omd update`, `omd check`, and
+`omd uninstall` forward delegated exit statuses, and the Unix entry installer
+and text-mode checkers can also return delegated failure statuses; those
+forwarded upstream exit codes belong to the delegated tool rather than the
+frozen `0` / `1` / `2` set. For direct uninstall and repair helpers, `0` means
+success and any nonzero status means failure unless the helper documents
+specific codes.
 
 Help and usage wording, text-mode output, log messages, and the wording of
 `detail` and `repair` values can change within `1.x`. A non-null `repair`
