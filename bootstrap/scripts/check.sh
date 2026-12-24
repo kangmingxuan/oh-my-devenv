@@ -288,6 +288,8 @@ has_explicit_selection=false
 if [[ $# -ge 2 ]]; then
   has_explicit_selection=true
   enabled_stacks="$2"
+  # An invalid inventory is fatal even when the caller supplies a selection.
+  read_known_stacks >/dev/null 3>&- || exit 1
 else
   enabled_stacks="$(capture_probe read_configured_stacks "$chezmoi_bin" "$repo_root" "$config_file" 3>&-)" || {
     probe_status=$?

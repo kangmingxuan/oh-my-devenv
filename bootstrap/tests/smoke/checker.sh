@@ -711,6 +711,20 @@ run_check_fixture "$darwin_chezmoi_data" bash "$check_root/bootstrap/scripts/che
 [[ "$unknown_stack_exit" == 2 ]] || fail_test "Expected text checker exit 2, got $unknown_stack_exit"
 assert_file_contains "$check_root/unknown-stack.log" "unknown enabled stack: 'invalid!stack'"
 
+check_stack_manifest="$check_root/bootstrap/manifests/stacks.txt"
+mv "$check_stack_manifest" "$check_stack_manifest.valid"
+printf '%s\n' $'fixture\tFixture' 'invalid row' >"$check_stack_manifest"
+json_exit=0
+run_json_check "$darwin_chezmoi_data" "$check_config" fixture || json_exit=$?
+[[ "$json_exit" == 1 && ! -s "$check_json" ]] || fail_test 'Invalid stack inventory must fail without a JSON report'
+assert_file_contains "$check_stderr" 'stacks.txt:2: expected a name and a prompt'
+inventory_exit=0
+run_check_fixture "$darwin_chezmoi_data" bash "$check_root/bootstrap/scripts/check.sh" \
+  "$check_config" fixture >"$check_root/invalid-stack-inventory.log" 2>&1 || inventory_exit=$?
+[[ "$inventory_exit" == 1 ]] || fail_test "Expected text checker exit 1 for invalid stack inventory, got $inventory_exit"
+assert_file_contains "$check_root/invalid-stack-inventory.log" 'stacks.txt:2: expected a name and a prompt'
+mv "$check_stack_manifest.valid" "$check_stack_manifest"
+
 cp "$check_go_manifest" "$check_go_manifest.valid"
 for invalid_go_row in '@v1.2.3' 'a@b@v1.2.3' 'a/b@v1.2.3 garbage'; do
   printf '%s\n' 'example.invalid/first@v1.2.3' "$invalid_go_row" >"$check_go_manifest"

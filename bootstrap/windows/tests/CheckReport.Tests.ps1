@@ -117,6 +117,7 @@ Describe 'Windows check report' {
             $fixtureRoot = Join-Path $TestDrive 'checker fixture'
             $fixtureWindows = [IO.Directory]::CreateDirectory((Join-Path $fixtureRoot 'bootstrap/windows')).FullName
             $fixtureManifests = [IO.Directory]::CreateDirectory((Join-Path $fixtureRoot 'bootstrap/manifests')).FullName
+            $stackInventory = Join-Path $fixtureManifests 'stacks.txt'
             $fixtureEnvironment = [IO.Directory]::CreateDirectory((Join-Path $fixtureRoot 'dot_config/oh-my-devenv/powershell')).FullName
             $fixtureHome = [IO.Directory]::CreateDirectory((Join-Path $fixtureRoot 'destination')).FullName
             $checker = Join-Path $fixtureWindows 'check.ps1'
@@ -181,11 +182,6 @@ function Get-PathApplication {
         return @{ Source = Join-Path $directory $Name }
     }
     @{ Source = $Name }
-}
-function Get-KnownStack {
-    if ($env:CHECK_FIXTURE_CASE -ceq 'invalid-inventory') { throw 'Invalid stack inventory.' }
-    'fixture'
-    'go'
 }
 function Confirm-GitVersion { 'git version fixture' }
 function Read-ProfileFile {
@@ -352,12 +348,15 @@ function Invoke-NativeCommand {
                 $uvRow = if ($Case -ceq 'uv-invalid') { 'invalid==' } elseif ($Case -like 'uv-*' -or $Case -ceq 'tools') { 'fixture-tool==1.2.3' }
                 [IO.File]::WriteAllText((Join-Path $ecosystemDirectory 'go-tools.txt'), $goRow)
                 [IO.File]::WriteAllText((Join-Path $ecosystemDirectory 'uv-tools.txt'), [string]$uvRow)
+                $inventory = "fixture`tFixture`ngo`tGo`n"
+                if ($Case -like 'invalid-inventory*') { $inventory += "invalid row`n" }
+                [IO.File]::WriteAllText($stackInventory, $inventory)
                 $selection = if ($Case -cin 'desktop-package', 'desktop-on', 'profile-error', 'fragment-invalid') { '["","true"]' } else { '["","false"]' }
-                if ($Case -ceq 'enabled-stack') { $selection = '["fixture","false"]' }
+                if ($Case -cin 'enabled-stack', 'invalid-inventory-effective') { $selection = '["fixture","false"]' }
                 if ($Case -like 'go-*' -or $Case -ceq 'tools') { $selection = '["go","false"]' }
                 if ($Case -ceq 'invalid-selection') { $selection = '["",false]' }
                 $arguments = @('-NoProfile', '-File', $checker, '-Destination', $fixtureHome)
-                if ($Case -ceq 'direct-stack') { $arguments += @('-EnabledStacks', 'fixture') }
+                if ($Case -cin 'direct-stack', 'invalid-inventory-explicit') { $arguments += @('-EnabledStacks', 'fixture') }
                 elseif ($Case -ceq 'unknown-explicit-stack') { $arguments += @('-EnabledStacks', 'invalid!stack') }
                 elseif ($Case -cin 'direct-desktop', 'invalid-inventory') { $arguments += '-DesktopBaseline' }
                 elseif ($Case -cnotin 'invalid-saved-desktop', 'invalid-saved-stack') { $arguments += @('-EffectiveSelection', $selection) }
@@ -563,8 +562,20 @@ function Invoke-NativeCommand {
         It 'does not recommend saved apply after explicit selection construction fails' {
             $text = Invoke-CheckFixture -Case invalid-inventory -Format ''
             $text.ExitCode | Should -Be 1
-            $text.Stderr | Should -Match 'Invalid stack inventory'
+            $text.Stderr | Should -Match 'stacks\.txt:3: expected a name and a prompt'
             $text.Stdout | Should -Not -Match 'chezmoi apply'
+        }
+
+        It 'returns exit 1 with no JSON report when <_> receives a malformed inventory' -ForEach @(
+            'invalid-inventory-explicit', 'invalid-inventory-effective'
+        ) {
+            $result = Invoke-CheckFixture -Case $_
+            $result.ExitCode | Should -Be 1
+            $result.Stdout | Should -BeExactly ''
+            $result.Stderr | Should -Match 'stacks\.txt:3: expected a name and a prompt'
+            $text = Invoke-CheckFixture -Case $_ -Format ''
+            $text.ExitCode | Should -Be 1
+            $text.Stderr | Should -Match 'stacks\.txt:3: expected a name and a prompt'
         }
 
         It 'separates Go and uv findings for <Case>' -ForEach @(

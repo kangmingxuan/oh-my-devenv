@@ -51,8 +51,9 @@ $bootstrapEnvPath = Join-Path $PSScriptRoot 'bootstrap-env.ps1'
 
 $checkerParameters = $PSBoundParameters
 $hasEffectiveSelection = $checkerParameters.ContainsKey('EffectiveSelection')
+$hasEnabledStacks = $checkerParameters.ContainsKey('EnabledStacks')
 if ($hasEffectiveSelection) {
-    if ($checkerParameters.ContainsKey('EnabledStacks') -or $checkerParameters.ContainsKey('DesktopBaseline')) {
+    if ($hasEnabledStacks -or $checkerParameters.ContainsKey('DesktopBaseline')) {
         [Console]::Error.WriteLine('Use the effective selection or explicit stack and desktop arguments.')
         exit 2
     }
@@ -64,18 +65,26 @@ if ($hasEffectiveSelection) {
             throw 'Expected a stack string and a desktop choice.'
         }
         $EnabledStacks = $selection[0].Split(' ', [StringSplitOptions]::RemoveEmptyEntries)
-        Assert-EnabledStack -EnabledStacks $EnabledStacks
         $DesktopBaseline = $selection[1] -ceq 'true'
     } catch {
         [Console]::Error.WriteLine('Invalid effective preset selection.')
         exit 2
     }
-} elseif ($checkerParameters.ContainsKey('EnabledStacks')) {
+}
+if ($hasEffectiveSelection -or $hasEnabledStacks) {
     try {
-        Assert-EnabledStack -EnabledStacks $EnabledStacks
+        $knownStacks = @(Get-KnownStack)
     } catch {
         [Console]::Error.WriteLine($_.Exception.Message)
-        exit 2
+        exit 1
+    }
+    foreach ($stack in $EnabledStacks) {
+        if ($stack -cnotin $knownStacks) {
+            $message = if ($hasEffectiveSelection) { 'Invalid effective preset selection.' }
+                else { "Unknown enabled stack: '$stack'." }
+            [Console]::Error.WriteLine($message)
+            exit 2
+        }
     }
 }
 
@@ -209,7 +218,7 @@ function Invoke-EnvironmentCheck {
         Update-HookPath -Managed
         $chezmoi = Get-PathApplication -Name chezmoi
         $chezmoiArgs = @(if ($Config) { "--config=$Config" })
-        $explicitSelection = $hasEffectiveSelection -or $checkerParameters.ContainsKey('EnabledStacks') -or
+        $explicitSelection = $hasEffectiveSelection -or $hasEnabledStacks -or
             $checkerParameters.ContainsKey('DesktopBaseline')
         if (-not $explicitSelection) { $applyRepair = $plainApplyRepair }
         $checkName = 'Stack configuration'
@@ -220,9 +229,10 @@ function Invoke-EnvironmentCheck {
             "If the config is missing, run chezmoi init$chezmoiTargetArgs."
             "Save a private config copy before using 'chezmoi init' as described in docs/03-maintenance.md#release--rollout."
         )
-        if (-not $hasEffectiveSelection -and -not $checkerParameters.ContainsKey('EnabledStacks')) {
+        if (-not $hasEffectiveSelection -and -not $hasEnabledStacks) {
             $EnabledStacks = @(Get-ConfiguredStack -Chezmoi $chezmoi.Source -Config $Config)
             Assert-EnabledStack -EnabledStacks $EnabledStacks
+            $knownStacks = @(Get-KnownStack)
         }
         $checkName = 'Desktop configuration'
         $needsDesktop = -not $hasEffectiveSelection -and -not $checkerParameters.ContainsKey('DesktopBaseline')
@@ -242,7 +252,6 @@ function Invoke-EnvironmentCheck {
             if ($saved['desktopBaseline'] -isnot [bool]) { throw "chezmoi configuration requires a boolean desktopBaseline. Set it with 'chezmoi edit-config'." }
             $DesktopBaseline = $saved['desktopBaseline']
         }
-        $knownStacks = @(Get-KnownStack)
         $stacks = [ordered]@{}
         foreach ($stack in $knownStacks) { $stacks[$stack] = $stack -cin $EnabledStacks }
         $override = ConvertTo-Json -InputObject ([ordered]@{ desktopBaseline = [bool]$DesktopBaseline; stacks = $stacks }) -Compress

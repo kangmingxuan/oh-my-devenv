@@ -836,9 +836,20 @@ function Get-CompletionLocalData {
             $missing.Stderr | Should -Match ([regex]::Escape("Cannot read the chezmoi configuration at '$uninstallConfig'."))
 
             [IO.File]::WriteAllText($uninstallConfig, (ConvertTo-Json -InputObject $configData -Depth 4))
-            $partial = Invoke-TestOmd @invocation -Command ($uninstallCommand + '--confirm')
+            $partialEnvironment = $uninstallEnvironment.Clone()
+            $partialEnvironment['OH_MY_DEVENV_WINDOWS_PATH_REGISTRY'] = $null
+            $partialEnvironment['OH_MY_DEVENV_WINDOWS_PATH_STATE'] = $null
+            $partial = Invoke-TestOmd -DispatcherPath $invocation.DispatcherPath -Environment $partialEnvironment `
+                -Command ($uninstallCommand + '--confirm')
             $partial.ExitCode | Should -Be 1
-            $partial.Stderr | Should -Match 'Specify both OH_MY_DEVENV_WINDOWS_PATH_REGISTRY and OH_MY_DEVENV_WINDOWS_PATH_STATE'
+            $partial.Stderr | Should -Match 'Specify both OH_MY_DEVENV_WINDOWS_PATH_REGISTRY and OH_MY_DEVENV_WINDOWS_PATH_STATE for a Path fixture\.'
+
+            $mixedEnvironment = $uninstallEnvironment.Clone()
+            $mixedEnvironment['OH_MY_DEVENV_WINDOWS_PATH_STATE'] = $configuredRecord
+            $mixed = Invoke-TestOmd -DispatcherPath $invocation.DispatcherPath -Environment $mixedEnvironment -Command $uninstallCommand
+            $mixed.ExitCode | Should -Be 0 -Because $mixed.Stderr
+            $mixed.Stdout | Should -Match ([regex]::Escape("user Path entry '$configuredEntry'"))
+            $mixed.Stdout | Should -Match ([regex]::Escape("user Path record '$configuredRecord'"))
 
             $configData['scriptEnv']['OH_MY_DEVENV_WINDOWS_PATH_STATE'] = $configuredRecord
             [IO.File]::WriteAllText($uninstallConfig, (ConvertTo-Json -InputObject $configData -Depth 4))

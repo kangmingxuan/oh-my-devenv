@@ -12,14 +12,13 @@ versioning and release policy lives in
 - The direct Windows JSON checker exits with status 1 and no report when it
   cannot establish the stack and desktop selection. This includes invalid saved
   selection data or an unavailable chezmoi executable. An unknown explicitly
-  selected stack exits with usage status 2 on both platforms. Windows JSON
-  reports put `schemaVersion` first.
-- Windows uninstall reads the Hook 15 user Path registry and ownership record
-  from the selected chezmoi config's `scriptEnv`. When either
-  `OH_MY_DEVENV_WINDOWS_PATH_REGISTRY` or `OH_MY_DEVENV_WINDOWS_PATH_STATE` is
-  set in `[scriptEnv]`, the Windows checker and uninstaller require both keys
-  there.
-  If the configuration is missing, restore the config used for apply and retry.
+  selected stack exits with usage status 2 on both platforms. An invalid stack
+  inventory exits with status 1 and no JSON report. Windows JSON reports put
+  `schemaVersion` first.
+- Windows uninstall resolves the user Path registry and ownership record using
+  the selected chezmoi config's `[scriptEnv]` over the process environment, as
+  Hook 15 and `omd check` do. Uninstall stops if the configuration is missing.
+  Restore the config used for apply and retry.
 - On Unix, `omd where`, `omd restore`, and uninstall reject a relative
   `XDG_STATE_HOME` and paths with `..` segments. Use an absolute path without
   `..` segments.
