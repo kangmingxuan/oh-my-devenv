@@ -9,6 +9,8 @@ The repository is a single-maintainer, best-effort, opinionated baseline publish
 | I want to… | Start here | Then |
 | --- | --- | --- |
 | **Set up a new machine** | [`README.md`](../README.md) → Quick Start | [`01-onboarding.md`](01-onboarding.md) for prompts, hook order, success signals, and troubleshooting |
+| **Update an existing installation** | [Upgrade checklist](03-maintenance.md#upgrade-checklist) | [Release notes](../CHANGELOG.md) for the releases since your installed version |
+| **Diagnose a problem** | [`omd check` and `omd doctor`](02-reference.md#day-to-day-commands) | [macOS and Linux troubleshooting](01-onboarding.md#troubleshoot-on-macos-and-linux) or [Windows checks](01-onboarding.md#check-and-uninstall) |
 | **Add private machine facts** without publishing them | [`local-overlay-examples/README.md`](local-overlay-examples/README.md) | [`02-reference.md`](02-reference.md) to look up the flag or overlay slot you need |
 | **Look up** a flag, command, or what gets installed | [`02-reference.md`](02-reference.md) | The manifest it links to for package names and any version pins |
 | **Understand how and why** it is built | [`design/README.md`](design/README.md) | [`design/00-cross-platform-bootstrap.en.md`](design/00-cross-platform-bootstrap.en.md) for the layered model |
@@ -33,6 +35,9 @@ The repository is a single-maintainer, best-effort, opinionated baseline publish
 - [`design/01-release-and-versioning.en.md`](design/01-release-and-versioning.en.md): release, changelog, and tag policy.
 - [`design/02-native-windows.en.md`](design/02-native-windows.en.md) ([中文](design/02-native-windows.zh.md)): design for native Windows as a fourth platform. See [`design/README.md`](design/README.md) for status.
 - [`design/03-optional-stacks.en.md`](design/03-optional-stacks.en.md) ([中文](design/03-optional-stacks.zh.md)): design for optional toolchain stacks.
+- [`design/04-omd-cli-and-bootstrap.en.md`](design/04-omd-cli-and-bootstrap.en.md) ([中文](design/04-omd-cli-and-bootstrap.zh.md)): launcher, overlay, restore, and bootstrap decisions.
+- [`design/05-restricted-networks-and-overlay-packs.en.md`](design/05-restricted-networks-and-overlay-packs.en.md) ([中文](design/05-restricted-networks-and-overlay-packs.zh.md)): bootstrap settings, mirrors, and overlay packs.
+- [`design/06-agent-diagnostics.en.md`](design/06-agent-diagnostics.en.md) ([中文](design/06-agent-diagnostics.zh.md)): structured checks and the agent troubleshooting workflow.
 
 ### Maintain and contribute
 

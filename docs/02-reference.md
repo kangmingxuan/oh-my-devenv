@@ -160,10 +160,13 @@ for this narrowly scoped workaround.
 
 ## Release channels
 
-Initialize with `--branch stable` to follow tagged releases. Omit the option
-to follow `main`, the edge branch. `omd update` follows the current branch's
-configured upstream. See [CHANGELOG.md](../CHANGELOG.md) for upgrade notes. The `stable`
-branch must exist on `origin` before you use it. See the
+On a fresh checkout, `chezmoi init` without `--branch` uses the remote's
+default branch. For this repository, that is `main`, the edge branch. Pass
+`--branch stable` to follow tagged releases. The entry installers
+`bootstrap/install.sh` and `bootstrap/install.ps1` default to `stable`.
+`omd update` follows the current branch's configured upstream. See
+[CHANGELOG.md](../CHANGELOG.md) for upgrade notes. The `stable` branch must
+exist on `origin` before you use it. See the
 [channel policy](design/01-release-and-versioning.en.md#4-release-channels).
 
 To switch an existing `main` checkout to `stable`, first check that the source
@@ -402,9 +405,11 @@ The dry run reports these state resets without performing them.
 ## Environment variables and flags
 
 Persistent tool environment belongs in `$XDG_CONFIG_HOME/oh-my-devenv/env.sh`
-and is read by Bash and Zsh. Bootstrap-only `DOTFILES_*` settings belong in
-`$XDG_CONFIG_HOME/oh-my-devenv/bootstrap.env` and are read only by bootstrap
-scripts. See the matching examples under [`local-overlay-examples/`](local-overlay-examples/).
+and is read by Bash and Zsh. To persist settings for bootstrap scripts, put
+supported keys from [`bootstrap-env.tsv`](../bootstrap/manifests/bootstrap-env.tsv)
+in `$XDG_CONFIG_HOME/oh-my-devenv/bootstrap.env`. The inventory includes
+`GOPROXY`, `UV_INDEX_URL`, and Homebrew endpoint settings. See the
+[bootstrap settings example](local-overlay-examples/README.md#bootstrap-settings).
 For a one-off setting not persisted in `bootstrap.env`, export it before
 `chezmoi apply`.
 
@@ -536,7 +541,7 @@ ignore inherited `ZSH` and `ZSH_CUSTOM` values.
 
 | Variable | Default | Effect |
 | --- | --- | --- |
-| `DOTFILES_FORCE_REINSTALL=1` | off | Skip the uv tool checks and rebuild the installed uv tools. |
+| `DOTFILES_FORCE_REINSTALL=1` | off | Skip the up-to-date check and reinstall the selected uv tools when the installer runs. Setting this variable alone leaves Hook 50's rendered hashes unchanged. |
 
 ### mise
 

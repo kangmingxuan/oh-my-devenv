@@ -27,16 +27,17 @@ Starting with `1.0.0`, the following contracts are public and frozen for `1.x`:
   [`stacks.txt`](../../bootstrap/manifests/stacks.txt). The frozen prompt texts
   include each stack prompt in column 2 of that manifest.
 - The `omd` subcommands `help`, `where`, `update`, `check`, `doctor`,
-  `overlay`, `uninstall`, and `restore`; `--config`; and their documented flags
-  and exit codes: `0` for success, `1` for operational failure, and `2` for
-  usage errors. Update, check, and uninstall forward delegated exit statuses.
+  `overlay`, `uninstall`, and `restore`, the global `--config` flag, and
+  the documented flags for each subcommand.
   Windows does not support `uninstall --no-backup`. See the
   [command reference](../02-reference.md#day-to-day-commands).
-- The `omd check --format json` envelope with `schemaVersion: 1`, its
-  [stdout and stderr contract](../02-reference.md#structured-environment-check),
-  and the check IDs in [`checks.tsv`](../../bootstrap/manifests/checks.tsv).
-  IDs differ by platform. Consumers must match the catalog in the checkout;
-  they must not assume identical ID sets across operating systems.
+- The [structured check contract](../02-reference.md#structured-environment-check)
+  for `omd check --format json` and the direct checkers in JSON mode. It covers
+  the envelope keys `schemaVersion` (currently `1`) and `checks`, the record
+  keys `id`, `layer`, `owner`, `status`, `detail`, and `repair`, the
+  status, layer, and owner vocabularies, check IDs, stdout and stderr
+  separation, and exit codes. Consumers use the platform-specific IDs in the
+  checkout's [check catalog](../../bootstrap/manifests/checks.tsv).
 - The slot IDs, target paths, and match, platform, and sensitivity classes in
   [`local-overlays.tsv`](../../bootstrap/manifests/local-overlays.tsv), and
   the documented `omd overlay list`, `init`, and `import` behavior.
@@ -47,13 +48,50 @@ Starting with `1.0.0`, the following contracts are public and frozen for `1.x`:
   `bootstrap/install.ps1`: `branch=stable` and this repository as `repo`. The
   [Unix installer](../../bootstrap/install.sh) owns the default repository URL.
 
-The public API also includes every direct script invocation and override
-explicitly documented in the [reference](../02-reference.md) and
-[maintenance guide](../03-maintenance.md). These include the entry installers,
-`check.sh`, `check.ps1`, `uninstall.sh`, `uninstall.ps1`, `omd.sh restore`,
-`omd.ps1 restore`, `install-agent-clis.sh`, `install-agent-clis.ps1`, and
-`install-uv-tools.sh`. Undocumented direct calls to `bootstrap/**` scripts are
-internal implementation details.
+The public API also includes the documented invocations and options for these
+user entry points under `bootstrap/`:
+
+- `install.sh` and `install.ps1`, the entry installers.
+- `scripts/check.sh`, `windows/check.ps1`, `scripts/uninstall.sh`, and
+  `windows/uninstall.ps1`.
+- `scripts/omd.sh restore` and `windows/omd.ps1 restore` from a retained
+  checkout.
+- `scripts/install-agent-clis.sh`, `windows/install-agent-clis.ps1`,
+  `scripts/install-uv-tools.sh`, and `scripts/install-oh-my-zsh-assets.sh`
+  for direct repair. See [Bootstrap settings](../local-overlay-examples/README.md#bootstrap-settings)
+  for the Oh My Zsh recovery command.
+
+The freeze covers documented path settings `OH_MY_DEVENV_WINDOWS_BACKUP_ROOT`,
+`OH_MY_DEVENV_WINDOWS_PROFILE_PATH`, `XDG_CONFIG_HOME`, `XDG_DATA_HOME`,
+`XDG_STATE_HOME`, `MISE_DATA_DIR`, and `MISE_SHIMS_DIR`. It also covers all
+settings documented under [Output](../02-reference.md#output). See the
+[reference](../02-reference.md#environment-variables-and-flags) and the
+[maintenance guide](../03-maintenance.md#restore-first-run-backups) for their
+platform and invocation requirements. Upstream tool settings such as
+`HOMEBREW_PREFIX` are outside the freeze unless this policy explicitly
+includes them.
+
+The strict exit-code contract of `0` for success, `1` for operational
+failure, and `2` for usage errors governs statuses produced directly by `omd`,
+the entry installers, and the checkers. `omd update`, `omd check`, and
+`omd uninstall` forward delegated exit statuses, and the Unix entry installer
+and text-mode checkers can also return delegated failure statuses; those
+forwarded upstream exit codes belong to the delegated tool rather than the
+frozen `0` / `1` / `2` set. For direct uninstall and repair helpers, `0` means
+success and any nonzero status means failure unless the helper documents
+specific codes.
+
+Help and usage wording, text-mode output, log messages, and the wording of
+`detail` and `repair` values can change within `1.x`. A non-null `repair`
+value still contains a runnable command.
+
+Other maintainer workflow examples in the [maintenance guide](../03-maintenance.md)
+and [macOS preflight](../04-macos-preflight.md) are outside the freeze. The
+entry points and settings listed above remain public wherever the docs describe
+them. Excluded maintainer examples include `docs/assets/demo/record.sh`,
+`bootstrap/scripts/run-smoke-tests.sh`, `bootstrap/scripts/ci-*.sh`,
+`bootstrap/scripts/install-shell-completions.sh`, and sourcing any
+`bootstrap/scripts/` helper. Undocumented direct script calls are internal.
 
 ### 1.x Compatibility and Version Bumps
 

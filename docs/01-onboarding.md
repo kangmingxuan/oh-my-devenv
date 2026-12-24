@@ -345,8 +345,9 @@ If a check fails, the script exits with a nonzero status and prints diagnostics.
 3. If the bootstrap warned about overwriting existing files, inspect backups under **`${XDG_STATE_HOME:-$HOME/.local/state}/chezmoi-first-run-backup/<timestamp>/`**, where each file keeps its original absolute path.
 
 Uninstall keeps these first-run backups in place, including with `--no-backup`.
-To restore a saved file, copy it from a timestamped directory at the path
-printed by uninstall to its original path.
+Use [`omd restore [<timestamp>] [--apply]`](03-maintenance.md#restore-first-run-backups).
+Preview the snapshot first, then add `--apply` to restore missing files.
+After uninstall, use the direct recovery command printed by the uninstaller.
 
 ### Update and uninstall on macOS and Linux
 

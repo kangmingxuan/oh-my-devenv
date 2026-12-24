@@ -165,7 +165,8 @@ apply 成功后，打开一个新的 `pwsh` 终端，加载提示符和补全。
 ### 无人值守初始化
 
 先安装对应平台的前置工具。将 `<name>` 和 `<email>` 换成你的 Git 作者信息。
-在新机器上运行以下命令，关闭标准输入并初始化最小服务器配置：
+在新机器上运行以下命令，以关闭标准输入的方式初始化。桌面基线和所有工具栈提示均回答 `false`。
+有关命名预设，请参阅[引导预设](docs/02-reference.md#bootstrap-presets)。
 
 ```bash
 chezmoi init --no-tty --branch stable \
@@ -185,7 +186,7 @@ chezmoi init --no-tty --branch stable \
 - **原有文件会备份。** 首次 apply 会把受管路径上已有文件的内容复制到 `${XDG_STATE_HOME:-$HOME/.local/state}/chezmoi-first-run-backup/<timestamp>/`。它会跟随符号链接，跳过失效的链接。
 - **一个脚本就能移除。** `bash "$(chezmoi source-path)/bootstrap/scripts/uninstall.sh"` 会预览将要移除的文件和目录。检查列表后，加上 `--confirm` 即可归档并移除。已安装的软件包、运行时和 `~/.oh-my-zsh` 会保留。要删除 Oh My Zsh，先备份自定义文件，再运行卸载预览显示的命令。首次 apply 的备份会保留在原位，使用 `--no-backup` 时也会保留。
 - **首次备份可以恢复。** 运行 `omd restore [<timestamp>]` 预览。确认后加上 `--apply` 补回缺失文件。卸载后，使用卸载输出中从保留源码直接执行的恢复命令。详见[首次备份恢复](docs/03-maintenance.md#restore-first-run-backups)。
-- **已经有别的 dotfiles 配置？** apply 之前先读上面链接的重置说明。在受限网络中，从[本地 overlay 示例](docs/local-overlay-examples/README.md)开始。
+- **已经有别的 dotfiles 配置？** apply 之前先读[重置说明](docs/03-maintenance.md#disposable-environment-reset)。在受限网络中，从[本地 overlay 示例](docs/local-overlay-examples/README.md)开始。
 
 ## 工作原理
 
@@ -203,10 +204,12 @@ chezmoi 先渲染 dotfiles，再运行有序 hook。hook 从 `bootstrap/manifest
 
 | 任务 | 命令 |
 | --- | --- |
-| 拉取最新源码，使用已保存的配置应用更改 | `omd update` |
-| 升级现有安装以获取 `omd` | `chezmoi update`。[升级与恢复步骤](docs/03-maintenance.md#release--rollout) |
+| 使用已保存的配置更新当前安装 | `omd update` |
+| 升级现有安装 | 阅读[发布说明](CHANGELOG.md)，并按[升级清单](docs/03-maintenance.md#upgrade-checklist)操作。如果 `omd` 不可用，请使用 `chezmoi update`。 |
 | 编辑本地源码后重新应用 | `chezmoi apply` |
 | 检查环境，不应用配置也不安装工具 | `omd check` |
+| 获取[结构化检查报告](docs/02-reference.md#structured-environment-check) | `omd check --format json` |
+| 打印供代理使用的排障流程 | `omd doctor` |
 | 查看源码、配置、目标目录和首次备份路径 | `omd where` |
 | 查看本地覆盖项及其状态 | `omd overlay list` |
 | 预览[不含密钥的 overlay 包](docs/local-overlay-examples/README.md#import-an-overlay-pack) | `omd overlay import <source>` |
