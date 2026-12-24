@@ -25,20 +25,32 @@ function Get-BootstrapPath {
     $entries -join [IO.Path]::PathSeparator
 }
 function Find-PowerShell76([version]$MinimumVersion) {
-    $candidates = @(
-        Get-Command pwsh.exe -CommandType Application -All -ErrorAction SilentlyContinue |
-            Select-Object -ExpandProperty Source
-        if ($env:ProgramFiles) { Join-Path $env:ProgramFiles 'PowerShell/7/pwsh.exe' }
-        if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA 'Microsoft/WindowsApps/pwsh.exe' }
+    $directories = @(
+        $env:Path -split [IO.Path]::PathSeparator
+        if ($env:ProgramW6432) { Join-Path $env:ProgramW6432 'PowerShell/7' }
+        if ($env:ProgramFiles) { Join-Path $env:ProgramFiles 'PowerShell/7' }
+        if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA 'Microsoft/WindowsApps' }
     )
-    $probe = "if (`$PSVersionTable.PSVersion -ge [version]'$MinimumVersion') { exit 0 }; exit 1"
-    foreach ($candidate in ($candidates | Select-Object -Unique)) {
-        if (-not (Test-Path -LiteralPath $candidate -PathType Leaf)) { continue }
+    $probe = @"
+if (`$PSVersionTable.PSVersion -ge [version]'$MinimumVersion' -and
+    [Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture -eq
+    [Runtime.InteropServices.RuntimeInformation]::OSArchitecture) { exit 0 }
+exit 1
+"@
+    foreach ($directory in ($directories | Where-Object { $_ } | Select-Object -Unique)) {
         try {
+            $candidate = Join-Path ($directory.Trim('"')) 'pwsh.exe'
+            if (-not (Test-Path -LiteralPath $candidate -PathType Leaf)) { continue }
+            $candidate = (Get-Item -LiteralPath $candidate -Force).FullName
             & $candidate -NoLogo -NoProfile -Command $probe *> $null
             if ($LASTEXITCODE -eq 0) { return $candidate }
         } catch { continue }
     }
+}
+function Get-ChezmoiConfigFile {
+    $configFile = (& chezmoi execute-template '{{ .chezmoi.configFile }}')
+    if ($LASTEXITCODE -ne 0) { throw 'Could not resolve chezmoi configuration.' }
+    $configFile
 }
 function Assert-NoPresetConfig([string]$Preset, [string]$ConfigFile) {
     if ($Preset -and (Get-Item -LiteralPath $ConfigFile -Force -ErrorAction SilentlyContinue)) {
@@ -102,6 +114,9 @@ try {
         $minimumPowerShell = [version]'7.6'
         $pwshPath = Find-PowerShell76 $minimumPowerShell
         if (-not $pwshPath) {
+            if ($preset -and (Get-Command chezmoi -CommandType Application -ErrorAction SilentlyContinue)) {
+                Assert-NoPresetConfig $preset (Get-ChezmoiConfigFile)
+            }
             $winget = Get-Command winget -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
             if (-not $winget) { throw 'WinGet is required to install PowerShell. Install App Installer from Microsoft Store and open a new terminal.' }
             $installArgs = @('install', '--id', 'Microsoft.PowerShell', '--exact', '--source', 'winget')
@@ -121,9 +136,24 @@ try {
             $pwshPath = Find-PowerShell76 $minimumPowerShell
             if (-not $pwshPath) { throw 'PowerShell 7.6 or later was not found after WinGet completed. Open a new PowerShell 7 terminal and retry.' }
         }
+        $pwshDirectory = Split-Path -Parent $pwshPath
+        $firstPathEntry = ([string]$env:Path -split [IO.Path]::PathSeparator, 2)[0]
+        if ($firstPathEntry -ine $pwshDirectory) {
+            $env:Path = (@($pwshDirectory, $env:Path) | Where-Object { $_ }) -join [IO.Path]::PathSeparator
+        }
+        # Encode the original argument array to bypass legacy native argument quoting.
+        $payload = ConvertTo-Json -InputObject @{ Script = $PSCommandPath; Args = @($args) } -Compress
+        $payloadBase64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($payload))
+        $handoff = @"
+`$payload = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('$payloadBase64')) | ConvertFrom-Json -DateKind String
+`$installerArguments = @(`$payload.Args)
+& `$payload.Script @installerArguments
+exit `$LASTEXITCODE
+"@
+        $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($handoff))
         # Let Windows PowerShell forward native stderr and then return the child status.
         $ErrorActionPreference = 'Continue'
-        & $pwshPath -NoLogo -NoProfile -File $PSCommandPath @args
+        & $pwshPath -NoLogo -NoProfile -EncodedCommand $encoded
         exit $LASTEXITCODE
     }
     if (Get-Command git -CommandType Application -ErrorAction SilentlyContinue) {
@@ -140,7 +170,7 @@ try {
         $configFile = $null
         if (Get-Command chezmoi -CommandType Application -ErrorAction SilentlyContinue) {
             $sourceDir = (& chezmoi source-path); if ($LASTEXITCODE -ne 0) { throw 'Could not resolve chezmoi source.' }
-            $configFile = (& chezmoi execute-template '{{ .chezmoi.configFile }}'); if ($LASTEXITCODE -ne 0) { throw 'Could not resolve chezmoi configuration.' }
+            $configFile = Get-ChezmoiConfigFile
             Assert-NoPresetConfig $preset $configFile
             [Console]::WriteLine("Source directory: $sourceDir")
             if (Get-Item -LiteralPath $sourceDir -Force -ErrorAction SilentlyContinue) {
@@ -161,8 +191,7 @@ try {
         exit 0
     }
     if ($preset -and (Get-Command chezmoi -CommandType Application -ErrorAction SilentlyContinue)) {
-        $configFile = (& chezmoi execute-template '{{ .chezmoi.configFile }}'); if ($LASTEXITCODE -ne 0) { throw 'Could not resolve chezmoi configuration.' }
-        Assert-NoPresetConfig $preset $configFile
+        Assert-NoPresetConfig $preset (Get-ChezmoiConfigFile)
     }
     foreach ($tool in $missing) {
         $package = if ($tool -eq 'git') { 'Git.Git' } else { 'twpayne.chezmoi' }
@@ -175,7 +204,7 @@ try {
     & git check-ref-format --branch $branch *> $null
     if ($LASTEXITCODE -ne 0) { Exit-Usage "Invalid branch: $branch" }
     $sourceDir = (& chezmoi source-path); if ($LASTEXITCODE -ne 0) { throw 'Could not resolve chezmoi source.' }
-    $configFile = (& chezmoi execute-template '{{ .chezmoi.configFile }}'); if ($LASTEXITCODE -ne 0) { throw 'Could not resolve chezmoi configuration.' }
+    $configFile = Get-ChezmoiConfigFile
     Assert-NoPresetConfig $preset $configFile
     if (-not (Get-Item -LiteralPath $sourceDir -Force -ErrorAction SilentlyContinue)) {
         [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($sourceDir)) | Out-Null

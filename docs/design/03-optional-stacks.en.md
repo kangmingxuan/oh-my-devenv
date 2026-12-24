@@ -28,7 +28,7 @@ A local mise setting such as `disable_tools` can remove a tool from mise's effec
 Goals:
 
 - Let each machine opt out of a language toolchain as one unit.
-- Keep the full install as the default. An existing machine keeps it after one `chezmoi init` (see D3).
+- Enable every stack except `agents` by default. Reinitialization keeps saved answers (see D2).
 - Keep configuration files and manifests as the single source of truth.
 - Cover macOS, Ubuntu/Debian, Arch Linux, and native Windows with the same model.
 
@@ -392,7 +392,7 @@ Claude made the other v0.9.0 decisions within that scope, including the rejected
 
 ### B1. Stack and prompt
 
-- The [stack inventory](../../bootstrap/manifests/stacks.txt) owns the `Install AI agent CLI stack` prompt. Init saves the boolean as `stacks.agents` and defaults to `true`. Ghostty, fonts, and platform desktop packages stay with hook 22, independently of `agents`.
+- The [stack inventory](../../bootstrap/manifests/stacks.txt) owns the `Install AI agent CLI stack` prompt. The [init template](../../.chezmoi.toml.tmpl) uses `promptBoolOnce` to save `stacks.agents`. The first init defaults to `false`. Reinitialization keeps a saved answer unless the operator uses `--prompt`. Ghostty, fonts, and platform desktop packages stay with hook 22, independently of `agents`.
 - Section 3 includes toolchains and tool sets that a machine turns off as a unit.
 - The stack owns one manifest, one installer helper per platform, a dedicated hook 51, and one check. It owns no mise entries, uv tools, completions, environment variables, or `PATH` entries.
 

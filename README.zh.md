@@ -54,7 +54,7 @@
 在已审阅的检出目录中，运行 `bash bootstrap/install.sh --dry-run --preset '<preset>'`
 预览安装。移除 `--dry-run` 后，脚本安装缺少的前置工具、检出预览中的分支并执行
 `chezmoi init --apply`。Windows 使用
-`pwsh -NoProfile -File bootstrap/install.ps1 -DryRun -Preset '<preset>'`；移除
+`powershell.exe -NoProfile -ExecutionPolicy Bypass -File bootstrap\install.ps1 -DryRun -Preset '<preset>'`；移除
 `-DryRun` 后执行安装。选项和预设见 [bootstrap 参考](docs/02-reference.md#bootstrap-presets)。
 
 - **全新工作站** → 按下方对应平台的步骤使用 `--branch stable`。

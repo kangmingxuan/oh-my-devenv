@@ -28,7 +28,7 @@
 目标：
 
 - 让每台机器把一个语言工具链作为整体关闭。
-- 默认保持完整安装。已有机器运行一次 `chezmoi init` 后保持完整安装（见 D3）。
+- 默认启用除 `agents` 外的所有栈。重新初始化时保留已保存的选项（见 D2）。
 - 配置文件和清单仍是唯一的事实来源。
 - 用同一个模型覆盖 macOS、Ubuntu/Debian、Arch Linux 和原生 Windows。
 
@@ -387,7 +387,7 @@ Claude 在上述范围内做出了 v0.9.0 的其余决策，包括 B13 中被否
 
 ### B1. 栈与提示
 
-- [栈清单](../../bootstrap/manifests/stacks.txt) 定义 `Install AI agent CLI stack` 提示。init 把布尔值保存为 `stacks.agents`，默认值为 `true`。Ghostty、字体和各平台桌面软件包由 hook 22 安装，独立于 `agents` 选项。
+- [栈清单](../../bootstrap/manifests/stacks.txt) 定义 `Install AI agent CLI stack` 提示。[初始化模板](../../.chezmoi.toml.tmpl) 使用 `promptBoolOnce` 保存 `stacks.agents`。首次初始化的默认值为 `false`。重新初始化时保留已保存的选项，除非操作者使用 `--prompt`。Ghostty、字体和各平台桌面软件包由 hook 22 安装，独立于 `agents` 选项。
 - 第 3 节包含可以在单台机器上整体关闭的工具链和工具集。
 - 这个栈拥有一份清单、每个平台一个安装 helper、独立的 hook 51，以及一项检查。它不拥有 mise 条目、uv 工具、补全、环境变量或 `PATH` 条目。
 
