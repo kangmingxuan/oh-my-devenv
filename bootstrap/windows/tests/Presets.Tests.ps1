@@ -263,7 +263,9 @@ exit /b 42
             $result.Stderr | Should -Match 'Could not resolve chezmoi source'
             $record = Get-Content -LiteralPath $pathLog | Where-Object { $_ -match '^Path=' }
             $entries = ($record -ireplace '^Path=', '') -split [IO.Path]::PathSeparator
-            $entries[0] | Should -Be $pwshDirectory
+            $entries[0] | Should -Be $PSHOME
+            $entries[1] | Should -Be $pwshDirectory
+            $entries[2] | Should -Be $fixture
         } finally {
             Remove-Item -LiteralPath $pwshDirectory, (Join-Path $fixture 'git.cmd'), (Join-Path $fixture 'ssh.cmd')
         }
