@@ -92,11 +92,11 @@ A reviewable change is ready to merge when all of the following hold:
 
 ## Release / Rollout
 
-Check the [release notes](../CHANGELOG.md) for first-upgrade instructions.
-For routine updates, use `omd update` to pull and apply with the saved config.
-If the installation lacks `omd`, use `chezmoi update`. Keep the same source
-and config for the update and each recovery command. For nondefault paths, pass
-`--source <checkout> --config <path>` before the chezmoi subcommand.
+Follow the [upgrade checklist](#upgrade-checklist) before updating an existing
+installation.
+Keep the same source and config for the update and each recovery command.
+For nondefault paths, pass `--source <checkout> --config <path>` before the
+chezmoi subcommand.
 
 After the pull, a changed config template can produce a warning. If apply
 succeeds, check the release notes for settings that need a manual update.
@@ -125,9 +125,8 @@ warn and enumerate targets using the current repository inventory. They retry
 only for a single boolean error on `desktopBaseline` or a known stack. They
 leave the saved config in place and print the commands to restore the baseline.
 
-Users on `stable` receive tagged releases through `omd update`, which runs
-`chezmoi update`. If `omd` is unavailable, use `chezmoi update` directly. The
-maintainer and testers can use `main` as the edge branch. Prefer:
+Users on `stable` receive tagged releases. The maintainer and testers can use
+`main` as the edge branch. Prefer:
 
 - Small, reviewable merge requests.
 - Direct replacement of superseded behavior, with no compatibility path left
@@ -156,6 +155,36 @@ Replace `<version>` with the release version. See the
 [channel policy](design/01-release-and-versioning.en.md#4-release-channels)
 and [release procedure](design/01-release-and-versioning.en.md#5-release-procedure)
 for the push details.
+
+### Upgrade checklist
+
+1. Run `omd where` to check the current revision, branch, and config path.
+   If `omd` is unavailable, run `git -C "$(chezmoi source-path)" describe --tags`.
+2. Save a private copy of the selected chezmoi config outside the checkout.
+   If `omd` is unavailable, find the config path with
+   `chezmoi execute-template '{{ .chezmoi.configFile }}'`.
+3. Review the [release notes](../CHANGELOG.md) for upgrade instructions,
+   breaking changes, and manual cleanup steps since your installed version.
+   Confirm that the checkout tracks the upstream you want to update from. To
+   switch channels, follow the [release channel steps](02-reference.md#release-channels).
+4. If you maintain `bootstrap.env`, confirm it contains only literal
+   `KEY=VALUE` entries with keys for your platform from the
+   [bootstrap settings inventory](../bootstrap/manifests/bootstrap-env.tsv)
+   and any blank or comment lines allowed by the
+   [file format](local-overlay-examples/README.md#bootstrap-settings).
+5. Run `omd update`. Use plain `chezmoi update` if `omd` is unavailable or
+   the release notes call for it across a release boundary. Where older release
+   notes call for `chezmoi init` or `chezmoi update --init`, keep the saved
+   config, run plain `chezmoi update`, and use step 6 instead.
+6. If apply reports a missing or invalid `desktopBaseline` or `stacks.*`
+   boolean, run `chezmoi edit-config` to set the reported choices to `true`
+   or `false`. In TOML, use `[data]` for `desktopBaseline` and
+   `[data.stacks]` for the choices in the
+   [stack manifest](../bootstrap/manifests/stacks.txt). Edit the existing
+   config to preserve `[scriptEnv]`, then run `chezmoi apply`.
+7. Run `omd check` or use `omd check --format json` for a
+   [structured report](02-reference.md#structured-environment-check).
+   Confirm exit `0` and review any warnings on stderr.
 
 ## README Demo
 
@@ -701,8 +730,8 @@ pwsh -NoProfile -File "C:\path\to\source\bootstrap\windows\omd.ps1" restore
 Use the same backup root as the first apply. Restore reads `XDG_STATE_HOME`
 on Unix or `OH_MY_DEVENV_WINDOWS_BACKUP_ROOT` on Windows from the selected
 chezmoi configuration's `scriptEnv`. Pass `--config <path>` before `restore`
-if the first apply used a nondefault configuration. On Unix, the shared
-bootstrap setup also reads settings from `bootstrap.env`.
+if the first apply used a nondefault configuration. On Unix, restore bypasses
+`bootstrap.env` so it works while that file needs repair.
 
 Restore checks the entire selected snapshot before it writes. A link,
 unsafe ancestor, overlay at a target or parent path, or file required as a
@@ -724,10 +753,10 @@ Run `omd where` with the same configuration to find the `backup_root` again.
   In plain mode, look for `[would] remove` and `[would] skip`. The
   `[would] reset` lines name the main chezmoi `scriptState` and `entryState`
   buckets. Read the preview before you add `--confirm`.
-- **`--confirm`** performs the deletions after an optional backup tarball under
-  `~/.local/state/chezmoi-uninstall-backup/<UTC-timestamp>/` (unless
-  `--no-backup` is also passed — intended for scripted CI where the filesystem
-  is ephemeral anyway). The file archive includes dangling symlinks. After
+- **`--confirm`** archives the removal candidates under
+  `${XDG_STATE_HOME:-$HOME/.local/state}/chezmoi-uninstall-backup/<UTC-timestamp>/`
+  before deleting them. Pass `--no-backup` to skip the archives in a
+  disposable environment. The file archive includes dangling symlinks. After
   removal succeeds, the script clears the main chezmoi `scriptState` and
   `entryState` buckets using the same source and default configuration as its
   managed-file inventory. This permits `run_once_` and `run_onchange_` hooks to

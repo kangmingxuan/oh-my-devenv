@@ -194,7 +194,8 @@ the right one.
 
 Install the prerequisites for your platform. Replace `<name>` and `<email>`
 with your Git author details. On a fresh host, run this command to initialize
-the minimal server configuration with stdin closed:
+with stdin closed. All desktop and stack prompts answer `false`.
+See [bootstrap presets](docs/02-reference.md#bootstrap-presets) for named presets.
 
 ```bash
 chezmoi init --no-tty --branch stable \
@@ -232,7 +233,7 @@ check, and uninstall.
   Preview recovery with `omd restore [<timestamp>]`. Add `--apply` to fill
   missing files. After uninstall, run the direct command printed by uninstall
   from the retained source checkout. See [first-run recovery](docs/03-maintenance.md#restore-first-run-backups).
-- **Coming from another dotfiles setup?** Read the reset notes linked above
+- **Coming from another dotfiles setup?** Read the [reset notes](docs/03-maintenance.md#disposable-environment-reset)
   before you apply. On a restricted network, start from the
   [local overlay examples](docs/local-overlay-examples/README.md).
 
@@ -255,10 +256,12 @@ mise configuration. The final check runs on every apply. The
 
 | Task | Command |
 | --- | --- |
-| Pull the latest source and apply it with the saved configuration | `omd update` |
-| Upgrade an existing installation to get `omd` | `chezmoi update`. [Upgrade and recovery steps](docs/03-maintenance.md#release--rollout) |
+| Update a current installation with the saved configuration | `omd update` |
+| Upgrade an existing installation | Read the [release notes](CHANGELOG.md) and follow the [upgrade checklist](docs/03-maintenance.md#upgrade-checklist). Use `chezmoi update` if `omd` is unavailable. |
 | Reapply after you edit the local source | `chezmoi apply` |
 | Check the environment without applying configuration or installing tools | `omd check` |
+| Get a [structured check report](docs/02-reference.md#structured-environment-check) | `omd check --format json` |
+| Print the troubleshooting workflow for an agent | `omd doctor` |
 | Find the source, configuration, destination, and first-run backups | `omd where` |
 | List local overlays and their current state | `omd overlay list` |
 | Preview a [non-secret overlay pack](docs/local-overlay-examples/README.md#import-an-overlay-pack) | `omd overlay import <source>` |
