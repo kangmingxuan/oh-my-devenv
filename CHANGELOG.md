@@ -7,6 +7,8 @@ versioning and release policy lives in
 
 ## [Unreleased]
 
+## [0.20.2] - 2026-12-24
+
 ### Changed
 
 - The [maintenance guide](docs/03-maintenance.md#dependencies) and the
@@ -14,19 +16,23 @@ versioning and release policy lives in
   CLI versions. They no longer refer to a separate AI tool maintenance
   workflow that the repository does not provide.
 - In PowerShell 7 on Windows, with PSReadLine loaded, Ctrl+E moves to the end of
-  the line or accepts an inline suggestion at the end of the input. This change
-  adds no hook input.
+  the line or accepts an inline suggestion at the end of the input.
 
 ### Fixed
 
 - Windows hook 22 logs the start of font installation and reports the affected
   file and recovery steps when replacement fails due to a lock or access denial.
-  The next Windows apply reruns hook 22 if the desktop baseline is enabled.
-- Windows PowerShell profile reloads require Oh My Posh to set fresh session
-  and theme values. When the theme marker is missing, the profile check can
-  report the init executable and its observed version. It explains the
-  `POSH_CONFIG` requirement introduced in v29.22.1 and gives PATH shadowing and
-  WinGet upgrade guidance. This change adds no hook input.
+- On Windows, Oh My Posh must set fresh session and theme values each time the
+  managed PowerShell 7 profile initializes it. If only `POSH_CONFIG` is missing,
+  the startup warning directs you to `omd check`. If a different theme loads,
+  the profile check reports the expected and actual paths. When the theme marker
+  is missing, the profile check can report the init executable and its observed
+  version. It explains the `POSH_CONFIG` requirement introduced in v29.22.1 and
+  gives PATH shadowing and WinGet upgrade guidance.
+
+On the next Windows apply, the `desktop.ps1` hash reruns `run_onchange_` hook 22
+once when the desktop baseline is enabled. No other Windows or Unix `run_once_`
+or `run_onchange_` hook gains a new input or reruns because of these changes.
 
 ## [0.20.1] - 2026-12-23
 
@@ -1363,7 +1369,8 @@ Before the next apply, migrate manually:
   again when the mise configuration changes, and the environment check reports
   stale uv tool environments.
 
-[Unreleased]: https://github.com/kangmingxuan/oh-my-devenv/compare/v0.20.1...HEAD
+[Unreleased]: https://github.com/kangmingxuan/oh-my-devenv/compare/v0.20.2...HEAD
+[0.20.2]: https://github.com/kangmingxuan/oh-my-devenv/compare/v0.20.1...v0.20.2
 [0.20.1]: https://github.com/kangmingxuan/oh-my-devenv/compare/v0.20.0...v0.20.1
 [0.20.0]: https://github.com/kangmingxuan/oh-my-devenv/compare/v0.19.0...v0.20.0
 [0.19.0]: https://github.com/kangmingxuan/oh-my-devenv/compare/v0.18.5...v0.19.0
