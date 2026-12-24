@@ -5,7 +5,7 @@ smoke_phase "Testing the Unix omd launcher and dispatcher..."
 (
   # The dispatcher uses pwd -P. Match its spelling in the literal path stubs.
   check_root="$(cd "$check_root" && pwd -P)"
-  cp "$script_dir/omd.sh" "$check_root/bootstrap/scripts/"
+  cp "$script_dir"/{omd,backup-root}.sh "$check_root/bootstrap/scripts/"
   mkdir -p "$check_root/home/.local/share/oh-my-devenv"
   cp "$check_root/dot_local/share/oh-my-devenv/xdg.sh" "$check_root/home/.local/share/oh-my-devenv/"
   ln -s "$check_root/data/mise" "$check_root/home/.local/share/mise"
@@ -191,6 +191,7 @@ test_omd() (
   git -C "$omd_source" update-ref refs/remotes/origin/omd-fixture HEAD
   git -C "$omd_source" branch --set-upstream-to=origin/omd-fixture >/dev/null
   cp "$repo_root"/bootstrap/scripts/{omd,common,uninstall}.sh "$omd_source/bootstrap/scripts/"
+  cp "$repo_root/bootstrap/scripts/backup-root.sh" "$omd_source/bootstrap/scripts/"
   cp "$repo_root/.chezmoiscripts/run_once_before_10-bootstrap.sh.tmpl" "$omd_source/.chezmoiscripts/"
   cp "$repo_root/dot_local/share/oh-my-devenv/xdg.sh" "$omd_source/dot_local/share/oh-my-devenv/"
   mkdir -p "$omd_source/dot_local/bin"
@@ -426,7 +427,7 @@ STUB
   cp "$repo_root/.chezmoitemplates/"{enabled-stacks,desktop-baseline,stack-enabled,known-stacks,stack-inventory,shell-literal} \
     "$parity_source/.chezmoitemplates/"
   cp "$repo_root/bootstrap/manifests/stacks.txt" "$parity_source/bootstrap/manifests/"
-  cp "$repo_root/bootstrap/scripts/"{check,omd}.sh "$parity_source/bootstrap/scripts/"
+  cp "$repo_root/bootstrap/scripts/"{check,omd,backup-root}.sh "$parity_source/bootstrap/scripts/"
   cp "$repo_root/dot_local/share/oh-my-devenv/xdg.sh" "$parity_source/dot_local/share/oh-my-devenv/"
   parity_config="$omd_fixture/check.toml"
   cp "$omd_config" "$parity_config"
@@ -607,7 +608,7 @@ STUB
   omd_expect 0 overlay init ssh_config --name fragment
   omd_expect 0 overlay init ssh_config --name second.conf
   omd_expect 0 overlay init git_hooks --name pre-push
-  assert_file_contains "$omd_fixture/stdout" '[next] Review the hook'
+  assert_file_contains "$omd_fixture/stdout" '[next] Review the hook and register it in your local Git config.'
   [[ "$("${omd_stat[@]}" "$omd_xdg_config/oh-my-devenv/secrets.sh")" == 600
     && "$("${omd_stat[@]}" "$omd_home/.ssh/config.d/fragment.conf")" == 600
     && "$("${omd_stat[@]}" "$omd_home/.ssh/config.d/second.conf")" == 600
@@ -864,11 +865,14 @@ STUB
   [[ -f "$launcher" ]] || fail_test 'preview removed omd'
 
   omd_hook_state="$omd_home/state from scriptEnv"
-  for unsafe_state in relative "$omd_home/state/../backup"; do
+  for unsafe_state in relative "$omd_home/state/../backup" "$omd_home/state/.."; do
     cp "$omd_config" "$omd_fixture/unsafe-state.toml"
     printf '\n[scriptEnv]\nXDG_STATE_HOME = "%s"\n' "$unsafe_state" >>"$omd_fixture/unsafe-state.toml"
-    omd_expect 1 --config "$omd_fixture/unsafe-state.toml" restore
-    assert_file_contains "$omd_fixture/stderr" "Use an absolute path without '..' segments."
+    for backup_command in where restore; do
+      omd_expect 1 --config "$omd_fixture/unsafe-state.toml" "$backup_command"
+      assert_file_contains "$omd_fixture/stderr" "Unsupported XDG_STATE_HOME='$unsafe_state'. Use an absolute path without '..' segments."
+      [[ ! -s "$omd_fixture/stdout" ]] || fail_test "omd $backup_command emitted stdout for an invalid backup root"
+    done
   done
   ln -s "$omd_fixture" "$omd_home/linked-state"
   for unsafe_state in "$omd_fixture/./${omd_home##*/}/linked-state" "$omd_fixture//${omd_home##*/}/linked-state" \
@@ -1100,6 +1104,8 @@ STUB
   PATH="$omd_fixture/hook-bin:/usr/bin:/bin" omd_xdg_state="$omd_hook_state" \
     omd_env "$BASH" "$omd_fixture/hook.sh" >"$omd_fixture/hook.log" 2>&1
   mv "$omd_fixture/installed-omd" "$launcher"
+  omd_expect 0 where
+  assert_file_contains "$omd_fixture/stdout" "backup_root: $restore_root"
   recovery_copy="$(find "$restore_root" -type f -path "*/${recovery_target#"$omd_home/"}")"
   cmp "$recovery_target" "$recovery_copy"
   printf 'managed file\n' >"$recovery_target"

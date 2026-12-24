@@ -688,11 +688,15 @@ assert_file_contains "$check_root/check-subjects.tsv" $'agents.cli\terror\tAgent
 assert_file_contains "$check_stderr" 'failed with exit 29'
 assert_file_contains "$check_stderr" '[failed] Checks failed.'
 assert_json_diagnostics_only
-for json_case in usage unavailable; do
+for json_case in usage unknown-stack unavailable; do
   json_exit=0
   if [[ "$json_case" == usage ]]; then
     run_json_check "$darwin_chezmoi_data" "$check_config" "$full_stacks" wrong || json_exit=$?
     expected_exit=2
+  elif [[ "$json_case" == unknown-stack ]]; then
+    run_json_check "$darwin_chezmoi_data" "$check_config" 'invalid!stack' || json_exit=$?
+    expected_exit=2
+    assert_file_contains "$check_stderr" "unknown enabled stack: 'invalid!stack'"
   else
     run_json_check "$darwin_chezmoi_data" "$check_root/missing-config.toml" || json_exit=$?
     expected_exit=1
@@ -700,6 +704,26 @@ for json_case in usage unavailable; do
   [[ "$json_exit" == "$expected_exit" && ! -s "$check_json" && -s "$check_stderr" ]] \
     || fail_test "Wrong checker streams or exit for $json_case"
 done
+
+unknown_stack_exit=0
+run_check_fixture "$darwin_chezmoi_data" bash "$check_root/bootstrap/scripts/check.sh" \
+  "$check_config" 'invalid!stack' >"$check_root/unknown-stack.log" 2>&1 || unknown_stack_exit=$?
+[[ "$unknown_stack_exit" == 2 ]] || fail_test "Expected text checker exit 2, got $unknown_stack_exit"
+assert_file_contains "$check_root/unknown-stack.log" "unknown enabled stack: 'invalid!stack'"
+
+check_stack_manifest="$check_root/bootstrap/manifests/stacks.txt"
+mv "$check_stack_manifest" "$check_stack_manifest.valid"
+printf '%s\n' $'fixture\tFixture' 'invalid row' >"$check_stack_manifest"
+json_exit=0
+run_json_check "$darwin_chezmoi_data" "$check_config" fixture || json_exit=$?
+[[ "$json_exit" == 1 && ! -s "$check_json" ]] || fail_test 'Invalid stack inventory must fail without a JSON report'
+assert_file_contains "$check_stderr" 'stacks.txt:2: expected a name and a prompt'
+inventory_exit=0
+run_check_fixture "$darwin_chezmoi_data" bash "$check_root/bootstrap/scripts/check.sh" \
+  "$check_config" fixture >"$check_root/invalid-stack-inventory.log" 2>&1 || inventory_exit=$?
+[[ "$inventory_exit" == 1 ]] || fail_test "Expected text checker exit 1 for invalid stack inventory, got $inventory_exit"
+assert_file_contains "$check_root/invalid-stack-inventory.log" 'stacks.txt:2: expected a name and a prompt'
+mv "$check_stack_manifest.valid" "$check_stack_manifest"
 
 cp "$check_go_manifest" "$check_go_manifest.valid"
 for invalid_go_row in '@v1.2.3' 'a@b@v1.2.3' 'a/b@v1.2.3 garbage'; do
@@ -983,8 +1007,14 @@ assert_file_contains "$check_log" "Move '$check_omz_dir' aside, then run"
 json_exit=0
 run_json_check "$darwin_chezmoi_data" "$check_config" || json_exit=$?
 [[ "$json_exit" == 1 ]] || fail_test 'Conflicting Oh My Zsh directory did not fail the JSON checker'
-assert_file_contains "$check_json" 'move the conflicting directory aside'
-assert_file_contains "$check_json" '"detail":"Oh My Zsh assets: move the conflicting directory aside, then rerun chezmoi apply to reinstall the managed assets.","repair":null'
+# shellcheck disable=SC2016
+zsh_conflict="$(chezmoi --config="$check_config" execute-template --with-stdin \
+  '{{ range (mustFromJson .chezmoi.stdin).checks }}{{ if eq .id "shell.assets" }}{{ .detail }}{{ "\n" }}{{ .repair | mustToJson }}{{ end }}{{ end }}' <"$check_json")"
+printf -v zsh_installer 'bash %q %q' "$check_root/bootstrap/scripts/install-oh-my-zsh-assets.sh" "$check_zsh_manifest"
+expected_conflict="Move '$check_omz_dir' aside, then run \`$zsh_installer\`."
+assert_file_contains "$check_log" "$expected_conflict"
+[[ "$zsh_conflict" == "$expected_conflict"$'\n'null ]] \
+  || fail_test 'Oh My Zsh conflict did not report the text repair guidance and a null JSON repair'
 [[ -f "$check_omz_dir/local" ]] || fail_test 'Checker changed an incomplete oh-my-zsh directory'
 mv "$check_omz_dir" "$check_root/omz-incomplete"
 mv "$check_omz_dir.saved" "$check_omz_dir"

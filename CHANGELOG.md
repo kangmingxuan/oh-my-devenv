@@ -7,6 +7,36 @@ versioning and release policy lives in
 
 ## [Unreleased]
 
+### Fixed
+
+- The direct Windows JSON checker exits with status 1 and no report when it
+  cannot establish the stack and desktop selection. This includes invalid saved
+  selection data or an unavailable chezmoi executable. An unknown explicitly
+  selected stack exits with usage status 2 on both platforms. An invalid stack
+  inventory exits with status 1 and no JSON report. Windows JSON reports put
+  `schemaVersion` first.
+- Windows uninstall resolves the user Path registry and ownership record using
+  the selected chezmoi config's `[scriptEnv]` over the process environment, as
+  Hook 15 and `omd check` do. Uninstall stops if the configuration is missing.
+  Restore the config used for apply and retry.
+- On Unix, `omd where`, `omd restore`, and uninstall reject a relative
+  `XDG_STATE_HOME` and paths with `..` segments. Use an absolute path without
+  `..` segments.
+- Unix JSON checks name the Oh My Zsh installer to run after moving a
+  conflicting directory aside. The direct Unix uninstaller returns usage
+  status 2 for an unknown argument.
+- Overlay setup points Git hook registration to the local Git config. Windows
+  overlay initialization matches filename suffixes case-sensitively.
+
+The next Unix apply reruns `run_once_` hook 10 once because its body changed.
+If managed files already exist, the hook creates one extra first-run backup
+directory. The hook stops before writing that backup if `XDG_STATE_HOME` is
+relative or contains a `..` segment. Export an absolute path without `..`
+segments and retry.
+
+No Unix or Windows `run_onchange_` hook gains a new input or reruns because
+of these changes. Windows `run_once_` hook 10 does not rerun.
+
 ## [0.20.2] - 2026-12-24
 
 ### Changed

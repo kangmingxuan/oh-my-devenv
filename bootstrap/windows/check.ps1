@@ -38,6 +38,7 @@ $desktopPath = Join-Path $PSScriptRoot 'desktop.ps1'
 . $desktopPath
 . (Join-Path $PSScriptRoot 'git-version.ps1')
 . (Join-Path $PSScriptRoot 'user-path.ps1')
+. (Join-Path $PSScriptRoot 'configured-user-path.ps1')
 $misePath = Join-Path $PSScriptRoot 'mise.ps1'
 . $misePath
 . (Join-Path $PSScriptRoot 'check-user-path.ps1')
@@ -50,8 +51,9 @@ $bootstrapEnvPath = Join-Path $PSScriptRoot 'bootstrap-env.ps1'
 
 $checkerParameters = $PSBoundParameters
 $hasEffectiveSelection = $checkerParameters.ContainsKey('EffectiveSelection')
+$hasEnabledStacks = $checkerParameters.ContainsKey('EnabledStacks')
 if ($hasEffectiveSelection) {
-    if ($checkerParameters.ContainsKey('EnabledStacks') -or $checkerParameters.ContainsKey('DesktopBaseline')) {
+    if ($hasEnabledStacks -or $checkerParameters.ContainsKey('DesktopBaseline')) {
         [Console]::Error.WriteLine('Use the effective selection or explicit stack and desktop arguments.')
         exit 2
     }
@@ -63,11 +65,26 @@ if ($hasEffectiveSelection) {
             throw 'Expected a stack string and a desktop choice.'
         }
         $EnabledStacks = $selection[0].Split(' ', [StringSplitOptions]::RemoveEmptyEntries)
-        Assert-EnabledStack -EnabledStacks $EnabledStacks
         $DesktopBaseline = $selection[1] -ceq 'true'
     } catch {
         [Console]::Error.WriteLine('Invalid effective preset selection.')
         exit 2
+    }
+}
+if ($hasEffectiveSelection -or $hasEnabledStacks) {
+    try {
+        $knownStacks = @(Get-KnownStack)
+    } catch {
+        [Console]::Error.WriteLine($_.Exception.Message)
+        exit 1
+    }
+    foreach ($stack in $EnabledStacks) {
+        if ($stack -cnotin $knownStacks) {
+            $message = if ($hasEffectiveSelection) { 'Invalid effective preset selection.' }
+                else { "Unknown enabled stack: '$stack'." }
+            [Console]::Error.WriteLine($message)
+            exit 2
+        }
     }
 }
 
@@ -201,7 +218,7 @@ function Invoke-EnvironmentCheck {
         Update-HookPath -Managed
         $chezmoi = Get-PathApplication -Name chezmoi
         $chezmoiArgs = @(if ($Config) { "--config=$Config" })
-        $explicitSelection = $hasEffectiveSelection -or $checkerParameters.ContainsKey('EnabledStacks') -or
+        $explicitSelection = $hasEffectiveSelection -or $hasEnabledStacks -or
             $checkerParameters.ContainsKey('DesktopBaseline')
         if (-not $explicitSelection) { $applyRepair = $plainApplyRepair }
         $checkName = 'Stack configuration'
@@ -212,10 +229,11 @@ function Invoke-EnvironmentCheck {
             "If the config is missing, run chezmoi init$chezmoiTargetArgs."
             "Save a private config copy before using 'chezmoi init' as described in docs/03-maintenance.md#release--rollout."
         )
-        if (-not $hasEffectiveSelection -and -not $checkerParameters.ContainsKey('EnabledStacks')) {
+        if (-not $hasEffectiveSelection -and -not $hasEnabledStacks) {
             $EnabledStacks = @(Get-ConfiguredStack -Chezmoi $chezmoi.Source -Config $Config)
+            Assert-EnabledStack -EnabledStacks $EnabledStacks
+            $knownStacks = @(Get-KnownStack)
         }
-        if (-not $hasEffectiveSelection) { Assert-EnabledStack -EnabledStacks $EnabledStacks }
         $checkName = 'Desktop configuration'
         $needsDesktop = -not $hasEffectiveSelection -and -not $checkerParameters.ContainsKey('DesktopBaseline')
         # Hook 60 can run while the outer apply holds the saved state lock.
@@ -234,7 +252,6 @@ function Invoke-EnvironmentCheck {
             if ($saved['desktopBaseline'] -isnot [bool]) { throw "chezmoi configuration requires a boolean desktopBaseline. Set it with 'chezmoi edit-config'." }
             $DesktopBaseline = $saved['desktopBaseline']
         }
-        $knownStacks = @(Get-KnownStack)
         $stacks = [ordered]@{}
         foreach ($stack in $knownStacks) { $stacks[$stack] = $stack -cin $EnabledStacks }
         $override = ConvertTo-Json -InputObject ([ordered]@{ desktopBaseline = [bool]$DesktopBaseline; stacks = $stacks }) -Compress
@@ -358,23 +375,11 @@ function Invoke-EnvironmentCheck {
         $checkName = 'User Path'
         $checkRepair = $null
         $explicitRegistry = $checkerParameters.ContainsKey('RegistryPath')
-        $originalRegistry = $env:OH_MY_DEVENV_WINDOWS_PATH_REGISTRY
-        $originalState = $env:OH_MY_DEVENV_WINDOWS_PATH_STATE
         $hookPathTarget = try {
-            if ($null -eq $scriptEnv) { throw 'Cannot read the Hook 15 Path target from the selected configuration.' }
-            if ($scriptEnv.Contains('OH_MY_DEVENV_WINDOWS_PATH_REGISTRY')) {
-                $env:OH_MY_DEVENV_WINDOWS_PATH_REGISTRY = $scriptEnv['OH_MY_DEVENV_WINDOWS_PATH_REGISTRY']
-            }
-            if ($scriptEnv.Contains('OH_MY_DEVENV_WINDOWS_PATH_STATE')) {
-                $env:OH_MY_DEVENV_WINDOWS_PATH_STATE = $scriptEnv['OH_MY_DEVENV_WINDOWS_PATH_STATE']
-            }
-            Get-HookUserPathTarget -Destination $Destination -HomeDirectory $HOME
+            Get-ConfiguredHookUserPathTarget -ScriptEnvironment $scriptEnv -Destination $Destination -HomeDirectory $HOME
         } catch {
             if (-not $explicitRegistry) { throw }
             $null
-        } finally {
-            $env:OH_MY_DEVENV_WINDOWS_PATH_REGISTRY = $originalRegistry
-            $env:OH_MY_DEVENV_WINDOWS_PATH_STATE = $originalState
         }
         if (-not $explicitRegistry) { $RegistryPath = $hookPathTarget.RegistryPath }
         $managedEntries = @(Get-ManagedProfilePathEntry -Go:$Go)
@@ -574,7 +579,9 @@ function Invoke-EnvironmentCheck {
         if ($checkId -cin 'ecosystem.go', 'ecosystem.uv' -and $_.Exception -is [IO.InvalidDataException]) {
             $checkRepair = $null
         }
-        if ($jsonFormat -and -not ($checkId -cin 'agents.cli', 'system.packages' -and $checkRecords.Count -and
+        $script:CheckFailedBeforeReport = $jsonFormat -and $checkId -ceq 'config.selection'
+        if ($jsonFormat -and -not $script:CheckFailedBeforeReport -and
+            -not ($checkId -cin 'agents.cli', 'system.packages' -and $checkRecords.Count -and
             $checkRecords[$checkRecords.Count - 1].status -ceq 'error')) {
             $repair = switch ($checkId) {
                 'ecosystem.go' { $checkRepair }
@@ -600,6 +607,7 @@ function Invoke-EnvironmentCheck {
 }
 
 $script:CheckExitCode = 0
+$script:CheckFailedBeforeReport = $false
 if ($jsonFormat) {
     try {
         . (Join-Path $PSScriptRoot 'check-report.ps1')
@@ -610,6 +618,7 @@ if ($jsonFormat) {
                 Write-LogStderr -Message ([string]$_)
             }
         }
+        if ($script:CheckFailedBeforeReport) { exit 1 }
         if (-not $checkRecords.Count) { throw 'The checker produced no findings.' }
         $hasError = @($checkRecords | Where-Object status -CEQ error).Count -gt 0
         $document = ConvertTo-CheckReport -Checks ($checkRecords.ToArray())

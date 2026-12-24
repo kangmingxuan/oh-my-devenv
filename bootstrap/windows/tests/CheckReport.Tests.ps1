@@ -25,6 +25,7 @@ Describe 'Windows check report' {
             ConvertTo-CheckRecord -Catalog $catalog -Id desktop.assets -Status skip -Detail 'Synthetic skip'
         )
         $document = ConvertTo-CheckReport -Checks $findings
+        $document | Should -Match '\A\{"schemaVersion":1,"checks":\['
         $document | Should -Not -Match '[^\x00-\x7F]'
         $parsed = Read-CheckReport -Document $document -Catalog $catalog -ExitCode 1 -Required system.version
         $parsed.schemaVersion | Should -Be 1
@@ -116,11 +117,12 @@ Describe 'Windows check report' {
             $fixtureRoot = Join-Path $TestDrive 'checker fixture'
             $fixtureWindows = [IO.Directory]::CreateDirectory((Join-Path $fixtureRoot 'bootstrap/windows')).FullName
             $fixtureManifests = [IO.Directory]::CreateDirectory((Join-Path $fixtureRoot 'bootstrap/manifests')).FullName
+            $stackInventory = Join-Path $fixtureManifests 'stacks.txt'
             $fixtureEnvironment = [IO.Directory]::CreateDirectory((Join-Path $fixtureRoot 'dot_config/oh-my-devenv/powershell')).FullName
             $fixtureHome = [IO.Directory]::CreateDirectory((Join-Path $fixtureRoot 'destination')).FullName
             $checker = Join-Path $fixtureWindows 'check.ps1'
             foreach ($file in 'check.ps1', 'check-report.ps1', 'common.ps1', 'backup.ps1', 'local-overlays.ps1', 'system-packages.ps1',
-                'profile.ps1', 'user-path.ps1', 'desktop.ps1', 'ecosystem.ps1', 'stack-selection.ps1') {
+                'profile.ps1', 'user-path.ps1', 'configured-user-path.ps1', 'desktop.ps1', 'ecosystem.ps1', 'stack-selection.ps1') {
                 [IO.File]::Copy((Join-Path $helpers $file), (Join-Path $fixtureWindows $file))
             }
             [IO.File]::Copy((Join-Path $helpers 'bootstrap-env.ps1'), (Join-Path $fixtureWindows 'bootstrap-env-fixture.ps1'))
@@ -181,13 +183,6 @@ function Get-PathApplication {
     }
     @{ Source = $Name }
 }
-function Assert-EnabledStack {}
-function Get-ConfiguredStack {}
-function Get-KnownStack {
-    if ($env:CHECK_FIXTURE_CASE -ceq 'invalid-inventory') { throw 'Invalid stack inventory.' }
-    'fixture'
-    'go'
-}
 function Confirm-GitVersion { 'git version fixture' }
 function Read-ProfileFile {
     if ($env:CHECK_FIXTURE_CASE -ceq 'profile-line') { return @{ Content = '# original' } }
@@ -246,6 +241,10 @@ function Invoke-NativeCommand {
         if ($Arguments[1] -ceq 'list') { return @{ Stdout = 'fixture-tool v1.2.3' } }
         return @{ Stdout = 'C:\managed' }
     }
+    if ('{{ includeTemplate "enabled-stacks" . }}' -cin $Arguments) {
+        if ($env:CHECK_FIXTURE_CASE -ceq 'invalid-saved-stack') { throw 'chezmoi configuration requires a boolean stacks.fixture.' }
+        return @{ Stdout = '' }
+    }
     if ($Arguments[0] -ceq 'execute-template') { return @{ Stdout = $env:CHECK_FIXTURE_CONFIG } }
     if ($Executable -ceq 'chezmoi' -and 'dump-config' -cin $Arguments) {
         if ($env:CHECK_FIXTURE_CASE -ceq 'unreadable-script-env') { throw 'Cannot read scriptEnv.' }
@@ -262,7 +261,7 @@ function Invoke-NativeCommand {
         if (-not [IO.Directory]::Exists($directory)) { throw 'Missing temporary directory.' }
         [IO.File]::WriteAllText($env:CHECK_FIXTURE_STATE_LOG, $directory)
         if ($env:CHECK_FIXTURE_CASE -ceq 'unreadable') { throw 'Cannot read saved data.' }
-        if ($env:CHECK_FIXTURE_CASE -ceq 'invalid-saved') { return @{ Stdout = '{"desktopBaseline":"false"}' } }
+        if ($env:CHECK_FIXTURE_CASE -cin 'invalid-saved', 'invalid-saved-desktop') { return @{ Stdout = '{"desktopBaseline":"false"}' } }
         $saved = @{ desktopBaseline = $false; stacks = @{ fixture = $env:CHECK_FIXTURE_CASE -ceq 'empty-stacks'; go = $false } }
         return @{ Stdout = ConvertTo-Json -InputObject $saved -Compress }
     }
@@ -349,14 +348,18 @@ function Invoke-NativeCommand {
                 $uvRow = if ($Case -ceq 'uv-invalid') { 'invalid==' } elseif ($Case -like 'uv-*' -or $Case -ceq 'tools') { 'fixture-tool==1.2.3' }
                 [IO.File]::WriteAllText((Join-Path $ecosystemDirectory 'go-tools.txt'), $goRow)
                 [IO.File]::WriteAllText((Join-Path $ecosystemDirectory 'uv-tools.txt'), [string]$uvRow)
+                $inventory = "fixture`tFixture`ngo`tGo`n"
+                if ($Case -like 'invalid-inventory*') { $inventory += "invalid row`n" }
+                [IO.File]::WriteAllText($stackInventory, $inventory)
                 $selection = if ($Case -cin 'desktop-package', 'desktop-on', 'profile-error', 'fragment-invalid') { '["","true"]' } else { '["","false"]' }
-                if ($Case -ceq 'enabled-stack') { $selection = '["fixture","false"]' }
+                if ($Case -cin 'enabled-stack', 'invalid-inventory-effective') { $selection = '["fixture","false"]' }
                 if ($Case -like 'go-*' -or $Case -ceq 'tools') { $selection = '["go","false"]' }
                 if ($Case -ceq 'invalid-selection') { $selection = '["",false]' }
                 $arguments = @('-NoProfile', '-File', $checker, '-Destination', $fixtureHome)
-                if ($Case -ceq 'direct-stack') { $arguments += @('-EnabledStacks', 'fixture') }
-                elseif ($Case -ceq 'direct-desktop') { $arguments += '-DesktopBaseline' }
-                else { $arguments += @('-EffectiveSelection', $selection) }
+                if ($Case -cin 'direct-stack', 'invalid-inventory-explicit') { $arguments += @('-EnabledStacks', 'fixture') }
+                elseif ($Case -ceq 'unknown-explicit-stack') { $arguments += @('-EnabledStacks', 'invalid!stack') }
+                elseif ($Case -cin 'direct-desktop', 'invalid-inventory') { $arguments += '-DesktopBaseline' }
+                elseif ($Case -cnotin 'invalid-saved-desktop', 'invalid-saved-stack') { $arguments += @('-EffectiveSelection', $selection) }
                 if ($Case -cne 'managed-path') { $arguments += @('-Config', $path) }
                 if ($Case -cnotin 'error', 'script-env') {
                     $profileLeaf = switch -CaseSensitive ($Case) {
@@ -539,11 +542,40 @@ function Invoke-NativeCommand {
             $text.Stdout | Should -Match ([regex]::Escape($finding.repair))
         }
 
+        It 'returns a fatal JSON diagnostic and no report for <FixtureCase>' -ForEach @(
+            @{ FixtureCase = 'invalid-saved-desktop'; ExpectedExit = 1; Diagnostic = 'boolean desktopBaseline' }
+            @{ FixtureCase = 'invalid-saved-stack'; ExpectedExit = 1; Diagnostic = 'boolean stacks\.fixture' }
+            @{ FixtureCase = 'unknown-explicit-stack'; ExpectedExit = 2; Diagnostic = 'Unknown enabled stack.*invalid!stack' }
+        ) {
+            $result = Invoke-CheckFixture -Case $FixtureCase
+            $result.ExitCode | Should -Be $ExpectedExit
+            $result.Stdout | Should -BeExactly ''
+            $result.Stderr | Should -Match $Diagnostic
+        }
+
+        It 'returns exit 2 in text mode for an unknown explicit stack' {
+            $result = Invoke-CheckFixture -Case unknown-explicit-stack -Format ''
+            $result.ExitCode | Should -Be 2
+            $result.Stderr | Should -Match 'Unknown enabled stack.*invalid!stack'
+        }
+
         It 'does not recommend saved apply after explicit selection construction fails' {
             $text = Invoke-CheckFixture -Case invalid-inventory -Format ''
             $text.ExitCode | Should -Be 1
-            $text.Stderr | Should -Match 'Invalid stack inventory'
+            $text.Stderr | Should -Match 'stacks\.txt:3: expected a name and a prompt'
             $text.Stdout | Should -Not -Match 'chezmoi apply'
+        }
+
+        It 'returns exit 1 with no JSON report when <_> receives a malformed inventory' -ForEach @(
+            'invalid-inventory-explicit', 'invalid-inventory-effective'
+        ) {
+            $result = Invoke-CheckFixture -Case $_
+            $result.ExitCode | Should -Be 1
+            $result.Stdout | Should -BeExactly ''
+            $result.Stderr | Should -Match 'stacks\.txt:3: expected a name and a prompt'
+            $text = Invoke-CheckFixture -Case $_ -Format ''
+            $text.ExitCode | Should -Be 1
+            $text.Stderr | Should -Match 'stacks\.txt:3: expected a name and a prompt'
         }
 
         It 'separates Go and uv findings for <Case>' -ForEach @(

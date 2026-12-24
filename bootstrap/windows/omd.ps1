@@ -226,7 +226,7 @@ function Invoke-OmdOverlayInit {
         $pattern = $relative.Split('/')[-1]
         if ($pattern -cnotmatch '\A\*(\.[A-Za-z0-9._-]+)?\z') { throw "Unsupported overlay pattern '$pattern'." }
         $suffix = $pattern.Substring(1)
-        if (-not $Name.EndsWith($suffix, [StringComparison]::OrdinalIgnoreCase)) { $Name += $suffix }
+        if (-not $Name.EndsWith($suffix, [StringComparison]::Ordinal)) { $Name += $suffix }
         $relative = $relative.Substring(0, $relative.Length - $pattern.Length) + $Name
     }
     $leaf = $relative.Split('/')[-1]
@@ -277,7 +277,7 @@ function Invoke-OmdOverlayInit {
     } finally { $inputFile.Dispose() }
     "Created $target"
     if ($Id -ceq 'git_hooks') {
-        Write-LogNext -Message 'Review the hook and register it with the managed Git dispatcher. See docs/local-overlay-examples/README.md.'
+        Write-LogNext -Message 'Review the hook and register it in your local Git config. See docs/local-overlay-examples/README.md.'
     }
     if ($placeholder) { Write-LogNext -Message 'Edit the placeholders in this overlay before running omd check.' }
 }

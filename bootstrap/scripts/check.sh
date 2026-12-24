@@ -288,6 +288,8 @@ has_explicit_selection=false
 if [[ $# -ge 2 ]]; then
   has_explicit_selection=true
   enabled_stacks="$2"
+  # An invalid inventory is fatal even when the caller supplies a selection.
+  read_known_stacks >/dev/null 3>&- || exit 1
 else
   enabled_stacks="$(capture_probe read_configured_stacks "$chezmoi_bin" "$repo_root" "$config_file" 3>&-)" || {
     probe_status=$?
@@ -296,7 +298,14 @@ else
     exit "$probe_status"
   }
 fi
-validate_enabled_stacks "$enabled_stacks" 3>&-
+if ! validate_enabled_stacks "$enabled_stacks" 3>&-; then
+  if [[ "$has_explicit_selection" == true ]]; then
+    # The JSON exit trap handles reports, so bypass it for a usage error.
+    if [[ "$check_format" == json ]]; then trap - EXIT; fi
+    exit 2
+  fi
+  exit 1
+fi
 
 # Read the saved desktop choice too so explicit overrides can be detected.
 desktop_override=""
@@ -1022,9 +1031,10 @@ elif [[ -d "$oh_my_zsh_dir/.git" ]] && git -C "$oh_my_zsh_dir" cat-file -e HEAD:
   report_result shell.assets "$before" 'Oh My Zsh assets'
 else
   log_missing oh-my-zsh "$zsh_entrypoint is missing."
-  log_next "Move '$oh_my_zsh_dir' aside, then run \`$zsh_repair\`."
+  zsh_conflict_repair="Move '$oh_my_zsh_dir' aside, then run \`$zsh_repair\`."
+  log_next "$zsh_conflict_repair"
   errors=$((errors + 1))
-  report_check shell.assets error 'Oh My Zsh assets: move the conflicting directory aside, then rerun chezmoi apply to reinstall the managed assets.'
+  report_check shell.assets error "$zsh_conflict_repair"
 fi
 before="$errors"
 completion_installer=install-shell-completions.sh

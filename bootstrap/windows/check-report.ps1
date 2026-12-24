@@ -57,7 +57,7 @@ function ConvertTo-CheckReport {
     param([object[]]$Checks)
 
     # ASCII JSON preserves Unicode across Windows console code pages.
-    ConvertTo-Json -InputObject @{ schemaVersion = 1; checks = @($Checks) } -Depth 4 -Compress -EscapeHandling EscapeNonAscii
+    ConvertTo-Json -InputObject ([ordered]@{ schemaVersion = 1; checks = @($Checks) }) -Depth 4 -Compress -EscapeHandling EscapeNonAscii
 }
 
 function Read-CheckReport {

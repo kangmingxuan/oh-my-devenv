@@ -756,17 +756,123 @@ exit 19
             [IO.File]::WriteAllText($target, 'existing')
             (Invoke-TestOmd -Command @('overlay', 'init', 'fixture')).ExitCode | Should -Be 1
             [IO.File]::ReadAllText($target) | Should -BeExactly 'existing'
-            foreach ($stem in @('first', 'second.conf')) {
+            foreach ($stem in @('first', 'second.conf', 'third.CONF')) {
                 $ssh = Invoke-TestOmd -Command @('overlay', 'init', 'ssh_config', '--name', $stem)
                 $ssh.ExitCode | Should -Be 0 -Because $ssh.Stderr
             }
             (Test-Path -LiteralPath (Join-Path $homeDirectory '.omd-fixture/ssh/first.conf') -PathType Leaf) | Should -BeTrue
             (Test-Path -LiteralPath (Join-Path $homeDirectory '.omd-fixture/ssh/second.conf') -PathType Leaf) | Should -BeTrue
+            (Test-Path -LiteralPath (Join-Path $homeDirectory '.omd-fixture/ssh/third.CONF.conf') -PathType Leaf) | Should -BeTrue
             $hook = Invoke-TestOmd -Command @('overlay', 'init', 'git_hooks', '--name', 'pre-push')
             $hook.ExitCode | Should -Be 0 -Because $hook.Stderr
-            $hook.Stdout | Should -Match '\[next\].*register'
+            $hook.Stdout | Should -Match '\[next\] Review the hook and register it in your local Git config\.'
             (Test-Path -LiteralPath (Join-Path $homeDirectory '.omd-fixture/hooks/pre-push') -PathType Leaf) | Should -BeTrue
-            (Invoke-TestOmd -Command @('overlay', 'list')).Stdout | Should -Match '2 active'
+            (Invoke-TestOmd -Command @('overlay', 'list')).Stdout | Should -Match '3 active'
+        }
+    }
+
+    It 'uses the selected configuration Path targets for uninstall preview and apply' -Skip:(-not $IsWindows) {
+        . (Join-Path $source 'bootstrap/windows/user-path.ps1')
+        $uninstallFixture = [IO.Directory]::CreateDirectory((Join-Path $TestDrive 'selected uninstall')).FullName
+        $uninstallHome = [IO.Directory]::CreateDirectory((Join-Path $uninstallFixture 'home')).FullName
+        $uninstallSource = Join-Path $uninstallFixture 'source'
+        $null = Invoke-NativeCommand -Executable $git -Arguments @('clone', '--quiet', '--shared', $source, $uninstallSource)
+        $uninstallHelpers = Join-Path $uninstallSource 'bootstrap/windows'
+        foreach ($name in 'omd.ps1', 'uninstall.ps1', 'configured-user-path.ps1') {
+            [IO.File]::Copy((Join-Path $source "bootstrap/windows/$name"), (Join-Path $uninstallHelpers $name), $true)
+        }
+        # Windows resolves this known folder independently of the fixture HOME.
+        [IO.File]::AppendAllText((Join-Path $uninstallHelpers 'completions.ps1'), @'
+
+function Get-CompletionLocalData {
+    param([string]$Destination)
+    Join-Path $Destination 'AppData/Local'
+}
+'@)
+        $configuredRegistry = "Software\oh-my-devenv-omd-tests-$([Guid]::NewGuid())"
+        $unrelatedRegistry = "Software\oh-my-devenv-omd-tests-$([Guid]::NewGuid())"
+        $configuredRecord = Join-Path $uninstallFixture 'configured-path.json'
+        $unrelatedRecord = Join-Path $uninstallFixture 'unrelated-path.json'
+        $configuredEntry = Join-Path $uninstallHome 'configured-bin'
+        $unrelatedEntry = Join-Path $uninstallHome 'unrelated-bin'
+        $userEntry = Join-Path $uninstallHome 'user-bin'
+        $uninstallConfig = Join-Path $uninstallFixture 'selected.config.json'
+        $configData = @{
+            sourceDir = $uninstallSource
+            destDir = $uninstallHome
+            persistentState = Join-Path $uninstallFixture 'state.boltdb'
+            data = @{ name = 'Fixture'; email = 'fixture@example.invalid'; desktopBaseline = $false; stacks = $stacks }
+            scriptEnv = @{
+                OH_MY_DEVENV_WINDOWS_PROFILE_PATH = Join-Path $uninstallHome 'profile.ps1'
+                OH_MY_DEVENV_WINDOWS_BACKUP_ROOT = Join-Path $uninstallFixture 'first-run-backups'
+                OH_MY_DEVENV_WINDOWS_PATH_REGISTRY = $configuredRegistry
+            }
+        }
+        $uninstallEnvironment = $testEnvironment.Clone()
+        $uninstallEnvironment['HOME'] = $uninstallHome
+        $uninstallEnvironment['USERPROFILE'] = $uninstallHome
+        $uninstallEnvironment['OH_MY_DEVENV_WINDOWS_PATH_REGISTRY'] = $unrelatedRegistry
+        $uninstallEnvironment['OH_MY_DEVENV_WINDOWS_PATH_STATE'] = $unrelatedRecord
+        $invocation = @{
+            DispatcherPath = Join-Path $uninstallHelpers 'omd.ps1'
+            Environment = $uninstallEnvironment
+        }
+        $uninstallCommand = @('--config', $uninstallConfig, 'uninstall')
+        try {
+            foreach ($target in @(
+                @{ Registry = $configuredRegistry; Record = $configuredRecord; Entry = $configuredEntry }
+                @{ Registry = $unrelatedRegistry; Record = $unrelatedRecord; Entry = $unrelatedEntry }
+            )) {
+                $key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($target['Registry'])
+                try { $key.SetValue('Path', "$($target['Entry']);$userEntry") } finally { $key.Dispose() }
+                [IO.File]::WriteAllText($target['Record'], (ConvertTo-Json -InputObject @($target['Entry']) -Compress))
+            }
+            $configuredBytes = [IO.File]::ReadAllText($configuredRecord)
+            $unrelatedBytes = [IO.File]::ReadAllText($unrelatedRecord)
+            $missing = Invoke-NativeCommand -Executable $pwsh -Arguments @(
+                '-NoProfile', '-File', (Join-Path $uninstallHelpers 'uninstall.ps1'), '-Config', $uninstallConfig
+            ) -Environment $uninstallEnvironment -AllowFailure
+            $missing.ExitCode | Should -Be 1
+            $missing.Stderr | Should -Match ([regex]::Escape("Cannot read the chezmoi configuration at '$uninstallConfig'."))
+
+            [IO.File]::WriteAllText($uninstallConfig, (ConvertTo-Json -InputObject $configData -Depth 4))
+            $partialEnvironment = $uninstallEnvironment.Clone()
+            $partialEnvironment['OH_MY_DEVENV_WINDOWS_PATH_REGISTRY'] = $null
+            $partialEnvironment['OH_MY_DEVENV_WINDOWS_PATH_STATE'] = $null
+            $partial = Invoke-TestOmd -DispatcherPath $invocation.DispatcherPath -Environment $partialEnvironment `
+                -Command ($uninstallCommand + '--confirm')
+            $partial.ExitCode | Should -Be 1
+            $partial.Stderr | Should -Match 'Specify both OH_MY_DEVENV_WINDOWS_PATH_REGISTRY and OH_MY_DEVENV_WINDOWS_PATH_STATE for a Path fixture\.'
+
+            $mixedEnvironment = $uninstallEnvironment.Clone()
+            $mixedEnvironment['OH_MY_DEVENV_WINDOWS_PATH_STATE'] = $configuredRecord
+            $mixed = Invoke-TestOmd -DispatcherPath $invocation.DispatcherPath -Environment $mixedEnvironment -Command $uninstallCommand
+            $mixed.ExitCode | Should -Be 0 -Because $mixed.Stderr
+            $mixed.Stdout | Should -Match ([regex]::Escape("user Path entry '$configuredEntry'"))
+            $mixed.Stdout | Should -Match ([regex]::Escape("user Path record '$configuredRecord'"))
+
+            $configData['scriptEnv']['OH_MY_DEVENV_WINDOWS_PATH_STATE'] = $configuredRecord
+            [IO.File]::WriteAllText($uninstallConfig, (ConvertTo-Json -InputObject $configData -Depth 4))
+            $preview = Invoke-TestOmd @invocation -Command $uninstallCommand
+            $preview.ExitCode | Should -Be 0 -Because $preview.Stderr
+            $preview.Stdout | Should -Match ([regex]::Escape("user Path entry '$configuredEntry'"))
+            $preview.Stdout | Should -Match ([regex]::Escape("user Path record '$configuredRecord'"))
+            $preview.Stdout | Should -Not -Match ([regex]::Escape($unrelatedEntry))
+            (Read-UserPath -RegistryPath $configuredRegistry).Value | Should -BeExactly "$configuredEntry;$userEntry"
+            (Read-UserPath -RegistryPath $unrelatedRegistry).Value | Should -BeExactly "$unrelatedEntry;$userEntry"
+            [IO.File]::ReadAllText($configuredRecord) | Should -BeExactly $configuredBytes
+            [IO.File]::ReadAllText($unrelatedRecord) | Should -BeExactly $unrelatedBytes
+
+            $apply = Invoke-TestOmd @invocation -Command ($uninstallCommand + '--confirm')
+            $apply.ExitCode | Should -Be 0 -Because $apply.Stderr
+            (Read-UserPath -RegistryPath $configuredRegistry).Value | Should -BeExactly $userEntry
+            $configuredRecord | Should -Not -Exist
+            (Read-UserPath -RegistryPath $unrelatedRegistry).Value | Should -BeExactly "$unrelatedEntry;$userEntry"
+            [IO.File]::ReadAllText($unrelatedRecord) | Should -BeExactly $unrelatedBytes
+        } finally {
+            foreach ($keyPath in $configuredRegistry, $unrelatedRegistry) {
+                [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree($keyPath, $false)
+            }
         }
     }
 
@@ -1250,7 +1356,7 @@ if ($path -eq 'fixture') { $oid = '0' * 40 }
             $quotedSource = Join-Path $restoreFixture "source $([char]0x2019)$([char]0x201c) checkout"
             $null = Invoke-NativeCommand -Executable $git -Arguments @('clone', '--quiet', '--shared', $source, $quotedSource)
             $quotedHelpers = Join-Path $quotedSource 'bootstrap/windows'
-            foreach ($name in @('omd.ps1', 'uninstall.ps1', 'backup.ps1')) {
+            foreach ($name in @('omd.ps1', 'uninstall.ps1', 'backup.ps1', 'configured-user-path.ps1')) {
                 [IO.File]::Copy((Join-Path $source "bootstrap/windows/$name"), (Join-Path $quotedHelpers $name), $true)
             }
             # The same-HOME path normally uses the real LocalAppData known folder.
