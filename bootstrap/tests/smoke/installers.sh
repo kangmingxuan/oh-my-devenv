@@ -399,6 +399,35 @@ assert_bootstrap_status() {
   run_bootstrap_options "$@" >"$bootstrap_fixture/command.out" 2>"$bootstrap_fixture/command.err" || status=$?
   [[ "$status" -eq "$expected" ]] || fail_test "bootstrap exit $status, expected $expected: $*"
 }
+cat >"$bootstrap_bin/git" <<'STUB'
+#!/bin/sh
+printf '%s\n' "$*" >>"$HOME/git.log"
+exit 1
+STUB
+printf '#!/bin/sh\nexit 98\n' >"$bootstrap_bin/curl"
+chmod +x "$bootstrap_bin/git" "$bootstrap_bin/curl"
+assert_bootstrap_status 2 --branch bad..branch
+assert_file_contains "$bootstrap_fixture/command.err" 'Invalid branch: bad..branch'
+assert_bootstrap_status 0 --dry-run
+[[ ! -e "$bootstrap_home/git.log" ]] || fail_test 'Bootstrap invoked Git before installing prerequisites'
+assert_bootstrap_status 1
+assert_file_contains "$bootstrap_fixture/command.err" 'Git failed to run'
+assert_file_not_contains "$bootstrap_fixture/command.err" 'Invalid branch'
+[[ "$(cat "$bootstrap_home/git.log")" == '--version' ]] || fail_test 'Bootstrap checked the branch with a broken Git'
+rm "$bootstrap_home/git.log"
+
+shim_bin="$bootstrap_fixture/shim-bin"
+mkdir -p "$shim_bin"
+printf '#!/bin/sh\nprintf "Darwin\\n"\n' >"$shim_bin/uname"
+printf '#!/bin/sh\nexit 1\n' >"$shim_bin/xcode-select"
+chmod +x "$shim_bin/uname" "$shim_bin/xcode-select"
+# Substitute only the system Git path to exercise the shim check on any host.
+sed "s|/usr/bin/git|$bootstrap_bin/git|g" "$bootstrap_dir/install.sh" >"$bootstrap_fixture/shim-install.sh"
+env HOME="$bootstrap_home" XDG_CONFIG_HOME="$bootstrap_home/.config" \
+  PATH="$shim_bin:$bootstrap_bin:$PATH" bash "$bootstrap_fixture/shim-install.sh" --dry-run >"$bootstrap_fixture/shim.log"
+assert_file_contains "$bootstrap_fixture/shim.log" 'Missing bootstrap tools: git'
+[[ ! -e "$bootstrap_home/git.log" ]] || fail_test 'Dry run invoked the Git shim without CLT'
+rm "$bootstrap_bin/git" "$bootstrap_bin/curl"
 run_bootstrap_fixture --preset "$bootstrap_preset" --dry-run >"$bootstrap_fixture/dry-run.log"
 assert_find_empty 'Bootstrap dry run wrote to HOME' "$bootstrap_home" -mindepth 1 -print -quit
 [[ ! -e "$bootstrap_fixture/init.log" ]] || fail_test 'Bootstrap dry run invoked init or apply'

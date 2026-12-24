@@ -109,7 +109,7 @@ jobs:
               sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
                 curl git zsh bash-completion bat ca-certificates xz-utils shellcheck fontconfig zip unzip util-linux python3-venv
               mkdir -p "$HOME/.local/bin"
-              sh -c "$(curl -fsLS get.chezmoi.io)" -- -b "$HOME/.local/bin"
+              sh -c "$(curl -fsLS https://get.chezmoi.io)" -- -b "$HOME/.local/bin"
               echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           - platform: macos
             # Apple Silicon runners are scarce, and GitHub cancels a job that gets
@@ -120,7 +120,7 @@ jobs:
             # oldest Bash the baseline supports.
             setup: |
               mkdir -p "$HOME/.local/bin"
-              sh -c "$(curl -fsLS get.chezmoi.io)" -- -b "$HOME/.local/bin"
+              sh -c "$(curl -fsLS https://get.chezmoi.io)" -- -b "$HOME/.local/bin"
               echo "$HOME/.local/bin" >> "$GITHUB_PATH"
               mkdir -p "$RUNNER_TEMP/system-bash"
               ln -s /bin/bash "$RUNNER_TEMP/system-bash/bash"
@@ -210,7 +210,7 @@ jobs:
             desktop: false
             setup: |
               mkdir -p "$HOME/.local/bin"
-              sh -c "$(curl -fsLS get.chezmoi.io)" -- -b "$HOME/.local/bin"
+              sh -c "$(curl -fsLS https://get.chezmoi.io)" -- -b "$HOME/.local/bin"
               echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           - platform: ubuntu-desktop
             runner: ubuntu-latest
@@ -224,7 +224,7 @@ jobs:
                 ca-certificates curl git sudo
               if [ "$CI_AGENTS" = true ]; then apt-get install -y --no-install-recommends file; fi
               mkdir -p "$HOME/.local/bin"
-              sh -c "$(curl -fsLS get.chezmoi.io)" -- -b "$HOME/.local/bin"
+              sh -c "$(curl -fsLS https://get.chezmoi.io)" -- -b "$HOME/.local/bin"
               echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           - platform: arch
             runner: ubuntu-latest
@@ -280,7 +280,7 @@ jobs:
       - name: Prepare the platform
         run: |
           mkdir -p "$HOME/.local/bin"
-          sh -c "$(curl -fsLS get.chezmoi.io)" -- -b "$HOME/.local/bin"
+          sh -c "$(curl -fsLS https://get.chezmoi.io)" -- -b "$HOME/.local/bin"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           echo "HOMEBREW_NO_INSTALL_CLEANUP=1" >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -305,7 +305,7 @@ jobs:
       - name: Install chezmoi
         run: |
           mkdir -p "$HOME/.local/bin"
-          sh -c "$(curl -fsLS get.chezmoi.io)" -- -b "$HOME/.local/bin"
+          sh -c "$(curl -fsLS https://get.chezmoi.io)" -- -b "$HOME/.local/bin"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

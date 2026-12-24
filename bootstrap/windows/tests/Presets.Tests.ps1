@@ -145,6 +145,7 @@ Describe 'Bootstrap installer argument validation' {
     It 'rejects invalid arguments before preflight' -ForEach @(
         @{ Arguments = @('-Unknown') }, @{ Arguments = @('-Preset') },
         @{ Arguments = @('-Branch', 'bad..branch') }, @{ Arguments = @('-Repo', 'https://user@example.com/repo') },
+        @{ Arguments = @('-Branch', 'HEAD') }, @{ Arguments = @('-Branch', '/fixture') },
         @{ Arguments = @('-DryRun', '-DryRun') }, @{ Arguments = @('-Help', '-Unknown') },
         @{ Arguments = @('-Repo', 'git@example.invalid:../evil.git') },
         @{ Arguments = @('-Repo', "https://example.invalid/repo`n") }
@@ -159,9 +160,70 @@ Describe 'Bootstrap installer argument validation' {
     }
 }
 
+Describe 'Bootstrap from Windows PowerShell' {
+    BeforeAll {
+        $installer = Join-Path $PSScriptRoot '../../install.ps1'
+        $legacyShell = Join-Path $env:SystemRoot 'System32/WindowsPowerShell/v1.0/powershell.exe'
+        $fixture = (New-Item -ItemType Directory -Path (Join-Path $TestDrive 'legacy')).FullName
+        $wingetStub = Join-Path $fixture 'winget.cmd'
+        $wingetLog = Join-Path $fixture 'winget.log'
+        $isolated = @{
+            Path = "$fixture;$env:SystemRoot\System32"
+            ProgramFiles = $fixture
+            LOCALAPPDATA = $fixture
+        }
+    }
+    BeforeEach {
+        $saved = @{}
+        foreach ($key in $isolated.Keys) {
+            $saved[$key] = [Environment]::GetEnvironmentVariable($key, 'Process')
+            [Environment]::SetEnvironmentVariable($key, $isolated[$key], 'Process')
+        }
+    }
+    AfterEach {
+        foreach ($key in $saved.Keys) { [Environment]::SetEnvironmentVariable($key, $saved[$key], 'Process') }
+        Remove-Item -LiteralPath $wingetStub, $wingetLog -ErrorAction SilentlyContinue
+    }
+    It 'parses the entire ASCII installer and shows help without prerequisites' {
+        $content = [Text.Encoding]::GetEncoding(28591).GetString([IO.File]::ReadAllBytes($installer))
+        $content | Should -Not -Match '[^\x00-\x7F]'
+        $output = & $legacyShell -NoProfile -NonInteractive -File $installer -hElP 2>&1 | Out-String
+        $LASTEXITCODE | Should -Be 0
+        $output | Should -Match 'Usage: bootstrap/install.ps1'
+    }
+    It 'explains how to get WinGet when no supported pwsh is available' {
+        $output = & $legacyShell -NoProfile -NonInteractive -File $installer -DryRun 2>&1 | Out-String
+        $LASTEXITCODE | Should -Be 1
+        $output | Should -Match 'WinGet is required to install PowerShell'
+    }
+    It 'previews PowerShell installation without invoking WinGet' {
+        '@echo called > "%~dp0winget.log"' | Set-Content -LiteralPath $wingetStub -Encoding Ascii
+        $output = & $legacyShell -NoProfile -NonInteractive -File $installer -dRyRuN -Branch fixture-branch 2>&1 | Out-String
+        $LASTEXITCODE | Should -Be 0
+        $output | Should -Match 'Platform: Windows; package manager: winget'
+        $output | Should -Match 'Missing bootstrap tools: pwsh'
+        $output | Should -Match 'Branch: fixture-branch'
+        $output | Should -Match 'Planned: winget install --id Microsoft.PowerShell --exact --source winget'
+        $output | Should -Match 're-run installer under pwsh'
+        Test-Path -LiteralPath $wingetLog | Should -BeFalse
+    }
+    It 'stops when WinGet cannot install PowerShell' {
+        @'
+@echo off
+echo %*>"%~dp0winget.log"
+exit /b 42
+'@ | Set-Content -LiteralPath $wingetStub -Encoding Ascii
+        $output = & $legacyShell -NoProfile -NonInteractive -File $installer 2>&1 | Out-String
+        $LASTEXITCODE | Should -Be 1
+        $output | Should -Match 'failed with exit code 42'
+        (Get-Content -LiteralPath $wingetLog) | Should -BeExactly 'install --id Microsoft.PowerShell --exact --source winget --accept-package-agreements --accept-source-agreements --disable-interactivity'
+    }
+}
+
 Describe 'Bootstrap installer with a disposable checkout' {
     BeforeAll {
         $installer = Join-Path $PSScriptRoot '../../install.ps1'
+        $legacyShell = Join-Path $env:SystemRoot 'System32/WindowsPowerShell/v1.0/powershell.exe'
         $repository = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..'))
         $fixture = Join-Path $TestDrive 'installer'
         $bin = Join-Path $fixture 'bin'
@@ -234,11 +296,41 @@ exit /b 1
         $env:BOOTSTRAP_TEST_LOG = $originalTestLog
         $env:BOOTSTRAP_TEST_DESTINATION = $originalDestination
     }
-    It 'previews without writing to the fixture home' {
-        & pwsh -NoProfile -File $installer -Repo $remote -Branch $branch -Preset $headless -DryRun 2>&1 | Out-Null
+    It 'previews from <Shell> without writing to the fixture home' -ForEach @(
+        @{ Shell = 'pwsh' }, @{ Shell = 'Windows PowerShell' }
+    ) {
+        $executable = if ($Shell -eq 'pwsh') { 'pwsh' } else { $legacyShell }
+        $output = & $executable -NoProfile -NonInteractive -File $installer -Repo $remote -Branch $branch -Preset $headless -DryRun 2>&1 | Out-String
         $LASTEXITCODE | Should -Be 0
+        $output | Should -Match ([regex]::Escape("Repository: $remote"))
+        $output | Should -Match ([regex]::Escape("Branch: $branch"))
+        $output | Should -Match ([regex]::Escape("Preset ${headless}:"))
         @(Get-ChildItem -LiteralPath $homeDir -Force).Count | Should -Be 0
         Test-Path -LiteralPath $initLog | Should -BeFalse
+    }
+    It 'preserves the child exit status and diagnostic when Windows PowerShell redirects stderr' {
+        $driver = Join-Path $fixture 'capture-installer.ps1'
+        @'
+param([string]$Installer, [string]$Repo, [string]$Branch)
+
+& $Installer -Repo $Repo -Branch $Branch -Preset fixture-unknown 2>&1
+exit $LASTEXITCODE
+'@ | Set-Content -LiteralPath $driver -Encoding Ascii
+
+        $previousHome = $env:BOOTSTRAP_TEST_HOME
+        try {
+            $env:BOOTSTRAP_TEST_HOME = Join-Path $fixture 'handoff-failure-home'
+            $arguments = @(
+                '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', $driver
+                '-Installer', $installer, '-Repo', $remote, '-Branch', $branch
+            )
+            $output = & $legacyShell @arguments 2>&1 | Out-String
+            $LASTEXITCODE | Should -Be 2
+            $output | Should -Match "Unknown preset 'fixture-unknown'"
+            Test-Path -LiteralPath $initLog | Should -BeFalse
+        } finally {
+            $env:BOOTSTRAP_TEST_HOME = $previousHome
+        }
     }
     It 'preserves session tools when WinGet adds a missing prerequisite' {
         $portable = (New-Item -ItemType Directory -Path (Join-Path $fixture 'portable')).FullName

@@ -7,7 +7,7 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates curl git sudo unzip zsh \
  && rm -rf /var/lib/apt/lists/*
 
-RUN mkdir -p /root/.local/bin && sh -c "$(curl -fsLS get.chezmoi.io)" -- -b /root/.local/bin
+RUN mkdir -p /root/.local/bin && sh -c "$(curl -fsLS https://get.chezmoi.io)" -- -b /root/.local/bin
 ENV PATH=/root/.local/bin:$PATH
 
 COPY src/ /opt/oh-my-devenv.git/

@@ -2,11 +2,7 @@
     Justification = 'Send installer usage and status directly to process stdout for shell callers.')]
 param()
 
-# This guard and the rest of the file must parse in Windows PowerShell 5.1.
-if ($PSVersionTable.PSVersion -lt [version]'7.6') {
-    [Console]::Error.WriteLine('PowerShell 7.6 or later is required. Install it with: winget install --id Microsoft.PowerShell --exact --source winget')
-    exit 1
-}
+# The entire installer must parse in Windows PowerShell 5.1.
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
@@ -17,6 +13,32 @@ function Exit-Usage([string]$Message) {
 function Invoke-Checked([string]$Executable, [string[]]$Arguments) {
     & $Executable @Arguments
     if ($LASTEXITCODE -ne 0) { throw "$Executable failed with exit code $LASTEXITCODE." }
+}
+function Get-BootstrapPath {
+    # Match Get-HookPath before the checkout is available.
+    $parts = @(
+        $env:Path
+        [Environment]::GetEnvironmentVariable('Path', 'Machine')
+        [Environment]::GetEnvironmentVariable('Path', 'User')
+    )
+    $entries = $parts -split [IO.Path]::PathSeparator | Where-Object { $_ } | Select-Object -Unique
+    $entries -join [IO.Path]::PathSeparator
+}
+function Find-PowerShell76([version]$MinimumVersion) {
+    $candidates = @(
+        Get-Command pwsh.exe -CommandType Application -All -ErrorAction SilentlyContinue |
+            Select-Object -ExpandProperty Source
+        if ($env:ProgramFiles) { Join-Path $env:ProgramFiles 'PowerShell/7/pwsh.exe' }
+        if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA 'Microsoft/WindowsApps/pwsh.exe' }
+    )
+    $probe = "if (`$PSVersionTable.PSVersion -ge [version]'$MinimumVersion') { exit 0 }; exit 1"
+    foreach ($candidate in ($candidates | Select-Object -Unique)) {
+        if (-not (Test-Path -LiteralPath $candidate -PathType Leaf)) { continue }
+        try {
+            & $candidate -NoLogo -NoProfile -Command $probe *> $null
+            if ($LASTEXITCODE -eq 0) { return $candidate }
+        } catch { continue }
+    }
 }
 function Assert-NoPresetConfig([string]$Preset, [string]$ConfigFile) {
     if ($Preset -and (Get-Item -LiteralPath $ConfigFile -Force -ErrorAction SilentlyContinue)) {
@@ -63,22 +85,51 @@ for ($i = 0; $i -lt $args.Count; $i++) {
         default { Exit-Usage 'Unknown option.' }
     }
 }
-if ($branch -match '[\s\p{Cc}~^:?*\[\\]' -or $branch.Contains('..') -or $branch -match '(^\.|/\.|/$|//|@\{|\.lock(/|$)|\.$)') { Exit-Usage "Invalid branch: $branch" }
+if ($branch -ceq 'HEAD' -or $branch -match '[\s\p{Cc}~^:?*\[\\]' -or $branch.Contains('..') -or
+    $branch -match '(^\.|^/|/\.|/$|//|@\{|\.lock(/|$)|\.$)') { Exit-Usage "Invalid branch: $branch" }
 $https = '\Ahttps://[A-Za-z0-9.-]+(/[A-Za-z0-9_~.-]+)+/?\z'
 $ssh = '\Agit@[A-Za-z0-9.-]+:[A-Za-z0-9_~.-]+/[A-Za-z0-9_~.-]+\.git\z'
 if ($repo -notmatch $https -and $repo -notmatch $ssh -and
     -not ($env:OH_MY_DEVENV_TEST_ALLOW_LOCAL_REPO -eq '1' -and [IO.Path]::IsPathRooted($repo) -and $repo -notmatch '\p{Cc}')) { Exit-Usage 'Invalid repository URL.' }
 if ($repo -match '(^|/|:)\.\.?(/|\z)' -or $repo -match '\Agit@[^:]+:\.') { Exit-Usage 'Invalid repository path.' }
 if ($name -match '[,\r\n]' -or $email -match '[,\r\n]') { Exit-Usage 'Name and email cannot contain commas or line breaks.' }
-if (Get-Command git -CommandType Application -ErrorAction SilentlyContinue) {
-    & git check-ref-format --branch $branch *> $null
-    if ($LASTEXITCODE -ne 0) { Exit-Usage "Invalid branch: $branch" }
-}
 if ($showHelp) {
     [Console]::WriteLine('Usage: bootstrap/install.ps1 [-Preset NAME] [-Branch BRANCH] [-Repo URL] [-Name NAME] [-Email EMAIL] [-DryRun] [-Help]')
     exit 0
 }
 try {
+    if ($PSVersionTable.PSVersion -lt [version]'7.6') {
+        $minimumPowerShell = [version]'7.6'
+        $pwshPath = Find-PowerShell76 $minimumPowerShell
+        if (-not $pwshPath) {
+            $winget = Get-Command winget -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+            if (-not $winget) { throw 'WinGet is required to install PowerShell. Install App Installer from Microsoft Store and open a new terminal.' }
+            $installArgs = @('install', '--id', 'Microsoft.PowerShell', '--exact', '--source', 'winget')
+            if ($dryRun) {
+                [Console]::WriteLine('Platform: Windows; package manager: winget')
+                [Console]::WriteLine("Missing bootstrap tools: pwsh (>= $minimumPowerShell)")
+                [Console]::WriteLine("Repository: $repo`nBranch: $branch")
+                [Console]::WriteLine("Planned: winget $($installArgs -join ' ')")
+                [Console]::WriteLine("Planned after PowerShell $minimumPowerShell+ installation: re-run installer under pwsh to install missing git/chezmoi and run chezmoi init/apply")
+                exit 0
+            }
+        }
+        if (-not $PSCommandPath) { throw 'Save bootstrap/install.ps1 to a file and run it with -File to continue under PowerShell.' }
+        if (-not $pwshPath) {
+            Invoke-Checked $winget.Source ($installArgs + @('--accept-package-agreements', '--accept-source-agreements', '--disable-interactivity'))
+            $env:Path = Get-BootstrapPath
+            $pwshPath = Find-PowerShell76 $minimumPowerShell
+            if (-not $pwshPath) { throw 'PowerShell 7.6 or later was not found after WinGet completed. Open a new PowerShell 7 terminal and retry.' }
+        }
+        # Let Windows PowerShell forward native stderr and then return the child status.
+        $ErrorActionPreference = 'Continue'
+        & $pwshPath -NoLogo -NoProfile -File $PSCommandPath @args
+        exit $LASTEXITCODE
+    }
+    if (Get-Command git -CommandType Application -ErrorAction SilentlyContinue) {
+        & git check-ref-format --branch $branch *> $null
+        if ($LASTEXITCODE -ne 0) { Exit-Usage "Invalid branch: $branch" }
+    }
     $winget = Get-Command winget -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
     $sshCommand = Get-Command ssh -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
     if (-not $winget) { throw 'WinGet is required. Install App Installer from Microsoft Store and open a new terminal.' }
@@ -119,16 +170,7 @@ try {
         if ($tool -eq 'git') { $installArgs += @('--scope', 'user') }
         Invoke-Checked $winget.Source $installArgs
     }
-    if ($missing.Count) {
-        # Match Get-HookPath before the checkout is available.
-        $parts = @(
-            $env:Path
-            [Environment]::GetEnvironmentVariable('Path', 'Machine')
-            [Environment]::GetEnvironmentVariable('Path', 'User')
-        )
-        $entries = $parts -split [IO.Path]::PathSeparator | Where-Object { $_ } | Select-Object -Unique
-        $env:Path = $entries -join [IO.Path]::PathSeparator
-    }
+    if ($missing.Count) { $env:Path = Get-BootstrapPath }
     foreach ($tool in @('git', 'chezmoi')) { if (-not (Get-Command $tool -CommandType Application -ErrorAction SilentlyContinue)) { throw "$tool was not found on PATH after installation. Open a new terminal and retry." } }
     & git check-ref-format --branch $branch *> $null
     if ($LASTEXITCODE -ne 0) { Exit-Usage "Invalid branch: $branch" }

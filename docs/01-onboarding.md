@@ -22,10 +22,21 @@ and a Windows Terminal fragment. See [What gets installed](02-reference.md#what-
 
 ## Release channels
 
-From a reviewed checkout, use `bootstrap/install.sh` on Unix or
-`bootstrap/install.ps1` with PowerShell 7.6 or later on Windows. Pass a preset
-to seed first-time choices. With an existing config, the installer runs
-`chezmoi apply` and refuses a preset. Use `chezmoi edit-config` and apply to
+From a reviewed checkout, use `bootstrap/install.sh` on Unix. On Windows, run:
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File bootstrap\install.ps1
+```
+
+`-ExecutionPolicy Bypass` applies only to the installer process and its child
+processes. Group Policy takes precedence. If it blocks scripts, contact your
+device administrator. For a reviewed archive downloaded in a browser, use
+`Unblock-File` on the archive before extracting it if required.
+
+The Windows installer uses WinGet to install PowerShell 7.6 or later if needed
+and continues under `pwsh`. Pass a preset to seed first-time choices. With an
+existing config, the installer runs `chezmoi apply` and refuses a preset. Use
+`chezmoi edit-config` and apply to
 change saved choices. Manual `chezmoi init` regenerates the config and drops
 hand-added `[scriptEnv]` entries. Follow the
 [rollout guide](03-maintenance.md#release--rollout) to preserve local settings.
@@ -164,9 +175,10 @@ includes Node.js when a local mise overlay selects it.
 
 ### AI agent CLI stack
 
-`Install AI agent CLI stack` defaults to yes on macOS, Linux, and native
-Windows. Hook 51 uses official installers for missing Codex CLI (`codex`),
-Claude Code (`claude`), Antigravity CLI (`agy`), and `herdr-core`. With the
+`Install AI agent CLI stack` defaults to no during interactive init on macOS,
+Linux, and native Windows. Every preset in [`presets.tsv`](../bootstrap/manifests/presets.tsv)
+also sets `agents = false`. Hook 51 uses official installers for missing
+Codex CLI (`codex`), Claude Code (`claude`), Antigravity CLI (`agy`), and `herdr-core`. With the
 desktop baseline also enabled on a supported platform, it installs `herdr-app`
 after the core. Windows ARM64 skips both Herdr tools. Intel Macs get the core
 and skip the GUI. Existing launchers on PATH keep their update mechanism. The
@@ -189,10 +201,10 @@ The migration can remove the legacy local installation and matching profile
 aliases and uninstall the old global npm package. Check for an older copy
 before apply if you intend to keep it.
 
-Set `agents = false` under `[data.stacks]` with `chezmoi edit-config`, then run
-`chezmoi apply`, to stop installing and checking the stack. For unattended init,
-pass `--promptBool 'Install AI agent CLI stack=false'`. Opt-out keeps installed
-copies and their account and configuration data. To remove a copy, replace
+For unattended init, pass `--promptBool 'Install AI agent CLI stack=true'` to
+enable this stack. To change the saved choice, run `chezmoi edit-config`, set
+`agents` under `[data.stacks]`, and run `chezmoi apply`. Disabling the stack keeps
+installed copies and their account and configuration data. To remove a copy, replace
 `<launcher>` with its command name from the agent CLI manifest. Run the
 command for your shell to list matching paths in precedence order.
 
@@ -269,7 +281,7 @@ After a successful first `chezmoi apply`, you should have:
 - **Shells**: managed `zsh` and `bash`; `zsh` includes [oh-my-zsh](https://ohmyz.sh/) and the plugins listed in this repo’s manifest.
 - **Runtimes**: [mise](https://mise.jdx.dev/) manages core Python. The optional Go and Node.js toolchain stacks add their respective runtimes.
 - **Tooling** includes `git`, `curl`, `uv`, `shellcheck`, `shfmt`, and `pre-commit`. The default Python tools stack adds `ruff` and `basedpyright`. The default Go stack adds `golangci-lint` and the CLI tools in `bootstrap/manifests/ecosystem/go-tools.txt`.
-- **Agent CLIs** include Codex CLI, Claude Code, Antigravity CLI, and `herdr-core` with the default agent stack. Selecting a supported desktop also adds `herdr-app` on Linux and Apple Silicon Macs.
+- **Agent CLIs** include Codex CLI, Claude Code, Antigravity CLI, and `herdr-core` when you enable the agent stack. Selecting a supported desktop also adds `herdr-app` on Linux and Apple Silicon Macs.
 - **Dotfiles**: managed copies of `~/.zshrc`, `~/.bashrc`, `~/.gitconfig`, mise config, and related files — one maintainer's deliberate, opinionated defaults.
 - **Optional desktop baseline**: an all-or-nothing platform bundle with Ghostty and Maple Mono NF CN on supported workstations.
 - **Python workflow**: `uv` as the only documented package / auth / publish path; no pip-era machine-global config in the baseline.

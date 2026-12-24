@@ -53,6 +53,17 @@ assert_init_choices() {
 }
 assert_init_choices "$tmp_chezmoi_toml" true true
 
+read_known_stacks | grep -Fx 'agents' >/dev/null \
+  || fail_test 'The agents key in the init template must exist in the stack inventory'
+default_init_home="$tmp_dir/default-init"
+mkdir -p "$default_init_home"
+HOME="$default_init_home" XDG_CONFIG_HOME="$default_init_home/.config" XDG_DATA_HOME="$default_init_home/.local/share" \
+  XDG_STATE_HOME="$default_init_home/.local/state" XDG_CACHE_HOME="$default_init_home/.cache" \
+  chezmoi --source="$repo_root" --destination="$default_init_home" init --no-tty --promptDefaults \
+  --promptString 'Git author name=Smoke Tests,Git author email address=smoke@example.com' \
+  --promptBool 'Install desktop baseline=false' </dev/null
+assert_init_choices "$default_init_home/.config/chezmoi/chezmoi.toml" false true agents=false
+
 render_fresh_init() {
   local platform="$1" output="$2" answers="$3"
   XDG_CURRENT_DESKTOP=fixture chezmoi --source="$repo_root" --override-data "{\"chezmoi\":$platform}" \

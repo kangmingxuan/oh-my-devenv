@@ -32,6 +32,14 @@ find_brew() {
     case "$remaining" in *:*) remaining="${remaining#*:}" ;; *) return 1 ;; esac
   done
 }
+has_bootstrap_tool() {
+  local tool_path
+  tool_path="$(command -v "$1")" || return 1
+  if [[ "$1" == git && "$platform" == darwin && "$tool_path" == /usr/bin/git ]]; then
+    # The system shim can invoke the Xcode Command Line Tools installer.
+    xcode-select -p >/dev/null 2>&1
+  fi
+}
 verify_checkout() {
   local root physical_source physical_root origin current_branch status
   [[ ! -L "$source_dir" ]] || {
@@ -83,10 +91,7 @@ while (($#)); do
 done
 validate_arguments() (
   local LC_ALL=C
-  [[ "$branch" != *[[:space:][:cntrl:]~^:?*\[\\]* && "$branch" != *..* && "$branch" != */.* && "$branch" != .* && "$branch" != */ && "$branch" != *//* && "$branch" != *@\{* && "$branch" != *.lock && "$branch" != *.lock/* && "$branch" != *. ]] || invalid "Invalid branch: $branch"
-  if command -v git >/dev/null 2>&1; then
-    git check-ref-format --branch "$branch" >/dev/null 2>&1 || invalid "Invalid branch: $branch"
-  fi
+  [[ "$branch" != *[[:space:][:cntrl:]~^:?*\[\\]* && "$branch" != *..* && "$branch" != */.* && "$branch" != .* && "$branch" != /* && "$branch" != */ && "$branch" != *//* && "$branch" != *@\{* && "$branch" != *.lock && "$branch" != *.lock/* && "$branch" != *. && "$branch" != HEAD ]] || invalid "Invalid branch: $branch"
   https_pattern='^https://[A-Za-z0-9.-]+(/[A-Za-z0-9_~.-]+)+/?$'
   ssh_pattern='^git@[A-Za-z0-9.-]+:[A-Za-z0-9_~.-]+/[A-Za-z0-9_~.-]+\.git$'
   if [[ ! "$repo" =~ $https_pattern && ! "$repo" =~ $ssh_pattern ]]; then
@@ -125,8 +130,9 @@ case "$(uname -s)" in
     error 'Unsupported operating system.'; exit 1
     ;;
 esac
+bootstrap_tools=(git curl chezmoi)
 missing=()
-for tool in git curl chezmoi; do command -v "$tool" >/dev/null 2>&1 || missing+=("$tool"); done
+for tool in "${bootstrap_tools[@]}"; do has_bootstrap_tool "$tool" || missing+=("$tool"); done
 printf 'Platform: %s; package manager: %s\n' "$platform" "$manager"
 printf 'Missing bootstrap tools: %s\n' "${missing[*]:-none}"
 printf 'Repository: %s\nBranch: %s\n' "$repo" "$branch"
@@ -137,7 +143,7 @@ if [[ "$dry_run" == true ]]; then
     reject_existing_config || exit 1
     printf 'Source directory: %s\n' "$source_dir"
     if [[ -e "$source_dir" || -L "$source_dir" ]]; then
-      command -v git >/dev/null 2>&1 || {
+      has_bootstrap_tool git || {
         error 'Git is required to verify the existing checkout.'; exit 1
       }
       verify_checkout || exit 1
@@ -210,9 +216,12 @@ if ((${#missing[@]})); then
       ;;
   esac
 fi
-for tool in git curl chezmoi; do command -v "$tool" >/dev/null 2>&1 || {
+for tool in "${bootstrap_tools[@]}"; do has_bootstrap_tool "$tool" || {
   error "Missing required command: $tool"; exit 1
 }; done
+git --version >/dev/null 2>&1 || {
+  error 'Git failed to run. Check the Git installation and retry.'; exit 1
+}
 git check-ref-format --branch "$branch" >/dev/null 2>&1 || invalid "Invalid branch: $branch"
 source_dir="$(chezmoi source-path)"
 config_file="$(chezmoi execute-template '{{ .chezmoi.configFile }}')"

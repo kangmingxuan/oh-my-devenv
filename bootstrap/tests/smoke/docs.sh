@@ -22,7 +22,7 @@ done
 smoke_phase "Checking manual bootstrap prerequisites..."
 # installers.sh also verifies the lookup behavior against the owner.
 owner_brew_order="$(grep -oE '/opt/homebrew/bin/brew|/usr/local/bin/brew' "$xdg_resolver" | head -2)"
-prerequisites="$(sed -n 's/^for tool in \([^"]*\); do command -v .*/\1/p' "$bootstrap_dir/install.sh" | sort -u)"
+prerequisites="$(sed -n 's/^bootstrap_tools=(\([^)]*\))$/\1/p' "$bootstrap_dir/install.sh")"
 [[ -n "$owner_brew_order" && -n "$prerequisites" && "$prerequisites" != *$'\n'* ]] \
   || fail_test 'Cannot identify the Homebrew order or a single bootstrap prerequisite list'
 for setup_doc in README.md README.zh.md; do
@@ -37,17 +37,20 @@ for setup_doc in README.md README.zh.md; do
     && "$(sed -n 's/^sudo apt-get install -y //p' "$setup_path") chezmoi" == "$prerequisites"
     && "$(sed -n 's/^command -v //p' "$setup_path")" == "$(printf '%s\n' "$prerequisites" "$prerequisites" "$prerequisites")" ]] \
     || fail_test "$setup_doc manual installation or command probes differ from bootstrap/install.sh"
-  assert_file_contains "$setup_path" "sh -c \"\$(curl -fsLS get.chezmoi.io)\""
+  assert_file_contains "$setup_path" "sh -c \"\$(curl -fsLS https://get.chezmoi.io)\""
 done
 
 smoke_phase "Checking documented PowerShell and Ubuntu desktop minimums..."
-ps_floor="$(sed -En "s/.*[$]PSVersionTable\\.PSVersion -lt \\[version\\]'([0-9.]+)'.*/\\1/p" \
-  "$repo_root/.chezmoiscripts/run_before_00-banner.ps1.tmpl")"
+ps_floor_pattern="s/^[[:blank:]]*if \\([$]PSVersionTable\\.PSVersion -lt \\[version\\]'([0-9]+(\\.[0-9]+)+)'\\) \\{[[:blank:]]*$/\\1/p"
+ps_floor="$(sed -En "$ps_floor_pattern" "$repo_root/.chezmoiscripts/run_before_00-banner.ps1.tmpl")"
+installer_ps_floor="$(sed -En "$ps_floor_pattern" "$bootstrap_dir/install.ps1")"
 ubuntu_floor="$(awk -F '"' '/semverCompare ">=[0-9]+\.[0-9]+\.0"/ {
   split(substr($2, 3), version, "[.]")
   printf "%d.%02d\n", version[1], version[2]
 }' "$repo_root/.chezmoitemplates/desktop-platform-supported")"
 [[ -n "$ps_floor" && -n "$ubuntu_floor" ]] || fail_test 'Cannot read the PowerShell or Ubuntu desktop minimum'
+[[ "$installer_ps_floor" == "$ps_floor" ]] || fail_test "Windows installer guard must require PowerShell $ps_floor"
+assert_file_contains "$bootstrap_dir/install.ps1" "\$minimumPowerShell = [version]'$ps_floor'"
 for floor_doc in README.md README.zh.md docs/01-onboarding.md docs/02-reference.md; do
   documented_floor="$(awk '/PowerShell [0-9]|PowerShell.*pwsh/ && match($0, /[0-9]+\.[0-9]+(\.[0-9]+)*/) {
     print substr($0, RSTART, RLENGTH)
