@@ -13,6 +13,9 @@ versioning and release policy lives in
   optional-stacks design name `omd check` as the place to see installed agent
   CLI versions. They no longer refer to a separate AI tool maintenance
   workflow that the repository does not provide.
+- In PowerShell 7 on Windows, with PSReadLine loaded, Ctrl+E moves to the end of
+  the line or accepts an inline suggestion at the end of the input. This change
+  adds no hook input.
 
 ### Fixed
 

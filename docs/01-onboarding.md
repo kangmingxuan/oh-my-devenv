@@ -409,9 +409,11 @@ default PowerShell prompt. Follow the [WinGet update steps above](#what-apply-in
 if PATH selects an older WinGet installation.
 
 The profile also sets Emacs line editing and binds Tab to a completion menu,
-matching the Unix Oh My Zsh baseline. The local
-PowerShell overlay runs after initialization and can override the prompt and
-these key settings.
+matching the Unix Oh My Zsh baseline. Ctrl+E moves to the end of the line.
+At the end of the input, it accepts an inline suggestion,
+as with zsh-autosuggestions in the Oh My Zsh baseline.
+The local PowerShell overlay runs after initialization and can override the
+prompt and these key settings.
 
 Interactive sessions and prompt probes cache mise and zoxide initialization scripts in
 `%LOCALAPPDATA%\oh-my-devenv\cache\powershell`. They run Oh My Posh initialization

@@ -18,6 +18,17 @@ if (Get-Module -Name PSReadLine) {
     Set-PSReadLineKeyHandler -Chord Tab -Function MenuComplete
     Set-PSReadLineKeyHandler -Chord UpArrow -Function HistorySearchBackward
     Set-PSReadLineKeyHandler -Chord DownArrow -Function HistorySearchForward
+    Set-PSReadLineKeyHandler -Chord Ctrl+e -BriefDescription EndOfLineOrAcceptSuggestion -ScriptBlock {
+        param($key, $arg)
+        $line = $null
+        $cursor = 0
+        [Microsoft.PowerShell.PSConsoleReadLine]::GetBufferState([ref]$line, [ref]$cursor)
+        if ($null -ne $line -and $cursor -lt $line.Length) {
+            [Microsoft.PowerShell.PSConsoleReadLine]::EndOfLine($key, $arg)
+        } else {
+            [Microsoft.PowerShell.PSConsoleReadLine]::AcceptSuggestion($key, $arg)
+        }
+    }
 }
 
 $ohMyDevenvInteractive = $env:OH_MY_DEVENV_PROBE_PROMPT -ceq '1' -or
