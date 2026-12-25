@@ -28,11 +28,19 @@
   <img src="docs/assets/demo.gif" alt="Applying oh-my-devenv with one command: interactive prompts, the environment check passing, and a fresh Zsh shell with pinned runtimes ready" width="820">
 </p>
 
+## Scope
+
+oh-my-devenv is one maintainer's opinionated, CI-tested baseline for macOS,
+Ubuntu / Debian, Arch Linux, and native Windows. It follows one current design
+and receives best-effort maintenance. Fork it or borrow the parts you need.
+See [Why chezmoi + mise](docs/design/00-cross-platform-bootstrap.en.md) for a
+comparison with Nix, Home Manager, Ansible, and Dev Containers.
+
 ## What you get
 
 <table>
   <tr>
-    <td width="50%" valign="top"><strong>One command</strong><br><code>chezmoi init --apply</code> installs every layer through ordered hooks. The first apply ends with an environment check. Run <code>chezmoi apply</code> to reapply your saved configuration.</td>
+    <td width="50%" valign="top"><strong>One command</strong><br>The bootstrap installer sets up missing prerequisites and runs <code>chezmoi init --apply</code> on first install. Apply installs the selected layers through ordered hooks and ends with an environment check.</td>
     <td width="50%" valign="top"><strong>One source for supported platforms</strong><br>macOS (Intel and Apple Silicon), Ubuntu / Debian, and Arch Linux share one templated baseline. Native Windows has its own hooks.</td>
   </tr>
   <tr>
@@ -51,6 +59,40 @@
 
 ## Quick start
 
+**One-command install for macOS and Linux**
+
+Run this in a Bash or Zsh terminal with `curl` available.
+
+```bash
+(script=$(mktemp) || exit; trap 'rm -f "$script"' EXIT; curl -fsSL https://raw.githubusercontent.com/kangmingxuan/oh-my-devenv/stable/bootstrap/install.sh -o "$script" && bash "$script")
+```
+
+Add `--dry-run` after `bash "$script"` to preview without installing, or download
+the script to inspect it before running it. For a named first-run preset, add
+`--preset <preset>` from [`presets.tsv`](bootstrap/manifests/presets.tsv).
+
+**One-command install for native Windows**
+
+Run this in the built-in Windows PowerShell or `pwsh` with WinGet and OpenSSH
+on `PATH`.
+
+```powershell
+$s = Join-Path $env:TEMP "oh-my-devenv-install-$([guid]::NewGuid()).ps1"; try { Invoke-WebRequest -UseBasicParsing -ErrorAction Stop https://raw.githubusercontent.com/kangmingxuan/oh-my-devenv/stable/bootstrap/install.ps1 -OutFile $s; powershell.exe -NoProfile -ExecutionPolicy Bypass -File $s } finally { Remove-Item -LiteralPath $s -ErrorAction SilentlyContinue }
+```
+
+Add `-DryRun` after `-File $s` to preview without installing, or add
+`-Preset <preset>` from [`presets.tsv`](bootstrap/manifests/presets.tsv) to choose
+a first-run preset. `-ExecutionPolicy Bypass` applies only to the installer
+process and its child processes. The installer uses WinGet to install
+PowerShell when needed and continues in `pwsh`.
+
+Start from a standard user account. Machine-wide installation of PowerShell
+can prompt for UAC elevation. The architecture-matched Visual C++ 2015+
+Redistributable must already be installed at machine scope. If it is missing,
+or device policy blocks scripts or WinGet, contact your administrator.
+
+### From a reviewed checkout
+
 From a reviewed checkout, `bash bootstrap/install.sh --dry-run --preset '<preset>'`
 previews the bootstrap. Remove `--dry-run` to install missing prerequisites,
 check out the branch shown in the preview, and run `chezmoi init --apply`.
@@ -59,15 +101,16 @@ On Windows, use
 `-DryRun` to run it. See the [bootstrap reference](docs/02-reference.md#bootstrap-presets)
 for options and preset ownership.
 
-- **Clean workstation** → Follow the platform steps below with `--branch stable`.
-- **Existing dotfiles** → [Safe to try](#safe-to-try). Run `chezmoi init --branch stable` with the repository URL, then inspect `chezmoi diff` before you apply.
+- **Existing dotfiles** → [Safe to try](#safe-to-try) shows how to review changes before apply.
 - **Headless VM, SSH session, or unattended server** → [Unattended init](#unattended-init).
+
+For manual installation, follow the steps for your platform.
 
 ### macOS and Linux
 
 **1. Install `git`, `curl`, and `chezmoi`.**
 
-<details open>
+<details>
 <summary><b>macOS</b></summary>
 
 ```bash
@@ -209,7 +252,28 @@ run `chezmoi apply` to install the selected baseline.
 
 ## Safe to try
 
-The commands in this section are for macOS and Linux. On native Windows, see
+### Try it in a disposable container
+
+```bash
+docker run --rm -it ubuntu:26.04 bash -ec '
+  export DEBIAN_FRONTEND=noninteractive
+  apt-get update
+  apt-get install -y --no-install-recommends ca-certificates curl
+  s=$(mktemp)
+  trap '\''rm -f "$s"'\'' EXIT
+  curl -fsSL https://raw.githubusercontent.com/kangmingxuan/oh-my-devenv/stable/bootstrap/install.sh -o "$s"
+  bash "$s" --preset minimal --name "Demo User" --email demo@example.invalid
+  zsh -i
+'
+```
+
+The [`minimal` preset](bootstrap/manifests/presets.tsv) installs the shell, core
+CLI tools, and pinned Python and uv without the desktop or optional stacks.
+Exit Zsh to discard the container and keep your host dotfiles and tools as they were.
+
+### Preview, remove, and restore
+
+The instructions below are for macOS and Linux. On native Windows, see
 [Native Windows](docs/01-onboarding.md#native-windows) for the backup path, the
 check, and uninstall.
 
@@ -224,12 +288,12 @@ check, and uninstall.
   files at managed paths to
   `${XDG_STATE_HOME:-$HOME/.local/state}/chezmoi-first-run-backup/<timestamp>/`.
   It follows symlinks and skips dangling ones.
-- **Remove it with one script.** `bash "$(chezmoi source-path)/bootstrap/scripts/uninstall.sh"`
-  previews the files and directories it would remove. Review the list and add
-  `--confirm` to archive and remove them. Installed packages, runtimes, and
-  `~/.oh-my-zsh` stay. To remove Oh My Zsh, back up your custom files first and
-  then run the command printed by the uninstall preview.
-  First-run backups stay in place, including with `--no-backup`.
+- **Preview removal.** Run `omd uninstall` or
+  `bash "$(chezmoi source-path)/bootstrap/scripts/uninstall.sh"` to list the
+  managed files and bootstrap-owned directories selected for removal. Add
+  `--confirm` after review to archive and remove them. Uninstall keeps installed packages,
+  runtimes, `~/.oh-my-zsh`, and first-run backups.
+- **Recover first-run backups.**
   Preview recovery with `omd restore [<timestamp>]`. Add `--apply` to fill
   missing files. After uninstall, run the direct command printed by uninstall
   from the retained source checkout. See [first-run recovery](docs/03-maintenance.md#restore-first-run-backups).
@@ -274,14 +338,6 @@ and [CHANGELOG.md](CHANGELOG.md) for upgrade notes.
 
 Before updating across a major release, review [CHANGELOG.md](CHANGELOG.md).
 
-## Scope
-
-oh-my-devenv is one maintainer's opinionated baseline for laptops, VMs, and
-disposable environments, maintained on a best-effort basis. It carries one
-current design rather than compatibility profiles. When its choices fit, it
-takes a clean machine to a working shell, runtimes, and CLI toolchain quickly.
-When they do not, fork it or borrow the parts you like.
-
 ## Documentation
 
 - [Onboarding](docs/01-onboarding.md) — prompts, hook order, success signals, and troubleshooting.
@@ -289,6 +345,7 @@ When they do not, fork it or borrow the parts you like.
 - [Local overlay examples](docs/local-overlay-examples/README.md) — templates for private and machine-only values.
 - [Documentation map](docs/README.md) — every guide in one place.
 - [Contributing](CONTRIBUTING.md) — scope rules and secret hygiene.
+- [Security](.github/SECURITY.md) — trust model, bootstrap security, and vulnerability reporting.
 - [Changelog](CHANGELOG.md) — user-visible changes by release.
 
 ## License

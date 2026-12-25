@@ -28,11 +28,15 @@
   <img src="docs/assets/demo.gif" alt="一条命令应用 oh-my-devenv：交互式选择工具栈、环境检查通过，以及开箱即用的 Zsh 与锁定版本运行时" width="820">
 </p>
 
+## 定位
+
+oh-my-devenv 是由一位维护者按个人取舍构建的基线，经 CI 验证，覆盖 macOS、Ubuntu / Debian、Arch Linux 和原生 Windows。项目只维护一套当前设计，尽力提供更新。你可以 fork，也可以只借用所需部分。与 Nix、Home Manager、Ansible 和 Dev Containers 的比较见[为什么选 chezmoi + mise](docs/design/00-cross-platform-bootstrap.zh.md)。
+
 ## 你会得到什么
 
 <table>
   <tr>
-    <td width="50%" valign="top"><strong>一条命令</strong><br><code>chezmoi init --apply</code> 通过有序 hook 安装每一层。首次 apply 最后会运行环境检查。运行 <code>chezmoi apply</code> 可重新应用已保存的配置。</td>
+    <td width="50%" valign="top"><strong>一条命令</strong><br>安装脚本补齐缺少的前置工具，并在首次安装时执行 <code>chezmoi init --apply</code>。Apply 通过有序 hook 安装所选层，最后运行环境检查。</td>
     <td width="50%" valign="top"><strong>一份来源，覆盖受支持的平台</strong><br>macOS（Intel 和 Apple Silicon）、Ubuntu / Debian 与 Arch Linux 共用一套模板化基线。原生 Windows 有自己的 hook。</td>
   </tr>
   <tr>
@@ -51,21 +55,46 @@
 
 ## 快速开始
 
+**macOS 和 Linux 一键安装**
+
+在可用 `curl` 的 Bash 或 Zsh 终端中运行。
+
+```bash
+(script=$(mktemp) || exit; trap 'rm -f "$script"' EXIT; curl -fsSL https://raw.githubusercontent.com/kangmingxuan/oh-my-devenv/stable/bootstrap/install.sh -o "$script" && bash "$script")
+```
+
+在 `bash "$script"` 后加 `--dry-run` 可以预览安装计划，也可以先下载脚本，检查后再运行。首次安装可加 `--preset <preset>`，预设见 [`presets.tsv`](bootstrap/manifests/presets.tsv)。
+
+**原生 Windows 一键安装**
+
+在 Windows 自带的 PowerShell 或 `pwsh` 中运行。WinGet 和 OpenSSH 须位于 `PATH` 上。
+
+```powershell
+$s = Join-Path $env:TEMP "oh-my-devenv-install-$([guid]::NewGuid()).ps1"; try { Invoke-WebRequest -UseBasicParsing -ErrorAction Stop https://raw.githubusercontent.com/kangmingxuan/oh-my-devenv/stable/bootstrap/install.ps1 -OutFile $s; powershell.exe -NoProfile -ExecutionPolicy Bypass -File $s } finally { Remove-Item -LiteralPath $s -ErrorAction SilentlyContinue }
+```
+
+在 `-File $s` 后加 `-DryRun` 可以预览安装计划。也可加 `-Preset <preset>` 选择 [`presets.tsv`](bootstrap/manifests/presets.tsv) 中的首次安装预设。`-ExecutionPolicy Bypass` 仅对安装程序进程及其子进程生效。需要时，安装脚本会通过 WinGet 安装 PowerShell，并在 `pwsh` 中继续。
+
+请用标准用户账户启动。在机器范围安装 PowerShell 时，系统可能提示 UAC 提权。架构匹配的 Visual C++ 2015+ Redistributable 必须已在机器范围安装。如果缺少该组件，或者设备策略阻止脚本或 WinGet，请联系管理员。
+
+### 从已审阅的检出目录运行
+
 在已审阅的检出目录中，运行 `bash bootstrap/install.sh --dry-run --preset '<preset>'`
 预览安装。移除 `--dry-run` 后，脚本安装缺少的前置工具、检出预览中的分支并执行
 `chezmoi init --apply`。Windows 使用
 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File bootstrap\install.ps1 -DryRun -Preset '<preset>'`；移除
 `-DryRun` 后执行安装。选项和预设见 [bootstrap 参考](docs/02-reference.md#bootstrap-presets)。
 
-- **全新工作站** → 按下方对应平台的步骤使用 `--branch stable`。
-- **已有 dotfiles** → [放心试用](#放心试用)。用仓库地址运行 `chezmoi init --branch stable`，再通过 `chezmoi diff` 检查改动。
+- **已有 dotfiles** → [放心试用](#放心试用)介绍如何在 apply 前检查改动。
 - **无桌面的虚拟机、SSH 会话或无人值守服务器** → [无人值守初始化](#无人值守初始化)。
+
+如需手动安装，请按对应平台的步骤操作。
 
 ### macOS 和 Linux
 
 **1. 安装 `git`、`curl` 和 `chezmoi`。**
 
-<details open>
+<details>
 <summary><b>macOS</b></summary>
 
 ```bash
@@ -180,12 +209,31 @@ chezmoi init --no-tty --branch stable \
 
 ## 放心试用
 
-本节的命令适用于 macOS 和 Linux。原生 Windows 的备份路径、检查和卸载见 [Native Windows](docs/01-onboarding.md#native-windows)。
+### 在临时容器中试用
+
+```bash
+docker run --rm -it ubuntu:26.04 bash -ec '
+  export DEBIAN_FRONTEND=noninteractive
+  apt-get update
+  apt-get install -y --no-install-recommends ca-certificates curl
+  s=$(mktemp)
+  trap '\''rm -f "$s"'\'' EXIT
+  curl -fsSL https://raw.githubusercontent.com/kangmingxuan/oh-my-devenv/stable/bootstrap/install.sh -o "$s"
+  bash "$s" --preset minimal --name "Demo User" --email demo@example.invalid
+  zsh -i
+'
+```
+
+[`minimal` 预设](bootstrap/manifests/presets.tsv)安装 shell、核心 CLI 工具和锁定版本的 Python 与 uv，不安装桌面基线或可选工具栈。退出 Zsh 后容器会被移除，宿主机的 dotfiles 和工具保持原样。
+
+### 预览、卸载和恢复
+
+以下命令适用于 macOS 和 Linux。原生 Windows 的备份路径、检查和卸载见 [Native Windows](docs/01-onboarding.md#native-windows)。
 
 - **先预览。** 在还没有 chezmoi 源码的机器上，运行不带 `--apply` 的 `chezmoi init --branch stable <仓库地址>`，再用 `chezmoi diff` 查看文件改动。准备好后运行 `chezmoi apply`。如果 chezmoi 源码目录里已经有 Git 仓库，`init` 会沿用它；继续之前先确认这个仓库和它的 remote。diff 不包含安装 hook；hook 的作用见 [hook 列表](docs/01-onboarding.md#what-to-expect-during-apply)。
 - **原有文件会备份。** 首次 apply 会把受管路径上已有文件的内容复制到 `${XDG_STATE_HOME:-$HOME/.local/state}/chezmoi-first-run-backup/<timestamp>/`。它会跟随符号链接，跳过失效的链接。
-- **一个脚本就能移除。** `bash "$(chezmoi source-path)/bootstrap/scripts/uninstall.sh"` 会预览将要移除的文件和目录。检查列表后，加上 `--confirm` 即可归档并移除。已安装的软件包、运行时和 `~/.oh-my-zsh` 会保留。要删除 Oh My Zsh，先备份自定义文件，再运行卸载预览显示的命令。首次 apply 的备份会保留在原位，使用 `--no-backup` 时也会保留。
-- **首次备份可以恢复。** 运行 `omd restore [<timestamp>]` 预览。确认后加上 `--apply` 补回缺失文件。卸载后，使用卸载输出中从保留源码直接执行的恢复命令。详见[首次备份恢复](docs/03-maintenance.md#restore-first-run-backups)。
+- **预览卸载。** 运行 `omd uninstall` 或 `bash "$(chezmoi source-path)/bootstrap/scripts/uninstall.sh"`，列出待移除的受管文件和引导程序自有目录。检查列表后，加上 `--confirm` 将它们归档并移除。卸载会保留已安装的软件包、运行时、`~/.oh-my-zsh` 和首次 apply 的备份。
+- **恢复首次备份。** 运行 `omd restore [<timestamp>]` 预览。确认后加上 `--apply` 补回缺失文件。卸载后，使用卸载输出中从保留源码直接执行的恢复命令。详见[首次备份恢复](docs/03-maintenance.md#restore-first-run-backups)。
 - **已经有别的 dotfiles 配置？** apply 之前先读[重置说明](docs/03-maintenance.md#disposable-environment-reset)。在受限网络中，从[本地 overlay 示例](docs/local-overlay-examples/README.md)开始。
 
 ## 工作原理
@@ -220,10 +268,6 @@ chezmoi 先渲染 dotfiles，再运行有序 hook。hook 从 `bootstrap/manifest
 
 跨主版本更新前，请先阅读 [CHANGELOG.md](CHANGELOG.md)。
 
-## 定位
-
-oh-my-devenv 是一位维护者主观鲜明的个人基线，适用于笔记本、虚拟机和一次性环境，按尽力而为的方式维护。它只承载一套当前设计，不提供兼容配置档案。如果这些选择适合你，它能很快把一台全新机器配好可用的 shell、运行时和 CLI 工具链。如果不适合，可以 fork，或者只借用你喜欢的部分。
-
 ## 文档
 
 - [Onboarding](docs/01-onboarding.md) —— 提示项、hook 顺序、成功信号和故障排查。
@@ -231,6 +275,7 @@ oh-my-devenv 是一位维护者主观鲜明的个人基线，适用于笔记本�
 - [本地 overlay 示例](docs/local-overlay-examples/README.md) —— 存放私有和机器专属值的模板。
 - [文档地图](docs/README.md) —— 所有指南的入口。
 - [贡献指南](CONTRIBUTING.md) —— 范围规则和密钥卫生。
+- [安全策略](.github/SECURITY.md) —— 信任模型、引导安全和漏洞报告。
 - [更新日志](CHANGELOG.md) —— 按版本记录用户可见的变化。
 
 ## 许可证

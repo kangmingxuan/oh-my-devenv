@@ -583,6 +583,19 @@ environment variables override it for a single run:
 MISE_GITHUB_ATTESTATIONS=true MISE_AQUA_GITHUB_ATTESTATIONS=true chezmoi apply
 ```
 
+To enable verification persistently on one machine, set these keys in
+`$XDG_CONFIG_HOME/mise/config.local.toml`:
+
+```toml
+[settings]
+github_attestations = true
+
+[settings.aqua]
+github_attestations = true
+```
+
+Overriding these baseline keys requires [mise 2026.8.5 or newer](local-overlay-examples/README.md#mise-machine-local-configuration).
+
 The managed config also enables mise idiomatic version files for `python` only
 (`idiomatic_version_file_enable_tools = ["python"]`). mise then reads a
 `.python-version` or `.python-versions` file in the current directory or a
