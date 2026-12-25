@@ -4,18 +4,18 @@ Status: accepted. Phase 1 (the Go stack) shipped in v0.6.0. Phase 2 (section 10)
 
 ## Decisions and Ownership
 
-User proposals and feedback on 2026-11-29:
+The maintainer provided these proposals and feedback on 2026-11-29.
 
 | Decision | Note |
 | --- | --- |
-| Let users skip a language toolchain they do not need | The user proposed this, with Go as the example. |
+| Let users skip a language toolchain they do not need | The maintainer proposed this, with Go as the example. |
 | Deliver in small steps | Go first, then the other stacks, then install profiles. |
-| Python and uv are core | The user said Python and uv could be core. The design puts them in core. |
-| Phase 1 plan | Claude proposed one Go switch, on by default, with no uninstall on disable. The user said they had no objection to that phase 1 plan. |
-| Phase 2 plan | Claude summarized the section 10 decisions to the user. The user agreed with them. |
-| Defer phase 3 | Claude recommended deferring install profiles until a concrete need appears. The user agreed. |
+| Python and uv are core | The maintainer said Python and uv could be core. The design puts them in core. |
+| Phase 1 plan | The design author proposed one Go switch, on by default, with no uninstall on disable. The maintainer raised no objection to the phase 1 plan. |
+| Phase 2 plan | The design author summarized the section 10 decisions. The maintainer agreed with them. |
+| Defer phase 3 | The design author recommended deferring install profiles until a concrete need appears. The maintainer agreed. |
 
-Claude made the remaining decisions (D2–D11 and section 5) within that scope, after design reviews by Codex `gpt-6-astra`, Codex `gpt-6.2-astra`, and agy Gemini 4 Neon.
+The design author made the remaining decisions (D2–D11 and section 5) within that scope after three design reviews.
 
 ## 1. Problem
 
@@ -28,7 +28,7 @@ A local mise setting such as `disable_tools` can remove a tool from mise's effec
 Goals:
 
 - Let each machine opt out of a language toolchain as one unit.
-- Enable every stack except `agents` by default. Reinitialization keeps saved answers (see D2).
+- Enable every stack except `agents` by default in interactive init, and keep `agents` opt-in in every [bootstrap preset](../../bootstrap/manifests/presets.tsv). Reinitialization keeps saved answers through `promptBoolOnce` in [the init template](../../.chezmoi.toml.tmpl) (see D2).
 - Keep configuration files and manifests as the single source of truth.
 - Cover macOS, Ubuntu/Debian, Arch Linux, and native Windows with the same model.
 
@@ -116,7 +116,7 @@ values to be booleans. See [P7](#p7-upgrade).
 > 2026-12-04 decision. Windows applies the same Go defaults. See the
 > [Windows environment design](02-native-windows.en.md#environment-in-hooks).
 
-> On 2026-12-04, Claude revised the shell PATH decision within the user's PR C
+> On 2026-12-04, the design author revised the shell PATH decision within the maintainer's PR C
 > approval. Shell startup derives the Go PATH entry only from inherited values.
 > If you set `GOBIN` or `GOPATH` in `env.sh`, add the Go binary directory to PATH
 > in that file. This supersedes the earlier startup rule above.
@@ -133,7 +133,7 @@ A split inventory (one core file plus one file per stack) would also work with o
 
 ### D5. Hook reruns follow the rendered state
 
-> On 2026-12-02, Claude updated the hook 55 design within the user's approved
+> On 2026-12-02, the design author updated the hook 55 design within the maintainer-approved
 > completion fix. On each apply, hook 55 reconciles selected completion
 > targets from their current sources. It writes a managed file only if the
 > target is missing or its bytes differ. This supersedes this document's
@@ -259,7 +259,7 @@ Assert effects, not words. Hash comments may still name Go inputs.
 
 ## 10. Phase 2 Design
 
-Phase 2 adds the `node` and `python-tools` stacks and reuses the phase 1 mechanism. The user asked on 2026-11-29 to continue in the agreed order. Claude proposed the decisions below and summarized them to the user, who agreed with them on 2026-11-29. Codex `gpt-6.2-astra` and agy Gemini 4 Carbon reviewed the first draft. Codex `gpt-6.2-sol` and agy Gemini 4 Neon fact-checked the revision. This version includes their findings, except where an item says otherwise.
+Phase 2 adds the `node` and `python-tools` stacks and reuses the phase 1 mechanism. On 2026-11-29, the maintainer asked to continue in the agreed order and agreed with the design author's proposals below. Two design reviews covered the first draft and two fact-checks covered the revision. The design author incorporated their findings except where an item says otherwise.
 
 ### P1. Keys and prompts
 
@@ -269,7 +269,7 @@ Phase 2 adds the `node` and `python-tools` stacks and reuses the phase 1 mechani
 
 ### P2. One generic partial and one stack list
 
-- Keep the known stack names in `bootstrap/manifests/stacks.txt`, one name per line. Templates, Bash, and PowerShell all validate owner names, so one list avoids three copies. The list holds names only. Prompts stay in `.chezmoi.toml.tmpl`, and membership stays with each inventory. Carbon proposed an inline list in the partial instead. Claude kept the file, as Astra recommended, because the Bash and PowerShell manifest parsers also need the names.
+- Keep the known stack names in `bootstrap/manifests/stacks.txt`, one name per line. Templates, Bash, and PowerShell all validate owner names, so one list avoids three copies. The list holds names only. At this stage, prompts stayed in `.chezmoi.toml.tmpl`. Stack membership stays with each inventory. One design review proposed an inline list in the partial. The design author followed the other review's recommendation to keep the file, because the Bash and PowerShell manifest parsers also need the names.
 - Replace `.chezmoitemplates/stack-go` with `stack-enabled`. Call it with a map: `includeTemplate "stack-enabled" (dict "data" . "name" "node")`. It fails on an unknown name, a missing value, or a non-boolean value, and prints `true` or `false`.
 - `.chezmoiignore` loops over `stacks.txt` and calls the partial for each name. A configuration that lacks any key then fails before hooks and writes, as in D3.
 - `check.sh` and `check.ps1` probe with `execute-template`, which skips `.chezmoiignore`. Their probes validate every listed stack, not only the ones they use.
@@ -303,7 +303,7 @@ A changed hash schedules a hook, but the command it runs still needs the selecti
 
 - Members: `ruff` and `basedpyright` in `uv-tools.txt`, and the `ruff` completion. `pre-commit`, uv, and Python stay core.
 - `uv-tools.txt` takes the same optional owner column as `completions.txt`: `<requirement><TAB><stack>`. A line without the column is core.
-- After the Codex `gpt-6.2-astra` review, Claude narrowed the first-column grammar within the approved phase 2 scope. Accept a bare name or `name==version` with a literal normalized pin. Reject extras, URLs, markers, ranges, wildcard pins, and internal whitespace. See the [manifest grammar](../03-maintenance.md#uv-tool-requirements).
+- After design review, the design author narrowed the first-column grammar within the approved phase 2 scope. Accept a bare name or `name==version` with a literal normalized pin. Reject extras, URLs, markers, ranges, wildcard pins, and internal whitespace. See the [manifest grammar](../03-maintenance.md#uv-tool-requirements).
 - Parser rules:
   - Skip whitespace-only lines and strip comments that start with `#`. Split each remaining row on a literal TAB before trimming its columns.
   - Validate every row before filtering or installing. Reject invalid requirements, empty or unknown owners, extra columns, and duplicate tool names across owners.
@@ -364,7 +364,7 @@ A `python-tools` toggle does not change the mise tool table. Hook 50 hashes only
 
 ### P10. Out of scope
 
-- The mise idiomatic version file setting for `python` is not part of phase 2. Claude proposed it as a separate PR. The user said on 2026-11-29 that their uv projects use whatever Python version each project needs. Claude implemented it in PR #96.
+- The mise idiomatic version file setting for `python` is not part of phase 2. The design author proposed it as a separate PR. On 2026-11-29, the maintainer said that their uv projects use whichever Python version each project needs. The design author implemented it in PR #96.
 - Install profiles stay in phase 3. Independent saved booleans let phase 3 supply first-init defaults.
 
 ## 11. Agents Stack Design
@@ -375,24 +375,24 @@ The `agents` stack installs coding agents and the Herdr terminal runtime. On a s
 
 | Owner on 2026-12-05 | Decision |
 | --- | --- |
-| User | Replace the Herdr TUI with `herdr-core` and `herdr-app` so colleagues can use multiple agents after setup. Gate the core on `agents` and the GUI on both `agents` and `desktopBaseline`. Keep Ghostty in the desktop baseline. Report explicit skips for both Herdr tools on Windows ARM64 and for the GUI on Intel Macs. |
-| Tech Lead (`agy · magpie/copilot/gemini-4-neon`), within the user's scope | Use an isolated worktree on `feat/migrate-herdr-gui`. Run the official `releases.herdr.dev` installers in hook 51. Leave TUI cleanup to the operator and document it in the changelog. Assign drafting and implementation to `codex · gpt-6.2-astra`, design and code review to `agy · gemini-4-carbon`, and the documentation fact-check to `codex · gpt-6.2-sol`. |
+| Maintainer | Replace the Herdr TUI with `herdr-core` and `herdr-app` so colleagues can use multiple agents after setup. Gate the core on `agents` and the GUI on both `agents` and `desktopBaseline`. Keep Ghostty in the desktop baseline. Report explicit skips for both Herdr tools on Windows ARM64 and for the GUI on Intel Macs. |
+| Delegated implementation decision within the maintainer's approved scope | Use an isolated worktree on `feat/migrate-herdr-gui`. Run the official `releases.herdr.dev` installers in hook 51. Leave TUI cleanup to the operator and document it in the changelog. Assign design and code review and the documentation fact-check separately from drafting and implementation. |
 
 #### Historical decisions for v0.9.0 (2026-11-30)
 
 | Decision | Note |
 | --- | --- |
-| Manage Herdr and the user's agent CLIs | The user proposed managing Herdr, which they use heavily. The user then asked whether to install their agent CLIs as well. Claude proposed one stack for both, and the user chose the members. |
-| Members | The user chose Herdr (TUI), Codex CLI (`codex`), Claude Code (`claude`), and Antigravity CLI (`agy`). The v0.9.0 inventory excluded Kimi Code and the Herdr GUI. |
-| Default | The user chose the full set on by default, with no per-tool selection. |
-| Platforms | The user requires native Windows support. The user said they use Herdr on Windows and Linux machines as well as macOS. |
-| Install route | Claude first drafted a mise route with `latest` versions, and the user chose `latest` with upgrades on demand. The user then said they leaned toward the official installers. After the round 1 review (B13), Claude recommended the official installers for all four tools, and the user chose that route. The on-demand upgrade choice no longer applies; see B6. |
+| Manage Herdr and the maintainer's agent CLIs | The maintainer proposed managing Herdr, which they use heavily, and asked whether to install their agent CLIs as well. The design author proposed one stack for both. The maintainer chose the members. |
+| Members | The maintainer chose Herdr (TUI), Codex CLI (`codex`), Claude Code (`claude`), and Antigravity CLI (`agy`). The v0.9.0 inventory excluded a fourth agent CLI and the Herdr GUI. |
+| Original default | The maintainer chose the full set on by default, with no per-tool selection. The maintainer made the stack opt-in on 2026-12-24. |
+| Platforms | The maintainer requires native Windows support and uses Herdr on Windows and Linux machines as well as macOS. |
+| Install route | The design author first drafted a mise route with `latest` versions. The maintainer chose `latest` with upgrades on demand, then expressed a preference for the official installers. After the round 1 review (B13), the design author recommended the official installers for all four tools. The maintainer chose that route. The on-demand upgrade choice no longer applies; see B6. |
 
-Claude made the other v0.9.0 decisions within that scope, including the rejected routes in B13 and the test and documentation scope. Claude dispatched Codex `gpt-6.2-astra` as the reviewer of rounds 1 and 2, and agy Gemini 4 Neon as a shadow on the same brief. Codex `gpt-6.2-sol` fact-checked round 3, with Neon as a shadow. Claude adopted the Round 2 findings. For the v0.9.0 repair hint, Claude chose coverage through the general checker fixture and omitted the proposed separate saved-off, rendered-on case.
+The design author made the other v0.9.0 decisions within that scope, including the rejected routes in B13 and the test and documentation scope. Rounds 1 and 2 each had two reviews of the same scope. Round 3 had two fact-checks. The design author adopted the round 2 findings. For the v0.9.0 repair hint, the design author chose the general checker fixture over a separate case with a saved disabled choice and a rendered enabled choice.
 
 ### B1. Stack and prompt
 
-- The [stack inventory](../../bootstrap/manifests/stacks.txt) owns the `Install AI agent CLI stack` prompt. The [init template](../../.chezmoi.toml.tmpl) uses `promptBoolOnce` to save `stacks.agents`. The first init defaults to `false`. Reinitialization keeps a saved answer unless the operator uses `--prompt`. Ghostty, fonts, and platform desktop packages stay with hook 22, independently of `agents`.
+- The [stack inventory](../../bootstrap/manifests/stacks.txt) owns the `Install AI agent CLI stack` prompt. The [init template](../../.chezmoi.toml.tmpl) uses `promptBoolOnce` to save `stacks.agents`. Interactive init and every [bootstrap preset](../../bootstrap/manifests/presets.tsv) default this stack to `false`. Reinitialization keeps a saved answer unless the operator uses `--prompt`. Ghostty, fonts, and platform desktop packages stay with hook 22, independently of `agents`.
 - Section 3 includes toolchains and tool sets that a machine turns off as a unit.
 - The stack owns one manifest, one installer helper per platform, a dedicated hook 51, and one check. It owns no mise entries, uv tools, completions, environment variables, or `PATH` entries.
 
@@ -419,7 +419,7 @@ For each eligible row:
 
 Per-member exceptions in the helper, not in the manifest:
 
-- **`agy` on Unix.** After a new copy, the wrapper runs `agy install` and ignores its errors. On macOS, that native setup appended a `PATH` export to `.bashrc`, `.bash_profile`, `.profile`, `.zshrc`, and `.zprofile` even with `~/.local/bin` on `PATH`, and removed a matching alias. chezmoi owns all five files. The wrapper accepts only `--dir` and `--help`, so it cannot forward `--skip-path` or `--skip-aliases`. Run it with a disposable `HOME`, with `ZDOTDIR` and `XDG_CONFIG_HOME` unset or pointed into that home, and with `--dir` set to the real home's absolute `.local/bin`. Astra ran the unmodified wrapper with a disposable setup home and a separate fixture destination: all five seeded profiles kept their bytes, and the installed `agy` ran. That report does not record `ZDOTDIR` or `XDG_CONFIG_HOME`. Neon ran `agy install --dir` from an existing binary in a disposable home: no profile changed.
+- **`agy` on Unix.** After a new copy, the wrapper runs `agy install` and ignores its errors. On macOS, that native setup appended a `PATH` export to `.bashrc`, `.bash_profile`, `.profile`, `.zshrc`, and `.zprofile` even with `~/.local/bin` on `PATH`, and removed a matching alias. chezmoi owns all five files. The wrapper accepts only `--dir` and `--help`, so it cannot forward `--skip-path` or `--skip-aliases`. Run it with a disposable `HOME`, with `ZDOTDIR` and `XDG_CONFIG_HOME` unset or pointed into that home, and with `--dir` set to the real home's absolute `.local/bin`. An installer probe ran the unmodified wrapper with a disposable setup home and a separate fixture destination: all five seeded profiles kept their bytes, and the installed `agy` ran. That report does not record `ZDOTDIR` or `XDG_CONFIG_HOME`. A separate probe ran `agy install --dir` from an existing binary in a disposable home: no profile changed.
   If a regular file already exists at the destination, the wrapper exits 0 before setup. Step 5 still fails if that file does not resolve as a command.
 - **`agy` on Windows.** If `agy.exe` already exists in `%LOCALAPPDATA%\agy\bin`, the wrapper returns success before `agy.exe install` runs. After a new copy it runs `agy.exe install`, which registers the user `Path`, and returns success even if that setup fails. The helper passes `--skip-aliases` to preserve user aliases while allowing the Path setup. In both cases, if the refreshed lookup cannot resolve `agy`, step 5 fails and the error links Google's Windows `Path` repair.
 
@@ -467,7 +467,7 @@ Unix:
 - The Unix hook `PATH` contains `~/.local/bin`. `HC_INSTALL_DIR` can override the core launcher directory. The GUI installer links `herdr-app` in `~/.local/bin` independently. B3 sets the `agy` destination explicitly.
 - `codex` keeps releases under the Codex home and, on macOS, links `codex-code-mode-host` when the release contains it. It edits a shell profile only when its install directory is not on `PATH` or it detects another package manager's copy. B3 runs it only after the lookup misses `codex`.
 - `claude` installs the binary under `~/.local/share/claude` and writes `~/.claude.json` and directories under `~/.claude`. In a clean disposable home it left all five shell profiles unchanged.
-- `claude install` also migrates a legacy installation. In Astra's macOS fixture, it removed the seeded `~/.claude/local`, removed matching absolute shell aliases, and called `npm uninstall -g @anthropic-ai/claude-code`. A literal-tilde alias survived. Static inspection of the Windows binary found npm and alias cleanup too. This can happen when such a copy exists but `claude` does not resolve. Claude chose to document this vendor migration in the onboarding guide and to leave detection out of the helper.
+- `claude install` also migrates a legacy installation. In the macOS installer fixture, it removed the seeded `~/.claude/local`, removed matching absolute shell aliases, and called `npm uninstall -g @anthropic-ai/claude-code`. A literal-tilde alias survived. Static inspection of the Windows binary found npm and alias cleanup too. This can happen when such a copy exists but `claude` does not resolve. The design author chose to document this vendor migration in the onboarding guide and to leave detection out of the helper.
 - The core installer exposes `herdr-core` and creates the short `hc` link when available. Per-user macOS installs can use a signed core bundle. The GUI installer puts `Herdr.app` in `~/Applications` on macOS. On Linux it installs under `${XDG_DATA_HOME:-$HOME/.local/share}/herdr-app` and adds a desktop entry and icon. A missing PATH launcher can cause the vendor installer to replace an app already present at its destination.
 
 Windows:
@@ -508,7 +508,7 @@ When an eligible launcher is preinstalled, the fixture masks its machine `Path` 
 - All six apply jobs passed in both runs. Hook 51 ran the four vendor installers after each launcher lookup missed on Ubuntu host, Ubuntu desktop, Arch, macOS, Windows x64, and Windows ARM64. [Run 46399223927 (`34372fa`)](https://github.com/kangmingxuan/oh-my-devenv/actions/runs/46399223927), [run 46402099820 (`f663d23`)](https://github.com/kangmingxuan/oh-my-devenv/actions/runs/46402099820).
 - Each runner reported Codex CLI 0.172.0, Claude Code 2.1.332, Antigravity CLI 1.5.20, and Herdr 0.9.5 in its fresh-shell `--version` probes.
 - Both Windows architectures recorded the user `Path` after installation and confirmed that PowerShell profile state was preserved. On Windows ARM64, the Herdr x64 binary reported its version under emulation. [Windows x64 job](https://github.com/kangmingxuan/oh-my-devenv/actions/runs/46402099820/job/141790970395), [Windows ARM64 job](https://github.com/kangmingxuan/oh-my-devenv/actions/runs/46402099820/job/141790970369).
-- In a separate macOS ARM64 fixture, Astra ran those four versions by absolute path in empty homes, with stdin at EOF, no TTY, and network access denied. All four version probes exited 0.
+- In a separate macOS ARM64 fixture, a validation probe ran those four versions by absolute path in empty homes, with stdin at EOF, no TTY, and network access denied. All four version probes exited 0.
 
 ### B12. CI
 
@@ -525,7 +525,7 @@ The round 1 draft installed the members as mise entries with `latest`. The revie
 - In a cold, offline fixture with Herdr requested as `latest`, mise 2026.10.12 returned 0 and empty stdout from `mise ls --current --missing --no-header`, with warnings on stderr. A direct check can miss that unresolved tool. The first `mise install` failed visibly.
 - The updater behavior depends on the member and layout. In the tested macOS aqua layout, `agy update` replaced the executable inside the mise versioned directory, and `codex update` failed with "Could not detect the Codex installation method". The `herdr update` guard against mise installs missed the tested aqua path, and its source check excludes Windows `herdr.exe`. The tested `claude` copy recognized mise on the standard path and deferred updates to it; a custom install root can miss its path-based detection.
 
-Each issue has a workaround, but together they mean working against each vendor's design. Claude also rejected Homebrew, WinGet, and npm as common routes, because none covers all four tools on all three platform families. Anthropic's README marks installation via npm as deprecated.
+Each issue has a workaround, but together they mean working against each vendor's design. The design author also rejected Homebrew, WinGet, and npm as common routes, because none covers all four tools on all three platform families. Anthropic's README marks installation via npm as deprecated.
 
 ### Historical v0.9.0 test plan
 
@@ -560,6 +560,6 @@ Each issue has a workaround, but together they mean working against each vendor'
 
 ## 2026-12-03 stack inventory decision
 
-Claude decided, within the user's approval for PR B, to move the stack prompt
+The design author decided, within the maintainer's approval for PR B, to move the stack prompt
 texts into `bootstrap/manifests/stacks.txt`. Init reads the stack names and
 prompt texts from that inventory under P2.

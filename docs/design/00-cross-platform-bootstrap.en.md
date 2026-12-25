@@ -44,6 +44,21 @@ for the Windows-specific adapters.
 
 **Constraint: Do not use Homebrew on Linux.**
 
+### Why chezmoi + mise
+
+One source configures Unix and native Windows without requiring WSL. The bootstrap
+uses native package managers and Bash or PowerShell scripts that users can read and
+adapt in a fork. The project needs no additional package DSL, provisioning daemon,
+or separate package store, and it configures the host terminal, fonts, and selected
+GUI tools directly.
+
+| Alternative | Trade-off for this baseline |
+| --- | --- |
+| Nix | Pinned inputs and isolated builds give Nix stronger bit-for-bit reproducibility. Nix adds its expression language and store, and does not give this baseline a native Windows path. |
+| Home Manager | Extends Nix's declarative model to user packages and dotfiles. It shares Nix's reproducibility advantage and its native Windows limitation for this baseline. |
+| Ansible | Fits provisioning across a fleet, including Windows targets. It would add playbooks. Ansible does not support native Windows as a control node. [Control node requirements](https://docs.ansible.com/projects/ansible/latest/installation_guide/intro_installation.html#control-node-requirements) |
+| Dev Containers | Standardize a project's isolated environment. The host terminal, fonts, and GUI tools still need separate setup. |
+
 ## 3. Responsibility Boundaries
 
 ### Managed by chezmoi
@@ -421,7 +436,7 @@ For Debian/Ubuntu naming differences, keep compatibility handling minimal:
 
 Do not introduce a complex compatibility layer.
 
-## 12. Implementation Constraints (for AI coding tools)
+## 12. Implementation Constraints
 
 Implementation must follow these rules:
 

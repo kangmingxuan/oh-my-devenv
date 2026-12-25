@@ -4,18 +4,18 @@
 
 ## 决策与归属
 
-用户于 2026-11-29 的提议和反馈：
+下表记录维护者于 2026-11-29 提出的建议和反馈。
 
 | 决策 | 说明 |
 | --- | --- |
-| 让用户跳过不需要的语言工具链 | 由用户提出，以 Go 为例。 |
+| 让用户跳过不需要的语言工具链 | 由维护者提出，以 Go 为例。 |
 | 小步交付 | 先做 Go，再做其他栈，最后做安装档位。 |
-| Python 和 uv 属于核心 | 用户表示 Python 和 uv 可以归入核心。设计将两者归入核心。 |
-| 阶段 1 计划 | Claude 提议为 Go 提供一个默认开启的开关，关闭时不卸载。用户表示对该阶段 1 计划没有异议。 |
-| 阶段 2 计划 | Claude 向用户总结了第 10 节的决策。用户表示同意。 |
-| 推迟阶段 3 | Claude 建议在出现具体需求之前推迟安装档位。用户表示同意。 |
+| Python 和 uv 属于核心 | 维护者表示 Python 和 uv 可以归入核心。设计将两者归入核心。 |
+| 阶段 1 计划 | 设计作者提议为 Go 提供一个默认开启的开关，关闭时不卸载。维护者对阶段 1 计划没有异议。 |
+| 阶段 2 计划 | 设计作者总结了第 10 节的决策，维护者表示同意。 |
+| 推迟阶段 3 | 设计作者建议在出现具体需求之前推迟安装档位，维护者表示同意。 |
 
-其余决策（D2–D11 和第 5 节）由 Claude 在上述范围内做出。此前经过 Codex `gpt-6-astra`、Codex `gpt-6.2-astra` 和 agy Gemini 4 Neon 的设计评审。
+经过三份设计评审后，设计作者在上述范围内做出其余决策（D2–D11 和第 5 节）。
 
 ## 1. 问题
 
@@ -28,7 +28,7 @@
 目标：
 
 - 让每台机器把一个语言工具链作为整体关闭。
-- 默认启用除 `agents` 外的所有栈。重新初始化时保留已保存的选项（见 D2）。
+- 交互式 init 默认启用除 `agents` 外的所有栈，且所有[引导预设](../../bootstrap/manifests/presets.tsv)均要求显式开启 `agents`。重新初始化通过[初始化模板](../../.chezmoi.toml.tmpl)中的 `promptBoolOnce` 保留已保存的选项（见 D2）。
 - 配置文件和清单仍是唯一的事实来源。
 - 用同一个模型覆盖 macOS、Ubuntu/Debian、Arch Linux 和原生 Windows。
 
@@ -115,7 +115,7 @@ chezmoi 逐个 apply 条目，并在 apply 某个条目时才渲染它。所以�
 > 2026-12-04 决定。Windows 采用同样的 Go 默认值。参见
 > [Windows 环境设计](02-native-windows.zh.md#hook-中的环境)。
 
-> 2026-12-04，Claude 在用户批准的 PR C 范围内修订了 shell PATH 规则。
+> 2026-12-04，设计作者在维护者批准的 PR C 范围内修订了 shell PATH 规则。
 > shell 启动时只根据继承的值确定 Go 的 PATH 条目。
 > 如果在 `env.sh` 中设置 `GOBIN` 或 `GOPATH`，也在该文件中将 Go 二进制目录加入 PATH。
 > 此决定取代上文的启动规则。
@@ -132,7 +132,7 @@ chezmoi 逐个 apply 条目，并在 apply 某个条目时才渲染它。所以�
 
 ### D5. hook 重跑跟随渲染后的状态
 
-> 2026-12-02，Claude 在用户批准的补全修复范围内更新了 hook 55 的设计。
+> 2026-12-02，设计作者在维护者批准的补全修复范围内更新了 hook 55 的设计。
 > 每次 apply 时，hook 55 按当前来源检查所选补全目标。只在目标文件缺失或字节不同时写入。
 > 此规则取代本文此前关于 hook 55 的哈希和指纹规则。
 
@@ -254,7 +254,7 @@ mise 只为 `idiomatic_version_file_enable_tools` 中列出的工具读取原生
 
 ## 10. 阶段 2 设计
 
-阶段 2 新增 `node` 和 `python-tools` 两个栈，沿用阶段 1 的机制。用户于 2026-11-29 要求按商定的顺序继续。下列决策由 Claude 提出，并向用户做了总结，用户于 2026-11-29 表示同意。Codex `gpt-6.2-astra` 和 agy Gemini 4 Carbon 评审了初稿。Codex `gpt-6.2-sol` 和 agy Gemini 4 Neon 对修订稿做了事实核查。本版纳入了它们的发现，条目中另有说明的除外。
+阶段 2 新增 `node` 和 `python-tools` 两个栈，沿用阶段 1 的机制。2026-11-29，维护者要求按商定的顺序继续，并同意设计作者提出的以下决策。初稿经过两份设计评审，修订稿经过两份事实核查。设计作者采纳了评审发现，条目中另有说明的除外。
 
 ### P1. 键与提示
 
@@ -264,7 +264,7 @@ mise 只为 `idiomatic_version_file_enable_tools` 中列出的工具读取原生
 
 ### P2. 一个通用 partial 和一份栈清单
 
-- 已知的栈名保存在 `bootstrap/manifests/stacks.txt`，每行一个。模板、Bash 和 PowerShell 都要校验归属名，一份清单可以避免三份副本。清单只放名字。提示留在 `.chezmoi.toml.tmpl`，成员关系留在各自的清单里。Carbon 提议改为在 partial 里内联列表。Claude 按 Astra 的建议保留了这个文件，因为 Bash 和 PowerShell 的清单解析器也需要这些名字。
+- 已知的栈名保存在 `bootstrap/manifests/stacks.txt`，每行一个。模板、Bash 和 PowerShell 都要校验归属名，一份清单可以避免三份副本。清单只放名字。在这个阶段，提示仍在 `.chezmoi.toml.tmpl` 中。栈成员关系留在各自的清单里。一份设计评审提议在 partial 里内联列表。设计作者采纳了另一份评审的建议并保留清单，因为 Bash 和 PowerShell 的清单解析器也需要这些名字。
 - 用 `stack-enabled` 替换 `.chezmoitemplates/stack-go`。调用时传入一个 map：`includeTemplate "stack-enabled" (dict "data" . "name" "node")`。遇到未知的名字、缺失的值或非布尔值时它会失败，否则输出 `true` 或 `false`。
 - `.chezmoiignore` 遍历 `stacks.txt`，对每个名字调用该 partial。配置缺少任何一个键时，都会像 D3 那样在 hook 和写入之前失败。
 - `check.sh` 和 `check.ps1` 用 `execute-template` 探测，它会跳过 `.chezmoiignore`。它们的探测会校验清单里的每个栈，而不只是自己用到的栈。
@@ -298,7 +298,7 @@ hash 变化只会让 hook 被调度，hook 运行的命令仍然需要拿到选�
 
 - 成员：`uv-tools.txt` 中的 `ruff` 和 `basedpyright`，以及 `ruff` 的补全。`pre-commit`、uv 和 Python 仍属于核心。
 - `uv-tools.txt` 采用与 `completions.txt` 相同的可选归属列：`<requirement><TAB><stack>`。没有该列的行属于核心。
-- Codex `gpt-6.2-astra` 评审后，Claude 在已批准的阶段 2 范围内收窄了第一列的语法。接受工具名或 `name==version`，精确版本使用规范化的字面值。拒绝 extras、URL、marker、版本范围、通配符版本以及条目内的空白。参见[清单语法](../03-maintenance.md#uv-tool-requirements)。
+- 设计评审后，设计作者在已批准的阶段 2 范围内收窄了第一列的语法。接受工具名或 `name==version`，精确版本使用规范化的字面值。拒绝 extras、URL、marker、版本范围、通配符版本以及条目内的空白。参见[清单语法](../03-maintenance.md#uv-tool-requirements)。
 - 解析规则：
   - 跳过纯空白行并去掉以 `#` 开始的注释。先按字面 TAB 拆分其余行，再去除列的首尾空白。
   - 在过滤或安装之前校验每一行。拒绝无效条目、为空或未知的归属、多余的列，以及跨归属重复的工具名。
@@ -359,7 +359,7 @@ hash 变化只会让 hook 被调度，hook 运行的命令仍然需要拿到选�
 
 ### P10. 范围之外
 
-- mise 对 `python` 的惯用版本文件设置不属于阶段 2。Claude 提议把它作为单独的 PR。用户于 2026-11-29 表示，他们的 uv 项目按各自需要使用不同的 Python 版本。Claude 在 PR #96 中实现了它。
+- mise 对 `python` 的惯用版本文件设置不属于阶段 2。设计作者提议把它作为单独的 PR。维护者于 2026-11-29 表示，其 uv 项目按各自需要使用不同的 Python 版本。设计作者在 PR #96 中实现了它。
 - 安装档位留在阶段 3。独立保存的布尔值让阶段 3 可以提供首次 init 的默认值。
 
 ## 11. agents 栈设计
@@ -370,24 +370,24 @@ hash 变化只会让 hook 被调度，hook 运行的命令仍然需要拿到选�
 
 | 2026-12-05 的决策者 | 决策 |
 | --- | --- |
-| 用户 | 用 `herdr-core` 和 `herdr-app` 替换 Herdr TUI，使同事完成安装后即可使用多个 agent。核心要求开启 `agents`，图形界面要求同时开启 `agents` 和 `desktopBaseline`。Ghostty 继续归桌面基线管理。Windows ARM64 跳过两项 Herdr 工具，Intel Mac 仅跳过图形界面。两种架构都要说明跳过原因。 |
-| Tech Lead（`agy · magpie/copilot/gemini-4-neon`），在用户批准的范围内 | 在 `feat/migrate-herdr-gui` 分支的独立工作树中实施。由 hook 51 调用 `releases.herdr.dev` 的官方安装器。由操作员手动清理 TUI，在 CHANGELOG 中记录步骤。指定 `codex · gpt-6.2-astra` 起草文档并实施，`agy · gemini-4-carbon` 评审设计与代码，`codex · gpt-6.2-sol` 核查文档事实。 |
+| 维护者 | 用 `herdr-core` 和 `herdr-app` 替换 Herdr TUI，使同事完成安装后即可使用多个 agent。核心要求开启 `agents`，图形界面要求同时开启 `agents` 和 `desktopBaseline`。Ghostty 继续归桌面基线管理。Windows ARM64 跳过两项 Herdr 工具，Intel Mac 仅跳过图形界面。两种架构都要说明跳过原因。 |
+| 维护者批准范围内的委托实施决定 | 在 `feat/migrate-herdr-gui` 分支的独立工作树中实施。由 hook 51 调用 `releases.herdr.dev` 的官方安装器。由操作员手动清理 TUI，在 CHANGELOG 中记录步骤。将设计与代码评审和文档事实核查分开安排，使其独立于起草和实施。 |
 
 #### v0.9.0 历史决策（2026-11-30）
 
 | 决策 | 说明 |
 | --- | --- |
-| 纳管 Herdr 和用户的 agent CLI | 用户提议纳管 Herdr，用户大量使用它。随后用户问是否也安装自己的 agent CLI。Claude 提议把两者放进一个栈，用户选定了成员。 |
-| 成员 | 用户选定 Herdr（TUI）、Codex CLI（`codex`）、Claude Code（`claude`）和 Antigravity CLI（`agy`）。v0.9.0 的清单排除了 Kimi Code 和 Herdr GUI。 |
-| 默认值 | 用户选择默认安装全套，不做按工具的选择。 |
-| 平台 | 用户要求支持原生 Windows。用户说除了 macOS，他们也在 Windows 和 Linux 机器上使用 Herdr。 |
-| 安装路线 | Claude 最初起草了用 mise 安装 `latest` 版本的路线，用户选择了 `latest` 加按需升级。随后用户说更倾向官方安装器。第 1 轮评审之后（见 B13），Claude 建议四个工具都用官方安装器，用户选择了这条路线。按需升级的选择不再适用，见 B6。 |
+| 纳管 Herdr 和维护者的 agent CLI | 维护者经常使用 Herdr，因此提议纳管它，并询问能否同时安装自己的 agent CLI。设计作者提议把两者放进一个栈。维护者选定了成员。 |
+| 成员 | 维护者选定 Herdr（TUI）、Codex CLI（`codex`）、Claude Code（`claude`）和 Antigravity CLI（`agy`）。v0.9.0 的清单排除了第四个 agent CLI 和 Herdr 图形界面。 |
+| 原默认值 | 维护者选择默认安装全套，不做按工具的选择。维护者于 2026-12-24 改为显式开启整个栈。 |
+| 平台 | 维护者要求支持原生 Windows，并在 Windows、Linux 和 macOS 上使用 Herdr。 |
+| 安装路线 | 设计作者最初拟用 mise 安装 `latest` 版本。维护者选择 `latest` 加按需升级，随后表示更倾向官方安装器。第 1 轮评审之后（见 B13），设计作者建议四个工具都用官方安装器，维护者选定了这条路线。按需升级的选择不再适用，见 B6。 |
 
-Claude 在上述范围内做出了 v0.9.0 的其余决策，包括 B13 中被否决的路线，以及测试和文档的范围。Claude 派 Codex `gpt-6.2-astra` 做第 1、2 轮评审，并让 agy Gemini 4 Neon 用同一份 brief 跟跑对照。Codex `gpt-6.2-sol` 对第 3 轮的稿件做了事实核查，Neon 跟跑对照。Claude 采纳了第 2 轮的发现。对于 v0.9.0 的修复提示，Claude 选择用通用检查 fixture 覆盖，并省略了提议的单独用例。该用例的保存选项为关，渲染选项为开。
+设计作者在上述范围内做出 v0.9.0 的其余决策，包括 B13 中被否决的路线，以及测试和文档的范围。第 1、2 轮各有两份针对同一范围的评审，第 3 轮有两份事实核查。设计作者采纳了第 2 轮的发现。对于 v0.9.0 的修复提示，设计作者选择通用检查 fixture，省略了保存选项为关且渲染选项为开的单独用例。
 
 ### B1. 栈与提示
 
-- [栈清单](../../bootstrap/manifests/stacks.txt) 定义 `Install AI agent CLI stack` 提示。[初始化模板](../../.chezmoi.toml.tmpl) 使用 `promptBoolOnce` 保存 `stacks.agents`。首次初始化的默认值为 `false`。重新初始化时保留已保存的选项，除非操作者使用 `--prompt`。Ghostty、字体和各平台桌面软件包由 hook 22 安装，独立于 `agents` 选项。
+- [栈清单](../../bootstrap/manifests/stacks.txt) 定义 `Install AI agent CLI stack` 提示。[初始化模板](../../.chezmoi.toml.tmpl) 使用 `promptBoolOnce` 保存 `stacks.agents`。交互式 init 和所有[引导预设](../../bootstrap/manifests/presets.tsv)都将此栈默认设为 `false`。重新初始化时保留已保存的选项，除非操作者使用 `--prompt`。Ghostty、字体和各平台桌面软件包由 hook 22 安装，独立于 `agents` 选项。
 - 第 3 节包含可以在单台机器上整体关闭的工具链和工具集。
 - 这个栈拥有一份清单、每个平台一个安装 helper、独立的 hook 51，以及一项检查。它不拥有 mise 条目、uv 工具、补全、环境变量或 `PATH` 条目。
 
@@ -414,7 +414,7 @@ Claude 在上述范围内做出了 v0.9.0 的其余决策，包括 B13 中被否
 
 按成员的例外写在 helper 里，不写进清单：
 
-- **Unix 上的 `agy`。** 复制新文件之后，包装脚本会运行 `agy install` 并忽略它的错误。在 macOS 上，这个原生设置即使在 `~/.local/bin` 已经位于 `PATH` 时，也向 `.bashrc`、`.bash_profile`、`.profile`、`.zshrc` 和 `.zprofile` 追加了一行 `PATH` export，并删除了一个匹配的 alias。这五个文件都由 chezmoi 管理。包装脚本只接受 `--dir` 和 `--help`，所以无法转发 `--skip-path` 或 `--skip-aliases`。运行时使用一个一次性的 `HOME`，取消 `ZDOTDIR` 和 `XDG_CONFIG_HOME` 或让它们指向这个 home，并把 `--dir` 设为真实 home 的 `.local/bin` 绝对路径。Astra 用一次性的设置 home 和单独的 fixture 目标目录运行了未修改的包装脚本：五个预置的配置文件字节不变，装好的 `agy` 能运行。该报告没有记录 `ZDOTDIR` 或 `XDG_CONFIG_HOME`。Neon 在一次性 home 中用已有的二进制运行了 `agy install --dir`：没有配置文件被修改。
+- **Unix 上的 `agy`。** 复制新文件之后，包装脚本会运行 `agy install` 并忽略它的错误。在 macOS 上，这个原生设置即使在 `~/.local/bin` 已经位于 `PATH` 时，也向 `.bashrc`、`.bash_profile`、`.profile`、`.zshrc` 和 `.zprofile` 追加了一行 `PATH` export，并删除了一个匹配的 alias。这五个文件都由 chezmoi 管理。包装脚本只接受 `--dir` 和 `--help`，所以无法转发 `--skip-path` 或 `--skip-aliases`。运行时使用一个一次性的 `HOME`，取消 `ZDOTDIR` 和 `XDG_CONFIG_HOME` 或让它们指向这个 home，并把 `--dir` 设为真实 home 的 `.local/bin` 绝对路径。一次安装器验证使用一次性的设置 home 和单独的 fixture 目标目录运行了未修改的包装脚本：五个预置的配置文件字节不变，装好的 `agy` 能运行。该报告没有记录 `ZDOTDIR` 或 `XDG_CONFIG_HOME`。另一项验证在一次性 home 中用已有的二进制运行了 `agy install --dir`：没有配置文件被修改。
   如果目标位置已经存在一个普通文件，包装脚本会在设置之前以 0 退出。如果该文件不能解析为命令，第 5 步仍然失败。
 - **Windows 上的 `agy`。** 如果 `%LOCALAPPDATA%\agy\bin` 中已经有 `agy.exe`，包装脚本会在 `agy.exe install` 运行之前返回成功。复制新文件之后，它会运行 `agy.exe install` 来注册用户 `Path`，即使这一步失败也返回成功。helper 传入 `--skip-aliases`，保留用户的 alias，并允许安装器设置 Path。两种情况下，只要刷新后的查找无法解析 `agy`，第 5 步就失败，错误信息附上 Google 的 Windows `Path` 修复说明链接。
 
@@ -462,7 +462,7 @@ Unix：
 - Unix hook 的 `PATH` 包含 `~/.local/bin`。`HC_INSTALL_DIR` 可以覆盖核心启动器目录。GUI 安装器单独在 `~/.local/bin` 创建 `herdr-app` 链接。B3 为 `agy` 显式设置目标目录。
 - `codex` 把各版本保存在 Codex home 下；在 macOS 上，如果版本中包含 `codex-code-mode-host`，还会链接它。只有在它的安装目录不在 `PATH` 上，或检测到其他包管理器的副本时，它才会编辑 shell 配置文件。B3 只在查找不到 `codex` 时运行它。
 - `claude` 把二进制装在 `~/.local/share/claude` 下，并写入 `~/.claude.json` 和 `~/.claude` 下的目录。在一个干净的一次性 home 中，它没有改动五个 shell 配置文件。
-- `claude install` 还会迁移旧版安装。在 Astra 的 macOS fixture 中，它删除了预置的 `~/.claude/local`，删除了匹配的绝对路径 shell alias，并调用了 `npm uninstall -g @anthropic-ai/claude-code`。含字面 `~` 的 alias 保留了下来。对 Windows 二进制的静态检查也发现了 npm 和 alias 清理。当这样的副本存在、但 `claude` 解析不到时，就可能发生这种迁移。Claude 选择在入门指南中说明这个厂商迁移，不在 helper 中检测。
+- `claude install` 还会迁移旧版安装。在 macOS 安装器 fixture 中，它删除了预置的 `~/.claude/local`，删除了匹配的绝对路径 shell alias，并调用了 `npm uninstall -g @anthropic-ai/claude-code`。含字面 `~` 的 alias 保留了下来。对 Windows 二进制的静态检查也发现了 npm 和 alias 清理。当这样的副本存在、但 `claude` 解析不到时，就可能发生这种迁移。设计作者选择在入门指南中说明这个厂商迁移，不在 helper 中检测。
 - 核心安装器提供 `herdr-core`，并在短名称可用时创建 `hc` 链接。macOS 的用户级安装可以使用已签名的核心应用包。GUI 安装器在 macOS 上将 `Herdr.app` 安装到 `~/Applications`。在 Linux 上，它安装到 `${XDG_DATA_HOME:-$HOME/.local/share}/herdr-app` 并添加桌面启动项和图标。如果 PATH 中缺少启动器，厂商安装器可能替换目标位置已有的 GUI。
 
 Windows：
@@ -503,7 +503,7 @@ Windows：
 - 两次运行的六个 apply job 均通过。在 Ubuntu host、Ubuntu desktop、Arch、macOS、Windows x64 和 Windows ARM64 上，hook 51 均未找到四个启动器，并运行了对应的厂商安装器。[运行 46399223927（`34372fa`）](https://github.com/kangmingxuan/oh-my-devenv/actions/runs/46399223927)、[运行 46402099820（`f663d23`）](https://github.com/kangmingxuan/oh-my-devenv/actions/runs/46402099820)。
 - 每个 runner 都在新开的 shell 中运行 `--version`，报告了 Codex CLI 0.172.0、Claude Code 2.1.332、Antigravity CLI 1.5.20 和 Herdr 0.9.5。
 - 两种 Windows 架构均记录了安装后的用户 `Path`，并确认 PowerShell profile 状态得到保留。Herdr 的 x64 二进制文件通过模拟在 Windows ARM64 上报告了版本。[Windows x64 job](https://github.com/kangmingxuan/oh-my-devenv/actions/runs/46402099820/job/141790970395)、[Windows ARM64 job](https://github.com/kangmingxuan/oh-my-devenv/actions/runs/46402099820/job/141790970369)。
-- Astra 另在 macOS ARM64 fixture 的空 home 下，按绝对路径运行了上述四个版本。stdin 为 EOF，未分配 TTY，网络访问被禁用。四项版本探测均以 0 退出。
+- 另一项验证在 macOS ARM64 fixture 的空 home 下，按绝对路径运行了上述四个版本。stdin 为 EOF，未分配 TTY，网络访问被禁用。四项版本探测均以 0 退出。
 
 ### B12. CI
 
@@ -520,7 +520,7 @@ Windows：
 - 在一个冷的离线 fixture 中把 Herdr 写成 `latest`，mise 2026.10.12 的 `mise ls --current --missing --no-header` 返回 0、stdout 为空，stderr 中有警告。直接检查可能漏掉这个未解析的工具。首次 `mise install` 会明确失败。
 - 更新行为因成员和目录布局而异。在测试的 macOS aqua 布局中，`agy update` 替换了 mise 版本目录中的可执行文件，`codex update` 以 "Could not detect the Codex installation method" 失败。`herdr update` 针对 mise 安装的保护没有识别测试的 aqua 路径，它的源码检查也排除了 Windows 的 `herdr.exe`。测试的 `claude` 副本在标准路径上识别出 mise，并把更新交给它；自定义的安装根目录可能逃过它基于路径的检测。
 
-每个问题都有绕过办法，但合起来等于和每个厂商的设计对着干。Claude 还否决了 Homebrew、WinGet 和 npm 作为统一路线，因为它们都无法在三类平台上覆盖全部四个工具。Anthropic 的 README 把通过 npm 安装标为已废弃。
+每个问题都有绕过办法，但合起来等于和每个厂商的设计对着干。设计作者还否决了 Homebrew、WinGet 和 npm 作为统一路线，因为它们都无法在三类平台上覆盖全部四个工具。Anthropic 的 README 把通过 npm 安装标为已废弃。
 
 ### v0.9.0 历史测试计划
 
@@ -555,5 +555,5 @@ Windows：
 
 ## 2026-12-03 栈清单决策
 
-Claude 在用户批准的 PR B 范围内决定将栈的提示文字移入
+设计作者在维护者批准的 PR B 范围内决定将栈的提示文字移入
 `bootstrap/manifests/stacks.txt`。按照 P2，init 从这份清单读取栈名和提示文字。

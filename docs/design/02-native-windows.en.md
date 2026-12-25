@@ -18,33 +18,33 @@ See [Native Windows and WSL](../01-onboarding.md#native-windows-and-wsl) for che
 
 ## 2. Decisions and Ownership
 
-The user made these decisions on 2026-11-20, except where another date is stated:
+The maintainer made these decisions on 2026-11-20, except where another date is stated:
 
 | Decision | Detail |
 | --- | --- |
 | Support native Windows | The work environment depends on native Windows, so WSL alone does not meet the need. |
 | Use the current repository | Do not start a separate repository. |
-| Share runtimes and ecosystem tools | On 2026-11-21, the user confirmed that Windows uses the shared mise language versions and ecosystem tool manifests. Select Windows system packages for their usefulness on Windows. |
-| Install Oh My Posh by default | On 2026-11-21, the user chose Oh My Posh as the PowerShell counterpart of oh-my-zsh. |
-| Approve the Windows system inventory | On 2026-11-21, the user approved Claude's initial five-package proposal. Later PRs expanded it to the current [system manifest](../../bootstrap/manifests/system/winget-packages.json) listed in section 10. |
+| Share runtimes and ecosystem tools | On 2026-11-21, the maintainer confirmed that Windows uses the shared mise language versions and ecosystem tool manifests. Select Windows system packages for their usefulness on Windows. |
+| Install Oh My Posh by default | On 2026-11-21, the maintainer chose Oh My Posh as the PowerShell counterpart of oh-my-zsh. |
+| Approve the Windows system inventory | On 2026-11-21, the maintainer approved the initial five-package design proposal. Later PRs expanded it to the current [system manifest](../../bootstrap/manifests/system/winget-packages.json) listed in section 10. |
 | Scope Windows as a general development baseline | Windows content stays public and general. Employer-specific content stays out of the repository. |
-| Defer the Windows tool inventory | The user had not collected the full set of daily Windows tools. Start with the approved Windows system inventory. |
-| Use the current-user, all-hosts PowerShell profile | Claude proposed this target and the user approved it. |
-| Ask for design reviews from Gemini 4 Argon and Kimi K3.1 Pro | The user asked Claude to weigh these reviews together with the Codex fact-checks. |
-| Persist the managed directories in the user `Path` | The user decided this on 2026-11-21, so that applications started outside PowerShell find the managed tools. Claude designed the mechanism in section 7. |
-| Target the default Windows account, not standard-user accounts | The user decided this on 2026-11-24. The user and most colleagues use the account that Windows creates at first sign-in with a Microsoft account. That account belongs to Administrators and runs unelevated. Hooks still install at user scope and do not request elevation. Standard-user accounts are out of scope and unverified. |
+| Defer the Windows tool inventory | The maintainer had yet to collect the full set of daily Windows tools. Start with the approved Windows system inventory. |
+| Use the current-user, all-hosts PowerShell profile | The design proposal identified this target. The maintainer approved it. |
+| Request two design reviews | The maintainer asked the design author to weigh both reviews alongside the fact-checks. |
+| Persist the managed directories in the user `Path` | The maintainer decided this on 2026-11-21, so that applications started outside PowerShell find the managed tools. The design author developed the mechanism in section 7. |
+| Target the default Windows account, not standard-user accounts | The maintainer decided this on 2026-11-24. The maintainer and most colleagues use the account that Windows creates at first sign-in with a Microsoft account. That account belongs to Administrators and runs unelevated. Hooks still install at user scope and do not request elevation. Standard-user accounts are out of scope and unverified. |
 
-Claude proposed every other decision in this document within the scope above. Section 16 lists which review findings Claude adopted. The user approved phase 3 on 2026-11-21 and deferred the first live Windows apply until after all planned phases. Claude decided the installation scope, installer and checker behavior, device-policy handling, desktop installation and validation, and the phase-3 uninstall boundary within that approval.
+The design author proposed the other decisions within the scope above. Section 16 identifies which findings the design author adopted. The maintainer approved phase 3 on 2026-11-21 and deferred the first live Windows apply until after all planned phases. Within that approval, the design author chose the installation scope, installer and checker behavior, device-policy handling, desktop installation and validation, and the phase 3 uninstall boundary.
 
-The user approved phase 4 on 2026-11-22 after PR #66 merged. The shared inventories
-and persistent user `Path` implement the user's decisions above. Within the
-phase-4 approval, Claude chose the WinGet command, runtime hook and hash
+The maintainer approved phase 4 on 2026-11-22 after PR #66 merged. The shared inventories
+and persistent user `Path` implement the maintainer's decisions above. Within the
+phase 4 approval, the design author chose the WinGet command, runtime hook and hash
 inputs, shared tool eligibility, ecosystem installer behavior, user `Path`
 ownership, uninstall, checker, path-length diagnostics, and hosted CI tests
-(items 1–9 in the implementation brief).
+(items 1–9 in the phase 4 implementation plan).
 
-The user approved phase 5 on 2026-11-22 after PR #67 merged. Claude made
-decisions 1–6 in the phase 5 brief within that approval. They cover the uninstall
+The maintainer approved phase 5 on 2026-11-22 after PR #67 merged. Within
+that approval, the design author made decisions 1–6 in the phase 5 plan. They cover the uninstall
 scope, font ownership, hook 55, profile loading, checker and uninstaller
 integration, and the Windows CI checks.
 
@@ -106,7 +106,7 @@ Keep the platform decisions in the same places that the Unix platforms use:
 
 Gate both hooks and deployed files through `.chezmoiignore`:
 
-- Write ignore patterns as target paths relative to the home directory, not as source paths. A script's target name drops its `run_` attributes and `.tmpl` suffix, so `.chezmoiscripts/*.ps1` matches every Windows hook. Claude confirmed this pattern with chezmoi v2.73.2 on a disposable fixture.
+- Write ignore patterns as target paths relative to the home directory, not as source paths. A script's target name drops its `run_` attributes and `.tmpl` suffix, so `.chezmoiscripts/*.ps1` matches every Windows hook. A disposable test with chezmoi v2.73.2 confirmed this pattern.
 - On Windows, ignore `.chezmoiscripts/*.sh` and the Unix-only targets: Zsh and Bash files, `.local/share/oh-my-devenv/xdg.sh`, Fontconfig, and Ghostty.
 - Outside Windows, ignore `.chezmoiscripts/*.ps1` and the Windows-only targets: the PowerShell profile, Oh My Posh theme, and Windows Terminal fragment.
 - Do not edit the existing Unix hook templates for this gate. `.chezmoiignore` keeps the gate in one place instead of ten templates. chezmoi hashes the rendered script, so a wrapper reruns a Unix hook only when it changes the rendered output, but each edited template is still a place where the gate can drift.
@@ -138,8 +138,8 @@ exact `jdx.mise` package from the `winget` source with user scope and confirms
 apply under the same device-policy rule as hook 20.
 [WinGet package manifest](https://github.com/microsoft/winget-pkgs/blob/master/manifests/j/jdx/mise/2026.11.12/jdx.mise.installer.yaml)
 
-> On 2026-12-02, Claude updated the hook 55 design within the user's approved
-> completion fix. On each apply, hook 55 reconciles selected completion
+> On 2026-12-02, the design author updated the hook 55 design within the maintainer-approved
+> scope for the completion fix. On each apply, hook 55 reconciles selected completion
 > targets from their current sources. It writes a managed file only if the
 > target is missing or its bytes differ. This supersedes the fingerprint
 > rules in this document. On a successful Windows apply, hook 55 replaces old
@@ -200,7 +200,7 @@ hook 20. Hooks 30 and 40 prepend the mise shims and `~/.local/bin`. Hook 50, hoo
 
 ### Persistent user Path
 
-The user decided to add the managed directories to the persistent user `Path` (section 2). Applications started from the Windows shell, such as an IDE launched from the Start menu, do not load the PowerShell profile. The persistent entries let them find the managed tools.
+The maintainer decided to add the managed directories to the persistent user `Path` (section 2). Applications started from the Windows shell, such as an IDE launched from the Start menu, do not load the PowerShell profile. The persistent entries let them find the managed tools.
 
 - Hook 15 adds the mise shims directory and `~/.local/bin` to the user `Path` in `HKCU\Environment` on every apply. It also adds `$GOBIN` when the Go stack is enabled. After opt-out, an existing `$GOBIN` entry remains. Uninstall removes it only if hook 15 added and recorded it.
 - Add only missing entries. Never add an entry twice. Keep every other entry and its order.
@@ -251,7 +251,7 @@ Tests:
 ### Windows details in the helpers
 
 - A uv tool environment keeps its interpreter at `Scripts\python.exe`, not `bin/python`.
-- When the mise-managed Go targets `GOARCH=arm64`, the Go installer passes `-tags=exp.winarm64` to `go install` for Delve only. Delve v1.27.2 builds for Windows ARM64 only with this experimental tag. For this Delve build, the explicit tag replaces any build tags set through `GOFLAGS`. Other tools keep their existing build flags. The user chose this on 2026-11-22 after the first live apply failed in hook 50 while building Delve on an ARM64 device. Hosted x64 smoke tests cover the argument construction. The first live apply on native ARM64 then built and installed Delve with this tag. The hosted ARM64 apply job also builds it (section 13). [Delve Windows architecture check](https://github.com/go-delve/delve/blob/v1.27.2/pkg/proc/native/support_sentinel_windows.go)
+- When the mise-managed Go targets `GOARCH=arm64`, the Go installer passes `-tags=exp.winarm64` to `go install` for Delve only. Delve v1.27.2 builds for Windows ARM64 only with this experimental tag. For this Delve build, the explicit tag replaces any build tags set through `GOFLAGS`. Other tools keep their existing build flags. The maintainer chose this on 2026-11-22 after the first live apply failed in hook 50 while building Delve on an ARM64 device. Hosted x64 smoke tests cover the argument construction. The first live apply on native ARM64 then built and installed Delve with this tag. The hosted ARM64 apply job also builds it (section 13). [Delve Windows architecture check](https://github.com/go-delve/delve/blob/v1.27.2/pkg/proc/native/support_sentinel_windows.go)
 - Executables have an `.exe` suffix. The shadow check that compares the resolved command with the installer-owned binary includes the suffix.
 - The checker reads the Go command import path and module version with `go version -m` and the uv package version with `uv tool list`. It checks the uv tool interpreter against its recorded version and the mise-selected Python.
 - The Unix helpers run global mise commands from `/`, so the project config of the caller's working directory does not apply. The PowerShell helpers run them from the root of the system drive (`$env:SystemDrive\`) for the same reason. mise searches for project config from the current directory up to the drive root, so a temporary directory under the user profile does not isolate the commands: a config file in a parent directory still applies. A config file in the root directory itself still applies, on Unix and on Windows. The user-global config, by default `%USERPROFILE%\.config\mise\config.toml`, applies independently of that search. On Unix the default system config directory `/etc/mise` is absolute; on Windows it resolves on the drive of the current directory, so running from the system drive root selects `\etc\mise` on that drive.
@@ -293,7 +293,7 @@ Use the current-user, all-hosts profile, `$PROFILE.CurrentUserAllHosts`. Without
 
 The profile path depends on the Documents known folder. OneDrive folder redirection can move that folder, and so can a user who changes the Documents location. A source-tree name such as `Documents/PowerShell/...` maps to one fixed target path, so it does not follow the redirection. Cloud-file placeholders in a redirected folder are accepted as regular files.
 
-chezmoi could compute the target path from config data through `.chezmoiexternal`. Claude chose a stub instead, because PowerShell itself resolves the profile path and the stub needs no extra config data.
+chezmoi could compute the target path from config data through `.chezmoiexternal`. The design author chose a stub because PowerShell itself resolves the profile path and the stub needs no extra config data.
 
 - chezmoi deploys the profile body to `~/.config/oh-my-devenv/powershell/profile.ps1`.
 - Hook 15 runs after chezmoi updates the targets, on every apply. It resolves `$PROFILE.CurrentUserAllHosts`, creates the file when it is missing, keeps any existing content, and adds the managed line when it is not present. The profile is outside the managed-path backup of hook 10. Before hook 15 adds the line to an existing profile, it copies the profile into a new directory under the backup root and reads the copy back, as hook 10 does. Any copy or readback error stops the hook before it edits the profile. Hook 15 then appends to the file and keeps the existing bytes. It adds a line break first when the file does not end with one. A file with a UTF-16 BOM gets the line in UTF-16. A file with a UTF-8 BOM or with no BOM gets the line in UTF-8. The hook stops when a file without a BOM is not valid UTF-8. A file without a BOM can be valid in several encodings, so the hook treats such a file as UTF-8 and relies on the pre-edit copy for recovery. On an append error, the hook reports the profile and backup paths. Hook 15 runs after chezmoi writes the targets, so its failure does not undo them. Fixture tests cover each supported encoding, a file without a final line break, a failed copy, a failed append, and a byte-level comparison of the kept content. It never adds the line twice. Running on every apply repairs a deleted line and follows a moved Documents folder.
@@ -303,15 +303,15 @@ chezmoi could compute the target path from config data through `.chezmoiexternal
 
 The body mirrors the Unix env templates where they apply on Windows:
 
-- When PSReadLine is loaded, set its edit mode to Emacs and bind Tab to `MenuComplete` before mise activation. It also binds `UpArrow` and `DownArrow` to `HistorySearchBackward` and `HistorySearchForward` for prefix history search, matching Oh My Zsh on Unix. Interactive hosts load PSReadLine before the profile; script hosts skip this step. PSReadLine defaults to the Windows edit mode on Windows. The Unix baseline uses Oh My Zsh, which selects Emacs key bindings and menu completion. The user chose Emacs mode and menu completion on 2026-11-23. The local overlay can override these settings. [PSReadLine options](https://learn.microsoft.com/powershell/module/psreadline/set-psreadlineoption), [PSReadLine key handlers](https://learn.microsoft.com/powershell/module/psreadline/set-psreadlinekeyhandler), [Oh My Zsh key bindings](https://github.com/ohmyzsh/ohmyzsh/blob/master/lib/key-bindings.zsh), [Oh My Zsh completion](https://github.com/ohmyzsh/ohmyzsh/blob/master/lib/completion.zsh)
-- The profile binds Ctrl+E after setting Emacs mode. Ctrl+E calls `EndOfLine` before the end of the input and `AcceptSuggestion` at the end of the input. This matches inline suggestion acceptance with `zsh-autosuggestions` on Unix. The local overlay can override the binding. The user approved this binding on 2026-12-23.
+- When PSReadLine is loaded, set its edit mode to Emacs and bind Tab to `MenuComplete` before mise activation. It also binds `UpArrow` and `DownArrow` to `HistorySearchBackward` and `HistorySearchForward` for prefix history search, matching Oh My Zsh on Unix. Interactive hosts load PSReadLine before the profile; script hosts skip this step. PSReadLine defaults to the Windows edit mode on Windows. The Unix baseline uses Oh My Zsh, which selects Emacs key bindings and menu completion. The maintainer chose Emacs mode and menu completion on 2026-11-23. The local overlay can override these settings. [PSReadLine options](https://learn.microsoft.com/powershell/module/psreadline/set-psreadlineoption), [PSReadLine key handlers](https://learn.microsoft.com/powershell/module/psreadline/set-psreadlinekeyhandler), [Oh My Zsh key bindings](https://github.com/ohmyzsh/ohmyzsh/blob/master/lib/key-bindings.zsh), [Oh My Zsh completion](https://github.com/ohmyzsh/ohmyzsh/blob/master/lib/completion.zsh)
+- The profile binds Ctrl+E after setting Emacs mode. Ctrl+E calls `EndOfLine` before the end of the input and `AcceptSuggestion` at the end of the input. This matches inline suggestion acceptance with `zsh-autosuggestions` on Unix. The local overlay can override the binding. The maintainer approved this binding on 2026-12-23.
 - The original profile set `GOPATH` to `~/go` and `GOBIN` to the `bin` directory under the first workspace when these variables were unset. The 2026-12-04 decision in Section 7 supersedes those profile exports.
 - Prepend the mise shims directory and `~/.local/bin` to `PATH`. When the Go stack is enabled, also prepend the Go directory derived from inherited `GOBIN`, the first `GOPATH` entry, or Go's default workspace under the home directory.
 - Set `BAT_THEME` to the same value as the Unix env templates.
 - In interactive sessions and prompt probes, the profile sets `[Environment]::CurrentDirectory` to the current FileSystem directory. It adds a `LocationChangedAction` handler to keep the process working directory in sync after `Set-Location`. Other providers, such as `Env:`, keep the last process working directory. Reloading the profile replaces only its own handler.
 - When `mise` is on `PATH`, the profile reuses an eligible cached activation script or calls `mise activate pwsh`. The profile executes the script and runs `_mise_hook` synchronously.
 - After mise activation, resolve the first `oh-my-posh` application on `PATH`. When it exists, initialize it with the managed `~/.config/oh-my-devenv/powershell/robbyrussell.omp.json`. This local theme follows the Unix `robbyrussell` profile. The theme and its MIT notice are from [Oh My Posh v33.0.0](https://github.com/JanDeDobbeleer/oh-my-posh/tree/v33.0.0).
-- The theme disables automatic upgrades and upgrade notices. A device-level `oh-my-posh enable upgrade` or `oh-my-posh enable notice` overrides these theme settings. The theme does not enable `async`. In async mode, Oh My Posh loads its module on the first prompt draw and returns no prompt text, so PowerShell draws its default prompt once. The profile uses `init pwsh`. Oh My Posh loads its rendering module and installs its prompt function during profile startup, so the first prompt uses the theme. The theme loads from disk. Its path and Git segments use local state. The user chose synchronous loading on 2026-11-23 after the first live apply showed the default first prompt. [Feature selection](https://github.com/JanDeDobbeleer/oh-my-posh/blob/v33.0.0/src/config/config.go#L144-L191), [upgrade settings](https://github.com/JanDeDobbeleer/oh-my-posh/blob/v33.0.0/src/config/config.go#L246-L272), [enable command](https://github.com/JanDeDobbeleer/oh-my-posh/blob/v33.0.0/src/cli/enable.go#L17-L54), [PowerShell init generator](https://github.com/JanDeDobbeleer/oh-my-posh/blob/v33.0.0/src/shell/init.go#L46-L63), [source command](https://github.com/JanDeDobbeleer/oh-my-posh/blob/v33.0.0/src/shell/init.go#L229-L291).
+- The theme disables automatic upgrades and upgrade notices. A device-level `oh-my-posh enable upgrade` or `oh-my-posh enable notice` overrides these theme settings. The theme does not enable `async`. In async mode, Oh My Posh loads its module on the first prompt draw and returns no prompt text, so PowerShell draws its default prompt once. The profile uses `init pwsh`. Oh My Posh loads its rendering module and installs its prompt function during profile startup, so the first prompt uses the theme. The theme loads from disk. Its path and Git segments use local state. The maintainer chose synchronous loading on 2026-11-23 after the first live apply showed the default first prompt. [Feature selection](https://github.com/JanDeDobbeleer/oh-my-posh/blob/v33.0.0/src/config/config.go#L144-L191), [upgrade settings](https://github.com/JanDeDobbeleer/oh-my-posh/blob/v33.0.0/src/config/config.go#L246-L272), [enable command](https://github.com/JanDeDobbeleer/oh-my-posh/blob/v33.0.0/src/cli/enable.go#L17-L54), [PowerShell init generator](https://github.com/JanDeDobbeleer/oh-my-posh/blob/v33.0.0/src/shell/init.go#L46-L63), [source command](https://github.com/JanDeDobbeleer/oh-my-posh/blob/v33.0.0/src/shell/init.go#L229-L291).
 - A script host with redirected console input or output skips Oh My Posh initialization. It still loads the rest of the profile and the local overlay. The checker explicitly enables Oh My Posh initialization in its fresh PowerShell process so it can verify the same init path.
 - The init script exports the resolved `POSH_CONFIG` and a `POSH_SESSION_ID`. After the generated script installs the prompt function, the profile records that config path before the overlay runs. The checker clears inherited values in its fresh PowerShell process and requires that recorded path to match the deployed theme. [Session variables](https://github.com/JanDeDobbeleer/oh-my-posh/blob/v33.0.0/src/shell/init.go#L315-L326), [prompt installation](https://github.com/JanDeDobbeleer/oh-my-posh/blob/v33.0.0/src/shell/scripts/omp.ps1#L981-L996).
 - Oh My Posh activation requires a nonempty `POSH_SESSION_ID`, a nonempty `POSH_CONFIG`, and a new `prompt` function. The profile clears both variables before `Invoke-Expression` so each activation must set them. If startup or activation fails, the profile preserves the prior state or restores `prompt`, `POSH_SESSION_ID`, and `POSH_CONFIG` if activation started. When only `POSH_CONFIG` is missing, the warning directs the user to `omd check`. The profile leaves `OH_MY_DEVENV_POSH_CONFIG` unset and continues loading.
@@ -389,7 +389,7 @@ WinGet applies the manifest's user scope to the Oh My Posh MSIX.
 | `ca-certificates`, `bash-completion`, `zsh` | These Unix packages do not apply to the Windows baseline. |
 | `direnv` | It evaluates `.envrc` in Bash. [Upstream implementation](https://github.com/direnv/direnv#how-it-works) |
 | Native build toolchains | Install them as project prerequisites. See [Native build prerequisites](../05-windows-dev-setup.md#native-build-prerequisites). |
-| Multiplexer, `gnupg`, `pinentry` | In the 2026-12-21 cross-platform parity review, Claude recommended these as post-1.0 additive minor-release candidates within the user-approved alignment scope; they do not block 1.0. |
+| Multiplexer, `gnupg`, `pinentry` | In the 2026-12-21 cross-platform parity review, the design author recommended these as candidates for a minor release after 1.0, within the alignment scope the maintainer approved. Version 1.0 can ship independently. |
 
 ## 11. Desktop Baseline
 
@@ -448,7 +448,7 @@ The [overlay inventory](../../bootstrap/manifests/local-overlays.tsv) defines tw
 
 | Phase | Scope | Exit criterion |
 | --- | --- | --- |
-| 1 | Windows tool inventory (user) | The initial system proposal was approved. In the 2026-12-21 cross-platform parity review, Claude recommended further optional additions as post-1.0 additive minor-release candidates within the user-approved alignment scope; they do not block 1.0. |
+| 1 | Windows tool inventory (maintainer) | The initial system proposal was approved. In the 2026-12-21 cross-platform parity review, the design author recommended further optional additions as candidates for a minor release after 1.0, within the alignment scope the maintainer approved. Version 1.0 can ship independently. |
 | 2 | Configuration only: platform dispatch, `.gitattributes`, hooks 00, 10, 15, and 60, PowerShell profile and its overlay, shared Git, SSH, and mise targets, minimal uninstall (remove the managed profile line and the managed targets), Windows smoke and apply jobs, repository rules | An apply on Windows deploys the configuration, and `check.ps1` passes for the delivered layers. Unix output does not change. |
 | 3 | System packages and the desktop baseline | Hooks 20 and 22 install their manifests, and `check.ps1` checks them. |
 | 4 | mise, runtimes, and ecosystem tools, and the persistent user `Path` entries | Hooks 30, 40, and 50 install the shared inventories. Hook 15 adds the user `Path` entries, and the uninstall removes them. `check.ps1` checks them. |
@@ -460,7 +460,7 @@ The [overlay inventory](../../bootstrap/manifests/local-overlays.tsv) defines tw
 
 | Alternative | Result | Reason |
 | --- | --- | --- |
-| Separate repository | Rejected (user decision) | The shared data would exist twice and drift. |
+| Separate repository | Rejected by the maintainer | The shared data would exist twice and drift. |
 | Reuse the Bash scripts through Git Bash or MSYS2 | Rejected | Paths, permissions, and package management differ. The result is fragile and still needs a Windows package layer. |
 | Gate hooks with an OS condition inside each template | Rejected | It edits every Unix hook template. `.chezmoiignore` gates hooks in one place. |
 | Scoop instead of winget | Rejected for the baseline | The package layer uses the built-in winget source and stops when device policy blocks it. |
@@ -473,10 +473,10 @@ The [overlay inventory](../../bootstrap/manifests/local-overlays.tsv) defines tw
 
 | Round | Reviewer | Result |
 | --- | --- | --- |
-| Fact-check 1–4 | Codex `gpt-6.1-sol` | All findings applied: execution policy in phase 2, existing-profile handling, scope of the chezmoi target-path claim, tmux rationale, target paths in ignore rules, conditional profile loading, the rendered-hash rationale for the hook gate, a clean child environment for the profile check, the LocalAppData location check. |
-| Design review | Gemini 4 Argon | Adopted: ignore-based hook gate, hook `PATH` rebuild, the profile-repair requirement (Claude took the every-apply trigger from Kimi), `--no-upgrade`, `.gitattributes` in phase 2, per-phase `check.ps1`, Go and mise paths in the profile, overlay in phase 2, Windows helper details, multi-platform render of the Git and SSH templates, prompt text, Pester test cases, one `needs-checks` condition. Not adopted: copying the fragment from a hook; moving the CLIs to mise (kept as deferred). Left for the user: persisting `Path` for applications outside PowerShell. The user decided to persist it on 2026-11-21 (section 7). |
-| Design review | Kimi K3.1 Pro | Adopted: narrowed isolation goal, `winget` check moved to hook 20, guarded mise activation, every-apply profile hook, `GOBIN` on `PATH`, test-only profile path, real Windows apply job and minimal uninstall in phase 2, Windows Terminal presence check. |
-| Device probe | The user | The user ran a read-only probe on a Windows machine on 2026-11-21. Claude used the results for general findings only: the `core.autocrlf` reason for `.gitattributes`, the need to check execution policy under PowerShell 7, and the long-path question. The probe results are not part of the repository. |
+| Fact-check 1–4 | Fact-check reviewer | All findings applied: execution policy in phase 2, existing-profile handling, scope of the chezmoi target-path claim, tmux rationale, target paths in ignore rules, conditional profile loading, the rendered-hash rationale for the hook gate, a clean child environment for the profile check, the LocalAppData location check. |
+| Design review | First design reviewer | Adopted: ignore-based hook gate, hook `PATH` rebuild, the profile-repair requirement (the design author took the every-apply trigger from the second review), `--no-upgrade`, `.gitattributes` in phase 2, per-phase `check.ps1`, Go and mise paths in the profile, overlay in phase 2, Windows helper details, multi-platform render of the Git and SSH templates, prompt text, Pester test cases, one `needs-checks` condition. Not adopted: copying the fragment from a hook; moving the CLIs to mise (kept as deferred). The design author left persistent `Path` for apps outside PowerShell to the maintainer. The maintainer approved it on 2026-11-21 (section 7). |
+| Design review | Second design reviewer | Adopted: narrowed isolation goal, `winget` check moved to hook 20, guarded mise activation, every-apply profile hook, `GOBIN` on `PATH`, test-only profile path, real Windows apply job and minimal uninstall in phase 2, Windows Terminal presence check. |
+| Device probe | Maintainer | The maintainer ran a read-only probe on a Windows machine on 2026-11-21. The design author used the results for general findings only: the `core.autocrlf` reason for `.gitattributes`, the need to check execution policy under PowerShell 7, and the long-path question. The probe results are not part of the repository. |
 
 The review files are not part of the repository.
 
@@ -534,7 +534,7 @@ already present at machine scope.
 - After these changes, hook 60 printed `All checks passed.`
 - `oh-my-posh` resolved to the app execution alias under `%LOCALAPPDATA%\Microsoft\WindowsApps`, and the profile loaded the managed theme through it.
 - With `async` enabled, each new terminal drew the default PowerShell prompt first. The theme now loads synchronously. [PR #70](https://github.com/kangmingxuan/oh-my-devenv/pull/70)
-- After PR #70, startup times were means of three runs. A `pwsh` without a profile took 251 ms. With the profile and redirected output, which skips the prompt and completions, it took 620 ms. With prompt and completion loading forced through `OH_MY_DEVENV_PROBE_PROMPT=1`, it took 1,403 ms. The user judged this acceptable.
+- After PR #70, startup times were means of three runs. A `pwsh` without a profile took 251 ms. With the profile and redirected output, which skips the prompt and completions, it took 620 ms. With prompt and completion loading forced through `OH_MY_DEVENV_PROBE_PROMPT=1`, it took 1,403 ms. The maintainer judged this acceptable.
 - Completion of a partial `mise` subcommand worked. After a trailing space, `mise <Tab>` offered file names, because the upstream generated completer drops the trailing space. [jdx/usage#1671](https://github.com/jdx/usage/issues/1671)
 - Follow-up on 2026-12-02: mise v2026.12.0 uses the PowerShell completion generator from usage v7.4.1, which includes the upstream fix. [jdx/usage#1672](https://github.com/jdx/usage/pull/1672) On the client of the third live apply below, after the upgrade to that mise version, `mise <Tab>` still offered file names in the tested terminal. Of the two completion paths checked, only `$env:LOCALAPPDATA\oh-my-devenv\completions\powershell\mise.ps1` existed. Its last-write time was 2026-12-01 17:24:03. In the same PowerShell session, the user ran `mise completion powershell | Out-String | Invoke-Expression`. The same input then offered subcommands. After the user deleted that file and reran `chezmoi apply`, the user reported that completion worked. At the time, hook 55 skipped an existing owned completion when its stored fingerprint matched the current input fingerprint. That fingerprint excluded the installed mise version.
 
@@ -555,7 +555,7 @@ policy was `RemoteSigned`. The user had not installed oh-my-devenv, mise, or lan
 before, so this run was the first apply on a clean client.
 OneDrive redirected the Documents folder, and the console used code page 437.
 
-- On the first attempt, the Oh My Posh WinGet install failed with `0x800704c7` while the machine was unattended. A later manual install succeeded without a UAC prompt. Claude judged the failure transient and made no code change.
+- On the first attempt, the Oh My Posh WinGet install failed with `0x800704c7` while the machine was unattended. A later manual install succeeded without a UAC prompt. The design author judged the failure transient and made no code change.
 - At code page 437, stderr status lines showed `?` in place of the glyph. Stderr now writes UTF-16 to an attached console. A later manual probe at code page 437 showed a red `✗` and a Chinese detail line. [PR #83](https://github.com/kangmingxuan/oh-my-devenv/pull/83)
 - Hook 15 stopped with `Unsupported reparse point` on the profile path. The profile was a OneDrive cloud-file placeholder (reparse tag `0x9000601a`) with no link target. A file reparse point that is not a link is now treated as a regular file. [PR #84](https://github.com/kangmingxuan/oh-my-devenv/pull/84)
 - Network policy blocked the public Python package hosts, so the uv tool installs stopped. A user-level uv index, as on the first live apply, resolved it.

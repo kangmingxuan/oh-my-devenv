@@ -31,7 +31,7 @@ hook 执行。卸载保留源码和首次备份。启动器移除后，直接恢
 | D3 | [overlay 清单](../../bootstrap/manifests/local-overlays.tsv)的第五列取值为 `unix`、`windows` 或 `both`，第六列取值为 `standard` 或 `secret`。初始化和检查选择当前平台。卸载和恢复保护所有平台的 overlay。初始化 `ssh_config` 和 `git_hooks` 时必须传入 `--name`。 | 拒绝所有通配模式会要求用户手动配置。猜测文件名会隐式决定落盘位置。 |
 | D4 | 恢复只填补缺失文件。相同字节记为 `unchanged`。内容不同或路径被其他对象占用时记为 `conflict`。多个快照时，执行恢复必须明确选择。Windows 卸载保留已验证的 profile 回滚备份。Unix 可用 `--no-backup` 跳过卸载前归档。 | 覆盖现有文件并写第三份备份会增加恢复依赖。修改时间无法判断用户意图。跳过 Windows 备份会移除已验证的 profile 回滚路径。 |
 | D5 | Windows 在输入和输出均未重定向的交互会话中先加载 secrets overlay，再加载本地 profile。提示符探测时跳过加载。有效占位符只输出文件路径和行号。overlay 类型或 secrets 权限不安全时，环境检查失败。 | 手动加载无法在交互会话中自动生效。把每个占位符当成错误，可能因用户自有文本误判而中断 apply。 |
-| D6 | PR 4.4 负责 `bootstrap/manifests/presets.tsv` 和 `bootstrap/install.{sh,ps1}`。Workstation 启用所有选项。Server 关闭桌面基线，并启用 Go、Node、Python 工具和 agents。Minimal 关闭所有选项。预设要求新配置，只给 init 提示提供初始值。安装器预览时不写盘，执行时只安装缺少的引导工具，再调用 `chezmoi init --apply`。补全清单登记已验证的 `gh` 和 `codex` 原生适配器。 | Server 关闭 agents 会缺少无界面 agents 栈。仅提供工具安装说明无法完成一键安装。手动维护 `claude`、`agy` 和 `herdr-core` 的静态补全词表容易偏离 CLI。 |
+| D6 | PR 4.4 负责 `bootstrap/manifests/presets.tsv` 和 `bootstrap/install.{sh,ps1}`。Workstation 启用桌面基线、Go、Node 和 Python 工具。Server 关闭桌面基线和 `agents`，并启用 Go、Node 和 Python 工具。Minimal 关闭所有选项。2026-12-24，维护者撤销了 D6 中在 `workstation` 和 `server` 默认开启 `agents` 的决定。`workstation`、`server` 和 `minimal` 三个预设现在都将 `agents` 的初始值设为 `false`。这使得在 v1.0.0 冻结前，仍需显式选择才会运行 AI 工具的厂商安装器。预设要求新配置，只给 init 提示提供初始值。安装器预览时不写盘，执行时只安装缺少的引导工具，再调用 `chezmoi init --apply`。补全清单登记已验证的 `gh` 和 `codex` 原生适配器。 | 原 D6 优先让 Server 预设包含无界面的 agents 栈。2026-12-24 的决定则优先要求用户显式选择运行厂商安装器。仅提供工具安装说明无法完成一键安装。手动维护 `claude`、`agy` 和 `herdr-core` 的静态补全词表容易偏离 CLI。 |
 
 ## Overlay 符号链接
 
