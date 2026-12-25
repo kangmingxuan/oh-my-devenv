@@ -49,5 +49,5 @@
 [data.stacks]
 {{- range $stacks }}
 {{-   $name := index . 0 }}
-    {{ $name }} = {{ promptBoolOnce $ (printf "stacks.%s" $name) (index . 1) true }}
+    {{ $name }} = {{ promptBoolOnce $ (printf "stacks.%s" $name) (index . 1) (ne $name "agents") }}
 {{- end }}

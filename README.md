@@ -55,7 +55,7 @@ From a reviewed checkout, `bash bootstrap/install.sh --dry-run --preset '<preset
 previews the bootstrap. Remove `--dry-run` to install missing prerequisites,
 check out the branch shown in the preview, and run `chezmoi init --apply`.
 On Windows, use
-`pwsh -NoProfile -File bootstrap/install.ps1 -DryRun -Preset '<preset>'` and remove
+`powershell.exe -NoProfile -ExecutionPolicy Bypass -File bootstrap\install.ps1 -DryRun -Preset '<preset>'` and remove
 `-DryRun` to run it. See the [bootstrap reference](docs/02-reference.md#bootstrap-presets)
 for options and preset ownership.
 
@@ -91,7 +91,7 @@ command -v git curl chezmoi
 ```bash
 sudo apt-get update
 sudo apt-get install -y git curl
-sh -c "$(curl -fsLS get.chezmoi.io)" -- -b "$HOME/.local/bin"
+sh -c "$(curl -fsLS https://get.chezmoi.io)" -- -b "$HOME/.local/bin"
 export PATH="$HOME/.local/bin:$PATH"
 command -v git curl chezmoi
 ```
@@ -130,8 +130,8 @@ chezmoi init --apply --branch stable https://github.com/kangmingxuan/oh-my-deven
 For SSH, use `chezmoi init --apply --branch stable git@github.com:kangmingxuan/oh-my-devenv.git`.
 Omit `--branch stable` to track `main`, the edge branch.
 chezmoi asks for your Git name and email, then whether to install the desktop
-baseline and the Go, Node.js, Python tools, and AI agent CLI stacks. All four stacks default
-to yes. `Install AI agent CLI stack` adds Codex CLI, Claude Code, Antigravity
+baseline and the Go, Node.js, Python tools, and AI agent CLI stacks. The agent stack defaults to off
+in interactive setup and in every preset in [`presets.tsv`](bootstrap/manifests/presets.tsv). `Install AI agent CLI stack` adds Codex CLI, Claude Code, Antigravity
 CLI, and `herdr-core`. Select the desktop baseline as well to get the Herdr GUI
 (`herdr-app`) on supported desktops. Windows ARM64 skips both Herdr tools, and
 Intel Macs skip the GUI. See the [agent manifest](bootstrap/manifests/ecosystem/agent-clis.txt).

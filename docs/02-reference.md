@@ -16,7 +16,8 @@ blocks preset initialization. Use `chezmoi edit-config` and `chezmoi apply` to
 change saved choices.
 
 Run `bash bootstrap/install.sh --help` for the Unix options. Run
-`pwsh -NoProfile -File bootstrap/install.ps1 -Help` for the Windows options.
+`powershell.exe -NoProfile -ExecutionPolicy Bypass -File bootstrap\install.ps1 -Help`
+for the Windows options.
 Both accept a preset, branch, repository URL, Git author name and email. Use
 `--dry-run` or `-DryRun` to see the selected repository and branch without
 installing packages, cloning, or writing to the home directory. A preview does
@@ -27,7 +28,13 @@ installs missing bootstrap prerequisites. First install uses `chezmoi init --app
 With an existing config, the installer uses `chezmoi apply`. A manual `chezmoi init`
 regenerates the config and drops hand-added `[scriptEnv]` entries. Follow the
 [rollout guide](03-maintenance.md#release--rollout) to preserve local settings.
-On Windows, PowerShell 7.6, WinGet, and OpenSSH must already be available.
+On Windows, WinGet and OpenSSH must be available. Run the installer from a
+script file. It installs PowerShell 7.6 or later if needed and continues under
+`pwsh`. Use `-DryRun` to preview the PowerShell installation.
+`-ExecutionPolicy Bypass` applies only to the installer process and its child
+processes. Group Policy takes precedence. If it blocks scripts, contact your
+device administrator. For a reviewed archive downloaded in a browser, use
+`Unblock-File` on the archive before extracting it if required.
 
 ## Bootstrap hooks
 
@@ -108,7 +115,9 @@ you can select an editor in your local environment. Unix interactive shells
 initialize zoxide when it is available, providing `z` and `zi`, and hook
 direnv when it is available.
 
-All stacks are enabled by default. See the onboarding guide for
+Interactive init enables Go, Node.js, and Python tools by default. The agent
+stack defaults to off during interactive init and in every preset in
+[`presets.tsv`](../bootstrap/manifests/presets.tsv). See the onboarding guide for
 [Go](01-onboarding.md#go-toolchain-stack),
 [Node.js and Python tools](01-onboarding.md#nodejs-toolchain-and-python-tools),
 and [AI agent CLIs](01-onboarding.md#ai-agent-cli-stack).

@@ -7,8 +7,29 @@ versioning and release policy lives in
 
 ## [Unreleased]
 
+### Changed
+
+- The `agents` stack defaults to `false` in interactive first-time init and in
+  every preset in [`presets.tsv`](bootstrap/manifests/presets.tsv). Saved
+  `agents = true` selections carry forward. Commands that check the config
+  template warn each time that it changed. Apply continues with the saved settings.
+  `chezmoi init` clears the warning, regenerates the config, and drops hand-edited
+  `[scriptEnv]` entries.
+- `bootstrap/install.ps1` installs PowerShell 7.6 or later via WinGet when
+  needed and continues under `pwsh` when started from older Windows PowerShell.
+  Run `powershell.exe -NoProfile -ExecutionPolicy Bypass -File bootstrap\install.ps1`.
+  The policy setting applies to the installer process and its child processes.
+  Group Policy takes precedence. If it blocks scripts, contact your device
+  administrator. A reviewed browser-downloaded archive may need `Unblock-File`
+  before extraction. Use `-DryRun` to preview the PowerShell installation.
+
 ### Fixed
 
+- Bootstrap documentation, the demo Dockerfile, and CI use explicit
+  `https://get.chezmoi.io` URLs.
+- The Unix installer treats the macOS `/usr/bin/git` shim as missing when
+  Xcode Command Line Tools are absent. It reports a Git startup failure
+  separately from an invalid branch name.
 - The direct Windows JSON checker exits with status 1 and no report when it
   cannot establish the stack and desktop selection. This includes invalid saved
   selection data or an unavailable chezmoi executable. An unknown explicitly

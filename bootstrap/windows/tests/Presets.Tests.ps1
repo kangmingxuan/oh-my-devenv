@@ -145,6 +145,7 @@ Describe 'Bootstrap installer argument validation' {
     It 'rejects invalid arguments before preflight' -ForEach @(
         @{ Arguments = @('-Unknown') }, @{ Arguments = @('-Preset') },
         @{ Arguments = @('-Branch', 'bad..branch') }, @{ Arguments = @('-Repo', 'https://user@example.com/repo') },
+        @{ Arguments = @('-Branch', 'HEAD') }, @{ Arguments = @('-Branch', '/fixture') },
         @{ Arguments = @('-DryRun', '-DryRun') }, @{ Arguments = @('-Help', '-Unknown') },
         @{ Arguments = @('-Repo', 'git@example.invalid:../evil.git') },
         @{ Arguments = @('-Repo', "https://example.invalid/repo`n") }
@@ -159,9 +160,122 @@ Describe 'Bootstrap installer argument validation' {
     }
 }
 
+Describe 'Bootstrap from Windows PowerShell' {
+    BeforeAll {
+        . (Join-Path $PSScriptRoot '../common.ps1')
+        $installer = Join-Path $PSScriptRoot '../../install.ps1'
+        $legacyShell = Join-Path $env:SystemRoot 'System32/WindowsPowerShell/v1.0/powershell.exe'
+        $fixture = (New-Item -ItemType Directory -Path (Join-Path $TestDrive 'legacy')).FullName
+        $wingetStub = Join-Path $fixture 'winget.cmd'
+        $wingetLog = Join-Path $fixture 'winget.log'
+        $chezmoiStub = Join-Path $fixture 'chezmoi.cmd'
+        $isolated = @{
+            PATH = $fixture
+            ProgramFiles = $fixture
+            ProgramW6432 = $fixture
+            LOCALAPPDATA = $fixture
+            PSModulePath = $null
+        }
+
+        function Invoke-LegacyInstaller([string[]]$InstallerArguments = @()) {
+            $arguments = @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', $installer)
+            Invoke-NativeCommand -Executable $legacyShell -Arguments ($arguments + $InstallerArguments) `
+                -AllowFailure -Environment $isolated
+        }
+    }
+    AfterEach {
+        Remove-Item -LiteralPath $wingetStub, $wingetLog, $chezmoiStub -ErrorAction SilentlyContinue
+    }
+    It 'parses the entire ASCII installer and shows help without prerequisites' {
+        $content = [Text.Encoding]::GetEncoding(28591).GetString([IO.File]::ReadAllBytes($installer))
+        $content | Should -Not -Match '[^\x00-\x7F]'
+        $result = Invoke-LegacyInstaller '-hElP'
+        $result.ExitCode | Should -Be 0
+        $result.Stdout | Should -Match 'Usage: bootstrap/install.ps1'
+    }
+    It 'explains how to get WinGet when no supported pwsh is available' {
+        $result = Invoke-LegacyInstaller '-DryRun'
+        $result.ExitCode | Should -Be 1
+        $result.Stderr | Should -Match 'WinGet is required to install PowerShell'
+    }
+    It 'previews PowerShell installation without invoking WinGet' {
+        '@echo called > "%~dp0winget.log"' | Set-Content -LiteralPath $wingetStub -Encoding Ascii
+        $result = Invoke-LegacyInstaller @('-dRyRuN', '-Branch', 'fixture-branch')
+        $result.ExitCode | Should -Be 0
+        $result.Stdout | Should -Match 'Platform: Windows; package manager: winget'
+        $result.Stdout | Should -Match 'Missing bootstrap tools: pwsh'
+        $result.Stdout | Should -Match 'Branch: fixture-branch'
+        $result.Stdout | Should -Match 'Planned: winget install --id Microsoft.PowerShell --exact --source winget'
+        $result.Stdout | Should -Match 're-run installer under pwsh'
+        Test-Path -LiteralPath $wingetLog | Should -BeFalse
+    }
+    It 'stops when WinGet cannot install PowerShell' {
+        @'
+@echo off
+echo %*>"%~dp0winget.log"
+exit /b 42
+'@ | Set-Content -LiteralPath $wingetStub -Encoding Ascii
+        $result = Invoke-LegacyInstaller
+        $result.ExitCode | Should -Be 1
+        $result.Stderr | Should -Match 'failed with exit code 42'
+        (Get-Content -LiteralPath $wingetLog) | Should -BeExactly 'install --id Microsoft.PowerShell --exact --source winget --accept-package-agreements --accept-source-agreements --disable-interactivity'
+    }
+    It 'rejects a preset with saved choices before WinGet in <Mode> mode' -ForEach @(
+        @{ Mode = 'install'; ModeArguments = @() }, @{ Mode = 'preview'; ModeArguments = @('-DryRun') }
+    ) {
+        '@echo called > "%~dp0winget.log"' | Set-Content -LiteralPath $wingetStub -Encoding Ascii
+        '@echo %~dp0chezmoi.toml' | Set-Content -LiteralPath $chezmoiStub -Encoding Ascii
+        $config = Join-Path $fixture 'chezmoi.toml'
+        [IO.File]::WriteAllText($config, '[data]')
+        $result = Invoke-LegacyInstaller (@('-Preset', 'fixture') + $ModeArguments)
+        $result.ExitCode | Should -Be 1
+        $result.Stderr | Should -MatchExactly "'-Preset' seeds first-time initialization only"
+        Test-Path -LiteralPath $wingetLog | Should -BeFalse
+        [IO.File]::ReadAllText($config) | Should -BeExactly '[data]'
+    }
+    It 'stops before WinGet when chezmoi cannot resolve the configuration' {
+        '@echo called > "%~dp0winget.log"' | Set-Content -LiteralPath $wingetStub -Encoding Ascii
+        '@exit /b 42' | Set-Content -LiteralPath $chezmoiStub -Encoding Ascii
+        $result = Invoke-LegacyInstaller @('-Preset', 'fixture')
+        $result.ExitCode | Should -Be 1
+        $result.Stderr | Should -Match 'Could not resolve chezmoi configuration'
+        Test-Path -LiteralPath $wingetLog | Should -BeFalse
+    }
+    It 'prepends pwsh discovered under ProgramFiles and hands off with zero arguments' {
+        $programFiles = (New-Item -ItemType Directory -Path (Join-Path $fixture 'Program Files')).FullName
+        $powerShellRoot = (New-Item -ItemType Directory -Path (Join-Path $programFiles 'PowerShell')).FullName
+        $pwshDirectory = Join-Path $powerShellRoot '7'
+        $null = New-Item -ItemType Junction -Path $pwshDirectory -Target $PSHOME
+        $pathLog = Join-Path $fixture 'path.log'
+        '@exit /b 0' | Set-Content -LiteralPath $wingetStub, (Join-Path $fixture 'git.cmd'), (Join-Path $fixture 'ssh.cmd') -Encoding Ascii
+        @'
+@echo off
+set Path > "%~dp0path.log"
+exit /b 42
+'@ | Set-Content -LiteralPath $chezmoiStub -Encoding Ascii
+        try {
+            $environment = $isolated.Clone()
+            $environment.ProgramFiles = $programFiles
+            $result = Invoke-NativeCommand -Executable $legacyShell -AllowFailure -Environment $environment -Arguments @(
+                '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', $installer
+            )
+            $result.ExitCode | Should -Be 1
+            $result.Stderr | Should -Match 'Could not resolve chezmoi source'
+            $record = Get-Content -LiteralPath $pathLog | Where-Object { $_ -match '^Path=' }
+            $entries = ($record -ireplace '^Path=', '') -split [IO.Path]::PathSeparator
+            $entries[0] | Should -Be $PSHOME
+            $entries[1] | Should -Be $fixture
+        } finally {
+            Remove-Item -LiteralPath $pwshDirectory, (Join-Path $fixture 'git.cmd'), (Join-Path $fixture 'ssh.cmd')
+        }
+    }
+}
+
 Describe 'Bootstrap installer with a disposable checkout' {
     BeforeAll {
+        . (Join-Path $PSScriptRoot '../common.ps1')
         $installer = Join-Path $PSScriptRoot '../../install.ps1'
+        $legacyShell = Join-Path $env:SystemRoot 'System32/WindowsPowerShell/v1.0/powershell.exe'
         $repository = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..'))
         $fixture = Join-Path $TestDrive 'installer'
         $bin = Join-Path $fixture 'bin'
@@ -234,11 +348,97 @@ exit /b 1
         $env:BOOTSTRAP_TEST_LOG = $originalTestLog
         $env:BOOTSTRAP_TEST_DESTINATION = $originalDestination
     }
-    It 'previews without writing to the fixture home' {
-        & pwsh -NoProfile -File $installer -Repo $remote -Branch $branch -Preset $headless -DryRun 2>&1 | Out-Null
+    It 'previews from <Shell> without writing to the fixture home' -ForEach @(
+        @{ Shell = 'pwsh' }, @{ Shell = 'Windows PowerShell' }
+    ) {
+        $executable = if ($Shell -eq 'pwsh') { 'pwsh' } else { $legacyShell }
+        $output = & $executable -NoProfile -NonInteractive -File $installer -Repo $remote -Branch $branch -Preset $headless -DryRun 2>&1 | Out-String
         $LASTEXITCODE | Should -Be 0
+        $output | Should -Match ([regex]::Escape("Repository: $remote"))
+        $output | Should -Match ([regex]::Escape("Branch: $branch"))
+        $output | Should -Match ([regex]::Escape("Preset ${headless}:"))
         @(Get-ChildItem -LiteralPath $homeDir -Force).Count | Should -Be 0
         Test-Path -LiteralPath $initLog | Should -BeFalse
+    }
+    It 'preserves the child exit status and diagnostic when Windows PowerShell redirects stderr' {
+        $driver = Join-Path $fixture 'capture-installer.ps1'
+        @'
+param([string]$Installer, [string]$Repo, [string]$Branch)
+
+& $Installer -Repo $Repo -Branch $Branch -Preset fixture-unknown 2>&1
+exit $LASTEXITCODE
+'@ | Set-Content -LiteralPath $driver -Encoding Ascii
+
+        $previousHome = $env:BOOTSTRAP_TEST_HOME
+        try {
+            $env:BOOTSTRAP_TEST_HOME = Join-Path $fixture 'handoff-failure-home'
+            $arguments = @(
+                '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', $driver
+                '-Installer', $installer, '-Repo', $remote, '-Branch', $branch
+            )
+            $output = & $legacyShell @arguments 2>&1 | Out-String
+            $LASTEXITCODE | Should -Be 2
+            $output | Should -Match "Unknown preset 'fixture-unknown'"
+            Test-Path -LiteralPath $initLog | Should -BeFalse
+        } finally {
+            $env:BOOTSTRAP_TEST_HOME = $previousHome
+        }
+    }
+    It 'passes quotes and backslashes from Windows PowerShell to chezmoi init' {
+        $quotedBin = (New-Item -ItemType Directory -Path (Join-Path $fixture 'quoted bin')).FullName
+        $driver = Join-Path $fixture 'quoted-installer.ps1'
+        @'
+param([string]$Installer, [string]$Repo, [string]$Branch, [string]$Preset, [string]$Bin)
+
+$ErrorActionPreference = 'Stop'
+# An executable records the actual argument values that reach a native chezmoi.
+Add-Type -Language CSharp -OutputType ConsoleApplication -OutputAssembly (Join-Path $Bin 'chezmoi.exe') -TypeDefinition @"
+using System;
+using System.IO;
+
+public static class ChezmoiFixture {
+    public static int Main(string[] args) {
+        string home = Environment.GetEnvironmentVariable("BOOTSTRAP_TEST_HOME");
+        if (args[0] == "source-path") {
+            Console.WriteLine(Path.Combine(home, @".local\share\chezmoi"));
+        } else if (args[0] == "execute-template") {
+            switch (args[1]) {
+                case "{{ .chezmoi.configFile }}":
+                    Console.WriteLine(Path.Combine(home, @".config\chezmoi\chezmoi.toml"));
+                    break;
+                case "{{ .chezmoi.destDir }}":
+                    Console.WriteLine(home);
+                    break;
+                default:
+                    return 1;
+            }
+        } else if (args[0] == "init") {
+            File.WriteAllLines(Environment.GetEnvironmentVariable("BOOTSTRAP_TEST_LOG"), args);
+        } else {
+            return 1;
+        }
+        return 0;
+    }
+}
+"@
+& $Installer -Repo $Repo -Branch $Branch -Preset $Preset -Name 'Alice "QA" Smith \' -Email fixture@example.invalid
+exit $LASTEXITCODE
+'@ | Set-Content -LiteralPath $driver -Encoding Ascii
+
+        $result = Invoke-NativeCommand -Executable $legacyShell -AllowFailure -Environment @{
+            PATH = "$PSHOME;$quotedBin;$env:Path"
+            PSModulePath = $null
+            BOOTSTRAP_TEST_HOME = Join-Path $fixture 'quoted home'
+        } -Arguments @(
+            '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', $driver
+            '-Installer', $installer, '-Repo', $remote, '-Branch', $branch, '-Preset', $headless, '-Bin', $quotedBin
+        )
+        $result.ExitCode | Should -Be 0 -Because $result.Stderr
+        $initArguments = [IO.File]::ReadAllLines($initLog)
+        $initArguments[0] | Should -BeExactly 'init'
+        $promptIndex = [Array]::IndexOf($initArguments, '--promptString')
+        $promptIndex | Should -BeGreaterThan 0
+        $initArguments[$promptIndex + 1] | Should -BeExactly 'Git author name=Alice "QA" Smith \,Git author email address=fixture@example.invalid'
     }
     It 'preserves session tools when WinGet adds a missing prerequisite' {
         $portable = (New-Item -ItemType Directory -Path (Join-Path $fixture 'portable')).FullName

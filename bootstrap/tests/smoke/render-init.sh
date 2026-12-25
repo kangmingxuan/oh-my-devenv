@@ -53,6 +53,25 @@ assert_init_choices() {
 }
 assert_init_choices "$tmp_chezmoi_toml" true true
 
+default_init_home="$tmp_dir/default-init"
+default_init_expected="$tmp_dir/default-init-expected.toml"
+default_init_identity='Git author name=Smoke Tests,Git author email address=smoke@example.com'
+mkdir -p "$default_init_home"
+chezmoi --config="$tmp_dir/default-init-empty.toml" --source="$repo_root" --destination="$default_init_home" \
+  execute-template --init --file "$repo_root/.chezmoi.toml.tmpl" \
+  --promptString "$default_init_identity" --promptBool 'Install desktop baseline=false' >"$default_init_expected"
+expected_default_stacks="$(chezmoi --source="$repo_root" --config="$default_init_expected" execute-template \
+  "{{- range \$name, \$value := .stacks -}}{{- if kindIs \"bool\" \$value -}}{{ println \$name }}{{- end -}}{{- end -}}")"
+[[ "$expected_default_stacks" == "$(read_known_stacks | LC_ALL=C sort)" ]] \
+  || fail_test 'The init template defaults did not cover the complete stack inventory'
+HOME="$default_init_home" XDG_CONFIG_HOME="$default_init_home/.config" XDG_DATA_HOME="$default_init_home/.local/share" \
+  XDG_STATE_HOME="$default_init_home/.local/state" XDG_CACHE_HOME="$default_init_home/.cache" \
+  chezmoi --source="$repo_root" --destination="$default_init_home" init --no-tty --promptDefaults \
+  --promptString "$default_init_identity" \
+  --promptBool 'Install desktop baseline=false' </dev/null
+diff -u "$default_init_expected" "$default_init_home/.config/chezmoi/chezmoi.toml" \
+  || fail_test 'Unattended init did not save the defaults from the init template'
+
 render_fresh_init() {
   local platform="$1" output="$2" answers="$3"
   XDG_CURRENT_DESKTOP=fixture chezmoi --source="$repo_root" --override-data "{\"chezmoi\":$platform}" \
@@ -324,6 +343,21 @@ for missing_value in false true; do
 done
 
 fixture_inventory="$partial_source/bootstrap/manifests/stacks.txt"
+fixture_default_config="$tmp_dir/fixture-defaults.toml"
+printf 'agents\tInstall fixture agents\nordinary\tInstall ordinary stack\n' >"$fixture_inventory"
+partial_chezmoi "$fixture_default_config" --no-tty init --promptDefaults \
+  --promptString "$default_init_identity" </dev/null
+assert_toml_section_contains "$fixture_default_config" data.stacks 'agents = false'
+assert_toml_section_contains "$fixture_default_config" data.stacks 'ordinary = true'
+
+rm "$fixture_default_config"
+partial_chezmoi "$fixture_default_config" --no-tty init --promptDefaults \
+  --promptString "$default_init_identity" --promptBool 'Install fixture agents=true' </dev/null
+assert_toml_section_contains "$fixture_default_config" data.stacks 'agents = true'
+partial_chezmoi "$fixture_default_config" --no-tty init --promptDefaults \
+  --promptBool 'Install fixture agents=false' </dev/null
+assert_toml_section_contains "$fixture_default_config" data.stacks 'agents = true'
+
 printf 'ordinary\tInstall ordinary stack\ncollision\tInstall desktop baseline\n' >"$fixture_inventory"
 expect_failure "$tmp_dir/desktop-prompt-collision.err" partial_chezmoi "$tmp_dir/collision.toml" --no-tty init </dev/null
 assert_file_contains "$tmp_dir/desktop-prompt-collision.err" 'bootstrap/manifests/stacks.txt:2:'
