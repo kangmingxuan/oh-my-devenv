@@ -70,6 +70,35 @@ done
   && "$(grep -oE 'ubuntu:[[:alnum:]_.-]+' "$repo_root/docs/03-maintenance.md")" == "ubuntu:$ubuntu_floor" ]] \
   || fail_test "CI and the maintenance guide must use ubuntu:$ubuntu_floor for the desktop job"
 
+smoke_phase "Checking README Docker trial images and presets..."
+for trial_doc in README.md README.zh.md; do
+  docker_trial="$(awk '/^docker run[[:blank:]]/ { trial = 1 }
+    /^```/ { trial = 0 }
+    trial { print }' "$repo_root/$trial_doc")"
+  trial_image="$(awk '/^docker run[[:blank:]]/ {
+    for (i = 3; i <= NF; i++) if ($i ~ /^ubuntu:/) print $i
+  }' <<<"$docker_trial")"
+  [[ "$trial_image" == "ubuntu:$ubuntu_floor" ]] \
+    || fail_test "$trial_doc Docker trial must use ubuntu:$ubuntu_floor"
+
+  trial_presets="$(awk '{
+    for (i = 1; i <= NF; i++) {
+      if ($i == "--preset") {
+        name = (i < NF ? $(i + 1) : "<missing>")
+        gsub(/["\047]/, "", name)
+        print name
+      }
+    }
+  }' <<<"$docker_trial")"
+  [[ -n "$trial_presets" ]] || fail_test "$trial_doc Docker trial must name a preset"
+  while IFS= read -r trial_preset; do
+    awk -F '\t' -v name="$trial_preset" '
+      !/^#/ && $1 != "preset" && $1 == name && $2 == "false" { found = 1 }
+      END { exit !found }' "$bootstrap_dir/manifests/presets.tsv" \
+      || fail_test "$trial_doc Docker trial preset '$trial_preset' must be headless in presets.tsv"
+  done <<<"$trial_presets"
+done
+
 smoke_phase "Checking documented backup roots..."
 read_backup_root_name() (
   # shellcheck source=backup-root.sh
@@ -111,6 +140,14 @@ for bootstrap_doc in README.md README.zh.md docs/02-reference.md; do
   [[ "$documented_branches" == "$bootstrap_default_branch" && "$documented_repos" == "$bootstrap_default_repo" ]] \
     || fail_test "$bootstrap_doc HTTPS init examples differ from the Unix installer checkout defaults"
 done
+bootstrap_slug="${bootstrap_default_repo#https://github.com/}"
+bootstrap_raw_base="https://raw.githubusercontent.com/${bootstrap_slug%.git}/$bootstrap_default_branch/bootstrap/install"
+for bootstrap_doc in README.md README.zh.md; do
+  raw_installers="$(grep -oE 'https?://raw[.]githubusercontent[.]com/[[:alnum:]_.-]+/[[:alnum:]_.-]+/[^[:space:]]+/bootstrap/install[.](ps1|sh)[[:alnum:]_./~?#%&=+:-]*' \
+    "$repo_root/$bootstrap_doc" | sort -u || true)"
+  [[ "$raw_installers" == "$(printf '%s\n' "$bootstrap_raw_base.ps1" "$bootstrap_raw_base.sh")" ]] \
+    || fail_test "$bootstrap_doc raw installer URLs differ from the Unix installer checkout defaults"
+done
 demo_dir="$repo_root/docs/assets/demo"
 [[ "$(sed -n 's@^      "\(https://[^"]*\)"$@\1@p' "$demo_dir/Dockerfile")" == "$bootstrap_default_repo"
   && "$(sed -n 's@^Type "chezmoi init --apply \(https://[^"]*\)"$@\1@p' "$demo_dir/demo.tape.tmpl")" == "$bootstrap_default_repo" ]] \
@@ -124,13 +161,13 @@ smoke_phase "Checking GitHub checkout owners..."
     repo="$(sed -n 's/^repo=//p' "$root/bootstrap/install.sh")" || return 1
     [[ "$repo" =~ ^https://github\.com/([a-zA-Z0-9_.-]+)/oh-my-devenv\.git$ ]] || return 1
     owner="${BASH_REMATCH[1]}"
-    # Match each occurrence separately, including SSH examples and badge URLs.
+    # Match each occurrence separately, including SSH, badge, and raw URLs.
     references="$(git -c safe.directory="$root" -C "$root" grep -I -i -n -o -E \
-      'github[.]com[/:][a-zA-Z0-9_.-]+/oh-my-devenv([.]git)?[.]?([^a-zA-Z0-9_.-]|$)' \
+      '(github[.]com[/:]|raw[.]githubusercontent[.]com/)[a-zA-Z0-9_.-]+/oh-my-devenv([.]git)?[.]?([^a-zA-Z0-9_.-]|$)' \
       -- . ':!docs/design/*.md' ':!CHANGELOG.md')" || status=$?
     [[ "$status" == 0 ]] || return 1
     awk -v owner="$owner" '{
-      match(tolower($0), /github[.]com[:\/]/)
+      match(tolower($0), /(github[.]com[:\/]|raw[.]githubusercontent[.]com\/)/)
       ref = substr($0, RSTART + RLENGTH)
       sub(/\/.*/, "", ref)
       if (tolower(ref) != tolower(owner)) { print "Expected GitHub owner " owner " in " $0; invalid = 1 }
@@ -143,7 +180,8 @@ smoke_phase "Checking GitHub checkout owners..."
   for fixture_owner in original-owner new-fork; do
     fixture_slug="$fixture_owner/oh-my-devenv"
     printf 'repo=https://github.com/%s.git\n' "$fixture_slug" >"$owner_fixture/bootstrap/install.sh"
-    printf 'git@github.com:%s.git https://github.com/%s/actions\n' "$fixture_slug" "$fixture_slug" >"$owner_fixture/README.md"
+    printf 'git@github.com:%s.git https://github.com/%s/actions https://raw.githubusercontent.com/%s/test-branch/bootstrap/install.sh\n' \
+      "$fixture_slug" "$fixture_slug" "$fixture_slug" >"$owner_fixture/README.md"
     git -C "$owner_fixture" add .
     check_checkout_owner "$owner_fixture" || fail_test 'Owner check rejected consistent fork references'
   done
@@ -166,5 +204,8 @@ smoke_phase "Checking GitHub checkout owners..."
   printf 'git@github.com:%s.git\n' "$stale_slug" >"$owner_fixture/.hidden"
   git -C "$owner_fixture" add .hidden
   if check_checkout_owner "$owner_fixture" >"$tmp_dir/stale-owner"; then fail_test 'Owner check accepted stale SSH'; fi
+  assert_file_contains "$tmp_dir/stale-owner" '.hidden'
+  printf 'https://raw.githubusercontent.com/%s/test-branch/bootstrap/install.ps1\n' "$stale_slug" >"$owner_fixture/.hidden"
+  if check_checkout_owner "$owner_fixture" >"$tmp_dir/stale-owner"; then fail_test 'Owner check accepted a stale raw URL'; fi
   assert_file_contains "$tmp_dir/stale-owner" '.hidden'
 )
