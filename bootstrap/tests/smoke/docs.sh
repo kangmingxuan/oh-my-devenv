@@ -143,7 +143,7 @@ done
 bootstrap_slug="${bootstrap_default_repo#https://github.com/}"
 bootstrap_raw_base="https://raw.githubusercontent.com/${bootstrap_slug%.git}/$bootstrap_default_branch/bootstrap/install"
 for bootstrap_doc in README.md README.zh.md; do
-  raw_installers="$(grep -oE 'https?://raw[.]githubusercontent[.]com/[[:alnum:]_.-]+/oh-my-devenv/[^[:space:]]+/bootstrap/install[.](ps1|sh)[[:alnum:]_./~?#%&=+:-]*' \
+  raw_installers="$(grep -oE 'https?://raw[.]githubusercontent[.]com/[[:alnum:]_.-]+/[[:alnum:]_.-]+/[^[:space:]]+/bootstrap/install[.](ps1|sh)[[:alnum:]_./~?#%&=+:-]*' \
     "$repo_root/$bootstrap_doc" | sort -u || true)"
   [[ "$raw_installers" == "$(printf '%s\n' "$bootstrap_raw_base.ps1" "$bootstrap_raw_base.sh")" ]] \
     || fail_test "$bootstrap_doc raw installer URLs differ from the Unix installer checkout defaults"
