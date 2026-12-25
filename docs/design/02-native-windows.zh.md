@@ -18,31 +18,31 @@ WSL 不属于本设计。WSL 是 Linux 环境，继续走现有的 Linux 路径�
 
 ## 2. 决策与归属
 
-除另有日期说明外，以下决策由用户于 2026-11-20 做出：
+除另有日期说明外，以下决策由维护者于 2026-11-20 做出：
 
 | 决策 | 说明 |
 | --- | --- |
 | 支持原生 Windows | 工作环境依赖原生 Windows，仅靠 WSL 不能满足需求。 |
 | 使用当前仓库 | 不另开仓库。 |
-| 共享运行时和生态工具 | 用户于 2026-11-21 确认，Windows 使用共享的 mise 语言版本和生态工具清单。按工具在 Windows 上的实用性选定系统包。 |
-| 默认安装 Oh My Posh | 用户于 2026-11-21 选用 Oh My Posh，作为 PowerShell 中对应 oh-my-zsh 的提示符工具。 |
-| 批准 Windows 系统包清单 | 用户于 2026-11-21 批准 Claude 最初提出的五个系统包。后续 PR 将其扩充为第 10 节所列的当前[系统包清单](../../bootstrap/manifests/system/winget-packages.json)。 |
+| 共享运行时和生态工具 | 维护者于 2026-11-21 确认，Windows 使用共享的 mise 语言版本和生态工具清单。按工具在 Windows 上的实用性选定系统包。 |
+| 默认安装 Oh My Posh | 维护者于 2026-11-21 选用 Oh My Posh，作为 PowerShell 中对应 oh-my-zsh 的提示符工具。 |
+| 批准 Windows 系统包清单 | 维护者于 2026-11-21 批准最初设计方案中的五个系统包。后续 PR 将其扩充为第 10 节所列的当前[系统包清单](../../bootstrap/manifests/system/winget-packages.json)。 |
 | Windows 定位为通用开发环境基线 | Windows 内容保持公开、通用。雇主特定的内容不进入本仓库。 |
-| Windows 工具盘点延后 | 用户当时尚未收集完整的 Windows 日常工具。以已批准的 Windows 系统包清单为起点。 |
-| 使用当前用户、所有宿主的 PowerShell profile | 由 Claude 提出，用户批准。 |
-| 请 Gemini 4 Argon 和 Kimi K3.1 Pro 做设计评审 | 用户要求 Claude 把这两份评审与 Codex 的事实核查一起权衡。 |
-| 把受管目录持久化写入用户 `Path` | 用户于 2026-11-21 做出这一决定，让 PowerShell 之外启动的应用也能找到受管工具。Claude 在第 7 节设计了具体机制。 |
-| 以 Windows 默认账户为目标，不以标准用户账户为目标 | 用户于 2026-11-24 做出这一决定。用户和大多数同事使用 Windows 在以 Microsoft 账户首次登录时创建的账户。该账户属于 Administrators 组，以非提升权限运行。hook 仍在用户范围内安装，不请求提升权限。标准用户账户不在目标范围内，未经验证。 |
+| Windows 工具盘点延后 | 维护者当时尚未收集完整的 Windows 日常工具。以已批准的 Windows 系统包清单为起点。 |
+| 使用当前用户、所有宿主的 PowerShell profile | 设计作者提出此路径，维护者批准。 |
+| 请求两份设计评审 | 维护者要求设计作者将两份评审与事实核查一并权衡。 |
+| 把受管目录持久化写入用户 `Path` | 维护者于 2026-11-21 做出这一决定，让 PowerShell 之外启动的应用也能找到受管工具。设计作者设计了第 7 节中的具体机制。 |
+| 以 Windows 默认账户为目标，不以标准用户账户为目标 | 维护者于 2026-11-24 做出这一决定。维护者和大多数同事使用 Windows 在以 Microsoft 账户首次登录时创建的账户。该账户属于 Administrators 组，以非提升权限运行。hook 仍在用户范围内安装，不请求提升权限。标准用户账户不在目标范围内，未经验证。 |
 
-本文其余决策均由 Claude 在上述范围内提出。第 16 节列出 Claude 采纳了哪些评审意见。用户于 2026-11-21 批准阶段 3，并将首次 Windows 实机 apply 安排在所有计划阶段完成后。Claude 在授权范围内确定了阶段 3 的安装范围、安装与检查行为、设备策略处理、桌面安装与验证，以及卸载边界。
+设计作者在上述范围内提出了其余决策。第 16 节标明设计作者采纳了哪些评审意见。维护者于 2026-11-21 批准阶段 3，并将首次 Windows 实机 apply 安排在所有计划阶段完成后。设计作者在该授权范围内确定了阶段 3 的安装范围、安装与检查行为、设备策略处理、桌面安装与验证，以及卸载边界。
 
-PR #66 合并后，用户于 2026-11-22 批准阶段 4。共享清单和持久化用户 `Path`
-落实上表中的用户决策。Claude 在阶段 4 授权范围内确定了 WinGet 命令、运行时
+PR #66 合并后，维护者于 2026-11-22 批准阶段 4。共享清单和持久化用户 `Path`
+落实上表中的维护者决策。设计作者在阶段 4 授权范围内确定了 WinGet 命令、运行时
 hook 和哈希输入、共享工具的适用规则、生态安装器行为、用户 `Path` 归属、卸载、
-检查器、路径长度诊断和托管 CI 测试（实施 brief 的第 1–9 项）。
+检查器、路径长度诊断和托管 CI 测试（阶段 4 实施计划的第 1–9 项）。
 
-PR #67 合并后，用户于 2026-11-22 批准阶段 5。Claude 在授权范围内确定了阶段 5
-实施简报中的第 1–6 项决策，涵盖卸载范围、字体归属、hook 55、profile 加载、
+PR #67 合并后，维护者于 2026-11-22 批准阶段 5。设计作者在授权范围内确定了阶段 5
+实施计划中的第 1–6 项决策，涵盖卸载范围、字体归属、hook 55、profile 加载、
 检查器与卸载器的集成，以及 Windows CI 检查。
 
 ## 3. 目标与非目标
@@ -103,7 +103,7 @@ AppData/Local/Microsoft/Windows Terminal/Fragments/oh-my-devenv/  # 新增；仅
 
 hook 和部署文件都通过 `.chezmoiignore` 做门控：
 
-- ignore 规则写成相对于 home 目录的目标路径，而不是 source 路径。脚本的目标名会去掉 `run_` 属性和 `.tmpl` 后缀，所以 `.chezmoiscripts/*.ps1` 能匹配所有 Windows hook。Claude 用 chezmoi v2.73.2 在一个临时 fixture 上确认了这条规则。
+- ignore 规则写成相对于 home 目录的目标路径，而不是 source 路径。脚本的目标名会去掉 `run_` 属性和 `.tmpl` 后缀，所以 `.chezmoiscripts/*.ps1` 能匹配所有 Windows hook。验证使用 chezmoi v2.73.2 在一个临时 fixture 上确认了这条规则。
 - 在 Windows 上，忽略 `.chezmoiscripts/*.sh` 和 Unix 专属目标：Zsh 和 Bash 文件、`.local/share/oh-my-devenv/xdg.sh`、Fontconfig 和 Ghostty。
 - 在 Windows 之外，忽略 `.chezmoiscripts/*.ps1` 和 Windows 专属目标：PowerShell profile、Oh My Posh 主题和 Windows Terminal fragment。
 - 不为这个门控修改现有的 Unix hook 模板。`.chezmoiignore` 把门控集中在一处，而不是分散在十个模板里。chezmoi 对渲染后的脚本计算哈希，所以外包条件只有在改变渲染结果时才会让 Unix hook 重跑；但每个被修改的模板都是门控可能产生偏差的地方。
@@ -134,7 +134,7 @@ hook 30 使用 winget，让 mise 与其他系统工具来自同一个包管理�
 hook 20 的设备策略规则停止 apply。
 [WinGet 包清单](https://github.com/microsoft/winget-pkgs/blob/master/manifests/j/jdx/mise/2026.11.12/jdx.mise.installer.yaml)
 
-> 2026-12-02，Claude 在用户批准的补全修复范围内更新了 hook 55 的设计。
+> 2026-12-02，设计作者在维护者批准的补全修复范围内更新了 hook 55 的设计。
 > 每次 apply 时，hook 55 按当前来源检查所选补全目标。只在目标文件缺失或字节不同时写入。
 > 此规则取代本文此前的指纹规则。Windows 上成功执行 apply 时，hook 55 会将 `PATH` 上
 > 所选命令的旧指纹头替换为单独的归属标记。它会清理过时的受管 PowerShell 补全。
@@ -186,7 +186,7 @@ hook 20 的设备策略规则停止 apply。
 
 ### 持久化用户 Path
 
-用户决定把受管目录加入持久化的用户 `Path`（第 2 节）。从 Windows shell 启动的应用（例如从开始菜单启动的 IDE）不会加载 PowerShell profile。持久化条目让这些应用也能找到受管工具。
+维护者决定把受管目录加入持久化的用户 `Path`（第 2 节）。从 Windows shell 启动的应用（例如从开始菜单启动的 IDE）不会加载 PowerShell profile。持久化条目让这些应用也能找到受管工具。
 
 - hook 15 在每次 apply 时，把 mise shims 目录和 `~/.local/bin` 加入 `HKCU\Environment` 中的用户 `Path`。启用 Go 栈时，它也加入 `$GOBIN`。关闭 Go 栈后，已有的 `$GOBIN` 条目保留。只有 hook 15 添加并记录的条目才会在卸载时移除。
 - 只添加缺失的条目。绝不重复添加同一条目。保留其他所有条目及其顺序。
@@ -234,7 +234,7 @@ hook 10 在文件内容上沿用 Unix 的约定：首次 apply 覆盖目标之�
 ### 辅助脚本中的 Windows 细节
 
 - uv 工具环境的解释器位于 `Scripts\python.exe`，而不是 `bin/python`。
-- mise 管理的 Go 以 `GOARCH=arm64` 为目标时，Go 安装器只在安装 Delve 时给 `go install` 传入 `-tags=exp.winarm64`。Delve v1.27.2 只有加上这个实验性标签才能为 Windows ARM64 构建。构建此版本的 ARM64 Delve 时，显式标签会替换通过 `GOFLAGS` 设置的构建标签。其他工具保留原有的构建参数。首次实机 apply 在一台 ARM64 设备上于 hook 50 构建 Delve 时失败并停止，用户于 2026-11-22 选择了这个方案。托管 x64 smoke 测试覆盖参数构造。随后首次实机 apply 在原生 ARM64 上用该标签构建并安装了 Delve。托管 ARM64 apply job 也会构建它（第 13 节）。[Delve Windows 架构检查](https://github.com/go-delve/delve/blob/v1.27.2/pkg/proc/native/support_sentinel_windows.go)
+- mise 管理的 Go 以 `GOARCH=arm64` 为目标时，Go 安装器只在安装 Delve 时给 `go install` 传入 `-tags=exp.winarm64`。Delve v1.27.2 只有加上这个实验性标签才能为 Windows ARM64 构建。构建此版本的 ARM64 Delve 时，显式标签会替换通过 `GOFLAGS` 设置的构建标签。其他工具保留原有的构建参数。首次实机 apply 在一台 ARM64 设备上于 hook 50 构建 Delve 时失败并停止，维护者于 2026-11-22 选择了这个方案。托管 x64 smoke 测试覆盖参数构造。随后首次实机 apply 在原生 ARM64 上用该标签构建并安装了 Delve。托管 ARM64 apply job 也会构建它（第 13 节）。[Delve Windows 架构检查](https://github.com/go-delve/delve/blob/v1.27.2/pkg/proc/native/support_sentinel_windows.go)
 - 可执行文件带 `.exe` 后缀。比较解析到的命令与安装器所属二进制的遮蔽检查要包含这个后缀。
 - 检查器用 `go version -m` 读取 Go 命令导入路径和模块版本，用 `uv tool list` 读取 uv 包版本。检查 uv 工具的解释器是否与记录版本及 mise 选定的 Python 一致。
 - Unix 辅助脚本在 `/` 下运行全局 mise 命令，使调用方工作目录的项目配置不生效。PowerShell 辅助脚本出于同样的原因，在系统盘根目录（`$env:SystemDrive\`）下运行这些命令。mise 从当前目录向上查找项目配置，直到盘符根目录，所以用户 profile 下的临时目录不能隔离这些命令：父目录中的配置文件仍会生效。根目录本身的配置文件在 Unix 和 Windows 上都仍会生效。用户全局配置（默认是 `%USERPROFILE%\.config\mise\config.toml`）与这一查找无关，始终生效。Unix 上的默认系统配置目录 `/etc/mise` 是绝对路径；Windows 上它解析到当前目录所在的盘，所以在系统盘根目录下运行时，使用的是该盘上的 `\etc\mise`。
@@ -275,7 +275,7 @@ mise 缓存依赖启动时的 `PATH`、全局 TOML 配置文件的内容，以�
 
 profile 路径取决于 Documents 已知文件夹。OneDrive 文件夹重定向可能把该文件夹移走，用户修改 Documents 的位置也会。`Documents/PowerShell/...` 这样的 source 树名称只映射到一个固定的目标路径，不会跟随重定向。重定向文件夹中的云文件占位符按普通文件处理。
 
-chezmoi 可以通过 `.chezmoiexternal` 用配置数据计算目标路径。Claude 选择了 stub，因为 profile 路径由 PowerShell 自己解析，stub 不需要额外的配置数据。
+chezmoi 可以通过 `.chezmoiexternal` 用配置数据计算目标路径。设计作者选择了 stub，因为 profile 路径由 PowerShell 自己解析，stub 不需要额外的配置数据。
 
 - chezmoi 把 profile 主体部署到 `~/.config/oh-my-devenv/powershell/profile.ps1`。
 - hook 15 在 chezmoi 更新目标之后运行，每次 apply 都运行。它解析 `$PROFILE.CurrentUserAllHosts`，文件缺失时创建它，保留已有内容，受管行不存在时加入它。profile 不在 hook 10 的受管路径备份范围内。hook 15 向已有 profile 加入这一行之前，先把 profile 复制到备份根目录下的一个新目录，并像 hook 10 一样回读副本。复制或回读出错时，hook 在编辑 profile 之前停止。随后 hook 15 向文件追加内容，保留已有字节。文件末尾没有换行时，先加一个换行。带 UTF-16 BOM 的文件以 UTF-16 写入这一行。带 UTF-8 BOM 或没有 BOM 的文件以 UTF-8 写入。没有 BOM 的文件不是有效 UTF-8 时，hook 停止。没有 BOM 的文件可能同时符合多种编码，所以 hook 把这类文件当作 UTF-8 处理，并依靠编辑前的副本进行恢复。追加出错时，hook 报告 profile 和备份路径。hook 15 在 chezmoi 写入目标之后运行，所以它的失败不会撤销这些写入。fixture 测试覆盖每种支持的编码、末尾没有换行的文件、复制失败、追加失败，以及对保留内容的逐字节比较。这一行永远不会重复添加。每次 apply 都运行，就能修复被删除的行，也能跟随移动后的 Documents 文件夹。
@@ -285,15 +285,15 @@ chezmoi 可以通过 `.chezmoiexternal` 用配置数据计算目标路径。Clau
 
 主体在适用于 Windows 的范围内对齐 Unix env 模板：
 
-- 已加载 PSReadLine 时，在激活 mise 之前把编辑模式设为 Emacs，并把 Tab 绑定到 `MenuComplete`。它还将 `UpArrow` 和 `DownArrow` 分别绑定到 `HistorySearchBackward` 和 `HistorySearchForward`，按前缀搜索历史记录，与 Unix Oh My Zsh 一致。交互式宿主在运行 profile 前加载 PSReadLine；脚本宿主跳过这一步。PSReadLine 在 Windows 上默认使用 Windows 编辑模式。Unix 基线使用 Oh My Zsh，它选用 Emacs 键位和菜单式补全。用户于 2026-11-23 选择了 Emacs 模式和菜单式补全。本地 overlay 可以覆盖这些设置。[PSReadLine 选项](https://learn.microsoft.com/powershell/module/psreadline/set-psreadlineoption)、[PSReadLine 按键处理](https://learn.microsoft.com/powershell/module/psreadline/set-psreadlinekeyhandler)、[Oh My Zsh 键位](https://github.com/ohmyzsh/ohmyzsh/blob/master/lib/key-bindings.zsh)、[Oh My Zsh 补全](https://github.com/ohmyzsh/ohmyzsh/blob/master/lib/completion.zsh)
-- profile 在设为 Emacs 模式后绑定 Ctrl+E。光标在输入末尾之前时，Ctrl+E 调用 `EndOfLine`。光标在输入末尾时，Ctrl+E 调用 `AcceptSuggestion`，与 Unix 上 `zsh-autosuggestions` 的行内建议接受行为一致。本地 overlay 可以覆盖此绑定。用户于 2026-12-23 批准了此绑定。
+- 已加载 PSReadLine 时，在激活 mise 之前把编辑模式设为 Emacs，并把 Tab 绑定到 `MenuComplete`。它还将 `UpArrow` 和 `DownArrow` 分别绑定到 `HistorySearchBackward` 和 `HistorySearchForward`，按前缀搜索历史记录，与 Unix Oh My Zsh 一致。交互式宿主在运行 profile 前加载 PSReadLine；脚本宿主跳过这一步。PSReadLine 在 Windows 上默认使用 Windows 编辑模式。Unix 基线使用 Oh My Zsh，它选用 Emacs 键位和菜单式补全。维护者于 2026-11-23 选择了 Emacs 模式和菜单式补全。本地 overlay 可以覆盖这些设置。[PSReadLine 选项](https://learn.microsoft.com/powershell/module/psreadline/set-psreadlineoption)、[PSReadLine 按键处理](https://learn.microsoft.com/powershell/module/psreadline/set-psreadlinekeyhandler)、[Oh My Zsh 键位](https://github.com/ohmyzsh/ohmyzsh/blob/master/lib/key-bindings.zsh)、[Oh My Zsh 补全](https://github.com/ohmyzsh/ohmyzsh/blob/master/lib/completion.zsh)
+- profile 在设为 Emacs 模式后绑定 Ctrl+E。光标在输入末尾之前时，Ctrl+E 调用 `EndOfLine`。光标在输入末尾时，Ctrl+E 调用 `AcceptSuggestion`，与 Unix 上 `zsh-autosuggestions` 的行内建议接受行为一致。本地 overlay 可以覆盖此绑定。维护者于 2026-12-23 批准了此绑定。
 - 原设计在变量未设置时，将 `GOPATH` 设为 `~/go`，并将 `GOBIN` 设为第一个工作区下的 `bin` 目录。第 7 节中 2026-12-04 的决定取代了这两项 profile 导出。
 - 把 mise shims 目录和 `~/.local/bin` 放到 `PATH` 最前面。启用 Go 栈时，也加入根据继承的 `GOBIN`、第一个 `GOPATH` 条目或主目录下的 Go 默认工作区推导出的 Go 目录。
 - 把 `BAT_THEME` 设为与 Unix env 模板相同的值。
 - 在交互式会话和提示符探测中，profile 将 `[Environment]::CurrentDirectory` 设为当前 FileSystem 目录。profile 注册 `LocationChangedAction` 处理程序，在 `Set-Location` 切换目录时同步进程工作目录。切换到 `Env:` 等其他提供程序时，进程保留原工作目录。重新加载 profile 时，只替换它自己的处理程序。
 - `mise` 位于 `PATH` 上时，profile 复用符合条件的激活脚本缓存，或调用 `mise activate pwsh` 生成脚本。profile 执行激活脚本，其中的 `_mise_hook` 同步运行。
 - 激活 mise 后，查找 `PATH` 上第一个 `oh-my-posh` 应用程序。找到时，使用受管文件 `~/.config/oh-my-devenv/powershell/robbyrussell.omp.json` 初始化。这个本地主题沿用 Unix 的 `robbyrussell` 提示符。主题和 MIT 许可证声明来自 [Oh My Posh v33.0.0](https://github.com/JanDeDobbeleer/oh-my-posh/tree/v33.0.0)。
-- 主题关闭自动升级和升级通知。在设备上运行 `oh-my-posh enable upgrade` 或 `oh-my-posh enable notice` 会覆盖主题中的这两项设置。主题不启用 `async`。在 async 模式下，Oh My Posh 在首次显示提示符时才加载模块，且这一次不返回提示符文本，因此 PowerShell 会先显示一次默认提示符。profile 使用 `init pwsh`。Oh My Posh 在 profile 启动期间加载渲染模块并注册提示符函数，因此第一个提示符就使用主题。主题从磁盘加载，路径和 Git 段读取本地状态。首次实机 apply 显示了默认的第一个提示符，用户于 2026-11-23 选择同步加载。[功能选择](https://github.com/JanDeDobbeleer/oh-my-posh/blob/v33.0.0/src/config/config.go#L144-L191)、[升级设置](https://github.com/JanDeDobbeleer/oh-my-posh/blob/v33.0.0/src/config/config.go#L246-L272)、[enable 命令](https://github.com/JanDeDobbeleer/oh-my-posh/blob/v33.0.0/src/cli/enable.go#L17-L54)、[PowerShell 初始化脚本生成器](https://github.com/JanDeDobbeleer/oh-my-posh/blob/v33.0.0/src/shell/init.go#L46-L63)、[加载命令](https://github.com/JanDeDobbeleer/oh-my-posh/blob/v33.0.0/src/shell/init.go#L229-L291)。
+- 主题关闭自动升级和升级通知。在设备上运行 `oh-my-posh enable upgrade` 或 `oh-my-posh enable notice` 会覆盖主题中的这两项设置。主题不启用 `async`。在 async 模式下，Oh My Posh 在首次显示提示符时才加载模块，且这一次不返回提示符文本，因此 PowerShell 会先显示一次默认提示符。profile 使用 `init pwsh`。Oh My Posh 在 profile 启动期间加载渲染模块并注册提示符函数，因此第一个提示符就使用主题。主题从磁盘加载，路径和 Git 段读取本地状态。首次实机 apply 显示了默认的第一个提示符，维护者于 2026-11-23 选择同步加载。[功能选择](https://github.com/JanDeDobbeleer/oh-my-posh/blob/v33.0.0/src/config/config.go#L144-L191)、[升级设置](https://github.com/JanDeDobbeleer/oh-my-posh/blob/v33.0.0/src/config/config.go#L246-L272)、[enable 命令](https://github.com/JanDeDobbeleer/oh-my-posh/blob/v33.0.0/src/cli/enable.go#L17-L54)、[PowerShell 初始化脚本生成器](https://github.com/JanDeDobbeleer/oh-my-posh/blob/v33.0.0/src/shell/init.go#L46-L63)、[加载命令](https://github.com/JanDeDobbeleer/oh-my-posh/blob/v33.0.0/src/shell/init.go#L229-L291)。
 - 控制台输入或输出被重定向时，脚本宿主跳过 Oh My Posh 初始化，仍加载 profile 的其他部分和本地 overlay。检查器在新 PowerShell 进程中显式启用 Oh My Posh 初始化，以验证同一条初始化路径。
 - 初始化脚本导出解析后的 `POSH_CONFIG` 和 `POSH_SESSION_ID`。生成的脚本注册提示符函数后，profile 在运行 overlay 前记录该配置路径。检查器在新 PowerShell 进程中清除继承值，并要求记录的路径与已部署主题一致。[会话变量](https://github.com/JanDeDobbeleer/oh-my-posh/blob/v33.0.0/src/shell/init.go#L315-L326)、[注册提示符](https://github.com/JanDeDobbeleer/oh-my-posh/blob/v33.0.0/src/shell/scripts/omp.ps1#L981-L996)。
 - Oh My Posh 激活时需要非空的 `POSH_SESSION_ID`、非空的 `POSH_CONFIG` 和新的 `prompt` 函数。profile 在调用 `Invoke-Expression` 前清除这两个变量，要求每次激活都设置它们。启动失败时，profile 保留原有状态。激活失败时，profile 恢复原有的 `prompt`、`POSH_SESSION_ID` 和 `POSH_CONFIG`。如果只缺少 `POSH_CONFIG`，警告会提示用户运行 `omd check`。profile 保持 `OH_MY_DEVENV_POSH_CONFIG` 未设置，并继续加载。
@@ -371,7 +371,7 @@ WinGet 将清单要求的用户范围应用到 Oh My Posh MSIX。
 | `ca-certificates`、`bash-completion`、`zsh` | 这些 Unix 包不适用于 Windows 基线。 |
 | `direnv` | 它用 Bash 执行 `.envrc`。[上游实现](https://github.com/direnv/direnv#how-it-works) |
 | 原生构建工具链 | 按项目需要安装。见[原生构建前置条件](../05-windows-dev-setup.md#native-build-prerequisites)。 |
-| 终端复用器、`gnupg`、`pinentry` | 在 2026-12-21 跨平台一致性评审中，Claude 在用户批准的一致性工作范围内建议将这些工具列为 1.0 之后的增量次版本候选项；它们不阻塞 1.0。 |
+| 终端复用器、`gnupg`、`pinentry` | 在 2026-12-21 跨平台一致性评审中，设计作者在维护者批准的一致性工作范围内建议将这些工具列为 1.0 之后的次版本候选项。1.0 可独立发布。 |
 
 ## 11. 桌面基线
 
@@ -426,7 +426,7 @@ Windows 引导通过 `bootstrap_env` overlay 读取工具和 Maple Mono 下载�
 
 | 阶段 | 范围 | 退出条件 |
 | --- | --- | --- |
-| 1 | Windows 工具盘点（用户） | 最初的系统包方案已获批准。在 2026-12-21 跨平台一致性评审中，Claude 在用户批准的一致性工作范围内建议将其他可选工具列为 1.0 之后的增量次版本候选项；它们不阻塞 1.0。 |
+| 1 | Windows 工具盘点（维护者） | 最初的系统包方案已获批准。在 2026-12-21 跨平台一致性评审中，设计作者在维护者批准的一致性工作范围内建议将其他可选工具列为 1.0 之后的次版本候选项。1.0 可独立发布。 |
 | 2 | 仅配置：平台分派，`.gitattributes`，hook 00、10、15、60，PowerShell profile 及其 overlay，共享的 Git、SSH、mise 目标，最小卸载（移除受管 profile 行和受管目标），Windows smoke 与 apply job，仓库规则 | 在 Windows 上 apply 能部署配置，`check.ps1` 对已交付的层通过；Unix 输出不变。 |
 | 3 | 系统包与桌面基线 | hook 20 和 22 安装各自的 manifest，`check.ps1` 检查它们。 |
 | 4 | mise、运行时与生态工具，以及持久化用户 `Path` 条目 | hook 30、40、50 安装共享清单。hook 15 添加用户 `Path` 条目，卸载移除它们。`check.ps1` 检查它们。 |
@@ -438,7 +438,7 @@ Windows 引导通过 `bootstrap_env` overlay 读取工具和 Maple Mono 下载�
 
 | 方案 | 结论 | 理由 |
 | --- | --- | --- |
-| 单独的仓库 | 否决（用户决策） | 共享数据会存在两份并逐渐偏离。 |
+| 单独的仓库 | 由维护者否决 | 共享数据会存在两份并逐渐偏离。 |
 | 通过 Git Bash 或 MSYS2 复用 Bash 脚本 | 否决 | 路径、权限和包管理都不同，结果脆弱，而且仍需要一个 Windows 包管理层。 |
 | 在每个模板内用 OS 条件门控 hook | 否决 | 它要修改每个 Unix hook 模板。`.chezmoiignore` 在一处完成 hook 门控。 |
 | Scoop 代替 winget | 基线不采用 | 包层使用内置 winget 源，设备策略阻止时停止。 |
@@ -451,10 +451,10 @@ Windows 引导通过 `bootstrap_env` overlay 读取工具和 Maple Mono 下载�
 
 | 轮次 | 评审者 | 结果 |
 | --- | --- | --- |
-| 事实核查 1–4 | Codex `gpt-6.1-sol` | 所有发现均已采纳：执行策略提前到阶段 2、已有 profile 的处理、chezmoi 目标路径说法的范围、tmux 的理由、ignore 规则使用目标路径、profile 加载是有条件的、hook 门控的渲染哈希理由、profile 检查使用干净的子进程环境、LocalAppData 位置检查。 |
-| 设计评审 | Gemini 4 Argon | 采纳：基于 ignore 的 hook 门控、hook 中重建 `PATH`、profile 修复需求（Claude 采用了 Kimi 提出的每次 apply 触发方式）、`--no-upgrade`、阶段 2 加入 `.gitattributes`、按阶段的 `check.ps1`、profile 中的 Go 和 mise 路径、overlay 提前到阶段 2、Windows 辅助脚本细节、Git 和 SSH 模板的多平台渲染、提示文字、Pester 测试用例、统一的 `needs-checks` 条件。未采纳：由 hook 复制 fragment；把 CLI 移到 mise（保持延后）。留给用户决定：为 PowerShell 之外的应用持久化 `Path`。用户于 2026-11-21 决定持久化（第 7 节）。 |
-| 设计评审 | Kimi K3.1 Pro | 采纳：收窄隔离目标、`winget` 检查移到 hook 20、受保护的 mise 激活、每次 apply 运行的 profile hook、`GOBIN` 加入 `PATH`、仅供测试的 profile 路径、阶段 2 加入真实的 Windows apply job 和最小卸载、Windows Terminal 存在性检查。 |
-| 设备探测 | 用户 | 用户于 2026-11-21 在一台 Windows 机器上运行了只读探测。Claude 只把结果用于通用结论：`.gitattributes` 的 `core.autocrlf` 理由、需要在 PowerShell 7 下检查执行策略、长路径待决项。探测结果不进入仓库。 |
+| 事实核查 1–4 | 事实核查方 | 所有发现均已采纳：执行策略提前到阶段 2、已有 profile 的处理、chezmoi 目标路径说法的范围、tmux 的理由、ignore 规则使用目标路径、profile 加载是有条件的、hook 门控的渲染哈希理由、profile 检查使用干净的子进程环境、LocalAppData 位置检查。 |
+| 设计评审 | 第一位设计评审者 | 采纳：基于 ignore 的 hook 门控、hook 中重建 `PATH`、profile 修复需求（设计作者采纳了第二份评审提出的每次 apply 触发方式）、`--no-upgrade`、阶段 2 加入 `.gitattributes`、按阶段的 `check.ps1`、profile 中的 Go 和 mise 路径、overlay 提前到阶段 2、Windows 辅助脚本细节、Git 和 SSH 模板的多平台渲染、提示文字、Pester 测试用例、统一的 `needs-checks` 条件。未采纳：由 hook 复制 fragment；把 CLI 移到 mise（保持延后）。设计作者将 PowerShell 之外的应用是否使用持久化 `Path` 留给维护者决定。维护者于 2026-11-21 批准（第 7 节）。 |
+| 设计评审 | 第二位设计评审者 | 采纳：收窄隔离目标、`winget` 检查移到 hook 20、受保护的 mise 激活、每次 apply 运行的 profile hook、`GOBIN` 加入 `PATH`、仅供测试的 profile 路径、阶段 2 加入真实的 Windows apply job 和最小卸载、Windows Terminal 存在性检查。 |
+| 设备探测 | 维护者 | 维护者于 2026-11-21 在一台 Windows 机器上运行了只读探测。设计作者只把结果用于通用结论：`.gitattributes` 的 `core.autocrlf` 理由、需要在 PowerShell 7 下检查执行策略、长路径待决项。探测结果不进入仓库。 |
 
 评审文件不属于本仓库。
 
@@ -506,7 +506,7 @@ Administrators 组，以非提升权限运行，因此全新的标准用户客�
 - 完成这些修改后，hook 60 输出 `All checks passed.`
 - `oh-my-posh` 解析为 `%LOCALAPPDATA%\Microsoft\WindowsApps` 下的应用执行别名，profile 通过它加载了受管主题。
 - 启用 `async` 时，每个新终端都先显示 PowerShell 默认提示符。主题现在同步加载。[PR #70](https://github.com/kangmingxuan/oh-my-devenv/pull/70)
-- 合并 PR #70 后，启动耗时取三次运行的平均值。不加载 profile 的 `pwsh` 用时 251 ms。加载 profile 且输出被重定向时，会跳过提示符和补全，用时 620 ms。通过 `OH_MY_DEVENV_PROBE_PROMPT=1` 强制加载提示符和补全时，用时 1,403 ms。用户认为可以接受。
+- 合并 PR #70 后，启动耗时取三次运行的平均值。不加载 profile 的 `pwsh` 用时 251 ms。加载 profile 且输出被重定向时，会跳过提示符和补全，用时 620 ms。通过 `OH_MY_DEVENV_PROBE_PROMPT=1` 强制加载提示符和补全时，用时 1,403 ms。维护者认为可以接受。
 - 补全部分输入的 `mise` 子命令正常。在末尾空格之后，`mise <Tab>` 列出的是文件名，因为上游生成的补全脚本丢掉了末尾空格。[jdx/usage#1671](https://github.com/jdx/usage/issues/1671)
 - 2026-12-02 后续：mise v2026.12.0 使用 usage v7.4.1 中的 PowerShell 补全生成器，该生成器包含上游修复。[jdx/usage#1672](https://github.com/jdx/usage/pull/1672) 在下文第三次实机 apply 的客户端上，mise 升级到该版本后，在测试终端中 `mise <Tab>` 仍列出文件名。在检查的两个补全路径中，只有 `$env:LOCALAPPDATA\oh-my-devenv\completions\powershell\mise.ps1` 存在，其最后写入时间为 2026-12-01 17:24:03。用户在同一 PowerShell 会话中运行了 `mise completion powershell | Out-String | Invoke-Expression`，随后用相同输入按 Tab 列出了子命令。用户删除该文件并重新运行 `chezmoi apply` 后，报告补全已恢复。当时，如果现有受管补全文件的指纹与当前输入指纹一致，hook 55 会跳过该文件。当时的指纹不包含已安装的 mise 版本。
 
@@ -526,7 +526,7 @@ Administrators 组，以非提升权限运行。`pwsh` 实际生效的执行策�
 用户此前没有在这台电脑上安装过 oh-my-devenv、mise 或语言运行时，因此这次是在全新
 客户端上的首次 apply。OneDrive 重定向了 Documents 文件夹，控制台使用代码页 437。
 
-- 第一次尝试时，Oh My Posh 的 WinGet 安装在机器无人值守期间以 `0x800704c7` 失败。之后手动安装成功，没有出现 UAC 提示。Claude 判断这是偶发失败，没有修改代码。
+- 第一次尝试时，Oh My Posh 的 WinGet 安装在机器无人值守期间以 `0x800704c7` 失败。之后手动安装成功，没有出现 UAC 提示。设计作者判断这是偶发失败，没有修改代码。
 - 在代码页 437 下，stderr 状态行把图标显示成 `?`。stderr 现在向已连接的控制台写入 UTF-16。之后在代码页 437 下手动探测，显示出红色的 `✗` 和一行中文详情。[PR #83](https://github.com/kangmingxuan/oh-my-devenv/pull/83)
 - hook 15 在 profile 路径上以 `Unsupported reparse point` 停止。该 profile 是 OneDrive 云文件占位符（reparse 标签 `0x9000601a`），没有链接目标。不是链接的文件 reparse point 现在按普通文件处理。[PR #84](https://github.com/kangmingxuan/oh-my-devenv/pull/84)
 - 网络策略拦截了公共 Python 包主机，因此 uv 工具安装停止。与首次实机 apply 一样，用户级 uv 索引解决了这个问题。

@@ -2,27 +2,25 @@
 
 Status: implemented in v0.17.0.
 
-The owner approved the six-wave roadmap on 2026-12-12 and locked S1–S3 on
-2026-12-14. Design consultations supplied input, not decisions. This document
-distinguishes the approved contract from implementation choices still to be
-resolved.
+The maintainer approved the six-wave roadmap on 2026-12-12 and finalized
+S1–S3 on 2026-12-14. This record describes the shipped contracts and the
+alternatives considered in design and implementation review.
 
 ## Goal and current state
 
 Give agents a versioned diagnostic report, a source-only workflow, and CI
 proof of recovery. A report is evidence, not permission to change a machine.
 
-At base `ad78ec3`, the [Unix checker](../../bootstrap/scripts/check.sh) and
-[Windows checker](../../bootstrap/windows/check.ps1) provide human-oriented
-checks. The [Unix](../../bootstrap/scripts/omd.sh) and
-[Windows](../../bootstrap/windows/omd.ps1) dispatchers reject operands to
-`omd check`. The Unix and Windows [Hook 60 templates](../../.chezmoiscripts)
-invoke their checker with effective configuration and then print next steps.
-[Unix CI](../../bootstrap/scripts/ci-apply.sh) checks human text for hook
-success and performs an uninstall and reapply. The
-[Windows CI configuration](../../bootstrap/windows/tests/ci-configuration.ps1)
-also asserts human output and exercises restore. The actual jobs are defined in
-[CI](../../.github/workflows/ci.yml).
+The [Unix checker](../../bootstrap/scripts/check.sh) and
+[Windows checker](../../bootstrap/windows/check.ps1) provide text and JSON
+output. The [Unix](../../bootstrap/scripts/omd.sh) and
+[Windows](../../bootstrap/windows/omd.ps1) dispatchers expose
+`omd check --format json` and `omd doctor`. [Hook 60](../../.chezmoiscripts)
+still runs the checker in text mode with effective configuration and then
+prints next steps. See S3 for the CI checks and recovery sequence.
+
+At design base `ad78ec3`, `omd check` rejected operands, and CI relied on
+human-readable output when checking hook success.
 
 ## S1: report contract
 
@@ -39,18 +37,18 @@ to the selected platform checker. The approved schema is:
 | `checks` | Array of check records. |
 | `id` | Check identity. `bootstrap/manifests/checks.tsv` owns the ID catalog. |
 | `layer` | The check's diagnostic layer. |
-| `owner` | The owner identifier for the check. The implementation defines its vocabulary. |
+| `owner` | The owner identifier for the check. The catalog declares the supported owners. |
 | `status` | One of `ok`, `warn`, `error`, or `skip`. |
 | `detail` | Human-readable finding and manual steps when needed. |
 | `repair` | One exact, safe, runnable command or `null`. It is not an instruction to execute it. |
 
-The implementation defines the ID rows, layer and owner vocabulary, field
-validation, and how observations map to records. Do not infer health for a
-probe that did not run. Avoid putting secrets or raw configuration values in
+The [catalog](../../bootstrap/manifests/checks.tsv) declares the IDs, layers, and
+owners. The platform checkers map observations to records and validate the
+fields. Do not infer health for a probe that did not run. Avoid putting secrets or raw configuration values in
 reports. A manual instruction belongs in `detail`, not in a string that looks
 like an executable command.
 
-The owner approved the following stream contract for `omd check --format json`
+The maintainer approved the following stream contract for `omd check --format json`
 and direct JSON checker invocations. Each report is one UTF-8 JSON line.
 
 | Outcome | Exit | stdout | stderr |
@@ -78,26 +76,27 @@ for mutation and must not be executed automatically.
 
 ## S3: CI evidence and recovery
 
-S3 does not lock how CI obtains the healthy-state JSON. The Tech Lead left
-this choice to PR 6.1 review. The primary consultation proposed capturing
-structured evidence from the actual Hook 60 invocation. The shadow consultation
-proposed keeping Hook 60 in text mode and running a standalone
-`check --format json`. Whichever method PR 6.1 adopts, CI validates the JSON
-schema, expected IDs, statuses, and process result.
+The delegated design lead left the evidence method to PR 6.1 review. One
+design review proposed capturing JSON from Hook 60 itself. PR 6.1 implemented
+the other proposal: keep Hook 60 in text mode and run a separate
+`omd check --format json`. [Unix CI](../../bootstrap/scripts/ci-apply.sh) and
+[Windows CI](../../bootstrap/windows/tests/ci-configuration.ps1) validate the
+report schema, expected IDs, statuses, and checker exit status.
 
-In the existing `apply-linux` and `apply-windows` jobs, run this recovery drill:
+The `apply-linux` and `apply-windows` [jobs](../../.github/workflows/ci.yml)
+run this recovery drill:
 
 ```text
 healthy JSON → uninstall → expected error ID → restore preview
              → restore --apply → reapply → healthy JSON
 ```
 
-Require the expected failure ID after uninstall. Check that preview does not
-write destinations and that restoration preserves the expected bytes. Reapply
-the baseline before the final healthy check. Add a `GITHUB_STEP_SUMMARY` row
-for each job. Do not execute repair strings. CI must fail if a required phase
-or its evidence is missing. The drill uses disposable CI machines and does not
-prove recovery on a user's machine.
+CI requires the expected failure ID after uninstall. It verifies that preview
+leaves destinations untouched and restore reproduces the expected bytes. It
+reapplies the baseline before the final healthy check and writes a
+`GITHUB_STEP_SUMMARY` row for each job. CI treats repair strings as data and
+fails if required evidence is missing. The drill uses disposable CI machines. It does
+not prove recovery on a user's machine.
 
 ## Ownership, failure, and verification
 
@@ -122,12 +121,14 @@ byte comparisons on both CI platforms. Validate Bash 3.2 behavior and PowerShell
 | PR 6.1 | Implement schema v1, catalog, checker output, `omd check --format json`, and the CI JSON evidence method chosen in review. Update consumers and tests with the contract. |
 | PR 6.2 | Add the source-only skill and `omd doctor`. Complete the Linux and Windows recovery drill and summary rows. |
 
-The owner chose a single exact command or null for `repair`, instead of a list
-of commands or prose. The owner chose a source-only skill printed by `omd doctor`, alongside JSON
-through `omd check`. The consultation considered deploying the skill to HOME
-and using doctor as the JSON entry point. The owner chose recovery drills inside
-the existing `apply-linux` and `apply-windows` jobs. These choices keep diagnosis, review, and mutation distinct.
+The maintainer chose a single exact command or null for `repair`. The
+alternatives were a list of commands and free-form instructions. Design review
+considered deploying the skill to HOME or making `omd doctor` the JSON entry
+point. The maintainer chose a source-only skill printed by `omd doctor`, JSON
+through `omd check`, and recovery drills in the existing apply jobs. These
+choices keep diagnosis, review, and mutation distinct.
 
-Under owner decision R1, release v0.17.0 after Wave 6 with a release PR,
-annotated tag, and stable fast-forward. Ask the owner separately before
-v1.0.0. Earlier roadmap version labels are superseded by R1.
+The maintainer's decision R1 scheduled v0.17.0 after the diagnostics work.
+The release procedure calls for a release PR, annotated tag, and stable
+fast-forward. R1 superseded earlier roadmap version labels. Ask the maintainer
+separately before v1.0.0.

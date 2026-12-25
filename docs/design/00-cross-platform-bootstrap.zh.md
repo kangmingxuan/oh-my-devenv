@@ -43,6 +43,19 @@
 
 **约束：Linux 不使用 Homebrew。**
 
+### 为什么选择 chezmoi + mise
+
+同一份源码配置 Unix 和原生 Windows，无需 WSL。引导过程使用各系统的原生包管理器，
+以及用户可以阅读并在 fork 中修改的 Bash 或 PowerShell 脚本。本项目无需额外引入
+包管理专用语言、配置守护进程或独立的包存储，并直接配置宿主机的终端、字体和选定的图形工具。
+
+| 备选方案 | 对本基线的取舍 |
+| --- | --- |
+| Nix | 固定输入和隔离构建让 Nix 具有更强的逐字节复现能力。Nix 引入自己的表达式语言和存储，也无法为本基线提供原生 Windows 路径。 |
+| Home Manager | 将 Nix 的声明式模型扩展到用户软件包和 dotfiles。它继承了 Nix 的复现优势，也面临本基线的原生 Windows 限制。 |
+| Ansible | 适合配置多台机器，包括 Windows 目标。引入 Ansible 会增加 playbook。Ansible 不支持将原生 Windows 用作控制节点。[控制节点要求](https://docs.ansible.com/projects/ansible/latest/installation_guide/intro_installation.html#control-node-requirements) |
+| Dev Containers | 统一项目的隔离环境。宿主机的终端、字体和图形工具仍需单独配置。 |
+
 ## 3. 职责边界
 
 ### chezmoi 负责
@@ -419,7 +432,7 @@ dotfiles 需要保证：
 
 不要引入复杂兼容层。
 
-## 12. 实现约束（给 AI 编码工具）
+## 12. 实现约束
 
 实现时必须遵守：
 
