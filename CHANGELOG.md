@@ -7,6 +7,20 @@ versioning and release policy lives in
 
 ## [Unreleased]
 
+## [0.21.0] - 2026-12-26
+
+### Added
+
+- `README.md` and `README.zh.md` provide single-line Unix and Windows bootstrap
+  commands that download `bootstrap/install.sh` or `bootstrap/install.ps1` to a
+  unique temporary file, plus a disposable `ubuntu:26.04` Docker trial using
+  `--preset minimal`.
+- `.github/SECURITY.md` documents the bootstrap trust model and upstream
+  install scripts. The [maintenance guide](docs/03-maintenance.md#upgrade-checklist)
+  adds an upgrade checklist, and the [mise reference](docs/02-reference.md#mise)
+  documents enabling GitHub attestation verification persistently in
+  `config.local.toml`.
+
 ### Changed
 
 - The `agents` stack defaults to `false` in interactive first-time init and in
@@ -29,7 +43,8 @@ versioning and release policy lives in
   `https://get.chezmoi.io` URLs.
 - The Unix installer treats the macOS `/usr/bin/git` shim as missing when
   Xcode Command Line Tools are absent. It reports a Git startup failure
-  separately from an invalid branch name.
+  separately from an invalid branch name. Both installers reject branch names
+  such as `HEAD` and names that start with `/` before they invoke Git.
 - The direct Windows JSON checker exits with status 1 and no report when it
   cannot establish the stack and desktop selection. This includes invalid saved
   selection data or an unavailable chezmoi executable. An unknown explicitly
@@ -41,8 +56,11 @@ versioning and release policy lives in
   Hook 15 and `omd check` do. Uninstall stops if the configuration is missing.
   Restore the config used for apply and retry.
 - On Unix, `omd where`, `omd restore`, and uninstall reject a relative
-  `XDG_STATE_HOME` and paths with `..` segments. Use an absolute path without
-  `..` segments.
+  `XDG_STATE_HOME` and paths with `..` segments. This includes uninstall
+  preview and `--confirm --no-backup`. Set `XDG_STATE_HOME` to an absolute path
+  without `..` segments; if the selected chezmoi configuration sets it in
+  `[scriptEnv]`, correct it there, otherwise export the corrected value in your
+  shell.
 - Unix JSON checks name the Oh My Zsh installer to run after moving a
   conflicting directory aside. The direct Unix uninstaller returns usage
   status 2 for an unknown argument.
@@ -52,8 +70,10 @@ versioning and release policy lives in
 The next Unix apply reruns `run_once_` hook 10 once because its body changed.
 If managed files already exist, the hook creates one extra first-run backup
 directory. The hook stops before writing that backup if `XDG_STATE_HOME` is
-relative or contains a `..` segment. Export an absolute path without `..`
-segments and retry.
+relative or contains a `..` segment. Set `XDG_STATE_HOME` to an absolute path
+without `..` segments. If the selected chezmoi configuration sets it in
+`[scriptEnv]`, correct it there. Otherwise, export the corrected value in your
+shell. Retry apply.
 
 No Unix or Windows `run_onchange_` hook gains a new input or reruns because
 of these changes. Windows `run_once_` hook 10 does not rerun.
@@ -1420,7 +1440,8 @@ Before the next apply, migrate manually:
   again when the mise configuration changes, and the environment check reports
   stale uv tool environments.
 
-[Unreleased]: https://github.com/kangmingxuan/oh-my-devenv/compare/v0.20.2...HEAD
+[Unreleased]: https://github.com/kangmingxuan/oh-my-devenv/compare/v0.21.0...HEAD
+[0.21.0]: https://github.com/kangmingxuan/oh-my-devenv/compare/v0.20.2...v0.21.0
 [0.20.2]: https://github.com/kangmingxuan/oh-my-devenv/compare/v0.20.1...v0.20.2
 [0.20.1]: https://github.com/kangmingxuan/oh-my-devenv/compare/v0.20.0...v0.20.1
 [0.20.0]: https://github.com/kangmingxuan/oh-my-devenv/compare/v0.19.0...v0.20.0
