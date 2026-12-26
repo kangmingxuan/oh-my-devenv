@@ -40,7 +40,7 @@ oh-my-devenv 是由一位维护者按个人取舍构建的基线，经 CI 验证
     <td width="50%" valign="top"><strong>一份来源，覆盖受支持的平台</strong><br>macOS（Intel 和 Apple Silicon）、Ubuntu / Debian 与 Arch Linux 共用一套模板化基线。原生 Windows 有自己的 hook。</td>
   </tr>
   <tr>
-    <td valign="top"><strong>锁定版本的运行时</strong><br>通过 <a href="https://mise.jdx.dev/">mise</a> 管理 Python 和 uv，并安装 <code>pre-commit</code>。默认开启的 <a href="docs/01-onboarding.md#nodejs-toolchain-and-python-tools">Node.js 和 Python 工具栈</a>提供 Node.js、<code>ruff</code> 和 <code>basedpyright</code>。<a href="docs/01-onboarding.md#go-toolchain-stack">Go 工具链</a>提供 Go、golangci-lint、<code>gopls</code> 和 <code>dlv</code>。</td>
+    <td valign="top"><strong>锁定版本的运行时</strong><br>通过 <a href="https://mise.jdx.dev/">mise</a> 管理 Python 和 uv，并安装 <code>pre-commit</code>。默认开启的 <a href="docs/01-onboarding.md#go-toolchain-stack">Go</a>、<a href="docs/01-onboarding.md#nodejs-toolchain-and-python-tools">Node.js 和 Python 工具栈</a>提供 Go、golangci-lint、<code>gopls</code>、<code>dlv</code>、Node.js、<code>ruff</code> 和 <code>basedpyright</code>。</td>
     <td valign="top"><strong>顺手的 shell</strong><br>macOS 和 Linux：Zsh 带 oh-my-zsh、自动建议、语法高亮和生成的补全，macOS 和 Linux 也管理 Bash，并提供 zoxide 目录跳转。Linux 还提供 Bash 补全和 fzf Bash 集成。Windows：PowerShell 带 Oh My Posh、fzf 快捷键、zoxide 目录跳转和补全。</td>
   </tr>
   <tr>
@@ -75,7 +75,7 @@ $s = Join-Path $env:TEMP "oh-my-devenv-install-$([guid]::NewGuid()).ps1"; try { 
 
 在 `-File $s` 后加 `-DryRun` 可以预览安装计划。也可加 `-Preset <preset>` 选择 [`presets.tsv`](bootstrap/manifests/presets.tsv) 中的首次安装预设。`-ExecutionPolicy Bypass` 仅对安装程序进程及其子进程生效。需要时，安装脚本会通过 WinGet 安装 PowerShell，并在 `pwsh` 中继续。
 
-请用标准用户账户启动。在机器范围安装 PowerShell 时，系统可能提示 UAC 提权。架构匹配的 Visual C++ 2015+ Redistributable 必须已在机器范围安装。如果缺少该组件，或者设备策略阻止脚本或 WinGet，请联系管理员。
+请在当前用户账户的非提权终端中启动（不要使用“以管理员身份运行”）。在机器范围安装 PowerShell 时，系统可能提示 UAC 提权。架构匹配的 Visual C++ 2015+ Redistributable 必须已在机器范围安装。如果缺少该组件，或者设备策略阻止脚本或 WinGet，请联系管理员。Windows 桌面基线的前提条件见[桌面选项说明](docs/01-onboarding.md#desktop-option)。如果无法通过 `PATH` 找到 Windows Terminal，或者 LocalAppData 已重定向，请在交互式安装时关闭桌面选项，或选择关闭桌面基线的预设。
 
 ### 从已审阅的检出目录运行
 
@@ -83,7 +83,7 @@ $s = Join-Path $env:TEMP "oh-my-devenv-install-$([guid]::NewGuid()).ps1"; try { 
 预览安装。移除 `--dry-run` 后，脚本安装缺少的前置工具、检出预览中的分支并执行
 `chezmoi init --apply`。Windows 使用
 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File bootstrap\install.ps1 -DryRun -Preset '<preset>'`；移除
-`-DryRun` 后执行安装。选项和预设见 [bootstrap 参考](docs/02-reference.md#bootstrap-presets)。
+`-DryRun` 后执行安装。安装脚本默认使用 `chezmoi source-path` 输出的目录，该目录不存在时会克隆所选分支的最新提交。要应用你已审阅的确切提交，请在该目录准备该提交的干净检出、切到所选分支，并确保检出目录的 `origin` 与所选仓库 URL 一致。选项和预设见 [bootstrap 参考](docs/02-reference.md#bootstrap-presets)。
 
 - **已有 dotfiles** → [放心试用](#放心试用)介绍如何在 apply 前检查改动。
 - **无桌面的虚拟机、SSH 会话或无人值守服务器** → [无人值守初始化](#无人值守初始化)。

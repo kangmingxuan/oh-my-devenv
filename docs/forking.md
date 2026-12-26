@@ -33,10 +33,11 @@ updates, testing, release channels, and security fixes for that baseline.
 
 ## What the owner check covers
 
-The [smoke suite](../bootstrap/tests/smoke/contracts.sh) reads the owner
+The [smoke suite](../bootstrap/tests/smoke/docs.sh) reads the owner
 from the Unix installer's default HTTPS GitHub URL. It checks every literal
-`github.com/<owner>/oh-my-devenv` and `github.com:<owner>/oh-my-devenv`
-reference in tracked text files, including hidden files and badge links.
+`github.com/<owner>/oh-my-devenv`, `github.com:<owner>/oh-my-devenv`, and
+`raw.githubusercontent.com/<owner>/oh-my-devenv` reference in tracked text
+files, including hidden files and badge links.
 It compares owners without regard to case and reads working tree content.
 Stage new files before running it.
 
