@@ -44,7 +44,7 @@ comparison with Nix, Home Manager, Ansible, and Dev Containers.
     <td width="50%" valign="top"><strong>One source for supported platforms</strong><br>macOS (Intel and Apple Silicon), Ubuntu / Debian, and Arch Linux share one templated baseline. Native Windows has its own hooks.</td>
   </tr>
   <tr>
-    <td valign="top"><strong>Pinned runtimes</strong><br>Python and uv through <a href="https://mise.jdx.dev/">mise</a>, plus <code>pre-commit</code>. The default <a href="docs/01-onboarding.md#nodejs-toolchain-and-python-tools">Node.js and Python tools stacks</a> add Node.js, <code>ruff</code>, and <code>basedpyright</code>. The <a href="docs/01-onboarding.md#go-toolchain-stack">Go stack</a> adds Go, golangci-lint, <code>gopls</code>, and <code>dlv</code>.</td>
+    <td valign="top"><strong>Pinned runtimes</strong><br>Python and uv through <a href="https://mise.jdx.dev/">mise</a>, plus <code>pre-commit</code>. The default <a href="docs/01-onboarding.md#go-toolchain-stack">Go</a>, <a href="docs/01-onboarding.md#nodejs-toolchain-and-python-tools">Node.js, and Python tools stacks</a> add Go, golangci-lint, <code>gopls</code>, <code>dlv</code>, Node.js, <code>ruff</code>, and <code>basedpyright</code>.</td>
     <td valign="top"><strong>Shells that feel finished</strong><br>On macOS and Linux: Zsh with oh-my-zsh, autosuggestions, syntax highlighting, and generated completions, plus managed Bash and zoxide directory jumps. Linux also gets Bash completions and fzf Bash integration. On Windows: PowerShell with Oh My Posh, fzf shortcuts, zoxide directory jumps, and completions.</td>
   </tr>
   <tr>
@@ -86,10 +86,15 @@ a first-run preset. `-ExecutionPolicy Bypass` applies only to the installer
 process and its child processes. The installer uses WinGet to install
 PowerShell when needed and continues in `pwsh`.
 
-Start from a standard user account. Machine-wide installation of PowerShell
-can prompt for UAC elevation. The architecture-matched Visual C++ 2015+
-Redistributable must already be installed at machine scope. If it is missing,
-or device policy blocks scripts or WinGet, contact your administrator.
+Start from an unelevated terminal under your user account (do not use Run as
+Administrator). Machine-wide installation of PowerShell can prompt for UAC
+elevation. The architecture-matched Visual C++ 2015+ Redistributable must
+already be installed at machine scope. If it is missing, or device policy
+blocks scripts or WinGet, contact your administrator. For the Windows desktop
+baseline, see the [desktop option prerequisites](docs/01-onboarding.md#desktop-option).
+If Windows Terminal is unavailable on `PATH` or LocalAppData is redirected,
+decline the desktop option during interactive setup or choose a preset with
+the desktop baseline disabled.
 
 ### From a reviewed checkout
 
@@ -98,7 +103,11 @@ previews the bootstrap. Remove `--dry-run` to install missing prerequisites,
 check out the branch shown in the preview, and run `chezmoi init --apply`.
 On Windows, use
 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File bootstrap\install.ps1 -DryRun -Preset '<preset>'` and remove
-`-DryRun` to run it. See the [bootstrap reference](docs/02-reference.md#bootstrap-presets)
+`-DryRun` to run it. The installer uses the directory printed by
+`chezmoi source-path` and clones the selected branch tip if absent. To apply
+the exact commit you reviewed, put a clean checkout of that commit on the
+selected branch at that path, with its `origin` matching the selected
+repository URL. See the [bootstrap reference](docs/02-reference.md#bootstrap-presets)
 for options and preset ownership.
 
 - **Existing dotfiles** → [Safe to try](#safe-to-try) shows how to review changes before apply.

@@ -15,7 +15,14 @@ Security fixes land on `main` and ship in the next release tag, which advances
   macOS and the upstream mise installer when mise is missing on Linux.
   The installers clone the source when needed and run `chezmoi init --apply`
   on first install. Apply executes the ordered hooks under `.chezmoiscripts/`.
-  The hooks install pinned runtimes via mise and install tools via uv.
+  The hooks install pinned runtimes via mise and install tools via uv. They
+  also clone Oh My Zsh and its plugins on Unix, verify the pinned Maple Mono
+  font archive by SHA-256 on Linux and Windows desktops, and run `go install`
+  for pinned Go tools when the Go stack is enabled. Only when you explicitly
+  enable `stacks.agents` (off by default in interactive init and in every
+  preset in [`presets.tsv`](../bootstrap/manifests/presets.tsv)) does Hook 51
+  run the official vendor installer scripts in
+  [`agent-clis.txt`](../bootstrap/manifests/ecosystem/agent-clis.txt).
 - **Inspect before applying**. Download the installer to a file and inspect it.
   Use `--dry-run` or `-DryRun` to preview bootstrap actions. To review managed
   file changes, run `chezmoi init --branch stable <url>` and then `chezmoi diff`
