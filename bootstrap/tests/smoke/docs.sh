@@ -149,9 +149,25 @@ for bootstrap_doc in README.md README.zh.md; do
     || fail_test "$bootstrap_doc raw installer URLs differ from the Unix installer checkout defaults"
 done
 demo_dir="$repo_root/docs/assets/demo"
-[[ "$(sed -n 's@^      "\(https://[^"]*\)"$@\1@p' "$demo_dir/Dockerfile")" == "$bootstrap_default_repo"
-  && "$(sed -n 's@^Type "chezmoi init --apply \(https://[^"]*\)"$@\1@p' "$demo_dir/demo.tape.tmpl")" == "$bootstrap_default_repo" ]] \
-  || fail_test 'README demo repository differs from the Unix installer'
+demo_docker_branch="$(sed -n 's@^RUN git -C /opt/oh-my-devenv\.git init -q -b \([^ ]*\) \\$@\1@p' "$demo_dir/Dockerfile")"
+demo_docker_repo="$(sed -n 's@^      "\(https://[^"]*\)"$@\1@p' "$demo_dir/Dockerfile")"
+# shellcheck disable=SC2016 # Match literal Markdown fence backticks in README.md.
+readme_unix_installer="$(awk '
+  /^### macOS and Linux$/ { in_section = 1; next }
+  in_section && /^```bash$/ { in_block = 1; next }
+  in_block && /^```$/ { exit }
+  in_block { print }
+' "$repo_root/README.md")"
+# shellcheck disable=SC2016 # Match literal VHS backtick delimiters in demo.tape.tmpl.
+demo_command="$(sed -n 's/^Type `\(.*\)`$/\1/p' "$demo_dir/demo.tape.tmpl")"
+demo_raw_installer="$(printf '%s\n' "$demo_command" | grep -oE 'https?://raw[.]githubusercontent[.]com/[[:alnum:]_.-]+/[[:alnum:]_.-]+/[^[:space:]]+/bootstrap/install[.]sh[[:alnum:]_./~?#%&=+:-]*' | sort -u || true)"
+if [[ "$demo_docker_branch" != "$bootstrap_default_branch"
+  || "$demo_docker_repo" != "$bootstrap_default_repo"
+  || -z "$readme_unix_installer"
+  || "$demo_command" != "$readme_unix_installer"
+  || "$demo_raw_installer" != "$bootstrap_raw_base.sh" ]]; then
+  fail_test 'README demo repository, branch, or installer command differs from the Unix installer'
+fi
 
 smoke_phase "Checking GitHub checkout owners..."
 # Keep the Git command cache out of later Bash 3.2 PATH fixtures.
