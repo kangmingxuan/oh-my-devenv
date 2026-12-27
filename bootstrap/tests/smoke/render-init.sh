@@ -344,18 +344,23 @@ done
 
 fixture_inventory="$partial_source/bootstrap/manifests/stacks.txt"
 fixture_default_config="$tmp_dir/fixture-defaults.toml"
-printf 'agents\tInstall fixture agents\nordinary\tInstall ordinary stack\n' >"$fixture_inventory"
+printf 'go\tInstall fixture Go\nnode\tInstall fixture Node\npython-tools\tInstall fixture Python tools\nagents\tInstall fixture agents\nordinary\tInstall ordinary stack\n' >"$fixture_inventory"
 partial_chezmoi "$fixture_default_config" --no-tty init --promptDefaults \
   --promptString "$default_init_identity" </dev/null
+assert_toml_section_contains "$fixture_default_config" data.stacks 'go = false'
+assert_toml_section_contains "$fixture_default_config" data.stacks 'node = true'
+assert_toml_section_contains "$fixture_default_config" data.stacks 'python-tools = true'
 assert_toml_section_contains "$fixture_default_config" data.stacks 'agents = false'
 assert_toml_section_contains "$fixture_default_config" data.stacks 'ordinary = true'
 
 rm "$fixture_default_config"
 partial_chezmoi "$fixture_default_config" --no-tty init --promptDefaults \
-  --promptString "$default_init_identity" --promptBool 'Install fixture agents=true' </dev/null
+  --promptString "$default_init_identity" --promptBool 'Install fixture Go=true,Install fixture agents=true' </dev/null
+assert_toml_section_contains "$fixture_default_config" data.stacks 'go = true'
 assert_toml_section_contains "$fixture_default_config" data.stacks 'agents = true'
 partial_chezmoi "$fixture_default_config" --no-tty init --promptDefaults \
-  --promptBool 'Install fixture agents=false' </dev/null
+  --promptBool 'Install fixture Go=false,Install fixture agents=false' </dev/null
+assert_toml_section_contains "$fixture_default_config" data.stacks 'go = true'
 assert_toml_section_contains "$fixture_default_config" data.stacks 'agents = true'
 
 printf 'ordinary\tInstall ordinary stack\ncollision\tInstall desktop baseline\n' >"$fixture_inventory"
@@ -450,4 +455,6 @@ assert_file_not_contains "$rendered_synthetic_tape" 'go version'
 
 printf 'go\tInstall Go stack\nnode\tInstall Node.js stack\n' >"$fixture_inventory"
 partial_chezmoi "$partial_config" execute-template --file "$demo_tape_template" >"$rendered_synthetic_tape"
+[[ "$(grep -A 2 -Fx 'Wait+Screen /Install Go stack/' "$rendered_synthetic_tape" | tail -n 1)" == 'Type "y" Enter' ]] \
+  || fail_test 'demo.tape.tmpl must explicitly enable the Go stack'
 assert_file_contains "$rendered_synthetic_tape" 'Type "python --version && node --version && go version"'

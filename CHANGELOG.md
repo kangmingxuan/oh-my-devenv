@@ -7,6 +7,18 @@ versioning and release policy lives in
 
 ## [Unreleased]
 
+### Changed
+
+- The `go` stack defaults to `false` in interactive first-time init and in
+  every preset in [`presets.tsv`](bootstrap/manifests/presets.tsv). Saved
+  `stacks.go = true` selections carry forward. Commands that check the
+  config template warn until `chezmoi init` regenerates the config. Follow the
+  [rollout guide](docs/03-maintenance.md#release--rollout) to preserve hand-edited
+  `[scriptEnv]` entries. On Unix and Windows, neither the init template nor the
+  preset manifest is an input to `run_once_` or `run_onchange_` hooks. With
+  the same saved choices, this default change triggers no reruns of those hooks.
+  Hooks 00, 55, and 60 still run on every apply, along with hook 15 on Windows.
+
 ### Fixed
 
 - Windows `omd check` and Hook 60 probe profile commands only for managed mise

@@ -118,8 +118,8 @@ you can select an editor in your local environment. Unix interactive shells
 initialize zoxide when it is available, providing `z` and `zi`, and hook
 direnv when it is available.
 
-Interactive init enables Go, Node.js, and Python tools by default. The agent
-stack defaults to off during interactive init and in every preset in
+Interactive init enables Node.js and Python tools by default. The Go and AI
+agent CLI stacks default to off during interactive init and in every preset in
 [`presets.tsv`](../bootstrap/manifests/presets.tsv). See the onboarding guide for
 [Go](01-onboarding.md#go-toolchain-stack),
 [Node.js and Python tools](01-onboarding.md#nodejs-toolchain-and-python-tools),
