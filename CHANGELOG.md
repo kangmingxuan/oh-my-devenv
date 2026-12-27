@@ -7,6 +7,12 @@ versioning and release policy lives in
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-27
+
+First stable release. Freezes the
+[1.x public API](docs/design/01-release-and-versioning.en.md#1x-public-api) for
+macOS, Ubuntu / Debian, Arch Linux, and native Windows.
+
 ### Changed
 
 - The `go` stack defaults to `false` in interactive first-time init and in
@@ -14,10 +20,14 @@ versioning and release policy lives in
   `stacks.go = true` selections carry forward. Commands that check the
   config template warn until `chezmoi init` regenerates the config. Follow the
   [rollout guide](docs/03-maintenance.md#release--rollout) to preserve hand-edited
-  `[scriptEnv]` entries. On Unix and Windows, neither the init template nor the
-  preset manifest is an input to `run_once_` or `run_onchange_` hooks. With
-  the same saved choices, this default change triggers no reruns of those hooks.
-  Hooks 00, 55, and 60 still run on every apply, along with hook 15 on Windows.
+  `[scriptEnv]` entries.
+- Streamlined `README.md` and `README.zh.md` with expanded one-command
+  installers, a first-run presets table, and a promoted Docker trial; clarified
+  the bootstrap trust model in `.github/SECURITY.md`, Windows launch
+  prerequisites, the `1.x` stack scope and versioning rules, and machine-local
+  overlay guidance for extra language toolchains. Documented how to apply an
+  exact reviewed checkout and clarified that the fork owner check covers raw
+  GitHub installer URLs.
 
 ### Fixed
 
@@ -28,10 +38,12 @@ versioning and release policy lives in
   tools.
 
 On the next Windows apply, the `mise.ps1` hash reruns `run_onchange_` hooks 30,
-40, and 50 once. Windows `run_once_` hook 10 and `run_onchange_` hooks 20, 22,
-and 51 do not rerun because of this change. Hooks 00, 15, 55, and 60 still run
-on every Windows apply. No Unix `run_once_` or `run_onchange_` hook gains a new
-input or reruns because of this change.
+40, and 50 once. Neither `.chezmoi.toml.tmpl` nor `presets.tsv` is an input to
+`run_once_` or `run_onchange_` hooks, so with unchanged saved choices Windows
+`run_once_` hook 10 and `run_onchange_` hooks 20, 22, and 51 do not rerun, and
+no Unix `run_once_` or `run_onchange_` hook gains a new input or reruns because
+of this release. Hooks 00, 55, and 60 still run on every apply, along with hook
+15 on Windows.
 
 ## [0.21.0] - 2026-12-26
 
@@ -1466,7 +1478,8 @@ Before the next apply, migrate manually:
   again when the mise configuration changes, and the environment check reports
   stale uv tool environments.
 
-[Unreleased]: https://github.com/kangmingxuan/oh-my-devenv/compare/v0.21.0...HEAD
+[Unreleased]: https://github.com/kangmingxuan/oh-my-devenv/compare/v1.0.0...HEAD
+[1.0.0]: https://github.com/kangmingxuan/oh-my-devenv/compare/v0.21.0...v1.0.0
 [0.21.0]: https://github.com/kangmingxuan/oh-my-devenv/compare/v0.20.2...v0.21.0
 [0.20.2]: https://github.com/kangmingxuan/oh-my-devenv/compare/v0.20.1...v0.20.2
 [0.20.1]: https://github.com/kangmingxuan/oh-my-devenv/compare/v0.20.0...v0.20.1
