@@ -574,22 +574,99 @@ Describe 'Windows phase 4 helpers' -Skip:(-not $IsWindows) {
         }
     }
 
+    Context 'Managed mise tool selection' {
+        It 'renders the managed tool keys with all stacks enabled=<Enabled>' -ForEach @(
+            @{ Enabled = $false }
+            @{ Enabled = $true }
+        ) {
+            $source = Join-Path $helpers '../..'
+            $config = Join-Path $TestDrive 'chezmoi.json'
+            $saved = @{}
+            $effective = @{}
+            $enabledStacks = @(foreach ($stack in Get-KnownStack) {
+                $saved[$stack] = -not $Enabled
+                $effective[$stack] = $Enabled
+                if ($Enabled) { $stack }
+            })
+            # The config path is a file, so a render cannot open state beneath it.
+            $fixtureConfig = @{
+                data = @{ stacks = $saved }
+                persistentState = Join-Path $config 'state.boltdb'
+            }
+            [IO.File]::WriteAllText($config, (ConvertTo-Json -InputObject $fixtureConfig -Depth 4))
+            $expectedConfig = Join-Path $TestDrive 'chezmoi-expected.json'
+            $expectedData = @{ data = @{ stacks = $effective } }
+            [IO.File]::WriteAllText($expectedConfig, (ConvertTo-Json -InputObject $expectedData -Depth 4))
+            $chezmoi = (Get-PathApplication -Name chezmoi).Source
+            $rendered = Invoke-NativeCommand -Executable $chezmoi -Arguments @(
+                "--config=$expectedConfig", '--source', $source, '--persistent-state=', 'execute-template',
+                '{{ (includeTemplate "dot_config/mise/config.toml.tmpl" . | fromToml).tools | toJson }}'
+            )
+            $expectedTools = ($rendered.Stdout | ConvertFrom-Json -AsHashtable).Keys
+
+            $tools = Get-ManagedMiseTool -Chezmoi $chezmoi -Config $config -EnabledStacks $enabledStacks -SourceRoot $source
+            @($tools | Sort-Object -CaseSensitive) | Should -BeExactly @($expectedTools | Sort-Object -CaseSensitive)
+        }
+
+        It 'rejects an empty rendered managed tool list' {
+            Mock Invoke-NativeCommand { @{ Stdout = '[]' } }
+
+            { Get-ManagedMiseTool -Chezmoi 'chezmoi.exe' -EnabledStacks @() } |
+                Should -Throw '*did not render any managed mise tools*'
+        }
+    }
+
     Context 'mise profile commands' {
-        It 'includes active tools selected by the managed config or its local overlay' {
+        BeforeEach {
             $config = Join-Path $TestDrive 'mise/config.toml'
             $local = Join-Path $TestDrive 'mise/config.local.toml'
+            $shims = Join-Path $TestDrive 'shims'
+            Mock Invoke-GlobalMise { @{ Stdout = ConvertTo-Json -InputObject $inventory -Depth 5 } }
+        }
+
+        It 'probes active managed tools in the managed config and local overlay' {
             $other = Join-Path $TestDrive 'project/mise.toml'
             $inventory = @{
-                node = @(@{ active = $true; source = @{ path = $local } })
-                go = @(@{ active = $true; source = @{ path = $config } })
-                deno = @(@{ active = $true; source = @{ path = $other } })
-            } | ConvertTo-Json -Depth 5
-            Mock Invoke-GlobalMise { [pscustomobject]@{ Stdout = $inventory; Stderr = '' } }
-            Mock Get-MiseToolExecutable { Join-Path $TestDrive "bin/$Name.exe" }
+                node = @(
+                    @{ active = $false; version = '22.0.0'; source = @{ path = $config } }
+                    @{ active = $true; version = '22.14.0'; source = @{ path = $local } }
+                )
+                go = @(@{ active = $true; version = '1.2.3'; source = @{ path = $config } })
+                'project-tool' = @(@{ active = $true; version = '1.2.3'; source = @{ path = $other } })
+                'inactive-tool' = @(@{ active = $false; version = '1.2.3'; source = @{ path = $config } })
+            }
+            foreach ($name in 'rust', 'ripgrep', 'aqua:herdrdev/herdr', 'npm:typescript') {
+                $inventory[$name] = @(@{ active = $true; version = '1.2.3'; source = @{ path = $local } })
+            }
+            $paths = @{
+                go = Join-Path $TestDrive 'installs/go/1.2.3/bin/go.exe'
+                node = Join-Path $TestDrive 'installs/node/22.14.0/bin/node.exe'
+            }
+            Mock Get-MiseToolExecutable { $paths[$Name] }
 
-            $names = @(Get-MiseProfileCommand -ConfigPath $config -ShimsDirectory 'C:\shims' |
-                ForEach-Object { $_.Name }) | Sort-Object
-            $names | Should -BeExactly @('go.exe', 'node.exe')
+            $commands = @(Get-MiseProfileCommand -ConfigPath $config -ShimsDirectory $shims `
+                -ManagedTools @('go', 'node', 'project-tool', 'inactive-tool') | Sort-Object { $_.Name })
+            $commands.Count | Should -Be 2
+            $commands[0].Name | Should -BeExactly 'go.exe'
+            $commands[0].Version | Should -BeExactly '1.2.3'
+            $commands[0].Path | Should -BeExactly $paths.go
+            $commands[0].Shim | Should -BeExactly (Join-Path $shims 'go.exe')
+            $commands[1].Name | Should -BeExactly 'node.exe'
+            $commands[1].Version | Should -BeExactly '22.14.0'
+            $commands[1].Path | Should -BeExactly $paths.node
+            $commands[1].Shim | Should -BeExactly (Join-Path $shims 'node.exe')
+            Should -Invoke Get-MiseToolExecutable -Times 2 -Exactly
+            Should -Invoke Get-MiseToolExecutable -Times 1 -Exactly -ParameterFilter { $Name -ceq 'go' }
+            Should -Invoke Get-MiseToolExecutable -Times 1 -Exactly -ParameterFilter { $Name -ceq 'node' }
+        }
+
+        It 'rejects an inventory with only active overlay-only tools' {
+            $inventory = @{ rust = @(@{ active = $true; version = '1.2.3'; source = @{ path = $local } }) }
+            Mock Get-MiseToolExecutable { throw 'Unexpected executable lookup.' }
+
+            { Get-MiseProfileCommand -ConfigPath $config -ShimsDirectory $shims -ManagedTools @('node') } |
+                Should -Throw '*mise reported no active tools from managed config*'
+            Should -Invoke Get-MiseToolExecutable -Times 0 -Exactly
         }
     }
 
