@@ -19,9 +19,11 @@
 
 2026-12-26，维护者决定在 `1.x` 中保留 [`stacks.txt`](../../bootstrap/manifests/stacks.txt) 中的四个栈（`go`、`node`、`python-tools` 和 `agents`）。Rust 和 .NET 等额外语言工具链留在内置栈之外。新增、重命名或移除必需栈属于[主版本变更](01-release-and-versioning.en.md#1x-compatibility-and-version-bumps)。栈 ID 和提示文字是冻结的公开 API。已保存的配置可能缺少新增或重命名后的栈键。`stack-enabled` 在缺少必需键时会终止，`omd update` 不会重新初始化配置。请使用项目配置、[本机 `config.local.toml` 扩展配置](../local-overlay-examples/README.md#mise-machine-local-configuration)，或原生工具，例如 `rustup`、厂商的 SDK 安装程序或 WinGet。
 
+2026-12-27，维护者决定在交互式 init 和所有引导预设中默认关闭 `go`，由用户显式开启。已有机器保留已保存的选择。
+
 ## 1. 问题
 
-基线在每个受支持的平台上声明同一套运行时和生态工具，没有语言工具链的开关。一个从不写 Go 的用户仍会得到 Go、`golangci-lint`、`gopls` 和 `dlv`，以及 `golangci-lint` 和 `dlv` 的补全。托管的 shell 环境还会设置 `GOPATH` 和 `GOBIN`，并把 `GOBIN` 加入 `PATH`。
+引入可选工具栈之前，基线在每个受支持的平台上声明同一套运行时和生态工具。从不写 Go 的用户也会安装 Go、`golangci-lint`、`gopls` 和 `dlv`，以及 `golangci-lint` 和 `dlv` 的补全。托管的 shell 环境还会设置 `GOPATH` 和 `GOBIN`，并把 `GOBIN` 加入 `PATH`。
 
 本地 mise 设置（例如 `disable_tools`）可以把一个工具移出 mise 的有效清单。它管不到独立的 Go 工具安装器、环境设置和补全，所以不是工具链开关（见第 5 节）。
 
@@ -30,7 +32,7 @@
 目标：
 
 - 让每台机器把一个语言工具链作为整体关闭。
-- 交互式 init 默认启用除 `agents` 外的所有栈，且所有[引导预设](../../bootstrap/manifests/presets.tsv)均要求显式开启 `agents`。重新初始化通过[初始化模板](../../.chezmoi.toml.tmpl)中的 `promptBoolOnce` 保留已保存的选项（见 D2）。
+- 交互式 init 默认启用 `node` 和 `python-tools`。交互式 init 和所有[引导预设](../../bootstrap/manifests/presets.tsv)都默认关闭 `go` 和 `agents`。重新初始化通过[初始化模板](../../.chezmoi.toml.tmpl)中的 `promptBoolOnce` 保留已保存的选项（见 D2）。
 - 配置文件和清单仍是唯一的事实来源。
 - 用同一个模型覆盖 macOS、Ubuntu/Debian、Arch Linux 和原生 Windows。
 
@@ -71,7 +73,7 @@
     go = true
 ```
 
-`.chezmoi.toml.tmpl` 用 `promptBoolOnce . "stacks.go" ...` 询问一次，提问默认值为 `true`。用 chezmoi v2.73.2 测试确认：这个带点的路径会保留已存的 `true` 或 `false`。已存的值优先于 `--promptBool` 给出的答案，除非 `--prompt` 强制重新询问 once 类提问。
+`.chezmoi.toml.tmpl` 用 `promptBoolOnce` 询问一次 `stacks.go`。提问默认值为 `false`。用 chezmoi v2.73.2 测试确认，这个带点的路径会保留已存的 `true` 或 `false`。已存的值优先于 `--promptBool` 给出的答案，除非 `--prompt` 强制重新询问 once 类提问。
 
 chezmoi 也有 `promptMultichoiceOnce`。阶段 1 只有一个栈，所以 yes/no 提问最直接，每个栈一个布尔值也让各个值互相独立。阶段 2 再考虑提问的形式。
 
@@ -80,7 +82,7 @@ chezmoi 也有 `promptMultichoiceOnce`。阶段 1 只有一个栈，所以 yes/n
 - 运行 `chezmoi init --prompt` 并重新回答。
 - 编辑 chezmoi 配置文件中的 `stacks.go`，然后 apply。
 
-无人值守的首次 init，传入 `--promptBool '<提问文本>=false'`，并同时给出其他提问的答案。提问文本是这个接口的一部分，发布后保持不变。
+要在无人值守的首次 init 中开启 Go，传入 `--promptBool 'Install Go toolchain stack=true'`，并同时给出其他提问的答案。提问文本是这个接口的一部分，发布后保持不变。
 
 ### D3. 缺少 key 是错误，不取默认值
 

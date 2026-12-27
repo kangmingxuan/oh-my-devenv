@@ -35,7 +35,7 @@ Type "chezmoi init --apply https://github.com/kangmingxuan/oh-my-devenv.git"
 Sleep 400ms
 Enter
 
-# 2. Answer the interactive prompts (defaults for core stacks, 'n' for agents).
+# 2. Answer the prompts. Accept the stack defaults except for Go ('y') and agents ('n').
 Wait+Screen@30s /Git author name/
 Sleep 300ms
 Type "Demo User" Enter
@@ -52,7 +52,10 @@ Enter
 {{-   $prompt := regexQuoteMeta (index . 1) | replace "/" "\\/" }}
 
 Wait+Screen /{{ $prompt }}/
-{{-   if eq $name "agents" }}
+{{-   if eq $name "go" }}
+Sleep 350ms
+Type "y" Enter
+{{-   else if eq $name "agents" }}
 Sleep 350ms
 Type "n" Enter
 {{-   else }}

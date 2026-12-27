@@ -10,7 +10,7 @@ For a fresh headless VM or server, use the [unattended init command](../README.m
 It supplies every prompt answer explicitly and saves a minimal configuration.
 Set the answer for each stack you need to `true` before you run the command.
 
-You still need **SSH or HTTPS access** to the Git host that holds this repository before the bootstrap can work. You do **not** need Go, Node, or Python installed beforehand; the bootstrap scripts install them.
+You still need **SSH or HTTPS access** to the Git host that holds this repository before the bootstrap can work. Bootstrap installs Python and adds Go and Node.js when you select their stacks.
 
 The public baseline does not hard-code private Git rewrites. If your environment needs private-host rewrites, SSH aliases, or host-specific guardrails, keep them in the XDG-based overlays under `$XDG_CONFIG_HOME/oh-my-devenv/` or the other tool-owned slots documented under `docs/local-overlay-examples/`.
 
@@ -81,11 +81,13 @@ instead of duplicating the machine-wide default in a shared overlay.
 
 ### Go toolchain stack
 
-The `Install Go toolchain stack` prompt defaults to yes on every supported
-platform. It controls Go, golangci-lint, gopls, Delve, managed completions for
+The `Install Go toolchain stack` prompt defaults to no on every supported
+platform and in every preset in [`presets.tsv`](../bootstrap/manifests/presets.tsv).
+It controls Go, golangci-lint, gopls, Delve, managed completions for
 golangci-lint and dlv, and the managed shell `PATH` entry for Go.
-For unattended init, pass `--promptBool 'Install Go toolchain stack=false'`
-along with the answers for the other prompts.
+To enable Go during unattended init, pass `--promptBool 'Install Go toolchain stack=true'`
+along with the answers for the other prompts. A regular `chezmoi init` keeps
+your saved choice.
 
 Go's own defaults apply on every platform. The managed mise configuration
 disables mise's `GOBIN` injection when the Go stack is on. Shell startup
@@ -280,7 +282,7 @@ After a successful first `chezmoi apply`, you should have:
 
 - **Shells**: managed `zsh` and `bash`; `zsh` includes [oh-my-zsh](https://ohmyz.sh/) and the plugins listed in this repo’s manifest.
 - **Runtimes**: [mise](https://mise.jdx.dev/) manages core Python. The optional Go and Node.js toolchain stacks add their respective runtimes.
-- **Tooling** includes `git`, `curl`, `uv`, `shellcheck`, `shfmt`, and `pre-commit`. The default Python tools stack adds `ruff` and `basedpyright`. The default Go stack adds `golangci-lint` and the CLI tools in `bootstrap/manifests/ecosystem/go-tools.txt`.
+- **Tooling** includes `git`, `curl`, `uv`, `shellcheck`, `shfmt`, and `pre-commit`. The default Python tools stack adds `ruff` and `basedpyright`. Enabling the Go stack adds `golangci-lint` and the CLI tools in `bootstrap/manifests/ecosystem/go-tools.txt`.
 - **Agent CLIs** include Codex CLI, Claude Code, Antigravity CLI, and `herdr-core` when you enable the agent stack. Selecting a supported desktop also adds `herdr-app` on Linux and Apple Silicon Macs.
 - **Dotfiles**: managed copies of `~/.zshrc`, `~/.bashrc`, `~/.gitconfig`, mise config, and related files — one maintainer's deliberate, opinionated defaults.
 - **Optional desktop baseline**: an all-or-nothing platform bundle with Ghostty and Maple Mono NF CN on supported workstations.

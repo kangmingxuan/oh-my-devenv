@@ -3,6 +3,6 @@
 # Writes no preset or profile key to chezmoi.toml (P1).
 # Stack columns must match bootstrap/manifests/stacks.txt exactly (P2).
 preset	desktopBaseline	go	node	python-tools	agents
-workstation	true	true	true	true	false
-server	false	true	true	true	false
+workstation	true	false	true	true	false
+server	false	false	true	true	false
 minimal	false	false	false	false	false

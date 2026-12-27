@@ -41,7 +41,7 @@ comparison with Nix, Home Manager, Ansible, and Dev Containers.
 
 - **Finished shells** — On Unix, Zsh with oh-my-zsh, autosuggestions, syntax highlighting, and completions, plus managed Bash and zoxide. On Windows, PowerShell with Oh My Posh, fzf shortcuts, zoxide, and completions.
 - **Modern CLI toolkit** — ripgrep, fd, bat, fzf, jq, direnv, tmux, shellcheck, shfmt, and [more](bootstrap/manifests/system/). Windows gets a smaller WinGet set.
-- **Pinned runtimes and tools** — Python and `uv` via [mise](https://mise.jdx.dev/), plus `pre-commit`. The default [Go](docs/01-onboarding.md#go-toolchain-stack), [Node.js, and Python tools](docs/01-onboarding.md#nodejs-toolchain-and-python-tools) stacks add Go, golangci-lint, `gopls`, `dlv`, Node.js, `ruff`, and `basedpyright`.
+- **Pinned runtimes and tools** — Python and `uv` via [mise](https://mise.jdx.dev/), plus `pre-commit`. The default [Node.js and Python tools stacks](docs/01-onboarding.md#nodejs-toolchain-and-python-tools) add Node.js, `ruff`, and `basedpyright`. The opt-in [Go toolchain stack](docs/01-onboarding.md#go-toolchain-stack) adds Go, golangci-lint, `gopls`, and `dlv`.
 - **One source across platforms** — macOS (Intel and Apple Silicon), Ubuntu / Debian, and Arch Linux share one templated baseline. Native Windows has its own hooks.
 - **Secrets stay local** — Credentials, private hosts, and machine-only settings live in [local overlays](docs/local-overlay-examples/README.md), so the public baseline is safe to clone.
 - **Optional desktop baseline** — Chosen once on first run: Maple Mono NF CN, plus Ghostty on macOS and supported Linux, or PowerToys and Windows Terminal settings on Windows.
@@ -120,7 +120,7 @@ chezmoi init --apply --branch stable https://github.com/kangmingxuan/oh-my-deven
 
 For SSH, run `chezmoi init --apply --branch stable git@github.com:kangmingxuan/oh-my-devenv.git`.
 Omit `--branch stable` to track `main`, the edge branch.
-The [AI agent CLI stack](docs/01-onboarding.md#ai-agent-cli-stack) in the [agent manifest](bootstrap/manifests/ecosystem/agent-clis.txt) defaults to off in interactive setup and every preset.
+The [Go toolchain stack](docs/01-onboarding.md#go-toolchain-stack) and [AI agent CLI stack](docs/01-onboarding.md#ai-agent-cli-stack) default to off in interactive setup and every preset. See the [agent manifest](bootstrap/manifests/ecosystem/agent-clis.txt) for the tools in the AI agent CLI stack.
 
 **3. Check the result.** Look for `All checks passed.` in the environment check. Open a new terminal to load the tools.
 

@@ -29,9 +29,12 @@ Use project configuration, the
 [machine-local `config.local.toml` overlay](../local-overlay-examples/README.md#mise-machine-local-configuration),
 or native tools such as `rustup`, a vendor SDK installer, or WinGet.
 
+On 2026-12-27, the maintainer made `go` opt-in by default for interactive init
+and every bootstrap preset. Existing machines keep their saved selections.
+
 ## 1. Problem
 
-The baseline declares the same runtimes and ecosystem tools on every supported platform, and has no switch for a language toolchain. A user who never writes Go still gets Go, `golangci-lint`, `gopls`, and `dlv`, completions for `golangci-lint` and `dlv`, and a managed shell environment that sets `GOPATH` and `GOBIN` and adds `GOBIN` to `PATH`.
+Before optional stacks, the baseline declared the same runtimes and ecosystem tools on every supported platform. A user who never wrote Go still got Go, `golangci-lint`, `gopls`, and `dlv`, completions for `golangci-lint` and `dlv`, and a managed shell environment that set `GOPATH` and `GOBIN` and added `GOBIN` to `PATH`.
 
 A local mise setting such as `disable_tools` can remove a tool from mise's effective inventory. It does not reach the separate Go tool installer, the environment setup, or the completions, so it is not a toolchain switch (see section 5).
 
@@ -40,7 +43,7 @@ A local mise setting such as `disable_tools` can remove a tool from mise's effec
 Goals:
 
 - Let each machine opt out of a language toolchain as one unit.
-- Enable every stack except `agents` by default in interactive init, and keep `agents` opt-in in every [bootstrap preset](../../bootstrap/manifests/presets.tsv). Reinitialization keeps saved answers through `promptBoolOnce` in [the init template](../../.chezmoi.toml.tmpl) (see D2).
+- Enable `node` and `python-tools` by default in interactive init. Keep `go` and `agents` off by default in interactive init and every [bootstrap preset](../../bootstrap/manifests/presets.tsv). Reinitialization keeps saved answers through `promptBoolOnce` in [the init template](../../.chezmoi.toml.tmpl) (see D2).
 - Keep configuration files and manifests as the single source of truth.
 - Cover macOS, Ubuntu/Debian, Arch Linux, and native Windows with the same model.
 
@@ -81,7 +84,7 @@ Store one boolean per stack under `[data.stacks]` in the chezmoi configuration:
     go = true
 ```
 
-`.chezmoi.toml.tmpl` asks once with `promptBoolOnce . "stacks.go" ...`, with the prompt default `true`. Tests with chezmoi v2.73.2 confirm that this dotted path keeps a stored `true` or `false`. A stored value wins over a `--promptBool` answer unless `--prompt` forces the once prompts.
+`.chezmoi.toml.tmpl` asks once with `promptBoolOnce` for `stacks.go`. The prompt default is `false`. Tests with chezmoi v2.73.2 confirm that this dotted path keeps a stored `true` or `false`. A stored value wins over a `--promptBool` answer unless `--prompt` forces the once prompts.
 
 chezmoi also has `promptMultichoiceOnce`. Phase 1 has one stack, so a yes/no prompt is the direct fit, and a boolean per stack keeps each value independent. Phase 2 revisits the prompt shape.
 
@@ -90,7 +93,7 @@ Users change the selection in one of these ways:
 - Run `chezmoi init --prompt` and answer again.
 - Edit `stacks.go` in the chezmoi configuration file, then apply.
 
-For an unattended first init, pass `--promptBool '<prompt text>=false'` together with answers for the other prompts. The prompt text is part of this interface, so it stays stable after release.
+To enable Go in an unattended first init, pass `--promptBool 'Install Go toolchain stack=true'` together with answers for the other prompts. The prompt text is part of this interface, so it stays stable after release.
 
 ### D3. A missing key is an error, not a default
 

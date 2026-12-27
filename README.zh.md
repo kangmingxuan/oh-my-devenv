@@ -37,7 +37,7 @@ oh-my-devenv 是一位维护者按个人取舍构建、经 CI 验证的开发基
 
 - **开箱即用的 Shell** —— macOS 和 Linux 提供带 oh-my-zsh、自动建议、语法高亮和补全的 Zsh，同时托管 Bash 与 zoxide 目录跳转；Windows 提供带 Oh My Posh、fzf 快捷键、zoxide 和补全的 PowerShell。
 - **现代 CLI 工具集** —— macOS 和 Linux 预装 ripgrep、fd、bat、fzf、jq、direnv、tmux、shellcheck、shfmt [等工具](bootstrap/manifests/system/)；Windows 通过 WinGet 安装一套较精简的工具集。
-- **锁定版本的运行时和工具** —— 通过 [mise](https://mise.jdx.dev/) 管理 Python 和 `uv`，并安装 `pre-commit`；默认的 [Go](docs/01-onboarding.md#go-toolchain-stack)、[Node.js 和 Python 工具栈](docs/01-onboarding.md#nodejs-toolchain-and-python-tools)额外提供 Go、golangci-lint、`gopls`、`dlv`、Node.js、`ruff` 和 `basedpyright`。
+- **锁定版本的运行时和工具** —— 通过 [mise](https://mise.jdx.dev/) 管理 Python 和 `uv`，并安装 `pre-commit`。默认启用的 [Node.js 和 Python 工具栈](docs/01-onboarding.md#nodejs-toolchain-and-python-tools)提供 Node.js、`ruff` 和 `basedpyright`。显式开启的 [Go 工具链栈](docs/01-onboarding.md#go-toolchain-stack)提供 Go、golangci-lint、`gopls` 和 `dlv`。
 - **一份源码覆盖四平台** —— macOS（Intel 和 Apple Silicon）、Ubuntu / Debian 和 Arch Linux 共用一套模板化基线；原生 Windows 拥有独立的 hook。
 - **私密信息留在本地** —— 凭据、私有主机和本机专属设置均存放在[本地 overlay](docs/local-overlay-examples/README.md)中，公开基线可放心克隆。
 - **可选桌面基线** —— 首次运行按需选择：安装 Maple Mono NF CN 字体；macOS 和受支持的 Linux 安装 Ghostty，Windows 安装 PowerToys 并配置 Windows Terminal。
@@ -113,7 +113,7 @@ command -v git curl chezmoi
 chezmoi init --apply --branch stable https://github.com/kangmingxuan/oh-my-devenv.git
 ```
 
-通过 SSH 克隆时，运行 `chezmoi init --apply --branch stable git@github.com:kangmingxuan/oh-my-devenv.git`。省略 `--branch stable` 会跟踪开发分支 `main`。[AI agent CLI 工具栈](docs/01-onboarding.md#ai-agent-cli-stack)在交互式安装和所有预设中都默认关闭，详见 [agent 清单](bootstrap/manifests/ecosystem/agent-clis.txt)。
+通过 SSH 克隆时，运行 `chezmoi init --apply --branch stable git@github.com:kangmingxuan/oh-my-devenv.git`。省略 `--branch stable` 会跟踪开发分支 `main`。[Go 工具链栈](docs/01-onboarding.md#go-toolchain-stack)和 [AI agent CLI 工具栈](docs/01-onboarding.md#ai-agent-cli-stack)在交互式安装和所有预设中都默认关闭。AI agent CLI 工具栈包含的工具见 [agent 清单](bootstrap/manifests/ecosystem/agent-clis.txt)。
 
 **3. 检查结果。** 在环境检查汇总中确认出现 `All checks passed.`，然后打开新终端加载工具。
 
