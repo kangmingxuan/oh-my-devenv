@@ -113,9 +113,12 @@ an earlier lenient parser.
   fails closed when a required stack key is missing.
 - **Minor (`X.Y.0`):** Make compatible additions, such as optional `omd`
   subcommands or flags, check IDs, overlay slots, bootstrap environment keys,
-  or presets. Routine monthly baseline refreshes also use a minor release when
-  they update pinned runtime or tool versions or add or remove system or
-  desktop packages without breaking contracts.
+  or presets. Changing answers in `presets.tsv` or interactive prompt defaults
+  is a minor change when preset names and prompt texts stay fixed, because
+  these answers and defaults seed first-time `init` and leave saved
+  configurations valid. Routine monthly baseline refreshes also use a minor
+  release when they update pinned runtime or tool versions or add or remove
+  system or desktop packages without breaking contracts.
 - **Patch (`X.Y.Z`):** Ship compatible bug fixes, safety or parser hardening
   that preserves valid contracts, and documentation or test updates.
 

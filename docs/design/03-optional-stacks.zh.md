@@ -17,6 +17,8 @@
 
 经过三份设计评审后，设计作者在上述范围内做出其余决策（D2–D11 和第 5 节）。
 
+2026-12-26，维护者决定在 `1.x` 中保留 [`stacks.txt`](../../bootstrap/manifests/stacks.txt) 中的四个栈（`go`、`node`、`python-tools` 和 `agents`）。Rust 和 .NET 等额外语言工具链留在内置栈之外。新增、重命名或移除必需栈属于[主版本变更](01-release-and-versioning.en.md#1x-compatibility-and-version-bumps)。栈 ID 和提示文字是冻结的公开 API。已保存的配置可能缺少新增或重命名后的栈键。`stack-enabled` 在缺少必需键时会终止，`omd update` 不会重新初始化配置。请使用项目配置、[本机 `config.local.toml` 扩展配置](../local-overlay-examples/README.md#mise-machine-local-configuration)，或原生工具，例如 `rustup`、厂商的 SDK 安装程序或 WinGet。
+
 ## 1. 问题
 
 基线在每个受支持的平台上声明同一套运行时和生态工具，没有语言工具链的开关。一个从不写 Go 的用户仍会得到 Go、`golangci-lint`、`gopls` 和 `dlv`，以及 `golangci-lint` 和 `dlv` 的补全。托管的 shell 环境还会设置 `GOPATH` 和 `GOBIN`，并把 `GOBIN` 加入 `PATH`。
