@@ -3,6 +3,8 @@ $ErrorActionPreference = 'Stop'
 
 if (-not $IsWindows) { throw 'The mise helpers require native Windows.' }
 
+. (Join-Path $PSScriptRoot 'stack-selection.ps1')
+
 function Invoke-GlobalMise {
     param([Parameter(Mandatory)][string[]]$Arguments, [switch]$AllowFailure, [switch]$Live)
 
@@ -54,8 +56,37 @@ function Confirm-MiseToolchain {
     }
 }
 
+function Get-ManagedMiseTool {
+    param(
+        [Parameter(Mandatory)][string]$Chezmoi,
+        [string]$Config,
+        [string[]]$EnabledStacks,
+        [string]$SourceRoot = (Join-Path $PSScriptRoot '../..')
+    )
+
+    $stacks = @{}
+    foreach ($stack in Get-KnownStack) { $stacks[$stack] = $stack -cin $EnabledStacks }
+    $data = ConvertTo-Json -InputObject @{ stacks = $stacks } -Compress
+    # Hook 60 can run while the outer apply holds the saved state lock.
+    $arguments = @(
+        if ($Config) { "--config=$Config" }
+        '--source', $SourceRoot, '--persistent-state=', '--override-data', $data, 'execute-template',
+        '{{ (includeTemplate "dot_config/mise/config.toml.tmpl" . | fromToml).tools | keys | toJson }}'
+    )
+    $result = Invoke-NativeCommand -Executable $Chezmoi -Arguments $arguments
+    $tools = ConvertFrom-Json -InputObject $result.Stdout -NoEnumerate -DateKind String
+    if ($tools -isnot [array] -or -not $tools.Count) {
+        throw "Chezmoi did not render any managed mise tools from '$SourceRoot/dot_config/mise/config.toml.tmpl'."
+    }
+    return ,([string[]]$tools)
+}
+
 function Get-MiseProfileCommand {
-    param([string]$ConfigPath, [string]$ShimsDirectory)
+    param(
+        [Parameter(Mandatory)][string]$ConfigPath,
+        [Parameter(Mandatory)][string]$ShimsDirectory,
+        [Parameter(Mandatory)][string[]]$ManagedTools
+    )
 
     $inventory = (Invoke-GlobalMise -Arguments @('ls', '--current', '--json')).Stdout | ConvertFrom-Json -AsHashtable
     # mise merges the machine-local overlay next to the managed config, and its values take precedence.
@@ -65,6 +96,7 @@ function Get-MiseProfileCommand {
     )
     $found = $false
     foreach ($name in $inventory.Keys) {
+        if ($name -cnotin $ManagedTools) { continue }
         foreach ($version in $inventory[$name]) {
             $source = $version['source']
             if ($version['active'] -and $source -and (ConvertTo-PathKey -Path $source['path']) -cin $configKeys) {

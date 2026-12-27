@@ -573,6 +573,10 @@ function Initialize-FixtureMiseInventory {
     foreach ($name in $Versions.Keys) {
         $inventory[$name] = @(@{ version = $Versions[$name]; active = $true; installed = $true; source = @{ path = $miseConfig } })
     }
+    # Model an installed overlay tool whose key cannot resolve to a Windows executable in the stub.
+    $inventory.Add('npm:oh-my-devenv-fixture', @(@{
+        version = '1.2.3'; active = $true; installed = $true; source = @{ path = $overlayPaths['mise'] }
+    }))
     Set-FixtureText -Path (Join-Path $fixture 'mise-tools.txt') -Content ($Versions.Keys -join "`n")
     Set-FixtureText -Path (Join-Path $fixture 'mise-inventory.json') -Content ($inventory | ConvertTo-Json -Depth 5)
     Set-FixtureText -Path (Join-Path $fixture 'mise-python-version') -Content $Versions.python
@@ -2052,10 +2056,12 @@ if ($env:OH_MY_DEVENV_PROFILE_LOADED -cne '1' -or $env:OH_MY_DEVENV_POSH_CONFIG 
     Assert-FixturePathUnchanged
     Update-HookPath -Managed -Go
     $enabledStacks = @(Get-KnownStack | Where-Object { $fixtureConfig.data.stacks[$_] })
+    $managedMiseTools = Get-ManagedMiseTool -Chezmoi $chezmoi.Source -Config $config -EnabledStacks $enabledStacks -SourceRoot $source
     $installedTools = @(
         $installedAgents
         Get-PathApplication -Name mise.exe | ForEach-Object Source
-        Get-MiseProfileCommand -ConfigPath $miseConfig -ShimsDirectory $managedPath[0] | ForEach-Object Path
+        Get-MiseProfileCommand -ConfigPath $miseConfig -ShimsDirectory $managedPath[0] -ManagedTools $managedMiseTools |
+            ForEach-Object Path
         Confirm-EcosystemTool -GoManifest (Join-Path $source 'bootstrap/manifests/ecosystem/go-tools.txt') `
             -UvManifest (Join-Path $source 'bootstrap/manifests/ecosystem/uv-tools.txt') -EnabledStacks $enabledStacks | ForEach-Object Path
     )

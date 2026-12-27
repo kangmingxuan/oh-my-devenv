@@ -208,7 +208,15 @@ function Read-UserPath {
     @{ Kind = 'String'; Value = $value }
 }
 function Write-MiseUserPathWarning {}
-function Get-MiseProfileCommand { @{ Name = 'tool.exe'; Version = 'fixture' } }
+function Get-ManagedMiseTool {
+    param($Chezmoi, $Config, $EnabledStacks, $SourceRoot)
+    if ($env:CHECK_FIXTURE_CASE -ceq 'mise-render-error') { throw 'Could not render fixture mise tools.' }
+    'tool'
+}
+function Get-MiseProfileCommand {
+    param([Parameter(Mandatory)]$ConfigPath, [Parameter(Mandatory)]$ShimsDirectory, [Parameter(Mandatory)][string[]]$ManagedTools)
+    @{ Name = "$($ManagedTools[0]).exe"; Version = 'fixture' }
+}
 function Get-MiseToolExecutable { param($Name) $Name }
 function Get-GoToolBin { 'C:\managed' }
 function Get-GoToolBuildInfo {
@@ -434,6 +442,14 @@ function Invoke-NativeCommand {
             @($report.checks | Where-Object id -CEQ managed.files).detail | Should -BeExactly @(
                 'Managed file .gitconfig: verified.', 'Managed file nested/new file.txt: verified.'
             )
+        }
+
+        It 'attributes managed mise tool render failures to the mise toolchain check' {
+            $result = Invoke-CheckFixture -Case mise-render-error
+            $result.ExitCode | Should -Be 1
+            $result.Stderr | Should -Match 'Could not render fixture mise tools'
+            $report = Read-CheckReport -Document $result.Stdout -Catalog $catalog -ExitCode 1 -RequiredError runtime.mise
+            ($report.checks | Where-Object status -CEQ error).repair | Should -BeNullOrEmpty
         }
 
         It 'removes the private data state directory after <_>' -ForEach @('direct-stack', 'unreadable') {

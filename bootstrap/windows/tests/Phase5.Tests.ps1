@@ -772,7 +772,10 @@ class ChezmoiStub {
             # Stub runtime selection while retaining the real ecosystem checker.
             Set-Content -LiteralPath (Join-Path $probeHelpers 'mise.ps1') -Value @'
 function Confirm-MiseToolchain {}
-function Get-MiseProfileCommand { param($ConfigPath, $ShimsDirectory) }
+function Get-ManagedMiseTool { param($Chezmoi, $Config, $EnabledStacks, $SourceRoot) 'fixture-tool' }
+function Get-MiseProfileCommand {
+    param([Parameter(Mandatory)]$ConfigPath, [Parameter(Mandatory)]$ShimsDirectory, [Parameter(Mandatory)][string[]]$ManagedTools)
+}
 function Get-MiseToolExecutable { param($Name) Join-Path $env:FIXTURE_UV_BIN "$Name.exe" }
 '@
             if (-not ($missingGo -or $missingUv)) {

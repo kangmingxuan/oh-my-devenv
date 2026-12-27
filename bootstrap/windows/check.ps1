@@ -401,8 +401,12 @@ function Invoke-EnvironmentCheck {
         Add-CheckFinding -Id shell.path -Status ok -Detail 'Managed User Path entries are present.'
         $checkId = 'runtime.mise'
         $checkName = 'mise toolchain'
+        $checkRepair = $null
+        $managedMiseTools = Get-ManagedMiseTool -Chezmoi $chezmoi.Source -Config $Config `
+            -EnabledStacks $EnabledStacks -SourceRoot $sourceRoot
         $checkRepair = $runtimeRepair
-        $runtimes = @(Get-MiseProfileCommand -ConfigPath $configPath -ShimsDirectory $managedEntries[0])
+        $runtimes = @(Get-MiseProfileCommand -ConfigPath $configPath -ShimsDirectory $managedEntries[0] `
+            -ManagedTools $managedMiseTools)
         Add-CheckFinding -Id runtime.mise -Status ok -Detail 'mise profile commands: verified.'
         $checkId = 'ecosystem.go'
         $checkName = 'Go tools'

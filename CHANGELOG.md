@@ -7,6 +7,20 @@ versioning and release policy lives in
 
 ## [Unreleased]
 
+### Fixed
+
+- Windows `omd check` and Hook 60 probe profile commands only for managed mise
+  tools. Tools such as `rust` and `aqua:*` added through `config.local.toml` no
+  longer cause command lookup failures. Checks still honor local version
+  overrides for managed tools and detect missing installs for all configured
+  tools.
+
+On the next Windows apply, the `mise.ps1` hash reruns `run_onchange_` hooks 30,
+40, and 50 once. Windows `run_once_` hook 10 and `run_onchange_` hooks 20, 22,
+and 51 do not rerun because of this change. Hooks 00, 15, 55, and 60 still run
+on every Windows apply. No Unix `run_once_` or `run_onchange_` hook gains a new
+input or reruns because of this change.
+
 ## [0.21.0] - 2026-12-26
 
 ### Added
