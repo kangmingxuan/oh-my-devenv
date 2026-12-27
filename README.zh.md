@@ -134,7 +134,7 @@ $s = Join-Path $env:TEMP "oh-my-devenv-install-$([guid]::NewGuid()).ps1"; try { 
 > - 安装程序会按需通过 WinGet 安装 PowerShell，再在 `pwsh` 中继续。机器范围的安装可能触发 UAC 提权提示。
 > - 运行前须已在机器范围安装与系统架构匹配的 Microsoft Visual C++ 2015+ Redistributable。
 > - [桌面基线](docs/01-onboarding.md#desktop-option)要求 Windows Terminal 在 `PATH` 上，且 `LocalAppData` 未重定向。条件不满足时，请关闭桌面选项，或在 [`presets.tsv`](bootstrap/manifests/presets.tsv) 中选择 `desktopBaseline` 为 `false` 的预设。
-> - 如果设备策略阻止脚本或 WinGet，请联系管理员。
+> - 如果设备策略阻止脚本、hook、WinGet 源或某个安装程序，请停止操作并联系管理员。
 
 要在 Windows 上构建 Linux 软件？在 WSL 中按 Ubuntu 步骤安装。详见[原生 Windows 和 WSL](docs/01-onboarding.md#native-windows-and-wsl)。
 

@@ -141,7 +141,7 @@ Add `-DryRun` after `-File $s` to preview, or add `-Preset <preset>` to pick a f
 > - The installer uses WinGet to install PowerShell when needed and continues in `pwsh`. A machine-wide install can prompt for UAC elevation.
 > - The architecture-matched Microsoft Visual C++ 2015+ Redistributable must already be installed at machine scope.
 > - The [desktop baseline](docs/01-onboarding.md#desktop-option) needs Windows Terminal on `PATH` and an unredirected `LocalAppData`. Otherwise, decline the desktop option or pick a preset with `desktopBaseline` set to `false` in [`presets.tsv`](bootstrap/manifests/presets.tsv).
-> - If device policy blocks scripts or WinGet, contact your administrator.
+> - If device policy blocks scripts, hooks, the WinGet source, or an installer, stop and contact your administrator.
 
 Building Linux software on Windows? Follow the Ubuntu steps inside WSL. See [Native Windows and WSL](docs/01-onboarding.md#native-windows-and-wsl).
 
