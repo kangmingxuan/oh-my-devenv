@@ -201,17 +201,21 @@ bash docs/assets/demo/record.sh
 - Run it from a Git checkout on a machine with Bash, Git, and a local Docker
   engine that runs Linux containers and can bind-mount the checkout for
   writing. A fresh build needs network access to GitHub Container Registry,
-  the Debian package mirrors, GitHub Releases, `get.chezmoi.io`, and every
-  source that apply downloads from. Docker caches layers for later runs.
+  the Debian package mirrors, GitHub Releases, `raw.githubusercontent.com`,
+  `get.chezmoi.io`, and every source that apply downloads from. Docker caches
+  layers for later runs.
 - The script copies the files that Git tracks, with their working-tree
   contents, into a disposable container. Run `git add` on new input files and
   stage intended deletions before you record. Untracked files are left out.
-- The container pre-warms the non-desktop baseline (without the `agents` stack),
-  resets managed files with `uninstall.sh --confirm --no-backup`, maps the
-  README HTTPS URL to the local snapshot via `/etc/gitconfig`, renders
+- The container pre-warms the baseline with the repository's default headless
+  prompt answers (`chezmoi init --no-tty --promptDefaults`), resets managed
+  files with `uninstall.sh --confirm --no-backup`, maps the repository HTTPS
+  URL to the local `stable` snapshot via `/etc/gitconfig` (with a
+  container-only `/usr/local/bin/git` wrapper so `bootstrap/install.sh`
+  checkout verification sees the raw origin URL), renders
   `docs/assets/demo/demo.tape.tmpl` from `bootstrap/manifests/stacks.txt`, and
-  runs it with VHS to record an interactive `chezmoi init --apply` followed by
-  a fresh Zsh session. The baseline is
+  runs it with VHS to record the README Unix one-command bootstrap install
+  followed by a fresh Zsh session. The baseline is
   applied only inside the container. On the host, the script prepares the build
   context in a temporary directory that it removes on exit, and writes
   `docs/assets/demo.gif` in the checkout.
