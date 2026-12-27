@@ -3,25 +3,22 @@
 {{- range $stacks -}}
 {{-   $_ := set $stackNames (index . 0) true -}}
 {{- end -}}
-{{- $versionProbes := list "python --version" -}}
+{{- $versionProbes := list "python --version" "uv --version" -}}
 {{- if hasKey $stackNames "node" -}}
 {{-   $versionProbes = append $versionProbes "node --version" -}}
-{{- end -}}
-{{- if hasKey $stackNames "go" -}}
-{{-   $versionProbes = append $versionProbes "go version" -}}
 {{- end -}}
 # Records the README demo inside the demo container.
 Output "/out/demo.gif"
 
 Set Shell bash
 Set FontFamily {{ includeTemplate "desktop-font-family" . | quote }}
-Set FontSize 20
+Set FontSize 18
 Set Width 1280
-Set Height 720
-Set Padding 28
+Set Height 780
+Set Padding 24
 Set Theme "Molokai"
 Set WindowBar Colorful
-Set TypingSpeed 45ms
+Set TypingSpeed 25ms
 Set CursorBlink false
 
 Hide
@@ -29,13 +26,13 @@ Type "export COLORTERM=truecolor PS1='~ $ '; cd ~; clear" Enter
 Wait+Line /~ \$/
 Show
 
-# 1. Start from a clean shell with the README command.
+# 1. Start from a clean shell with the README one-command installer.
 Sleep 500ms
-Type "chezmoi init --apply https://github.com/kangmingxuan/oh-my-devenv.git"
+Type `(script=$(mktemp) || exit; trap 'rm -f "$script"' EXIT; curl -fsSL https://raw.githubusercontent.com/kangmingxuan/oh-my-devenv/stable/bootstrap/install.sh -o "$script" && bash "$script")`
 Sleep 400ms
 Enter
 
-# 2. Answer the prompts. Accept the stack defaults except for Go ('y') and agents ('n').
+# 2. Answer the prompts. Accept the default choice for desktop and every stack.
 Wait+Screen@30s /Git author name/
 Sleep 300ms
 Type "Demo User" Enter
@@ -48,20 +45,11 @@ Wait+Screen /Install desktop baseline/
 Sleep 350ms
 Enter
 {{- range $stacks }}
-{{-   $name := index . 0 }}
 {{-   $prompt := regexQuoteMeta (index . 1) | replace "/" "\\/" }}
 
 Wait+Screen /{{ $prompt }}/
-{{-   if eq $name "go" }}
-Sleep 350ms
-Type "y" Enter
-{{-   else if eq $name "agents" }}
-Sleep 350ms
-Type "n" Enter
-{{-   else }}
 Sleep 300ms
 Enter
-{{-   end }}
 {{- end }}
 
 # Pause briefly on the startup banner before skipping middle hook logs.

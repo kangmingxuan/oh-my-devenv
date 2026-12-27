@@ -410,23 +410,28 @@ done <"$stack_fixtures/cases.tsv"
 demo_tape_template="$repo_root/docs/assets/demo/demo.tape.tmpl"
 rendered_demo_tape="$tmp_dir/demo-real.tape"
 chezmoi --source="$repo_root" execute-template --file "$demo_tape_template" >"$rendered_demo_tape"
-expected_demo_prompts=""
+expected_demo_prompts=$'Wait+Screen /Install desktop baseline/\nSleep 350ms\nEnter'
 while IFS=$'\t' read -r stack_name stack_prompt; do
   [[ -n "$stack_name" ]] || continue
   escaped_prompt="$(awk 'BEGIN { s = ARGV[1]; gsub("[][^$.*+?(){}|\\\\/]", "\\\\&", s); print s }' "$stack_prompt")"
-  if [[ -n "$expected_demo_prompts" ]]; then
-    expected_demo_prompts="$expected_demo_prompts"$'\n'"Wait+Screen /$escaped_prompt/"
-  else
-    expected_demo_prompts="Wait+Screen /$escaped_prompt/"
-  fi
+  expected_demo_prompts="$expected_demo_prompts"$'\n\n'"Wait+Screen /$escaped_prompt/"$'\n'"Sleep 300ms"$'\n'"Enter"
 done <<<"$stack_inventory"
-actual_demo_prompts="$(awk '
-  /^Wait\+Screen \/Install desktop baseline\// { after_desktop = 1; next }
-  after_desktop && /^# Pause briefly/ { exit }
-  after_desktop && /^Wait\+Screen \// { print }
-' "$rendered_demo_tape")"
+extract_demo_prompts() {
+  awk '
+    /^Wait\+Screen \/Install desktop baseline\// { capture = 1 }
+    capture && /^# Pause briefly/ { exit }
+    capture { lines[++n] = $0 }
+    END {
+      while (n > 0 && lines[n] == "") n--
+      i = 1
+      while (i <= n && lines[i] == "") i++
+      for (; i <= n; i++) print lines[i]
+    }
+  ' "$1"
+}
+actual_demo_prompts="$(extract_demo_prompts "$rendered_demo_tape")"
 [[ "$actual_demo_prompts" == "$expected_demo_prompts" ]] \
-  || fail_test "demo.tape.tmpl stack prompt sequence did not match bootstrap/manifests/stacks.txt"
+  || fail_test "demo.tape.tmpl prompt sequence did not match bootstrap/manifests/stacks.txt:\n$actual_demo_prompts"
 
 printf 'alpha\tInstall Alpha.js + C++ (v1/v2) stack\nagents\tInstall AI agent CLI stack\nbeta\tInstall Beta stack\n' >"$fixture_inventory"
 rendered_synthetic_tape="$tmp_dir/demo-synthetic.tape"
@@ -434,27 +439,21 @@ printf 'MAPLE_MONO_FAMILY="Fixture Demo Font"\n' >"$partial_source/bootstrap/man
 partial_chezmoi "$partial_config" execute-template --file "$demo_tape_template" >"$rendered_synthetic_tape"
 [[ "$(grep '^Set FontFamily ' "$rendered_synthetic_tape")" == 'Set FontFamily "Fixture Demo Font"' ]] \
   || fail_test 'demo.tape.tmpl font family did not follow the desktop font manifest'
-expected_synthetic_prompts=$'Wait+Screen /Install Alpha\\.js \\+ C\\+\\+ \\(v1\\/v2\\) stack/\nSleep 300ms\nEnter\n\nWait+Screen /Install AI agent CLI stack/\nSleep 350ms\nType "n" Enter\n\nWait+Screen /Install Beta stack/\nSleep 300ms\nEnter'
-actual_synthetic_prompts="$(awk '
-  /^Wait\+Screen \/Install desktop baseline\// { after_desktop = 1; skip = 2; next }
-  after_desktop && skip > 0 { skip--; next }
-  after_desktop && /^# Pause briefly/ { exit }
-  after_desktop { lines[++n] = $0 }
-  END {
-    while (n > 0 && lines[n] == "") n--
-    i = 1
-    while (i <= n && lines[i] == "") i++
-    for (; i <= n; i++) print lines[i]
-  }
-' "$rendered_synthetic_tape")"
+expected_synthetic_prompts=$'Wait+Screen /Install desktop baseline/\nSleep 350ms\nEnter\n\nWait+Screen /Install Alpha\\.js \\+ C\\+\\+ \\(v1\\/v2\\) stack/\nSleep 300ms\nEnter\n\nWait+Screen /Install AI agent CLI stack/\nSleep 300ms\nEnter\n\nWait+Screen /Install Beta stack/\nSleep 300ms\nEnter'
+actual_synthetic_prompts="$(extract_demo_prompts "$rendered_synthetic_tape")"
 [[ "$actual_synthetic_prompts" == "$expected_synthetic_prompts" ]] \
   || fail_test "demo.tape.tmpl synthetic stack sequence mismatch:\n$actual_synthetic_prompts"
-assert_file_contains "$rendered_synthetic_tape" 'Type "python --version"'
+grep -Fxq 'Type "python --version && uv --version"' "$rendered_synthetic_tape" \
+  || fail_test 'demo.tape.tmpl missing active python + uv version probe'
 assert_file_not_contains "$rendered_synthetic_tape" 'node --version'
 assert_file_not_contains "$rendered_synthetic_tape" 'go version'
 
 printf 'go\tInstall Go stack\nnode\tInstall Node.js stack\n' >"$fixture_inventory"
 partial_chezmoi "$partial_config" execute-template --file "$demo_tape_template" >"$rendered_synthetic_tape"
-[[ "$(grep -A 2 -Fx 'Wait+Screen /Install Go stack/' "$rendered_synthetic_tape" | tail -n 1)" == 'Type "y" Enter' ]] \
-  || fail_test 'demo.tape.tmpl must explicitly enable the Go stack'
-assert_file_contains "$rendered_synthetic_tape" 'Type "python --version && node --version && go version"'
+expected_go_node_prompts=$'Wait+Screen /Install desktop baseline/\nSleep 350ms\nEnter\n\nWait+Screen /Install Go stack/\nSleep 300ms\nEnter\n\nWait+Screen /Install Node\\.js stack/\nSleep 300ms\nEnter'
+actual_go_node_prompts="$(extract_demo_prompts "$rendered_synthetic_tape")"
+[[ "$actual_go_node_prompts" == "$expected_go_node_prompts" ]] \
+  || fail_test "demo.tape.tmpl Go/Node prompt sequence mismatch:\n$actual_go_node_prompts"
+grep -Fxq 'Type "python --version && uv --version && node --version"' "$rendered_synthetic_tape" \
+  || fail_test 'demo.tape.tmpl missing active python + uv + node version probe'
+assert_file_not_contains "$rendered_synthetic_tape" 'go version'
