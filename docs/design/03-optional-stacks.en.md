@@ -17,6 +17,18 @@ The maintainer provided these proposals and feedback on 2026-11-29.
 
 The design author made the remaining decisions (D2–D11 and section 5) within that scope after three design reviews.
 
+On 2026-12-26, the maintainer decided to keep the four stacks in
+[`stacks.txt`](../../bootstrap/manifests/stacks.txt) for `1.x` (`go`, `node`,
+`python-tools`, and `agents`). Keep extra language toolchains, such as Rust and
+.NET, outside the built-in stacks. Adding, renaming, or removing a required
+stack is a [major change](01-release-and-versioning.en.md#1x-compatibility-and-version-bumps).
+Stack IDs and prompt texts are frozen public API. Saved configurations can
+lack a key for an added or renamed stack. `stack-enabled` fails closed on a
+missing required key, and `omd update` does not re-initialize the configuration.
+Use project configuration, the
+[machine-local `config.local.toml` overlay](../local-overlay-examples/README.md#mise-machine-local-configuration),
+or native tools such as `rustup`, a vendor SDK installer, or WinGet.
+
 ## 1. Problem
 
 The baseline declares the same runtimes and ecosystem tools on every supported platform, and has no switch for a language toolchain. A user who never writes Go still gets Go, `golangci-lint`, `gopls`, and `dlv`, completions for `golangci-lint` and `dlv`, and a managed shell environment that sets `GOPATH` and `GOBIN` and adds `GOBIN` to `PATH`.

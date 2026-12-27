@@ -246,12 +246,12 @@ mise config ls
 mise current
 ```
 
-An overlay edit alone does not trigger hook 40 or hook 50. Hook 60 still checks
-the effective global mise configuration on each full apply. `mise use --path` installs the
-tool itself. After `mise config set`, install the new selection with
+An overlay edit alone does not trigger hook 40 or hook 50. `mise use --path`
+installs the tool itself. After `mise config set`, install the new selection with
 `(cd / && mise install <tool>)`. When the overlay changes the Python version,
 also rebuild the uv tools as described in
-[Dependencies](../03-maintenance.md#dependencies). Then confirm the result:
+[Dependencies](../03-maintenance.md#dependencies). Then run `omd check` or use
+the direct checker on macOS or Linux:
 
 ```bash
 bash "$(chezmoi source-path)/bootstrap/scripts/check.sh"
@@ -260,6 +260,41 @@ bash "$(chezmoi source-path)/bootstrap/scripts/check.sh"
 Do not use `mise use --global` for machine-only tools because it writes the
 chezmoi-managed `config.toml`. `mise use --env local` is also a different scope:
 it writes a project-local `mise.local.toml` in the current directory.
+
+`omd check` and hook 60 check all tools in the effective global mise
+configuration, including `config.local.toml`, for missing installs. On native
+Windows, the profile command probe covers only managed baseline mise tools.
+An overlay-only key such as `rust` or `aqua:*` can differ from its executable
+name without failing that probe.
+
+### Extra language toolchains
+
+Prefer `mise.toml`, `rust-toolchain.toml`, or `global.json` for per-project
+toolchain versions. For a tool you want on the whole machine, use the
+`mise use --path ... --pin <tool>@<version>` command above to write to
+`$XDG_CONFIG_HOME/mise/config.local.toml`.
+
+- **Rust.** Prefer native `rustup` with `rust-toolchain.toml`. Pass
+  `--no-modify-path` to `rustup-init` to avoid edits to managed shell files
+  such as `~/.profile`, `~/.bashrc`, `~/.bash_profile`, and `~/.zshenv` on Unix.
+  The flag also skips the user `Path` update on Windows. On Unix, add
+  `~/.cargo/bin` with `path_reorder_front` in [`env.sh`](#path-ordering-in-envsh).
+  On Windows, add it to `Path` in your [local PowerShell profile](profile.local.ps1.example).
+  A global mise `rust` pin sets `RUSTUP_TOOLCHAIN`, which takes precedence over
+  the project file unless you enable mise's idiomatic version files for `rust`.
+  On native Windows, builds for the default MSVC target require the Visual
+  Studio C++ build tools and Windows SDK.
+  See [Native build prerequisites](../05-windows-dev-setup.md#native-build-prerequisites)
+  for the administrator-installed tools.
+- **.NET.** Add `dotnet` to `config.local.toml`, use a vendor SDK installer,
+  or install the SDK through WinGet on Windows. With mise's default shared
+  installs, a `dotnet` pin installs that SDK and .NET applies the selection
+  rules in `global.json` or uses the newest installed SDK if the file is absent.
+  Install the distro's ICU runtime package in a minimal Linux container that
+  needs globalization. Use the release-specific `libicu<NN>` package on Debian
+  or Ubuntu, or `icu` on Arch. If Visual Studio or a system-wide `dotnet` is
+  also installed, check `DOTNET_ROOT` for runtime lookup and run `dotnet --info`
+  in the project to confirm which SDK it selects.
 
 ## Git Configuration and Hooks
 

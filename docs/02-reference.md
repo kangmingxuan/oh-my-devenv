@@ -10,7 +10,10 @@ copy-paste customization, see [`local-overlay-examples/README.md`](local-overlay
 ## Bootstrap presets
 
 [`presets.tsv`](../bootstrap/manifests/presets.tsv) owns the preset names and
-answers. Presets seed the existing desktop and stack questions on first init;
+answers. Choose `workstation` for a desktop development machine, `server` for a
+headless development host with the default language stacks, or `minimal` for a
+lightweight host or container with the desktop baseline and optional stacks off.
+Presets seed the existing desktop and stack questions on first init;
 they do not create a saved preset or profile setting. Existing chezmoi config
 blocks preset initialization. Use `chezmoi edit-config` and `chezmoi apply` to
 change saved choices.

@@ -63,7 +63,7 @@ oh-my-devenv 是由一位维护者按个人取舍构建的基线，经 CI 验证
 (script=$(mktemp) || exit; trap 'rm -f "$script"' EXIT; curl -fsSL https://raw.githubusercontent.com/kangmingxuan/oh-my-devenv/stable/bootstrap/install.sh -o "$script" && bash "$script")
 ```
 
-在 `bash "$script"` 后加 `--dry-run` 可以预览安装计划，也可以先下载脚本，检查后再运行。首次安装可加 `--preset <preset>`，预设见 [`presets.tsv`](bootstrap/manifests/presets.tsv)。
+在 `bash "$script"` 后加 `--dry-run` 可以预览安装计划，也可以先下载脚本，检查后再运行。首次安装可加 `--preset <preset>` 选择预设。
 
 **原生 Windows 一键安装**
 
@@ -73,9 +73,11 @@ oh-my-devenv 是由一位维护者按个人取舍构建的基线，经 CI 验证
 $s = Join-Path $env:TEMP "oh-my-devenv-install-$([guid]::NewGuid()).ps1"; try { Invoke-WebRequest -UseBasicParsing -ErrorAction Stop https://raw.githubusercontent.com/kangmingxuan/oh-my-devenv/stable/bootstrap/install.ps1 -OutFile $s; powershell.exe -NoProfile -ExecutionPolicy Bypass -File $s } finally { Remove-Item -LiteralPath $s -ErrorAction SilentlyContinue }
 ```
 
-在 `-File $s` 后加 `-DryRun` 可以预览安装计划。也可加 `-Preset <preset>` 选择 [`presets.tsv`](bootstrap/manifests/presets.tsv) 中的首次安装预设。`-ExecutionPolicy Bypass` 仅对安装程序进程及其子进程生效。需要时，安装脚本会通过 WinGet 安装 PowerShell，并在 `pwsh` 中继续。
+在 `-File $s` 后加 `-DryRun` 可以预览安装计划。也可加 `-Preset <preset>` 选择首次安装预设。`-ExecutionPolicy Bypass` 仅对安装程序进程及其子进程生效。需要时，安装脚本会通过 WinGet 安装 PowerShell，并在 `pwsh` 中继续。
 
 请在当前用户账户的非提权终端中启动（不要使用“以管理员身份运行”）。在机器范围安装 PowerShell 时，系统可能提示 UAC 提权。架构匹配的 Visual C++ 2015+ Redistributable 必须已在机器范围安装。如果缺少该组件，或者设备策略阻止脚本或 WinGet，请联系管理员。Windows 桌面基线的前提条件见[桌面选项说明](docs/01-onboarding.md#desktop-option)。如果无法通过 `PATH` 找到 Windows Terminal，或者 LocalAppData 已重定向，请在交互式安装时关闭桌面选项，或选择关闭桌面基线的预设。
+
+桌面开发机选 `workstation`，需要默认语言工具栈的无图形界面开发主机选 `server`，轻量主机或容器选 `minimal`，后者关闭桌面基线和可选工具栈。各预设的具体答案见 [`presets.tsv`](bootstrap/manifests/presets.tsv)。通过项目配置或 [mise 本机扩展配置](docs/local-overlay-examples/README.md#mise-machine-local-configuration)添加内置栈之外的语言或工具。
 
 ### 从已审阅的检出目录运行
 

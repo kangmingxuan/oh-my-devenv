@@ -69,7 +69,7 @@ Run this in a Bash or Zsh terminal with `curl` available.
 
 Add `--dry-run` after `bash "$script"` to preview without installing, or download
 the script to inspect it before running it. For a named first-run preset, add
-`--preset <preset>` from [`presets.tsv`](bootstrap/manifests/presets.tsv).
+`--preset <preset>`.
 
 **One-command install for native Windows**
 
@@ -81,10 +81,9 @@ $s = Join-Path $env:TEMP "oh-my-devenv-install-$([guid]::NewGuid()).ps1"; try { 
 ```
 
 Add `-DryRun` after `-File $s` to preview without installing, or add
-`-Preset <preset>` from [`presets.tsv`](bootstrap/manifests/presets.tsv) to choose
-a first-run preset. `-ExecutionPolicy Bypass` applies only to the installer
-process and its child processes. The installer uses WinGet to install
-PowerShell when needed and continues in `pwsh`.
+`-Preset <preset>` to choose a first-run preset. `-ExecutionPolicy Bypass`
+applies only to the installer process and its child processes. The installer
+uses WinGet to install PowerShell when needed and continues in `pwsh`.
 
 Start from an unelevated terminal under your user account (do not use Run as
 Administrator). Machine-wide installation of PowerShell can prompt for UAC
@@ -95,6 +94,13 @@ baseline, see the [desktop option prerequisites](docs/01-onboarding.md#desktop-o
 If Windows Terminal is unavailable on `PATH` or LocalAppData is redirected,
 decline the desktop option during interactive setup or choose a preset with
 the desktop baseline disabled.
+
+Choose `workstation` for a desktop development machine, `server` for a headless
+development host with the default language stacks, or `minimal` for a
+lightweight host or container without the desktop baseline or optional stacks.
+See [`presets.tsv`](bootstrap/manifests/presets.tsv) for the exact answers. Add
+languages or tools outside the built-in stacks in project configuration or a
+[machine-local mise overlay](docs/local-overlay-examples/README.md#mise-machine-local-configuration).
 
 ### From a reviewed checkout
 
