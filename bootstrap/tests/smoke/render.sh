@@ -1948,7 +1948,8 @@ if [[ "${3:-}" == restore ]]; then
     cp "$backup/.zshrc" "$HOME/"
     cp "$backup/.config/mise/config.toml" "$HOME/.config/mise/"
     if [[ "$CI_PROBE_BAD_REPORT" == corrupt ]]; then printf 'extra\n' >>"$HOME/.zshrc"; fi
-    printf '  restored %q\n' "$HOME/.zshrc"
+    if [[ "$CI_PROBE_BAD_REPORT" == corrupt-mise ]]; then printf 'extra\n' >>"$HOME/.config/mise/config.toml"; fi
+    printf '  restored %q\n' "$HOME/.zshrc" "$HOME/.config/mise/config.toml"
   else
     case "$CI_PROBE_BAD_REPORT" in
       valid)
@@ -1961,7 +1962,7 @@ if [[ "${3:-}" == restore ]]; then
       new-directory) mkdir "$HOME/.unexpected" ;;
       edits-unmanaged) printf 'edited\n' >"$HOME/unmanaged file" ;;
     esac
-    printf '  restore %q\n' "$HOME/.zshrc"
+    printf '  restore %q\n' "$HOME/.zshrc" "$HOME/.config/mise/config.toml"
   fi
   exit 0
 fi
@@ -2108,6 +2109,17 @@ for invalid in wrong-id missing-files-error managed-files-enum-error wrong-statu
     *) assert_file_contains "$ci_probe/$invalid.err" 'Expected exit 1' ;;
   esac
 done
+recovery_status=0
+run_ci_recovery_probe corrupt-mise >"$ci_probe/corrupt-mise.out" 2>"$ci_probe/corrupt-mise.err" || recovery_status=$?
+[[ "$recovery_status" == 1 ]] || fail_test "Expected corrupt mise restore to exit 1, got $recovery_status"
+assert_file_contains "$ci_probe/corrupt-mise.err" 'Restore bytes do not match the seed and snapshot:'
+assert_file_contains "$ci_probe/corrupt-mise.err" '/.config/mise/config.toml'
+assert_file_contains "$ci_probe/corrupt-mise.evidence" 'preview=pass'
+assert_file_not_contains "$ci_probe/corrupt-mise.evidence" 'restore=pass'
+assert_file_not_contains "$ci_probe/corrupt-mise.evidence" 'reapply=pass'
+assert_file_not_contains "$ci_probe/corrupt-mise.out" 'Reapply the baseline'
+printf '%s\n' '# pre-existing zshrc' | cmp -s - "$ci_probe/recovery-corrupt-mise/.zshrc" \
+  || fail_test 'The second-file corruption probe changed the restored zshrc'
 run_ci_desktop_probe() {
   local probe_home="$ci_probe/$1"
   mkdir -p "$probe_home"

@@ -310,3 +310,70 @@ function Install-UvTool {
         } finally { $env:UV_INDEX_URL = $old }
     }
 }
+
+Describe 'Go repair bootstrap settings' -Skip:(-not $IsWindows) {
+    It 'forwards the overlay GOPROXY to go install while clearing GOROOT' {
+        $helpers = Join-Path $PSScriptRoot '..'
+        . (Join-Path $helpers 'common.ps1')
+        $fixture = [IO.Directory]::CreateDirectory((Join-Path $TestDrive 'go repair')).FullName
+        $bin = [IO.Directory]::CreateDirectory((Join-Path $fixture 'bin')).FullName
+        $destination = Join-Path $fixture 'destination'
+        $overlay = Read-LocalOverlay -Manifest (Join-Path $helpers '../manifests/local-overlays.tsv') |
+            Where-Object { $_.Id -ceq 'bootstrap_env' }
+        $data = Join-Path $destination (Expand-LocalOverlayLocation -Location $overlay.Location)
+        [void][IO.Directory]::CreateDirectory((Split-Path -Parent $data))
+        $proxy = 'https://go.example.invalid/proxy,direct'
+        [IO.File]::WriteAllText($data, "GOPROXY=$proxy`n")
+        $manifest = Join-Path $fixture 'go-tools.txt'
+        $spec = 'example.invalid/tools/fixture-go@v1.2.3'
+        [IO.File]::WriteAllText($manifest, "$spec`n")
+
+        $stubSource = Join-Path $bin 'go-proxy.cs'
+        $stub = Join-Path $bin 'mise.exe'
+        [IO.File]::WriteAllText($stubSource, @'
+using System;
+using System.IO;
+
+class GoProxyStub {
+    static int Main(string[] args) {
+        string executable = Environment.GetCommandLineArgs()[0];
+        if (Path.GetFileNameWithoutExtension(executable) == "mise") {
+            if (String.Join("|", args) != "which|go") return 91;
+            Console.WriteLine(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(executable)), "go.exe"));
+            return 0;
+        }
+        switch (String.Join("|", args)) {
+            case "env|GOARCH": Console.WriteLine("amd64"); return 0;
+            case "env|GOVERSION": Console.WriteLine("go1.24.0"); return 0;
+            case "env|GOBIN": Console.WriteLine(Environment.GetEnvironmentVariable("GOBIN")); return 0;
+            case "install|example.invalid/tools/fixture-go@v1.2.3":
+                File.AppendAllText(Environment.GetEnvironmentVariable("FIXTURE_GO_PROXY_LOG"),
+                    (Environment.GetEnvironmentVariable("GOPROXY") ?? "<unset>") + "|" +
+                    (Environment.GetEnvironmentVariable("GOROOT") ?? "<unset>") + "\n");
+                return 0;
+        }
+        return 92;
+    }
+}
+'@)
+        $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
+        $null = Invoke-NativeCommand -Executable $compiler -Arguments @('/nologo', "/out:$stub", $stubSource)
+        Copy-Item -LiteralPath $stub -Destination (Join-Path $bin 'go.exe')
+        $log = Join-Path $fixture 'go-install.log'
+        $environment = @{
+            PATH = "$bin;$env:PATH"
+            USERPROFILE = $destination
+            GOBIN = Join-Path $fixture 'go-bin'
+            GOPROXY = 'off'
+            GOROOT = Join-Path $fixture 'foreign-go'
+            FIXTURE_GO_PROXY_LOG = $log
+        }
+        $result = Invoke-NativeCommand -Executable (Join-Path $PSHOME 'pwsh.exe') -TimeoutSeconds 30 -Environment $environment -Arguments @(
+            '-NoProfile', '-NonInteractive', '-File', (Join-Path $helpers 'install-go-tools.ps1')
+            '-Destination', $destination, '-ManifestPath', $manifest
+        )
+        $result.ExitCode | Should -Be 0
+        $result.Stdout | Should -Match ([regex]::Escape("Installing $spec"))
+        [IO.File]::ReadAllText($log) | Should -BeExactly "$proxy|<unset>`n"
+    }
+}

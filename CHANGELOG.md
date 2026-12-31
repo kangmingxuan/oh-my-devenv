@@ -9,6 +9,12 @@ versioning and release policy lives in
 
 ### Fixed
 
+- The apt installer rejects package tokens with leading `-` or invalid
+  characters and passes `--` before the package names. On Debian and Ubuntu,
+  the `install-apt-packages.sh` hash reruns `run_onchange_` hook 20 once. The
+  hash also reruns hook 22 once on supported apt desktop platforms when
+  `desktopBaseline = true`. This change leaves the triggers for all other Unix
+  and Windows `run_once_` and `run_onchange_` hooks intact.
 - Added `libatomic` to `bootstrap/manifests/system/pacman-packages.txt` so
   `mise`-managed Node.js finds `libatomic.so.1` on Arch Linux after the GCC 16
   packaging split. On Arch-family systems, the updated manifest hash reruns

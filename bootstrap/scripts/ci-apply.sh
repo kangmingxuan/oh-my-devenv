@@ -158,7 +158,9 @@ destination_inventory() {
 }
 
 verify_restore() {
-  local snapshot="$1" file target
+  local snapshot="$1" file target index
+  local -a destinations=("$HOME/.zshrc" "$default_config_root/mise/config.toml")
+  local -a seeds=("$work_dir/seed.zshrc" "$work_dir/seed.mise-config.toml")
   local -a restore=(bash "$script_dir/omd.sh" --config "$config_file" restore "${snapshot##*/}")
   destination_inventory >"$work_dir/before-preview"
   "${restore[@]}" >"$work_dir/preview.log"
@@ -169,7 +171,9 @@ verify_restore() {
       <(tr '\000' '\n' <"$work_dir/after-preview") | sed -n '1,50p' >&2 || true
     return 1
   fi
-  grep -Fxq "$(printf '  restore %q' "$HOME/.zshrc")" "$work_dir/preview.log"
+  for target in "${destinations[@]}"; do
+    grep -Fxq "$(printf '  restore %q' "$target")" "$work_dir/preview.log"
+  done
   find "$snapshot" -type f -print0 >"$work_dir/targets"
   while IFS= read -r -d '' file; do
     target="${file#"$snapshot"}"
@@ -180,9 +184,14 @@ verify_restore() {
   done <"$work_dir/targets"
   record_recovery_phase preview
   "${restore[@]}" --apply >"$work_dir/restore.log"
-  grep -Fxq "$(printf '  restored %q' "$HOME/.zshrc")" "$work_dir/restore.log"
-  cmp "$work_dir/seed.zshrc" "$HOME/.zshrc"
-  cmp "$work_dir/seed.zshrc" "$snapshot$HOME/.zshrc"
+  for index in "${!destinations[@]}"; do
+    target="${destinations[$index]}"
+    grep -Fxq "$(printf '  restored %q' "$target")" "$work_dir/restore.log"
+    if ! cmp -s "${seeds[$index]}" "$target" || ! cmp -s "${seeds[$index]}" "$snapshot$target"; then
+      log_error "Restore bytes do not match the seed and snapshot: $target"
+      return 1
+    fi
+  done
   record_recovery_phase restore
 }
 
@@ -204,8 +213,11 @@ read_apply_phase() {
 step "Seed pre-existing user files"
 mkdir -p "$HOME" "$default_config_root/mise"
 printf '%s\n' '# pre-existing zshrc' >"$HOME/.zshrc"
-if [[ "$drill" == true ]]; then cp "$HOME/.zshrc" "$work_dir/seed.zshrc"; fi
 printf '%s\n' 'unmanaged_sentinel = true' >"$default_config_root/mise/config.toml"
+if [[ "$drill" == true ]]; then
+  cp "$HOME/.zshrc" "$work_dir/seed.zshrc"
+  cp "$default_config_root/mise/config.toml" "$work_dir/seed.mise-config.toml"
+fi
 
 config_file="$default_config_root/chezmoi/chezmoi.toml"
 if [[ "$minimal" == true ]]; then
@@ -357,6 +369,7 @@ if [[ "$drill" == true ]]; then
   [[ ${#backups[@]} -eq 1 ]]
   cmp "$work_dir/seed.zshrc" "${backups[0]}"
   snapshot="${backups[0]%"$HOME/.zshrc"}"
+  cmp "$work_dir/seed.mise-config.toml" "$snapshot$default_config_root/mise/config.toml"
 fi
 
 step "Reapply without changes"
