@@ -171,9 +171,11 @@ for platform in "${hook_platforms[@]}" "windows|$windows_chezmoi_data"; do
 done
 
 explicit_config="$tmp_dir/explicit-init.toml"
-for value in true false; do
-  render_fresh_init "$supported_linux_chezmoi_data" "$explicit_config" "$(init_answers "$value" "$value")"
-  assert_init_choices "$explicit_config" "$value" "$value"
+for explicit_platform_data in "$supported_linux_chezmoi_data" "$wsl_chezmoi_data"; do
+  for value in true false; do
+    render_fresh_init "$explicit_platform_data" "$explicit_config" "$(init_answers "$value" "$value")"
+    assert_init_choices "$explicit_config" "$value" "$value"
+  done
 done
 for stack_name in $full_stacks; do
   render_fresh_init "$supported_linux_chezmoi_data" "$explicit_config" "$(init_answers false false "$stack_name=true")"

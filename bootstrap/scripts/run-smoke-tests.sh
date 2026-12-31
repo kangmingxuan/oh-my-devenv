@@ -82,7 +82,16 @@ source "$bootstrap_dir/tests/smoke/common.sh" runner
 bash "$bootstrap_dir/tests/check-smoke-phase-registration.sh"
 
 has_tty=false
-if { : </dev/tty; } 2>/dev/null; then has_tty=true; fi
+if { : </dev/tty; } 2>/dev/null; then
+  has_tty=true
+  if ps_pgrp="$(ps -o pgid= -o tpgid= -p "$$" 2>/dev/null)"; then
+    read -r runner_pgid tty_pgid <<<"$ps_pgrp"
+    if [[ "$runner_pgid" =~ ^[0-9]+$ && "$tty_pgid" =~ ^[0-9]+$ && "$tty_pgid" -gt 0 && "$runner_pgid" != "$tty_pgid" ]]; then
+      printf 'Cannot run smoke tests as a background job of a controlling terminal; run in the foreground or detach from /dev/tty.\n' >&2
+      exit 1
+    fi
+  fi
+fi
 
 tmp_dir="$(mktemp -d)"
 pids=()

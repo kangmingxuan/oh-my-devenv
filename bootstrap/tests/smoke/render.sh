@@ -253,13 +253,15 @@ for hook_platform in "${hook_platforms[@]}" "windows|$windows_chezmoi_data"; do
     if [[ "$hook_platform_name" == macos || "$hook_platform_name" == windows || "$stack_template" == dot_*/env.*.tmpl ]]; then
       stack_states+=(missing '"false"')
     fi
-    if [[ "$stack_template" == dot_bash/env.bash.tmpl ]]; then
-      stack_true_render="$tmp_dir/bash-$hook_platform_name-env.bash"
-      stack_states=(false missing '"false"')
-    fi
     render_stack_template_cases "$stack_template" "$stack_render" "$platform_data" "${stack_states[@]}"
-    if cmp -s "$stack_true_render" "$stack_render.false"; then
+    [[ -f "$stack_true_render" && -f "$stack_render.false" ]] \
+      || fail_test "Missing Go-on/off render outputs for $stack_template ($hook_platform_name)"
+    cmp_status=0
+    cmp -s "$stack_true_render" "$stack_render.false" || cmp_status=$?
+    if [[ "$cmp_status" -eq 0 ]]; then
       fail_test "$stack_template rendered identically with Go on and off for $hook_platform_name"
+    elif [[ "$cmp_status" -ne 1 ]]; then
+      fail_test "Could not compare Go-on and Go-off renders for $stack_template ($hook_platform_name)"
     fi
     if [[ "$stack_template" == */run_onchange_after_40-install-runtimes.*.tmpl ]]; then
       # Use the reference configuration from the same platform family.

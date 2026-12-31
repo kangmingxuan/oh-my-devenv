@@ -234,7 +234,8 @@ desktop_hook=run_onchange_after_22-install-desktop-assets
 for desktop_platform in "ubuntu|$supported_linux_chezmoi_data" "macos|$darwin_chezmoi_data" "wsl|$wsl_chezmoi_data"; do
   desktop_hook_render="$tmp_dir/desktop-hook-${desktop_platform%%|*}"
   render_smoke_hook "$desktop_hook" "$desktop_hook_render" "${desktop_platform#*|}" "$desktop_hook_source"
-  env -i HOME="$HOME" PATH=/usr/bin:/bin NO_COLOR=1 bash "$desktop_hook_render" >"$desktop_hook_render.log" 2>&1
+  env -i HOME="$HOME" PATH=/usr/bin:/bin NO_COLOR=1 bash "$desktop_hook_render" >"$desktop_hook_render.log" 2>&1 \
+    || fail_test "Desktop hook failed for ${desktop_platform%%|*}: $(<"$desktop_hook_render.log")"
 done
 for desktop_platform in ubuntu macos; do
   desktop_hook_log="$tmp_dir/desktop-hook-$desktop_platform.log"

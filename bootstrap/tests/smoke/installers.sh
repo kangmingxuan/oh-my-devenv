@@ -298,32 +298,44 @@ uv_grammar_cases="$repo_root/bootstrap/tests/fixtures/uv-tool-requirements.tsv"
 uv_trace="$tmp_dir/uv-trace"
 uv_grammar_source="$tmp_dir/uv-grammar-source"
 uv_grammar_manifest="$uv_grammar_source/bootstrap/manifests/ecosystem/uv-tools.txt"
-mkdir -p "${uv_grammar_manifest%/*}"
-copy_writable_smoke_source "$smoke_source/.chezmoitemplates" "$uv_grammar_source/.chezmoitemplates"
-cp "$smoke_source/bootstrap/manifests/stacks.txt" "$uv_grammar_source/bootstrap/manifests/"
+copy_writable_smoke_source "$smoke_source" "$uv_grammar_source"
+printf 'fixture-stack\tInstall fixture stack\n' >"$uv_grammar_source/bootstrap/manifests/stacks.txt"
 render_uv_grammar() {
   chezmoi --source="$uv_grammar_source" execute-template \
     '{{ includeTemplate "selected-manifest-rows" (dict "path" "bootstrap/manifests/ecosystem/uv-tools.txt" "enabled" "'"$1"'") }}'
 }
-cp "$uv_manifest" "$uv_manifest.saved"
+read_uv_grammar() (
+  # shellcheck source=/dev/null
+  source "$uv_grammar_source/bootstrap/scripts/stack-selection.sh"
+  # shellcheck source=/dev/null
+  source "$uv_grammar_source/bootstrap/scripts/uv-tools.sh"
+  read_uv_tool_requirements "$uv_grammar_manifest" "$1"
+)
+run_uv_grammar_installer() {
+  : >"$uv_log"
+  (
+    cd "$tmp_dir/uv-project"
+    PATH="$uv_stub_bin:$tmp_dir/uv-shims:$PATH" UV_TEST_TOOL_DIR="$uv_tool_dir" UV_TEST_LOG="$uv_log" \
+      UV_TEST_PYTHON="$tmp_dir/uv-python/python" \
+      bash "$uv_grammar_source/bootstrap/scripts/install-uv-tools.sh" "$uv_grammar_manifest" "" >/dev/null
+  )
+}
 while IFS=$'\t' read -r grammar_case requirement; do
-  printf 'healthy==1.0\n \t \r\n%s\tpython-tools # optional fixture\n' "$requirement" >"$uv_manifest"
-  cp "$uv_manifest" "$uv_grammar_manifest"
+  printf 'healthy==1.0\n \t \r\n%s\tfixture-stack # optional fixture\n' "$requirement" >"$uv_grammar_manifest"
   if [[ "$grammar_case" == valid ]]; then
-    [[ "$(read_uv_tool_requirements "$uv_manifest" "")" == 'healthy==1.0' ]] \
+    [[ "$(read_uv_grammar "")" == 'healthy==1.0' ]] \
       || fail_test "Bash reader selected disabled requirement $requirement"
-    [[ "$(read_uv_tool_requirements "$uv_manifest" python-tools)" == "$(printf 'healthy==1.0\n%s' "$requirement")" ]] \
+    [[ "$(read_uv_grammar fixture-stack)" == "$(printf 'healthy==1.0\n%s' "$requirement")" ]] \
       || fail_test "Bash reader changed requirement $requirement"
     [[ "$(render_uv_grammar "")" == 'healthy==1.0' ]] \
       || fail_test "Template selected disabled requirement $requirement"
-    [[ "$(render_uv_grammar python-tools)" == "$(printf 'healthy==1.0\n%s\tpython-tools' "$requirement")" ]] \
+    [[ "$(render_uv_grammar fixture-stack)" == "$(printf 'healthy==1.0\n%s\tfixture-stack' "$requirement")" ]] \
       || fail_test "Template changed requirement $requirement"
   else
     # Keep the invalid requirement test independent of the blank-line case.
-    printf 'healthy==1.0\n%s\tpython-tools\n' "$requirement" >"$uv_manifest"
-    cp "$uv_manifest" "$uv_grammar_manifest"
+    printf 'healthy==1.0\n%s\tfixture-stack\n' "$requirement" >"$uv_grammar_manifest"
     : >"$uv_trace"
-    UV_TEST_TRACE="$uv_trace" DOTFILES_FORCE_REINSTALL=1 expect_failure "$tmp_dir/uv-grammar.err" run_uv_installer
+    UV_TEST_TRACE="$uv_trace" DOTFILES_FORCE_REINSTALL=1 expect_failure "$tmp_dir/uv-grammar.err" run_uv_grammar_installer
     assert_file_contains "$tmp_dir/uv-grammar.err" 'invalid uv tool entry'
     [[ ! -s "$uv_trace" ]] || fail_test "Invalid requirement reached uv: $requirement"
     expect_failure "$tmp_dir/uv-render.err" render_uv_grammar ""
@@ -333,7 +345,6 @@ done <"$uv_grammar_cases"
 printf 'healthy==1.0\noptional\t\r\n' >"$uv_grammar_manifest"
 expect_failure "$tmp_dir/uv-render.err" render_uv_grammar ""
 assert_file_contains "$tmp_dir/uv-render.err" 'unknown stack'
-mv "$uv_manifest.saved" "$uv_manifest"
 
 if [[ "$(id -u)" != 0 ]]; then
   : >"$uv_trace"
