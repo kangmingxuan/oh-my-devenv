@@ -155,12 +155,12 @@ init_answers() {
 default_stacks_json="$(chezmoi --source="$repo_root" --config="$default_init_expected" execute-template '{{ mustToJson .stacks }}')"
 for platform in "${hook_platforms[@]}" "windows|$windows_chezmoi_data"; do
   platform_name="${platform%%|*}"
+  platform_data="${platform#*|}"
   platform_config="$tmp_dir/$platform_name-init.toml"
-  render_fresh_init "${platform#*|}" "$platform_config" ''
-  case "$platform_name" in
-    macos | windows | ubuntu | arch) platform_desktop=true ;;
-    *) platform_desktop=false ;;
-  esac
+  render_fresh_init "$platform_data" "$platform_config" ''
+  # shellcheck disable=SC2016
+  platform_desktop="$(chezmoi --source="$repo_root" --override-data "{\"chezmoi\":$platform_data}" \
+    execute-template '{{ if eq (includeTemplate "desktop-platform-supported" .) "true" }}true{{ else }}false{{ end }}')"
   assert_init_data "$platform_config" "$platform_desktop" "$default_stacks_json"
   if [[ "$platform_name" == windows ]]; then
     assert_toml_section_contains "$platform_config" "interpreters.ps1" 'command = "pwsh"'
