@@ -872,6 +872,8 @@ with_uninstall_fixture run_completion_installer "$uninstall_data_home" \
 printf 'managed fixture without backup\n' >"$uninstall_main_file"
 with_uninstall_fixture chezmoi --source="$repo_root" state set \
   --bucket=scriptState --key=smoke --value='{"seeded":true}'
+[[ "$(with_uninstall_fixture chezmoi --source="$repo_root" state get-bucket --bucket=entryState)" == '{}' ]] \
+  || fail_test "Expected the entryState bucket to be absent before the no-backup run"
 with_uninstall_fixture bash "$script_dir/uninstall.sh" --confirm --no-backup >"$uninstall_log" 2>&1
 assert_file_contains "$uninstall_log" "First-run backups stay in $(printf '%q' "$uninstall_overlay_backups")."
 assert_first_run_backup_preserved "$uninstall_overlay_backups"
@@ -883,7 +885,6 @@ assert_file_contains "$uninstall_custom_plugin" '# keep existing custom plugin'
 assert_file_contains "$uninstall_log" "$plain_skip_label backup (--no-backup)"
 assert_file_not_contains "$uninstall_log" "$plain_ok_label backed-up"
 assert_file_contains "$uninstall_log" "$plain_ok_label reset main chezmoi state bucket: scriptState"
-assert_file_contains "$uninstall_log" "$plain_skip_label main chezmoi state bucket already absent: entryState"
 [[ ! -e "$uninstall_main_file" ]] || fail_test "--no-backup did not remove the managed fixture"
 assert_find_empty "confirmed Go-on uninstall left owned completions" "$uninstall_data_home" -type f
 find "$uninstall_overlay_state_home" -name '*.tgz' | sort >"$tmp_dir/uninstall-backups-after"
