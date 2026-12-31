@@ -7,6 +7,14 @@ versioning and release policy lives in
 
 ## [Unreleased]
 
+### Fixed
+
+- Added `libatomic` to `bootstrap/manifests/system/pacman-packages.txt` so
+  `mise`-managed Node.js finds `libatomic.so.1` on Arch Linux after the GCC 16
+  packaging split. On Arch-family systems, the updated manifest hash reruns
+  `run_onchange_` hook 20 once; no other Unix or Windows `run_once_` or
+  `run_onchange_` hook reruns because of this change.
+
 ## [1.0.0] - 2026-12-27
 
 First stable release. Freezes the
