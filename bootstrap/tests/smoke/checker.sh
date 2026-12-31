@@ -64,7 +64,9 @@ check_go_manifest="$check_root/bootstrap/manifests/ecosystem/go-tools.txt"
 check_uv_manifest="$check_root/bootstrap/manifests/ecosystem/uv-tools.txt"
 printf '%s\n' 'example.invalid/fixture-go/cmd/fixture-first@v1.2.3' \
   'example.invalid/fixture-go/v2/cmd/fixture-second@v2.3.4' >"$check_go_manifest"
-printf '\n%s\n' 'fixture-unpinned' $'fixture-optional==1.2.3\tpython-tools' >>"$check_uv_manifest"
+core_uv_spec='fixture-unpinned'
+optional_uv_spec='fixture-optional==1.2.3'
+printf '%s\n%s\tpython-tools\n' "$core_uv_spec" "$optional_uv_spec" >"$check_uv_manifest"
 check_agent_manifest="$check_root/bootstrap/manifests/ecosystem/agent-clis.txt"
 printf '%s\n' $'fixture-core\thttps://installer.invalid/unix\thttps://installer.invalid/windows\talways' \
   $'fixture-ui\thttps://installer.invalid/unix\thttps://installer.invalid/windows\tdesktop' >"$check_agent_manifest"
@@ -502,6 +504,10 @@ validate_check_fixture_rows() {
   read_check_catalog "$check_root/bootstrap/manifests/checks.tsv" >"$check_root/check-catalog.tsv" || return 1
   awk -F '\t' '
     NR == FNR { if ($4 == "both" || $4 == "unix") allowed[$1] = $2 FS $3; next }
+    $4 !~ /^(ok|warn|error|skip)$/ {
+      printf "Invalid check status for %s: %s\n", $1, $4 > "/dev/stderr"
+      exit 1
+    }
     !($1 in allowed) || allowed[$1] != $2 FS $3 { exit 1 }
   ' "$check_root/check-catalog.tsv" "$check_root/check.tsv"
 }
@@ -784,7 +790,6 @@ for go_problem in version path unreadable malformed; do
 done
 mv "$go_build_info.valid" "$go_build_info"
 
-optional_uv_spec="$(checker_tool_specs uv | awk '/^fixture-optional==/ { print }')"
 optional_uv_tool="$(uv_tool_binary_name "$optional_uv_spec")"
 optional_uv_version="${optional_uv_spec#*==}"
 printf -v uv_repair '%s DOTFILES_FORCE_REINSTALL=1 bash %q --config %q %q %q' \
@@ -800,8 +805,9 @@ else
   assert_file_contains "$check_root/uv-pin.log" "uv tool $optional_uv_tool: installed version '${optional_uv_version}.1', expected '$optional_uv_version'"
   assert_file_contains "$check_root/uv-pin.log" "$uv_repair"
 fi
+stacks_without_python="$(read_known_stacks | awk '$0 != "python-tools"' | paste -sd ' ' -)"
 run_check_fixture "$darwin_chezmoi_data" bash "$check_root/bootstrap/scripts/check.sh" \
-  "$check_config" 'go node agents' >"$check_root/uv-optional-off.log" 2>&1
+  "$check_config" "$stacks_without_python" >"$check_root/uv-optional-off.log" 2>&1
 assert_file_contains "$check_root/uv-optional-off.log" 'All checks passed.'
 
 write_go_build_info "$go_owned_binary" "$go_path" "${go_version}-wrong" >"$go_build_info"
@@ -1177,20 +1183,9 @@ assert_file_contains "$check_root/uv-python-matched.log" 'All checks passed.'
 # Re-run the repair hints using a config from outside the checkout and a saved
 # choice opposite to the effective choice. The configured source is unusable.
 repair_config="$check_root/home/repair inputs.toml"
-repair_manifest="$check_root/bootstrap/manifests/ecosystem/uv-tools.txt"
-repair_core_spec="$(read_uv_tool_requirements "$repair_manifest" "" | sed -n '1p')"
-repair_python_spec="$(
-  manifest_entries "$repair_manifest" | awk -F '\t' '
-    !found && $2 ~ /^[[:space:]]*python-tools[[:space:]]*$/ {
-      gsub(/^[[:space:]]+|[[:space:]]+$/, "", $1)
-      print $1
-      found = 1
-    }
-  '
-)"
-[[ -n "$repair_core_spec" && -n "$repair_python_spec" ]] || fail_test 'Repair fixture requires core and Python-tools-owned uv tools'
-repair_core_tool="$(uv_tool_binary_name "$repair_core_spec")"
-repair_python_tool="$(uv_tool_binary_name "$repair_python_spec")"
+repair_manifest="$check_uv_manifest"
+repair_core_tool="$(uv_tool_binary_name "$core_uv_spec")"
+repair_python_tool="$optional_uv_tool"
 for repair_tool in "$repair_python_tool" "$repair_core_tool"; do
   mkdir -p "$check_root/uv-tools/$repair_tool/bin"
   ln -sf "$check_root/python" "$check_root/uv-tools/$repair_tool/bin/python"

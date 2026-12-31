@@ -142,16 +142,21 @@ Describe 'Bootstrap inventory references' {
 
 Describe 'Bootstrap installer argument validation' {
     BeforeAll { $installer = Join-Path $PSScriptRoot '../../install.ps1' }
-    It 'rejects invalid arguments before preflight' -ForEach @(
-        @{ Arguments = @('-Unknown') }, @{ Arguments = @('-Preset') },
-        @{ Arguments = @('-Branch', 'bad..branch') }, @{ Arguments = @('-Repo', 'https://user@example.com/repo') },
-        @{ Arguments = @('-Branch', 'HEAD') }, @{ Arguments = @('-Branch', '/fixture') },
-        @{ Arguments = @('-DryRun', '-DryRun') }, @{ Arguments = @('-Help', '-Unknown') },
-        @{ Arguments = @('-Repo', 'git@example.invalid:../evil.git') },
-        @{ Arguments = @('-Repo', "https://example.invalid/repo`n") }
+    It 'rejects <Arguments> before preflight' -ForEach @(
+        @{ Arguments = @('-Unknown'); Diagnostic = 'Unknown option.' }
+        @{ Arguments = @('-Preset'); Diagnostic = 'Missing or invalid value for -Preset' }
+        @{ Arguments = @('-Branch', 'bad..branch'); Diagnostic = 'Invalid branch: bad..branch' }
+        @{ Arguments = @('-Repo', 'https://user@example.com/repo'); Diagnostic = 'Invalid repository URL.' }
+        @{ Arguments = @('-Branch', 'HEAD'); Diagnostic = 'Invalid branch: HEAD' }
+        @{ Arguments = @('-Branch', '/fixture'); Diagnostic = 'Invalid branch: /fixture' }
+        @{ Arguments = @('-DryRun', '-DryRun'); Diagnostic = 'Duplicate option: -DryRun' }
+        @{ Arguments = @('-Help', '-Unknown'); Diagnostic = 'Unknown option.' }
+        @{ Arguments = @('-Repo', 'git@example.invalid:../evil.git'); Diagnostic = 'Invalid repository path.' }
+        @{ Arguments = @('-Repo', "https://example.invalid/repo`n"); Diagnostic = 'Invalid repository URL.' }
     ) {
-        & pwsh -NoProfile -File $installer @Arguments 2>&1 | Out-Null
+        $output = & pwsh -NoProfile -NonInteractive -File $installer @Arguments 2>&1 | Out-String
         $LASTEXITCODE | Should -Be 2
+        $output | Should -Match ([regex]::Escape($Diagnostic))
     }
     It 'rejects <Character> in <Option> before preflight' -ForEach @(
         @{ Option = '-Name'; Character = 'a comma'; Value = 'one,two' }

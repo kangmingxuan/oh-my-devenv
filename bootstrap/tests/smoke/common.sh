@@ -100,10 +100,14 @@ assert_find_empty() {
 assert_file_not_contains() {
   local file_path="$1"
   local unexpected="$2"
+  local grep_status=0
 
-  if grep -Fq -- "$unexpected" "$file_path"; then
-    fail_test "$file_path contains unexpected content: $unexpected"
-  fi
+  grep -Fq -- "$unexpected" "$file_path" || grep_status=$?
+  case "$grep_status" in
+    0) fail_test "$file_path contains unexpected content: $unexpected" ;;
+    1) return 0 ;;
+    *) fail_test "Could not search $file_path for unexpected content (grep exit $grep_status): $unexpected" ;;
+  esac
 }
 
 # Run a command that must fail and keep its stderr for follow-up assertions.

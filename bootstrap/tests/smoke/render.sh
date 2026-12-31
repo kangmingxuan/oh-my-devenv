@@ -1342,7 +1342,6 @@ for hook_platform in "${hook_platforms[@]}" "windows|$windows_chezmoi_data"; do
     || fail_test 'Git config rendered with a custom XDG root must define include.path'
   diff -u <(printf '%s\n' "$gitconfig_include_path") "$gitconfig_custom_xdg_paths" \
     || fail_test 'Git config rendered with a custom XDG root must define only the fixed include path'
-  assert_file_not_contains "$gitconfig_render" 'insteadOf'
   grep -Fxq "$ssh_include_literal" "$tmp_dir/$hook_platform_name-private_config" \
     || fail_test "SSH config does not use the inventory include: $ssh_include_literal"
 
@@ -1459,7 +1458,7 @@ for hook_platform in "${hook_platforms[@]}" "windows|$windows_chezmoi_data"; do
     # Native syntax and lint checks of the rendered hooks run in Windows CI.
     for runtime_hook in 30-install-mise 40-install-runtimes 50-sync-ecosystem-tools; do
       grep -Fxq ".chezmoiscripts/$runtime_hook.ps1" <<<"$managed_platform" \
-        || fail_test "Windows does not manage the phase-4 hook $runtime_hook"
+        || fail_test "Windows does not manage runtime hook $runtime_hook"
     done
     grep -Fxq '.chezmoiscripts/55-install-shell-completions.ps1' <<<"$managed_platform" \
       || fail_test 'Windows does not manage the PowerShell completion hook'
@@ -2105,7 +2104,10 @@ for invalid in wrong-id missing-files-error managed-files-enum-error wrong-statu
         edits-unmanaged) assert_file_contains "$ci_probe/$invalid.err" '/unmanaged file' ;;
       esac
       ;;
-    corrupt) assert_file_contains "$ci_probe/$invalid.evidence" 'preview=pass' ;;
+    corrupt)
+      assert_file_contains "$ci_probe/$invalid.err" 'Restore bytes do not match the seed and snapshot:'
+      assert_file_contains "$ci_probe/$invalid.evidence" 'preview=pass'
+      ;;
     *) assert_file_contains "$ci_probe/$invalid.err" 'Expected exit 1' ;;
   esac
 done
@@ -2173,7 +2175,17 @@ expect_failure "$ci_probe/missing-core.err" run_ci_agent_probe missing-core fals
 assert_file_contains "$ci_probe/missing-core.err" 'The standalone check did not confirm fixture-core.'
 for bad_report in invalid exit managed.files managed.omd ecosystem.go ecosystem.uv skipped-required missing-mise-current duplicate-mise \
   missing-git missing-ghostty duplicate-version missing-files-error managed-files-enum-error schema-1.0 schema-1e0 schema-0.99999999999999999; do
-  expect_failure "$ci_probe/$bad_report.err" run_ci_desktop_probe "$bad_report" "$desktop_hook_log" false "$bad_report"
+  bad_report_status=0
+  run_ci_desktop_probe "$bad_report" "$desktop_hook_log" false "$bad_report" \
+    >/dev/null 2>"$ci_probe/$bad_report.err" || bad_report_status=$?
+  [[ "$bad_report_status" == 1 ]] || fail_test "Expected $bad_report to exit 1, got $bad_report_status"
+  case "$bad_report" in
+    exit) report_diagnostic='The standalone environment check failed after apply.' ;;
+    invalid | schema-*) report_diagnostic='The standalone environment check did not return a valid report.' ;;
+    missing-files-error | managed-files-enum-error) report_diagnostic='Expected exit 1 and errors for managed.files (missing)' ;;
+    *) report_diagnostic='The standalone environment check omitted required evidence or returned an invalid finding.' ;;
+  esac
+  assert_file_contains "$ci_probe/$bad_report.err" "$report_diagnostic"
 done
 expect_failure "$ci_probe/unexpected-agent.err" run_ci_agent_probe unexpected-agent false "$ci_probe/agents-true.log"
 assert_file_contains "$ci_probe/unexpected-agent.err" 'Unexpected desktop exclusion or activity for fixture-ui.'

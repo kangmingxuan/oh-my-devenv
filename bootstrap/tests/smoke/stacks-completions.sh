@@ -77,6 +77,14 @@ mkdir -p "$stack_source"/{.chezmoiscripts,bootstrap/scripts,dot_config/mise,dot_
 cp "$repo_root/.chezmoiignore" "$stack_source/"
 cp -R "$repo_root/.chezmoitemplates" "$stack_source/"
 cp -R "$repo_root/bootstrap/manifests" "$stack_source/bootstrap/"
+stack_inventory_path="$stack_source/bootstrap/manifests/stacks.txt"
+cat >"$stack_inventory_path" <<'EOF'
+go	Install fixture Go
+node	Install fixture Node
+python-tools	Install fixture Python tools
+agents	Install fixture agents
+EOF
+stack_fixture_names="$(cut -f1 "$stack_inventory_path" | paste -sd ' ' -)"
 stack_uv_manifest="$stack_source/bootstrap/manifests/ecosystem/uv-tools.txt"
 stack_shell_manifest="$stack_source/bootstrap/manifests/shell/completions.txt"
 stack_completion_dir="$stack_home/.local/share/zsh/site-functions"
@@ -222,7 +230,7 @@ apply_stack_fixture() {
   local downloads_before="" apply_status=0
   {
     printf '[data]\ndesktopBaseline = %s\n' "${6:-false}"
-    stack_fixture_data toml false "go=$go_enabled" "node=$node_enabled" \
+    full_stacks="$stack_fixture_names" stack_fixture_data toml false "go=$go_enabled" "node=$node_enabled" \
       "python-tools=$python_tools_enabled" "agents=$agents_enabled"
   } >"$stack_config"
   if [[ "$agents_enabled" == false ]]; then
@@ -297,7 +305,7 @@ assert_unchanged_tool_calls 'Unchanged Go-off apply'
 # Only Go-enabled renders depend on the Go helpers.
 render_unix_hook_50() {
   local stacks
-  stacks="$(stack_fixture_data json false "go=$1")"
+  stacks="$(full_stacks="$stack_fixture_names" stack_fixture_data json false "go=$1")"
   "$stack_chezmoi" --source="$stack_source" --config="$stack_config" \
     --override-data "{\"chezmoi\":$supported_linux_chezmoi_data,\"stacks\":$stacks}" \
     execute-template --file "$stack_source/.chezmoiscripts/run_onchange_after_50-sync-ecosystem-tools.sh.tmpl"
@@ -405,7 +413,7 @@ assert_file_contains "$stack_home/.config/mise/config.toml" 'node = '
 
 # Exercise differing apply and saved values, including an explicit empty set.
 call_start="$(wc -l <"$stack_calls")"
-disabled_stacks_json="$(stack_fixture_data json false)" || exit 1
+disabled_stacks_json="$(full_stacks="$stack_fixture_names" stack_fixture_data json false)" || exit 1
 apply_stack_fixture true true true ",\"stacks\":$disabled_stacks_json" \
   >"$tmp_dir/stack-override-all-off.log" 2>&1
 assert_uv_sync "$core_uv_specs" "$call_start"

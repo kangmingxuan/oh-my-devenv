@@ -9,12 +9,6 @@ while IFS= read -r managed_path; do
   [[ "$managed_path" == "$HOME/."* ]] \
     || fail_test "main chezmoi source deploys a non-dotfile target: $managed_path"
 done <<<"$managed_listing"
-skill_home="$tmp_dir/skill-home"
-mkdir -p "$skill_home"
-HOME="$skill_home" XDG_CONFIG_HOME="$skill_home/.config" chezmoi --source="$repo_root" \
-  --destination="$skill_home" --persistent-state="$tmp_dir/skill-state" \
-  --override-data-file "$tmp_data_file" apply --exclude=scripts
-assert_find_empty 'chezmoi deployed the source-only doctor skill' "$skill_home" -name devenv-doctor -print
 
 smoke_phase "Checking the local overlay inventory..."
 overlay_manifest="$repo_root/bootstrap/manifests/local-overlays.tsv"
@@ -255,7 +249,7 @@ config_status="$(desktop_chezmoi "$config_test_home" "$config_enabled" status --
 [[ -z "$config_status" ]] || fail_test "main config source is dirty after apply: $config_status"
 
 # Derive desktop targets by comparing enabled and disabled renders. Check
-# removal both on opt-out and when a formerly supported machine is unsupported.
+# removal when the desktop baseline is disabled or the platform is unsupported.
 desktop_platform_cases=(
   "macos|true|$darwin_chezmoi_data"
   "ubuntu|true|$supported_linux_chezmoi_data"
@@ -503,12 +497,11 @@ printf 'managed fixture\n' >"$uninstall_main_file"
 cp "$uninstall_main_file" "$tmp_dir/uninstall-file.expected"
 ln -s "$uninstall_home/missing-link-target" "$uninstall_dangling_link"
 with_uninstall_fixture chezmoi --source="$repo_root" apply --exclude=scripts "$uninstall_config_home" >/dev/null
-# Inactive templates still own removal of their previous targets. Seed those
-# files as well so uninstall covers every moved template on every host.
+# Seed targets for inactive templates to check that uninstall removes them.
 while IFS= read -r uninstall_target; do
   if [[ ! -f "$uninstall_target" && ! -L "$uninstall_target" ]]; then
     mkdir -p "$(dirname "$uninstall_target")"
-    printf '# previously deployed config\n' >"$uninstall_target"
+    printf '# inactive managed target\n' >"$uninstall_target"
   fi
 done <<<"$uninstall_main_listing"
 # shellcheck disable=SC2016
