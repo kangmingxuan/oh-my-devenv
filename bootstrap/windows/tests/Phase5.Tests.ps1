@@ -332,6 +332,7 @@ Describe 'PowerShell completion lifecycle' {
             @{ Failure = 'a desktop key with a suffix'; Case = 'suffix' }
             @{ Failure = 'mixed diagnostics'; Case = 'mixed' }
             @{ Failure = 'a preceding error'; Case = 'prefixed' }
+            @{ Failure = 'a selection error with partial output on the first call'; Case = 'partial' }
             @{ Failure = 'a retry error with partial output'; Case = 'retry' }
         ) {
             $bin = Join-Path $localData 'stub-bin'
@@ -357,6 +358,10 @@ class ChezmoiStub {
             Console.WriteLine(Environment.GetEnvironmentVariable("FIXTURE_TARGET"));
             Console.Error.WriteLine("chezmoi: fixture inventory retry failed");
         } else {
+            if (Environment.GetEnvironmentVariable("FIXTURE_PARTIAL") == "partial") {
+                Console.OutputEncoding = new UTF8Encoding(false);
+                Console.WriteLine(Environment.GetEnvironmentVariable("FIXTURE_TARGET"));
+            }
             Console.Error.WriteLine(Environment.GetEnvironmentVariable("FIXTURE_DIAGNOSTIC"));
         }
         return 1;
@@ -390,9 +395,10 @@ class ChezmoiStub {
                 FIXTURE_CALLS = $calls
                 FIXTURE_TARGET = $target
                 FIXTURE_DIAGNOSTIC = $diagnostic
+                FIXTURE_PARTIAL = $Case
             }
             $failed = Invoke-NativeCommand @options -Arguments ($command + $arguments + '-Apply') -Environment $environment -AllowFailure
-            $failed.ExitCode | Should -Not -Be 0
+            $failed.ExitCode | Should -Be 1
             if ($Case -ceq 'retry') {
                 [IO.File]::ReadAllText($calls) | Should -BeExactly "managed`nretry`n"
                 $failed.Stderr | Should -Match 'fixture inventory retry failed'
@@ -400,10 +406,89 @@ class ChezmoiStub {
                 [IO.File]::ReadAllText($calls) | Should -BeExactly "managed`n"
                 $failed.Stderr | Should -Not -Match 'enumerating managed targets from the current repository inventory'
             }
+            if ($Case -ceq 'partial') {
+                $failed.Stderr | Should -Match 'requires a boolean desktopBaseline\.'
+                $failed.Stderr | Should -Match ([regex]::Escape($target))
+                $failed.Stdout | Should -Not -Match 'Uninstall finished'
+            }
             (Join-Path $localData 'backups') | Should -Not -Exist
             [IO.File]::ReadAllText($target) | Should -BeExactly '# original managed file'
             [IO.File]::ReadAllText($ownedPath) | Should -BeExactly "$marker`n# owned"
             (Invoke-NativeCommand -Executable $chezmoi -Arguments ($stateArgs + 'data')).Stdout | Should -BeExactly $stateBefore
+        }
+
+        It 'retains the backup and allows retry when the second state bucket reset fails' {
+            $bin = [IO.Directory]::CreateDirectory((Join-Path $localData 'state-stub')).FullName
+            $stub = Join-Path $bin 'chezmoi.exe'
+            $stubSource = Join-Path $bin 'chezmoi.cs'
+            $calls = Join-Path $bin 'calls.txt'
+            $target = Join-Path $destination 'fixture-managed.txt'
+            [IO.File]::WriteAllText($target, 'original fixture bytes')
+            [IO.File]::WriteAllText($stubSource, @'
+using System;
+using System.Diagnostics;
+using System.IO;
+using System.Text;
+
+class ChezmoiStub {
+    static int Main(string[] args) {
+        string target = Environment.GetEnvironmentVariable("FIXTURE_TARGET");
+        if (Array.IndexOf(args, "managed") >= 0) {
+            Console.OutputEncoding = new UTF8Encoding(false);
+            Console.WriteLine(target);
+            return 0;
+        }
+        if (Array.IndexOf(args, "delete-bucket") < 0 || File.Exists(target)) return 97;
+        string bucket = Array.Find(args, arg => arg.StartsWith("--bucket=", StringComparison.Ordinal));
+        File.AppendAllText(Environment.GetEnvironmentVariable("FIXTURE_CALLS"), bucket + "\n");
+        if (bucket == "--bucket=entryState") {
+            Console.Error.WriteLine("fixture second state reset failed");
+            return 43;
+        }
+        string[] forwarded = Array.FindAll(args, arg => !arg.StartsWith("--source=", StringComparison.Ordinal));
+        string arguments = String.Join(" ", Array.ConvertAll(forwarded, arg => "\"" + arg + "\""));
+        using (Process real = Process.Start(new ProcessStartInfo {
+            FileName = Environment.GetEnvironmentVariable("FIXTURE_REAL_CHEZMOI"),
+            Arguments = arguments,
+            UseShellExecute = false
+        })) {
+            real.WaitForExit();
+            return real.ExitCode;
+        }
+    }
+}
+'@)
+            $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
+            $null = Invoke-NativeCommand -Executable $compiler -Arguments @('/nologo', "/out:$stub", $stubSource)
+            $environment = @{
+                PATH = "$bin;$env:PATH"
+                FIXTURE_CALLS = $calls
+                FIXTURE_TARGET = $target
+                FIXTURE_REAL_CHEZMOI = $chezmoi
+            }
+            $failed = Invoke-NativeCommand @options -Arguments ($command + $arguments + '-Apply') -Environment $environment -AllowFailure
+            $failed.ExitCode | Should -Be 43
+            $failed.Stderr | Should -Match "Could not reset chezmoi state bucket 'entryState'\."
+            $failed.Stderr | Should -Match 'fixture second state reset failed'
+            $failed.Stdout | Should -Not -Match 'Uninstall finished'
+            [IO.File]::ReadAllText($calls) | Should -BeExactly "--bucket=scriptState`n--bucket=entryState`n"
+            $target | Should -Not -Exist
+            $ownedPath | Should -Not -Exist
+            [Linq.Enumerable]::SequenceEqual[byte]([IO.File]::ReadAllBytes($unownedPath), $before) | Should -BeTrue
+            $state = (Invoke-NativeCommand -Executable $chezmoi -Arguments ($stateArgs + 'data')).Stdout | ConvertFrom-Json -AsHashtable
+            $state.Contains('scriptState') | Should -BeFalse
+            $state.Contains('entryState') | Should -BeTrue
+            $runs = @(Get-ChildItem -LiteralPath (Join-Path $localData 'backups') -Directory)
+            $runs.Count | Should -Be 1
+            $backup = Get-BackupPath -Path $target -RunDirectory $runs[0].FullName
+            [IO.File]::ReadAllText($backup) | Should -BeExactly 'original fixture bytes'
+
+            $retry = Invoke-NativeCommand @options -Arguments ($command + $arguments + '-Apply')
+            $retry.ExitCode | Should -Be 0
+            $retry.Stdout | Should -Match 'Uninstall finished'
+            Assert-FixtureUninstallFinished
+            $target | Should -Not -Exist
+            [IO.File]::ReadAllText($backup) | Should -BeExactly 'original fixture bytes'
         }
 
         It 'previews and processes recorded user Path entries with <Case>' -ForEach @(

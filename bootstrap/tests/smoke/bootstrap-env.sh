@@ -145,3 +145,59 @@ EOF
     || fail_test 'bootstrap.env example does not match the inventory'
   load_bootstrap_env "$env_path" "$manifest"
 )
+
+smoke_phase "Checking bootstrap settings at the Go and Homebrew installers..."
+(
+  fixture="$tmp_dir/bootstrap-env-consumers"
+  fixture_home="$fixture/home"
+  overlay_location="$(local_overlay_location bootstrap_env exact unix)"
+  overlay_path="$(HOME="$fixture_home" XDG_CONFIG_HOME="$fixture_home/.config" local_overlay_expand "$overlay_location" exact)"
+  mkdir -p "$fixture/bin" "${overlay_path%/*}"
+  printf '%s\n' \
+    'GOPROXY=https://go.example.invalid/proxy,direct' \
+    'HOMEBREW_API_DOMAIN=https://brew.example.invalid/api' \
+    'HOMEBREW_BOTTLE_DOMAIN=https://brew.example.invalid/bottles' >"$overlay_path"
+  printf '%s\n' 'example.invalid/tools/fixture-go@v1.2.3' >"$fixture/go-tools.txt"
+  printf '%s\n' 'brew "fixture-package"' >"$fixture/Brewfile"
+  cat >"$fixture/bin/mise" <<'STUB'
+#!/bin/sh
+[ "$*" = 'which go' ] || exit 90
+printf '%s\n' "${0%/*}/go"
+STUB
+  cat >"$fixture/bin/go" <<'STUB'
+#!/bin/sh
+case "$*" in
+  'env GOBIN') printf '%s\n' "$HOME/go-bin" ;;
+  'env GOVERSION') printf 'go1.24.0\n' ;;
+  'env GOOS') printf 'linux\n' ;;
+  'env GOARCH') printf 'amd64\n' ;;
+  'install example.invalid/tools/fixture-go@v1.2.3')
+    printf '%s|%s\n' "${GOPROXY-unset}" "${GOROOT-unset}" >>"$HOME/go-install.log"
+    ;;
+  *) exit 91 ;;
+esac
+STUB
+  cat >"$fixture/bin/brew" <<'STUB'
+#!/bin/sh
+case "$1" in
+  shellenv) [ "$#" = 1 ] ;;
+  bundle)
+    [ "$#" = 3 ] && [ "$2" = install ] && [ "$3" = "--file=${HOME%/*}/Brewfile" ] || exit 92
+    printf '%s|%s\n' "${HOMEBREW_API_DOMAIN-unset}" "${HOMEBREW_BOTTLE_DOMAIN-unset}" >>"$HOME/brew-install.log"
+    ;;
+  *) exit 93 ;;
+esac
+STUB
+  chmod +x "$fixture/bin/"{mise,go,brew}
+  run_bootstrap_consumer() {
+    env -i HOME="$fixture_home" PATH="$fixture/bin:/usr/bin:/bin" NO_COLOR=1 \
+      GOROOT="$fixture/foreign-go" GOPROXY=off HOMEBREW_API_DOMAIN=https://process.example.invalid/ \
+      HOMEBREW_BOTTLE_DOMAIN=https://process.example.invalid/ bash "$@"
+  }
+  run_bootstrap_consumer "$script_dir/install-go-tools.sh" "$fixture/go-tools.txt"
+  [[ "$(<"$fixture_home/go-install.log")" == 'https://go.example.invalid/proxy,direct|unset' ]] \
+    || fail_test 'Go install did not receive the bootstrap.env GOPROXY with GOROOT removed'
+  run_bootstrap_consumer "$script_dir/install-brew-packages.sh" "$fixture/Brewfile"
+  [[ "$(<"$fixture_home/brew-install.log")" == 'https://brew.example.invalid/api|https://brew.example.invalid/bottles' ]] \
+    || fail_test 'Homebrew Bundle did not receive both bootstrap.env mirror domains'
+)

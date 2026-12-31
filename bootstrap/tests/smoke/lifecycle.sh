@@ -584,6 +584,7 @@ for uninstall_bucket in scriptState entryState smokePreserved; do
   with_uninstall_fixture chezmoi --source="$repo_root" state set \
     --bucket="$uninstall_bucket" --key=smoke --value='{"seeded":true}'
 done
+uninstall_seeded_state="$(with_uninstall_fixture chezmoi --source="$repo_root" state data)"
 
 # A failed inventory must not reach backup, deletion, or state reset.
 uninstall_inventory_stub_bin="$tmp_dir/uninstall-inventory-stub-bin"
@@ -598,6 +599,7 @@ case "$*" in
     printf 'chezmoi: fixture inventory retry failed\n' >&2
     ;;
   *)
+    if [[ "$UNINSTALL_TEST_PARTIAL" == true ]]; then printf '%s\n' "$UNINSTALL_TEST_TARGET"; fi
     printf '%s\n' "$UNINSTALL_TEST_DIAGNOSTIC" >&2
     ;;
 esac
@@ -614,22 +616,27 @@ uninstall_selection_error="$(cat "$tmp_dir/uninstall-strict.log")"
 cp "$tmp_dir/uninstall-valid.toml" "$uninstall_config"
 uninstall_unknown=unknown-fixture
 while [[ " $full_stacks " == *" $uninstall_unknown "* ]]; do uninstall_unknown+=x; done
-for uninstall_failure in unrelated unknown suffix mixed prefixed retry; do
+for uninstall_failure in unrelated unknown suffix mixed prefixed partial retry; do
   : >"$uninstall_inventory_calls"
+  uninstall_partial=false
   case "$uninstall_failure" in
     unrelated) uninstall_diagnostic='chezmoi: fixture inventory failed' ;;
     unknown) uninstall_diagnostic="${uninstall_selection_error//desktopBaseline/stacks.$uninstall_unknown}" ;;
     suffix) uninstall_diagnostic="${uninstall_selection_error//desktopBaseline/desktopBaseline.extra}" ;;
     mixed) uninstall_diagnostic="$uninstall_selection_error"$'\nchezmoi: fixture inventory failed' ;;
     prefixed) uninstall_diagnostic=$'chezmoi: fixture inventory failed\n'"$uninstall_selection_error" ;;
+    partial)
+      uninstall_diagnostic="$uninstall_selection_error"
+      uninstall_partial=true
+      ;;
     retry) uninstall_diagnostic="$uninstall_selection_error" ;;
   esac
-  if with_uninstall_fixture env PATH="$uninstall_inventory_stub_bin:$PATH" \
+  uninstall_status=0
+  with_uninstall_fixture env PATH="$uninstall_inventory_stub_bin:$PATH" \
     UNINSTALL_TEST_CALLS="$uninstall_inventory_calls" UNINSTALL_TEST_TARGET="$uninstall_main_file" \
-    UNINSTALL_TEST_DIAGNOSTIC="$uninstall_diagnostic" \
-    bash "$script_dir/uninstall.sh" --confirm >"$uninstall_failure_log" 2>&1; then
-    fail_test "uninstall accepted the $uninstall_failure inventory failure"
-  fi
+    UNINSTALL_TEST_DIAGNOSTIC="$uninstall_diagnostic" UNINSTALL_TEST_PARTIAL="$uninstall_partial" \
+    bash "$script_dir/uninstall.sh" --confirm >"$uninstall_failure_log" 2>&1 || uninstall_status=$?
+  [[ "$uninstall_status" == 1 ]] || fail_test "$uninstall_failure enumeration should exit 1, got $uninstall_status"
   if [[ "$uninstall_failure" == retry ]]; then
     [[ "$(wc -l <"$uninstall_inventory_calls")" -eq 2 ]] || fail_test 'expected precisely one inventory retry'
     assert_file_contains <(sed -n '2p' "$uninstall_inventory_calls") '--override-data='
@@ -639,14 +646,17 @@ for uninstall_failure in unrelated unknown suffix mixed prefixed retry; do
     [[ "$(wc -l <"$uninstall_inventory_calls")" -eq 1 ]] || fail_test 'unrelated inventory failure triggered a retry'
     assert_file_not_contains "$uninstall_failure_log" "$uninstall_inventory_warning"
   fi
+  if [[ "$uninstall_failure" == partial ]]; then
+    assert_file_contains "$uninstall_failure_log" 'chezmoi managed failed.'
+    assert_file_contains "$uninstall_failure_log" 'chezmoi configuration requires a boolean desktopBaseline.'
+    assert_file_not_contains "$uninstall_failure_log" 'Uninstall finished'
+  fi
   assert_file_contains <(sed -n '1p' "$uninstall_inventory_calls") 'managed --include=files,symlinks'
   assert_file_not_contains <(sed -n '1p' "$uninstall_inventory_calls") '--override-data='
   cmp -s "$uninstall_main_file" "$tmp_dir/uninstall-file.expected" || fail_test 'failed enumeration changed a managed file'
   assert_find_empty 'failed enumeration created an archive' "$uninstall_state_home" -name '*.tgz'
-  for uninstall_bucket in scriptState entryState smokePreserved; do
-    [[ "$(with_uninstall_fixture chezmoi --source="$repo_root" state get-bucket --bucket="$uninstall_bucket")" == *seeded* ]] \
-      || fail_test "failed enumeration reset $uninstall_bucket"
-  done
+  [[ "$(with_uninstall_fixture chezmoi --source="$repo_root" state data)" == "$uninstall_seeded_state" ]] \
+    || fail_test 'Failed enumeration changed the state buckets'
 done
 
 uninstall_missing_stack="${full_stacks%% *}"
@@ -705,6 +715,54 @@ done
 uninstall_backup_stub_bin="$tmp_dir/uninstall-backup-stub-bin"
 uninstall_real_tar="$(command -v tar)"
 mkdir -p "$uninstall_backup_stub_bin"
+cat >"$uninstall_backup_stub_bin/tar" <<'STUB'
+#!/usr/bin/env bash
+set -euo pipefail
+case "$1" in
+  -P) archive="$3" ;;
+  -czf) archive="$2" ;;
+  *) exit 96 ;;
+esac
+printf '%s\n' "${archive##*/}" >>"$UNINSTALL_TEST_CALLS"
+if [[ "${archive##*/}" == "$UNINSTALL_TEST_FAIL_ARCHIVE" ]]; then
+  printf 'partial archive\n' >"$archive"
+  printf 'fixture tar failed for %s\n' "${archive##*/}" >&2
+  exit 42
+fi
+exec "$UNINSTALL_TEST_TAR" "$@"
+STUB
+chmod +x "$uninstall_backup_stub_bin/tar"
+uninstall_tree_name="tree-${uninstall_owned_directory##*/}.tgz"
+for uninstall_failed_archive in managed-files.tgz "$uninstall_tree_name"; do
+  : >"$uninstall_inventory_calls"
+  uninstall_status=0
+  uninstall_fault_state="$tmp_dir/uninstall-fault-$uninstall_failed_archive"
+  uninstall_state_home="$uninstall_fault_state" \
+    with_uninstall_fixture env PATH="$uninstall_backup_stub_bin:$PATH" \
+    UNINSTALL_TEST_TAR="$uninstall_real_tar" UNINSTALL_TEST_FAIL_ARCHIVE="$uninstall_failed_archive" \
+    UNINSTALL_TEST_CALLS="$uninstall_inventory_calls" bash "$script_dir/uninstall.sh" --confirm \
+    >"$uninstall_failure_log" 2>&1 || uninstall_status=$?
+  [[ "$uninstall_status" == 42 ]] || fail_test "Failed archive $uninstall_failed_archive should exit 42, got $uninstall_status"
+  assert_file_contains "$uninstall_failure_log" "fixture tar failed for $uninstall_failed_archive"
+  assert_file_not_contains "$uninstall_failure_log" 'Uninstall finished'
+  uninstall_partial_archive="$(find "$uninstall_fault_state" -name "$uninstall_failed_archive" -type f)"
+  [[ "$(<"$uninstall_partial_archive")" == 'partial archive' ]] || fail_test 'tar fixture did not write a partial archive'
+  uninstall_expected_calls=managed-files.tgz
+  if [[ "$uninstall_failed_archive" != managed-files.tgz ]]; then
+    uninstall_expected_calls+=$'\n'"$uninstall_tree_name"
+    "$uninstall_real_tar" -tzf "${uninstall_partial_archive%/*}/managed-files.tgz" >/dev/null
+  fi
+  [[ "$(<"$uninstall_inventory_calls")" == "$uninstall_expected_calls" ]] \
+    || fail_test "Unexpected tar calls for $uninstall_failed_archive"
+  cmp "$uninstall_main_file" "$tmp_dir/uninstall-file.expected"
+  cmp "$uninstall_owned_directory/smoke-owned" "$tmp_dir/uninstall-tree.expected"
+  while IFS= read -r uninstall_target; do
+    [[ -e "$uninstall_target" || -L "$uninstall_target" ]] || fail_test "Failed archive removed $uninstall_target"
+  done <<<"$uninstall_removed_files"
+  [[ "$(<"$uninstall_sentinel")" == 'keep unrelated file' ]] || fail_test 'Failed archive changed user bytes'
+  [[ "$(with_uninstall_fixture chezmoi --source="$repo_root" state data)" == "$uninstall_seeded_state" ]] \
+    || fail_test 'Failed archive changed the state buckets'
+done
 (
   uninstall_state_home="$uninstall_home/test-state"
   backup_base="$uninstall_state_home/$(sed -n "s/.*Get-LocalBackupRoot -Name '\\([^']*\\)'$/\\1/p" "$bootstrap_dir/windows/uninstall.ps1")"
@@ -872,6 +930,8 @@ with_uninstall_fixture run_completion_installer "$uninstall_data_home" \
 printf 'managed fixture without backup\n' >"$uninstall_main_file"
 with_uninstall_fixture chezmoi --source="$repo_root" state set \
   --bucket=scriptState --key=smoke --value='{"seeded":true}'
+[[ "$(with_uninstall_fixture chezmoi --source="$repo_root" state get-bucket --bucket=entryState)" == '{}' ]] \
+  || fail_test "Expected the entryState bucket to be absent before the no-backup run"
 with_uninstall_fixture bash "$script_dir/uninstall.sh" --confirm --no-backup >"$uninstall_log" 2>&1
 assert_file_contains "$uninstall_log" "First-run backups stay in $(printf '%q' "$uninstall_overlay_backups")."
 assert_first_run_backup_preserved "$uninstall_overlay_backups"
@@ -883,7 +943,6 @@ assert_file_contains "$uninstall_custom_plugin" '# keep existing custom plugin'
 assert_file_contains "$uninstall_log" "$plain_skip_label backup (--no-backup)"
 assert_file_not_contains "$uninstall_log" "$plain_ok_label backed-up"
 assert_file_contains "$uninstall_log" "$plain_ok_label reset main chezmoi state bucket: scriptState"
-assert_file_contains "$uninstall_log" "$plain_skip_label main chezmoi state bucket already absent: entryState"
 [[ ! -e "$uninstall_main_file" ]] || fail_test "--no-backup did not remove the managed fixture"
 assert_find_empty "confirmed Go-on uninstall left owned completions" "$uninstall_data_home" -type f
 find "$uninstall_overlay_state_home" -name '*.tgz' | sort >"$tmp_dir/uninstall-backups-after"
@@ -895,6 +954,62 @@ for uninstall_bucket in scriptState entryState; do
 done
 [[ "$(with_uninstall_fixture chezmoi --source="$repo_root" state get-bucket --bucket=smokePreserved)" == *seeded* ]] \
   || fail_test "--no-backup reset an unrelated state bucket"
+
+# Abort after removing the files and resetting only the first bucket.
+(
+  uninstall_state_home="$tmp_dir/uninstall-bucket-fault"
+  uninstall_bucket_bin="$tmp_dir/uninstall-bucket-bin"
+  mkdir -p "$uninstall_state_home" "$uninstall_bucket_bin"
+  cp "$tmp_dir/uninstall-file.expected" "$uninstall_main_file"
+  for bucket in scriptState entryState; do
+    with_uninstall_fixture chezmoi --source="$repo_root" state set --bucket="$bucket" --key=smoke --value='{"seeded":true}'
+  done
+  cat >"$uninstall_bucket_bin/chezmoi" <<'STUB'
+#!/bin/bash
+set -euo pipefail
+if [[ "$2 $3" == 'state delete-bucket' ]]; then
+  printf '%s\n' "$4" >>"$UNINSTALL_TEST_CALLS"
+  [[ ! -e "$UNINSTALL_TEST_TARGET" ]] || exit 97
+  if [[ "$4" == --bucket=entryState ]]; then
+    printf 'chezmoi: fixture second state reset failed\n' >&2
+    exit 43
+  fi
+fi
+exec "$UNINSTALL_TEST_CHEZMOI" "$@"
+STUB
+  chmod +x "$uninstall_bucket_bin/chezmoi"
+  : >"$uninstall_inventory_calls"
+  uninstall_status=0
+  with_uninstall_fixture env PATH="$uninstall_bucket_bin:$PATH" \
+    UNINSTALL_TEST_CHEZMOI="$(command -v chezmoi)" UNINSTALL_TEST_CALLS="$uninstall_inventory_calls" \
+    UNINSTALL_TEST_TARGET="$uninstall_main_file" bash "$script_dir/uninstall.sh" --confirm \
+    >"$uninstall_log" 2>&1 || uninstall_status=$?
+  [[ "$uninstall_status" == 1 ]] || fail_test "Failed entryState reset should exit 1, got $uninstall_status"
+  assert_file_contains "$uninstall_log" 'Could not reset main chezmoi state bucket: entryState'
+  assert_file_contains "$uninstall_log" 'fixture second state reset failed'
+  assert_file_not_contains "$uninstall_log" 'Uninstall finished'
+  [[ "$(<"$uninstall_inventory_calls")" == $'--bucket=scriptState\n--bucket=entryState' ]] \
+    || fail_test 'Expected scriptState to reset before entryState'
+  [[ ! -e "$uninstall_main_file" ]] || fail_test 'Failed state reset ran before managed file removal'
+  [[ "$(with_uninstall_fixture chezmoi --source="$repo_root" state get-bucket --bucket=scriptState)" == '{}' ]] \
+    || fail_test 'Failed entryState reset left scriptState intact'
+  [[ "$(with_uninstall_fixture chezmoi --source="$repo_root" state get-bucket --bucket=entryState)" == *seeded* ]] \
+    || fail_test 'Failed entryState reset removed its state'
+  uninstall_archive="$(find "$uninstall_state_home" -name managed-files.tgz -type f)"
+  tar -P -xOzf "$uninstall_archive" "$uninstall_main_file" | cmp -s - "$tmp_dir/uninstall-file.expected" \
+    || fail_test 'Failed state reset did not retain the original managed bytes in the backup'
+  cp "$uninstall_archive" "$tmp_dir/uninstall-bucket-archive.expected"
+
+  with_uninstall_fixture bash "$script_dir/uninstall.sh" --confirm --no-backup >"$uninstall_log" 2>&1
+  assert_file_contains "$uninstall_log" 'Uninstall finished'
+  for bucket in scriptState entryState; do
+    [[ "$(with_uninstall_fixture chezmoi --source="$repo_root" state get-bucket --bucket="$bucket")" == '{}' ]] \
+      || fail_test "Uninstall retry left state in $bucket"
+  done
+  [[ ! -e "$uninstall_main_file" && "$(<"$uninstall_sentinel")" == 'keep unrelated file' ]] \
+    || fail_test 'Uninstall retry changed the expected file state'
+  cmp "$uninstall_archive" "$tmp_dir/uninstall-bucket-archive.expected"
+)
 
 # The state root can reach the font directory through a different pathname.
 uninstall_data_home="$tmp_dir/uninstall-data"

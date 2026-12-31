@@ -812,3 +812,166 @@ Describe 'Windows phase 4 helpers' -Skip:(-not $IsWindows) {
         }
     }
 }
+
+Describe 'Standalone Windows ecosystem repair commands' -Skip:(-not $IsWindows) {
+    BeforeAll {
+        $source = Join-Path $TestDrive 'repair-source'
+        $sourceHelpers = Join-Path $PSScriptRoot '..'
+        $helpers = [IO.Directory]::CreateDirectory((Join-Path $source 'bootstrap/windows')).FullName
+        $manifests = [IO.Directory]::CreateDirectory((Join-Path $source 'bootstrap/manifests')).FullName
+        $profileHelpers = [IO.Directory]::CreateDirectory((Join-Path $source 'dot_config/oh-my-devenv/powershell')).FullName
+        Copy-Item -LiteralPath (Join-Path $sourceHelpers '../../dot_config/oh-my-devenv/powershell/environment.ps1') -Destination $profileHelpers
+        foreach ($name in 'common', 'backup', 'local-overlays', 'bootstrap-env', 'mise', 'stack-selection', 'ecosystem', 'install-go-tools', 'install-uv-tools') {
+            Copy-Item -LiteralPath (Join-Path $sourceHelpers "$name.ps1") -Destination $helpers
+        }
+        foreach ($name in 'bootstrap-env', 'local-overlays') {
+            Copy-Item -LiteralPath (Join-Path $sourceHelpers "../manifests/$name.tsv") -Destination $manifests
+        }
+        [IO.File]::WriteAllText((Join-Path $manifests 'stacks.txt'), "fixture-on`tInstall fixture tools`n")
+        . (Join-Path $helpers 'common.ps1')
+        $bin = [IO.Directory]::CreateDirectory((Join-Path $TestDrive 'repair bin')).FullName
+        $stubSource = Join-Path $bin 'repair.cs'
+        $stub = Join-Path $bin 'mise.exe'
+        [IO.File]::WriteAllText($stubSource, @'
+using System;
+using System.IO;
+
+class RepairStub {
+    static int Main(string[] args) {
+        string executable = Environment.GetCommandLineArgs()[0];
+        string name = Path.GetFileNameWithoutExtension(executable);
+        string bin = Path.GetDirectoryName(Path.GetFullPath(executable));
+        string input = String.Join("|", args);
+        File.AppendAllText(Environment.GetEnvironmentVariable("FIXTURE_REPAIR_CALLS"), name + "|" + input + "\n");
+        switch (name) {
+            case "mise":
+                if (args.Length != 2 || args[0] != "which") return 91;
+                if (args[1] != "go" && args[1] != "uv" && args[1] != "python") return 91;
+                Console.WriteLine(Path.Combine(bin, args[1] + ".exe"));
+                return 0;
+            case "go":
+                switch (input) {
+                    case "env|GOARCH": Console.WriteLine("amd64"); return 0;
+                    case "env|GOVERSION": Console.WriteLine("go1.24.0"); return 0;
+                    case "env|GOBIN": Console.WriteLine(Environment.GetEnvironmentVariable("GOBIN")); return 0;
+                    case "install|example.invalid/tools/fixture-go@v1.2.3": return 0;
+                }
+                break;
+            case "python":
+                if (args.Length == 2 && args[0] == "-c") { Console.WriteLine("3.14.0"); return 0; }
+                break;
+            case "uv":
+                if (input == "tool|list") return 0;
+                if (input == "tool|dir") { Console.WriteLine(Environment.GetEnvironmentVariable("FIXTURE_UV_DIR")); return 0; }
+                if (args.Length == 5 && args[0] == "tool" && args[1] == "install" && args[2] == "--python"
+                    && args[3] == Path.Combine(bin, "python.exe")) return 0;
+                break;
+            case "chezmoi":
+                string config = Environment.GetEnvironmentVariable("FIXTURE_REPAIR_CONFIG");
+                if (args.Length == 5 && args[0] == "--config=" + config && File.Exists(config)
+                    && args[1] == "--source" && args[3] == "execute-template"
+                    && args[4] == "{{ includeTemplate \"enabled-stacks\" . }}") {
+                    Console.WriteLine(Environment.GetEnvironmentVariable("FIXTURE_REPAIR_STACK"));
+                    return 0;
+                }
+                break;
+        }
+        return 92;
+    }
+}
+'@)
+        $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
+        $null = Invoke-NativeCommand -Executable $compiler -Arguments @('/nologo', "/out:$stub", $stubSource)
+        foreach ($name in 'go', 'uv', 'python', 'chezmoi') {
+            Copy-Item -LiteralPath $stub -Destination (Join-Path $bin "$name.exe")
+        }
+        $options = @{ Executable = Join-Path $PSHOME 'pwsh.exe'; TimeoutSeconds = 30 }
+    }
+
+    BeforeEach {
+        $fixture = [IO.Directory]::CreateDirectory((Join-Path $TestDrive ([guid]::NewGuid()))).FullName
+        $destination = [IO.Directory]::CreateDirectory((Join-Path $fixture 'destination')).FullName
+        $config = Join-Path $fixture 'chezmoi config.json'
+        $stacks = @{ 'fixture-on' = $true }
+        [IO.File]::WriteAllText($config, (ConvertTo-Json -InputObject @{ data = @{ stacks = $stacks } } -Depth 4))
+        $calls = Join-Path $fixture 'calls'
+        $environment = @{
+            PATH = "$bin;$env:PATH"
+            USERPROFILE = $destination
+            GOBIN = Join-Path $fixture 'go bin'
+            FIXTURE_UV_DIR = Join-Path $fixture 'uv tools'
+            FIXTURE_REPAIR_CALLS = $calls
+            FIXTURE_REPAIR_CONFIG = $config
+            FIXTURE_REPAIR_STACK = 'fixture-on'
+        }
+    }
+
+    It 'runs the Go repair command as a standalone script' {
+        $manifest = Join-Path $fixture 'go-tools.txt'
+        [IO.File]::WriteAllText($manifest, "example.invalid/tools/fixture-go@v1.2.3`n")
+        $result = Invoke-NativeCommand @options -Environment $environment -Arguments @(
+            '-NoProfile', '-NonInteractive', '-File', (Join-Path $helpers 'install-go-tools.ps1')
+            '-Destination', $destination, '-ManifestPath', $manifest
+        )
+        $result.ExitCode | Should -Be 0
+        $result.Stdout | Should -Match 'Installing example\.invalid/tools/fixture-go@v1\.2\.3'
+        [IO.File]::ReadAllText($calls) | Should -BeExactly (
+            "mise|which|go`ngo|env|GOARCH`ngo|env|GOVERSION`ngo|env|GOBIN`ngo|install|example.invalid/tools/fixture-go@v1.2.3`n"
+        )
+    }
+
+    It 'runs standalone uv repair (<Selection>)' -ForEach @(
+        @{ Selection = 'explicit stack selection' }, @{ Selection = 'configured stack selection' }
+        @{ Selection = 'when chezmoi reports no enabled stack' }
+    ) {
+        $manifest = Join-Path $fixture 'uv-tools.txt'
+        [IO.File]::WriteAllText($manifest, "fixture-always==1.2.3`nfixture-selected==2.3.4`tfixture-on`n")
+        $arguments = @(
+            '-NoProfile', '-NonInteractive', '-File', (Join-Path $helpers 'install-uv-tools.ps1')
+            '-Destination', $destination, '-ManifestPath', $manifest, '-Config', $config
+        )
+        if ($Selection -ceq 'explicit stack selection') { $arguments += @('-EnabledStacks', 'fixture-on') }
+        if ($Selection -ceq 'when chezmoi reports no enabled stack') {
+            $stacks['fixture-on'] = $false
+            [IO.File]::WriteAllText($config, (ConvertTo-Json -InputObject @{ data = @{ stacks = $stacks } } -Depth 4))
+            $environment.FIXTURE_REPAIR_STACK = $null
+        }
+        $result = Invoke-NativeCommand @options -Environment $environment -Arguments $arguments
+        $result.ExitCode | Should -Be 0
+        $result.Stdout | Should -Match 'Installing fixture-always==1\.2\.3'
+        $lines = [IO.File]::ReadAllLines($calls)
+        $lookup = @($lines | Where-Object { $_.StartsWith('chezmoi|') })
+        if ($Selection -cne 'explicit stack selection') {
+            $lookup.Count | Should -Be 1
+            $lookup[0] | Should -Match ([regex]::Escape("chezmoi|--config=$config|--source|"))
+        } else {
+            $lookup.Count | Should -Be 0
+        }
+        $installs = @($lines | Where-Object { $_.StartsWith('uv|tool|install|') })
+        $python = Join-Path $bin 'python.exe'
+        $expected = "uv|tool|install|--python|$python|fixture-always==1.2.3"
+        if ($Selection -cne 'when chezmoi reports no enabled stack') {
+            $expected += "`nuv|tool|install|--python|$python|fixture-selected==2.3.4"
+        }
+        ($installs -join "`n") | Should -BeExactly $expected
+    }
+
+    It 'reports the missing <Tool> manifest without running an installer' -ForEach @(
+        @{ Tool = 'go' }, @{ Tool = 'uv' }
+    ) {
+        $manifest = Join-Path $fixture "missing-$Tool.txt"
+        $arguments = @(
+            '-NoProfile', '-NonInteractive', '-File', (Join-Path $helpers "install-$Tool-tools.ps1")
+            '-Destination', $destination, '-ManifestPath', $manifest
+        )
+        if ($Tool -ceq 'uv') { $arguments += @('-EnabledStacks', 'fixture-on') }
+        $failed = Invoke-NativeCommand @options -Environment $environment -Arguments $arguments -AllowFailure
+        $failed.ExitCode | Should -Be 1
+        $failed.Stderr | Should -Match ([regex]::Escape($manifest))
+        if ($Tool -ceq 'go') {
+            [IO.File]::ReadAllText($calls) | Should -BeExactly "mise|which|go`n"
+        } else {
+            $calls | Should -Not -Exist
+        }
+    }
+}

@@ -17,11 +17,17 @@ if [[ ! -f "$MANIFEST" ]]; then
   exit 1
 fi
 
-# Parse package list: strip comments and blank lines.
+# Read the package list before invoking apt-get.
+entries="$(manifest_entries "$MANIFEST")"
 packages=()
 while IFS= read -r package; do
+  [[ -n "$package" ]] || continue
+  if [[ ! "$package" =~ ^[a-z0-9][a-z0-9+.-]+(:[a-z0-9-]+)?$ ]]; then
+    log_error "invalid apt package: $package"
+    exit 1
+  fi
   packages+=("$package")
-done < <(manifest_entries "$MANIFEST")
+done <<<"$entries"
 
 if [[ ${#packages[@]} -eq 0 ]]; then
   log_skip "No packages to install."
@@ -37,6 +43,6 @@ if [[ ${EUID:-$(id -u)} -ne 0 ]]; then
 fi
 
 "${apt_get[@]}" update -qq
-"${apt_get[@]}" install -y --no-install-recommends "${packages[@]}"
+"${apt_get[@]}" install -y --no-install-recommends -- "${packages[@]}"
 
 log_ok apt "Packages installed."

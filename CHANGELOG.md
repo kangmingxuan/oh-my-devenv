@@ -7,6 +7,15 @@ versioning and release policy lives in
 
 ## [Unreleased]
 
+### Fixed
+
+- The apt installer rejects package tokens with leading `-` or invalid
+  characters and passes `--` before the package names. On Debian and Ubuntu,
+  the `install-apt-packages.sh` hash reruns `run_onchange_` hook 20 once. The
+  hash also reruns hook 22 once on supported apt desktop platforms when
+  `desktopBaseline = true`. This change leaves the triggers for all other Unix
+  and Windows `run_once_` and `run_onchange_` hooks intact.
+
 ## [1.0.0] - 2026-12-27
 
 First stable release. Freezes the

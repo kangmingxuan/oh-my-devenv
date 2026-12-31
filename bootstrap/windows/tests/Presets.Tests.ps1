@@ -153,6 +153,17 @@ Describe 'Bootstrap installer argument validation' {
         & pwsh -NoProfile -File $installer @Arguments 2>&1 | Out-Null
         $LASTEXITCODE | Should -Be 2
     }
+    It 'rejects <Character> in <Option> before preflight' -ForEach @(
+        @{ Option = '-Name'; Character = 'a comma'; Value = 'one,two' }
+        @{ Option = '-Name'; Character = 'a line break'; Value = "one`ntwo" }
+        @{ Option = '-Email'; Character = 'a comma'; Value = 'one,two' }
+        @{ Option = '-Email'; Character = 'a line break'; Value = "one`ntwo" }
+    ) {
+        $output = & pwsh -NoProfile -NonInteractive -File $installer $Option $Value 2>&1 | Out-String
+        $LASTEXITCODE | Should -Be 2
+        $output | Should -Match 'Name and email cannot contain commas or line breaks\.'
+        $output | Should -Not -Match 'Missing bootstrap tools'
+    }
     It 'does not echo rejected URL credentials' {
         $output = & pwsh -NoProfile -File $installer -Repo 'https://user:secret@example.invalid/repo' 2>&1 | Out-String
         $LASTEXITCODE | Should -Be 2
@@ -286,6 +297,7 @@ Describe 'Bootstrap installer with a disposable checkout' {
         $initLog = Join-Path $fixture 'init.log'
         $branch = 'fixture-bootstrap'
         $headless = 'fixture-headless'
+        $desktop = 'fixture-desktop'
         New-Item -ItemType Directory -Path $bin, $homeDir -Force | Out-Null
         & git clone --quiet $repository $snapshot
         if ($LASTEXITCODE -ne 0) { throw 'Could not create the source fixture.' }
@@ -294,7 +306,8 @@ Describe 'Bootstrap installer with a disposable checkout' {
         $table = Join-Path $snapshot 'bootstrap/manifests/presets.tsv'
         $header = Get-Content -LiteralPath $table | Where-Object { $_.StartsWith("preset`t") } | Select-Object -First 1
         $answers = "`tfalse" * ($header.Split("`t").Count - 1)
-        [IO.File]::WriteAllText($table, "$header`n$headless$answers`n")
+        $desktopAnswers = "`ttrue" + ("`tfalse" * ($header.Split("`t").Count - 2))
+        [IO.File]::WriteAllText($table, "$header`n$headless$answers`n$desktop$desktopAnswers`n")
         & git -C $snapshot add -- bootstrap/manifests/presets.tsv
         if ($LASTEXITCODE -ne 0) { throw 'Could not stage the fixture preset.' }
         & git -C $snapshot -c 'user.name=Smoke Fixture' -c user.email=fixture@example.invalid -c commit.gpgsign=false -c core.hooksPath=NUL commit -qm 'test: seed a headless fixture preset'
@@ -303,6 +316,15 @@ Describe 'Bootstrap installer with a disposable checkout' {
         if ($LASTEXITCODE -ne 0) { throw 'Could not create the bare Git fixture.' }
         @'
 @echo off
+rem cmd splits an unquoted --source=value at the equals sign.
+set desktop=
+if "%~1"=="--source" if "%~3"=="execute-template" set desktop=1
+if "%~2"=="execute-template" set desktop=1
+if defined desktop (
+  >>"%BOOTSTRAP_TEST_LOG%.desktop" echo %*
+  echo false
+  exit /b 0
+)
 if "%1"=="source-path" (
   echo %BOOTSTRAP_TEST_HOME%\.local\share\chezmoi
   exit /b 0
@@ -317,10 +339,12 @@ if "%1"=="execute-template" (
 )
 if "%1"=="init" (
   >>"%BOOTSTRAP_TEST_LOG%" echo %*
+  if defined BOOTSTRAP_TEST_CHILD_EXIT exit /b %BOOTSTRAP_TEST_CHILD_EXIT%
   exit /b 0
 )
 if "%1"=="apply" (
   >>"%BOOTSTRAP_TEST_LOG%" echo %*
+  if defined BOOTSTRAP_TEST_CHILD_EXIT exit /b %BOOTSTRAP_TEST_CHILD_EXIT%
   exit /b 0
 )
 exit /b 1
@@ -481,6 +505,73 @@ exit /b 42
             foreach ($key in $saved.Keys) { [Environment]::SetEnvironmentVariable($key, $saved[$key], 'Process') }
         }
     }
+    It 'rejects the desktop preset when the checkout reports an unsupported platform' {
+        $previousHome = $env:BOOTSTRAP_TEST_HOME
+        try {
+            $env:BOOTSTRAP_TEST_HOME = Join-Path $fixture 'unsupported-desktop-home'
+            $output = & pwsh -NoProfile -NonInteractive -File $installer -Repo $remote -Branch $branch -Preset $desktop 2>&1 | Out-String
+            $LASTEXITCODE | Should -Be 1
+            $output | Should -Match "This preset needs a supported desktop platform\. Headless presets: $headless\."
+            [IO.File]::ReadAllText("$initLog.desktop") | Should -Match 'execute-template.*desktop-platform-supported'
+            $initLog | Should -Not -Exist
+        } finally {
+            $env:BOOTSTRAP_TEST_HOME = $previousHome
+            Remove-Item -LiteralPath "$initLog.desktop" -ErrorAction SilentlyContinue
+        }
+    }
+
+    It 'refuses a checkout with <Fault> before init or apply' -ForEach @(
+        @{ Fault = 'tracked changes' }, @{ Fault = 'only an untracked file' }, @{ Fault = 'a different attached branch' }
+    ) {
+        $previousHome = $env:BOOTSTRAP_TEST_HOME
+        try {
+            $env:BOOTSTRAP_TEST_HOME = Join-Path $fixture ([guid]::NewGuid())
+            $checkout = Join-Path $env:BOOTSTRAP_TEST_HOME '.local/share/chezmoi'
+            [void][IO.Directory]::CreateDirectory((Split-Path -Parent $checkout))
+            & git clone --quiet --branch $branch -- $remote $checkout
+            $LASTEXITCODE | Should -Be 0
+            switch ($Fault) {
+                'tracked changes' {
+                    [IO.File]::AppendAllText((Join-Path $checkout 'bootstrap/manifests/presets.tsv'), '# changed fixture')
+                }
+                'only an untracked file' { [IO.File]::WriteAllText((Join-Path $checkout 'fixture-untracked.txt'), 'new file') }
+                'a different attached branch' {
+                    & git -C $checkout switch --quiet -c fixture-other
+                    $LASTEXITCODE | Should -Be 0
+                }
+            }
+            $output = & pwsh -NoProfile -NonInteractive -File $installer -Repo $remote -Branch $branch 2>&1 | Out-String
+            $LASTEXITCODE | Should -Be 1
+            $output | Should -Match 'has a different origin, branch, or uncommitted changes\.'
+            $initLog | Should -Not -Exist
+        } finally { $env:BOOTSTRAP_TEST_HOME = $previousHome }
+    }
+
+    It 'reports a delegated chezmoi <Command> failure with its exit code' -ForEach @(
+        @{ Command = 'init' }, @{ Command = 'apply' }
+    ) {
+        $previousHome = $env:BOOTSTRAP_TEST_HOME
+        $previousExit = $env:BOOTSTRAP_TEST_CHILD_EXIT
+        try {
+            $env:BOOTSTRAP_TEST_HOME = Join-Path $fixture "$Command-failure-home"
+            $env:BOOTSTRAP_TEST_CHILD_EXIT = '37'
+            if ($Command -ceq 'apply') {
+                $config = Join-Path $env:BOOTSTRAP_TEST_HOME '.config/chezmoi/chezmoi.toml'
+                [void][IO.Directory]::CreateDirectory((Split-Path -Parent $config))
+                [IO.File]::WriteAllText($config, '# fixture config')
+            }
+            $output = & pwsh -NoProfile -NonInteractive -File $installer -Repo $remote -Branch $branch 2>&1 | Out-String
+            $LASTEXITCODE | Should -Be 1
+            $output | Should -Match 'chezmoi failed with exit code 37\.'
+            $calls = [IO.File]::ReadAllLines($initLog)
+            $calls.Count | Should -Be 1
+            $calls[0] | Should -Match "^$Command .*--source="
+        } finally {
+            $env:BOOTSTRAP_TEST_HOME = $previousHome
+            $env:BOOTSTRAP_TEST_CHILD_EXIT = $previousExit
+        }
+    }
+
     It 'clones for init, preserves existing config on apply, and refuses a preset with saved choices' {
         . (Join-Path $repository 'bootstrap/windows/local-overlays.ps1')
         $overlay = Read-LocalOverlay -Manifest (Join-Path $repository 'bootstrap/manifests/local-overlays.tsv') |

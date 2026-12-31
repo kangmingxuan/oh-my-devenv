@@ -57,11 +57,14 @@ ln -s package-manager "$package_bin/apt-get"
 ln -s package-manager "$package_bin/pacman"
 run_package_installer() {
   local uid="$1" installer="$2" sudo_n_exit="${3:-1}" sudo_v_exit="${4:-0}" test_path="$package_bin"
+  local manifest_arg="${PACKAGE_MANIFEST_ARG-$package_manifest}"
+  local -a manifest_args=()
   if [[ "$uid" != 0 ]]; then test_path="$package_sudo_bin:$test_path"; fi
+  if [[ -n "$manifest_arg" ]]; then manifest_args=("$manifest_arg"); fi
   env -i PATH="$test_path" HOME="$package_home" NO_COLOR=1 FIXTURE_EUID="$uid" \
     PACKAGE_TEST_LOG="$package_log" PACKAGE_TEST_EXIT="${PACKAGE_TEST_EXIT:-0}" \
     PACKAGE_SUDO_N_EXIT="$sudo_n_exit" PACKAGE_SUDO_V_EXIT="$sudo_v_exit" \
-    bash "$package_source/bootstrap/scripts/install-$installer-packages.sh" "$package_manifest"
+    bash "$package_source/bootstrap/scripts/install-$installer-packages.sh" ${manifest_args[@]+"${manifest_args[@]}"}
 }
 record_expected_package_call() {
   printf '%s %d\n' "$1" "$(($# - 1))"
@@ -83,7 +86,7 @@ for package_manager in apt pacman; do
       fi
       case "$package_manager" in
         apt)
-          apt_install_args=(install -y --no-install-recommends example-one example-two)
+          apt_install_args=(install -y --no-install-recommends -- example-one example-two)
           if [[ "$package_uid" != 0 ]]; then
             record_expected_package_call sudo env DEBIAN_FRONTEND=noninteractive apt-get update -qq
           fi
@@ -111,7 +114,7 @@ for package_manager in apt pacman; do
     record_expected_package_call sudo -n true
     case "$package_manager" in
       apt)
-        apt_install_args=(install -y --no-install-recommends example-one example-two)
+        apt_install_args=(install -y --no-install-recommends -- example-one example-two)
         record_expected_package_call sudo env DEBIAN_FRONTEND=noninteractive apt-get update -qq
         record_expected_package_call apt-get update -qq
         record_expected_package_call sudo env DEBIAN_FRONTEND=noninteractive apt-get "${apt_install_args[@]}"
@@ -140,9 +143,35 @@ cmp -s "$tmp_dir/package-expected" "$package_log" \
 package_status=0
 PACKAGE_TEST_EXIT=42 run_package_installer 1000 pacman >/dev/null 2>&1 || package_status=$?
 [[ "$package_status" == 42 ]] || fail_test "pacman installer must propagate package manager failures"
-printf '%s\n' '--bad-option' >"$package_manifest"
-expect_failure "$tmp_dir/pacman.err" run_package_installer 1000 pacman
-assert_file_contains "$tmp_dir/pacman.err" "invalid pacman package"
+assert_package_rejected() {
+  local manager="$1" diagnostic="$2" status=0
+  : >"$package_log"
+  run_package_installer 1000 "$manager" >"$tmp_dir/package.out" 2>"$tmp_dir/package.err" || status=$?
+  [[ "$status" == 1 ]] || fail_test "$manager installer should refuse the input with exit 1, got $status"
+  assert_file_contains "$tmp_dir/package.err" "$diagnostic"
+  [[ ! -s "$package_log" ]] || fail_test "$manager installer invoked sudo or the package manager on invalid input"
+}
+for package_manager in apt pacman; do
+  : >"$package_log"
+  printf '# No packages\n\n' >"$package_manifest"
+  run_package_installer 1000 "$package_manager"
+  [[ ! -s "$package_log" ]] || fail_test "$package_manager installer invoked a command on an empty manifest"
+  for package_operand in --bad-option 'bad token' 'bad*token'; do
+    printf '%s\n' example-one "$package_operand" >"$package_manifest"
+    assert_package_rejected "$package_manager" "invalid $package_manager package: $package_operand"
+  done
+  rm "$package_manifest"
+  case "$package_manager" in
+    apt)
+      assert_package_rejected apt "$package_manifest not found"
+      PACKAGE_MANIFEST_ARG='' assert_package_rejected apt '<manifest-path>'
+      ;;
+    pacman)
+      assert_package_rejected pacman '<existing-manifest-path>'
+      PACKAGE_MANIFEST_ARG='' assert_package_rejected pacman '<existing-manifest-path>'
+      ;;
+  esac
+done
 
 smoke_phase "Exercising the uv tool installer against stale tool environments..."
 # Synthetic interpreters report fixed versions. The environments record the
@@ -377,6 +406,7 @@ case "$1" in
       if [[ "$1" == init ]]; then printf 'LC_ALL=%s' "${LC_ALL-unset}"; fi
       printf '\n'
     } >>"$BOOTSTRAP_LOG"
+    exit "${BOOTSTRAP_TEST_CHILD_EXIT:-0}"
     ;;
   *) exit 1 ;;
 esac
@@ -389,6 +419,7 @@ run_bootstrap_options() {
   rm -f "$bootstrap_fixture/init.log"
   env HOME="$bootstrap_home" XDG_CONFIG_HOME="$bootstrap_home/.config" \
     PATH="$bootstrap_bin:$PATH" BOOTSTRAP_LOG="$bootstrap_fixture/init.log" \
+    BOOTSTRAP_TEST_CHILD_EXIT="${BOOTSTRAP_TEST_CHILD_EXIT:-0}" \
     BOOTSTRAP_TEST_DESKTOP="${BOOTSTRAP_TEST_DESKTOP:-true}" OH_MY_DEVENV_TEST_ALLOW_LOCAL_REPO=1 \
     bash "$bootstrap_dir/install.sh" "$@"
 }
@@ -488,6 +519,36 @@ assert_file_not_contains "$bootstrap_fixture/command.err" 'secret'
 assert_bootstrap_status 2 '--repo=https://user:secret@example.invalid/repo' --dry-run
 assert_file_not_contains "$bootstrap_fixture/command.err" 'secret'
 assert_bootstrap_status 2 --repo 'https://example.invalid/repo?query=1' --dry-run
+for identity_option in --name --email; do
+  for invalid_identity in 'one,two' $'one\ntwo'; do
+    assert_bootstrap_status 2 "$identity_option" "$invalid_identity"
+    assert_file_contains "$bootstrap_fixture/command.err" 'Name and email cannot contain commas or line breaks.'
+    [[ ! -e "$bootstrap_fixture/init.log" ]] || fail_test 'Rejected identity reached chezmoi init or apply'
+  done
+done
+assert_bootstrap_status 2 --name first --name second
+assert_file_contains "$bootstrap_fixture/command.err" 'Duplicate option: --name'
+[[ ! -e "$bootstrap_fixture/init.log" ]] || fail_test 'Duplicate option reached chezmoi init or apply'
+assert_bootstrap_status 2 --email
+assert_file_contains "$bootstrap_fixture/command.err" 'Missing or invalid value for --email'
+[[ ! -e "$bootstrap_fixture/init.log" ]] || fail_test 'Missing option value reached chezmoi init or apply'
+
+assert_bootstrap_checkout_rejected() {
+  assert_bootstrap_status 1 --repo "$bootstrap_remote" "$@"
+  assert_file_contains "$bootstrap_fixture/command.err" "Checkout $bootstrap_checkout has a different origin, branch, or uncommitted changes."
+  [[ ! -e "$bootstrap_fixture/init.log" ]] || fail_test 'Rejected checkout reached chezmoi init or apply'
+}
+printf '\nfixture change\n' >>"$bootstrap_checkout/bootstrap/manifests/git-min-version.txt"
+assert_bootstrap_checkout_rejected
+git -C "$bootstrap_checkout" show HEAD:bootstrap/manifests/git-min-version.txt >"$bootstrap_checkout/bootstrap/manifests/git-min-version.txt"
+: >"$bootstrap_checkout/fixture-untracked"
+assert_bootstrap_checkout_rejected
+rm "$bootstrap_checkout/fixture-untracked"
+assert_bootstrap_checkout_rejected --branch fixture-other
+
+BOOTSTRAP_TEST_CHILD_EXIT=37 assert_bootstrap_status 37 --repo "$bootstrap_remote"
+[[ "$(cat "$bootstrap_fixture/init.log")" == "init|--source=$bootstrap_checkout|--apply|LC_ALL=$bootstrap_locale" ]] \
+  || fail_test 'First-time bootstrap did not forward the exit from its only init call'
 printf '[scriptEnv]\nFIXTURE_KEEP = "sentinel"\n' >"$bootstrap_home/.config/chezmoi/chezmoi.toml"
 expect_failure "$bootstrap_fixture/refusal.err" run_bootstrap_fixture --preset "$bootstrap_headless"
 assert_file_contains "$bootstrap_fixture/refusal.err" 'seeds first-time initialization only'
@@ -499,6 +560,9 @@ run_bootstrap_fixture --name 'Ignored on apply' >"$bootstrap_fixture/apply.log"
 [[ "$(cat "$bootstrap_fixture/init.log")" == "apply|--source=$bootstrap_checkout|" ]] \
   || fail_test 'Bootstrap did not use apply without init for an existing config'
 assert_file_contains "$bootstrap_home/.config/chezmoi/chezmoi.toml" 'FIXTURE_KEEP = "sentinel"'
+BOOTSTRAP_TEST_CHILD_EXIT=37 assert_bootstrap_status 37 --repo "$bootstrap_remote"
+[[ "$(cat "$bootstrap_fixture/init.log")" == "apply|--source=$bootstrap_checkout|" ]] \
+  || fail_test 'Bootstrap did not forward the exit from its only apply call'
 expect_failure "$bootstrap_fixture/origin.err" run_bootstrap_options --repo "$bootstrap_fixture/other.git"
 assert_file_contains "$bootstrap_fixture/origin.err" 'different origin'
 expect_failure "$bootstrap_fixture/xdg.err" env HOME="$bootstrap_home" XDG_CONFIG_HOME='' bash "$bootstrap_dir/install.sh" --dry-run
@@ -548,3 +612,117 @@ for brew_scenario in both intel path; do
   )"
   [[ "$installer_brew" == "$owner_brew" ]] || fail_test "Homebrew lookup differs for $brew_scenario"
 done
+
+smoke_phase "Exercising bootstrap prerequisite installation with isolated package managers..."
+prerequisite_template="$bootstrap_fixture/prerequisites"
+mkdir -p "$prerequisite_template"
+cat >"$prerequisite_template/git" <<'STUB'
+#!/bin/sh
+exec "$PREREQUISITE_GIT" "$@"
+STUB
+cat >"$prerequisite_template/manager" <<'STUB'
+#!/bin/sh
+command_name="${0##*/}"
+{
+  printf '%s' "$command_name"
+  printf ' [%s]' "$@"
+  printf '\n'
+} >>"$PREREQUISITE_LOG"
+case "$command_name" in
+  brew)
+    cp "$PREREQUISITE_GIT_STUB" "${0%/*}/git"
+    cp "$PREREQUISITE_CHEZMOI" "${0%/*}/chezmoi"
+    ;;
+  curl)
+    case "$2" in
+      https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)
+        printf '%s\n' 'printf "homebrew installer\n" >>"$PREREQUISITE_LOG"; cp "$PREREQUISITE_MANAGER" "$PREREQUISITE_BREW"'
+        ;;
+      https://get.chezmoi.io)
+        printf '%s\n' 'printf "chezmoi installer [%s] [%s]\n" "$1" "$2" >>"$PREREQUISITE_LOG"; cp "$PREREQUISITE_CHEZMOI" "$2/chezmoi"'
+        ;;
+      *) exit 91 ;;
+    esac
+    ;;
+  apt-get)
+    [ "${DEBIAN_FRONTEND:-}" = noninteractive ] || exit 92
+    if [ "$1" = install ]; then cp "$PREREQUISITE_GIT_STUB" "$PREREQUISITE_BIN/git"; fi
+    ;;
+  pacman)
+    cp "$PREREQUISITE_GIT_STUB" "$PREREQUISITE_BIN/git"
+    cp "$PREREQUISITE_CHEZMOI" "$PREREQUISITE_BIN/chezmoi"
+    ;;
+  sudo) exec "$@" ;;
+  *) exit 93 ;;
+esac
+STUB
+chmod +x "$prerequisite_template/"{git,manager}
+run_bootstrap_prerequisite_case() {
+  local scenario="$1" os="$2" expected="$3" status=0 fixture bin brew
+  shift 3
+  fixture="$prerequisite_template/$scenario"
+  bin="$fixture/bin"
+  brew="$fixture/opt/homebrew/bin/brew"
+  mkdir -p "$bin" "${brew%/*}" "$fixture/home"
+  # Map absolute Homebrew prefixes and set the read-only Bash EUID in the fixture only.
+  map_smoke_brew_prefixes "$bootstrap_dir/install.sh" "$fixture" \
+    | sed 's/((EUID != 0))/((FIXTURE_EUID != 0))/g' >"$fixture/install.sh"
+  [[ "$(grep -Fc '((FIXTURE_EUID != 0))' "$fixture/install.sh")" == 2 ]] \
+    || fail_test 'Expected to substitute EUID in both Linux bootstrap prerequisite branches'
+  for prerequisite_command in awk cp dirname env mkdir mktemp rm sed sh; do
+    ln -s "$(command -v "$prerequisite_command")" "$bin/$prerequisite_command"
+  done
+  printf '#!/bin/sh\nprintf "%%s\\n" "%s"\n' "$os" >"$bin/uname"
+  chmod +x "$bin/uname"
+  for prerequisite_stub in "$@"; do
+    case "$prerequisite_stub" in
+      brew) cp "$prerequisite_template/manager" "$brew" ;;
+      *) ln -s "$prerequisite_template/manager" "$bin/$prerequisite_stub" ;;
+    esac
+  done
+  : >"$fixture/prerequisites.log"
+  env -i HOME="$fixture/home" PATH="$bin" TMPDIR="$fixture" FIXTURE_EUID=1000 OH_MY_DEVENV_TEST_ALLOW_LOCAL_REPO=1 \
+    GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null BOOTSTRAP_LOG="$fixture/init.log" \
+    PREREQUISITE_LOG="$fixture/prerequisites.log" PREREQUISITE_BIN="$bin" PREREQUISITE_BREW="$brew" \
+    PREREQUISITE_MANAGER="$prerequisite_template/manager" PREREQUISITE_GIT="$(command -v git)" \
+    PREREQUISITE_GIT_STUB="$prerequisite_template/git" \
+    PREREQUISITE_CHEZMOI="$bootstrap_bin/chezmoi" /bin/bash "$fixture/install.sh" --repo "$bootstrap_remote" \
+    >"$fixture/out" 2>"$fixture/err" || status=$?
+  [[ "$status" == "$expected" ]] || fail_test "$scenario exited $status, expected $expected: $(<"$fixture/err")"
+  if [[ "$expected" == 0 ]]; then
+    [[ "$(cat "$fixture/init.log")" == "init|--source=$fixture/home/.local/share/chezmoi|--apply|LC_ALL=unset" ]] \
+      || fail_test "$scenario failed to find the installed tools and run init once"
+  else
+    [[ ! -e "$fixture/init.log" && ! -s "$fixture/prerequisites.log" ]] \
+      || fail_test "$scenario invoked a prerequisite installer or chezmoi"
+  fi
+}
+
+run_bootstrap_prerequisite_case brew-present Darwin 0 brew curl
+run_bootstrap_prerequisite_case brew-missing Darwin 0 curl
+run_bootstrap_prerequisite_case apt-sudo Linux 0 apt-get sudo curl
+run_bootstrap_prerequisite_case apt-no-sudo Linux 1 apt-get curl
+run_bootstrap_prerequisite_case pacman-sudo Linux 0 pacman sudo curl
+run_bootstrap_prerequisite_case no-manager Linux 1
+run_bootstrap_prerequisite_case unsupported FreeBSD 1
+assert_file_contains "$prerequisite_template/apt-no-sudo/err" 'sudo is required'
+assert_file_contains "$prerequisite_template/no-manager/err" 'Unsupported Linux package manager; apt-get or pacman is required.'
+assert_file_contains "$prerequisite_template/unsupported/err" 'Unsupported operating system.'
+
+assert_prerequisite_calls() {
+  local scenario="$1"
+  shift
+  printf '%s\n' "$@" | cmp -s - "$prerequisite_template/$scenario/prerequisites.log" \
+    || fail_test "Unexpected prerequisite call sequence for $scenario: $(<"$prerequisite_template/$scenario/prerequisites.log")"
+}
+assert_prerequisite_calls brew-present 'brew [install] [git] [chezmoi]'
+assert_prerequisite_calls brew-missing \
+  'curl [-fsSL] [https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh]' \
+  'homebrew installer' 'brew [install] [git] [chezmoi]'
+assert_prerequisite_calls apt-sudo \
+  'sudo [env] [DEBIAN_FRONTEND=noninteractive] [apt-get] [update]' 'apt-get [update]' \
+  'sudo [env] [DEBIAN_FRONTEND=noninteractive] [apt-get] [install] [-y] [--no-install-recommends] [git] [ca-certificates]' \
+  'apt-get [install] [-y] [--no-install-recommends] [git] [ca-certificates]' \
+  'curl [-fsSL] [https://get.chezmoi.io]' "chezmoi installer [-b] [$prerequisite_template/apt-sudo/home/.local/bin]"
+assert_prerequisite_calls pacman-sudo \
+  'sudo [pacman] [-S] [--needed] [--noconfirm] [git] [chezmoi]' 'pacman [-S] [--needed] [--noconfirm] [git] [chezmoi]'
