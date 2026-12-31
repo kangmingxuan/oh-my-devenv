@@ -61,6 +61,20 @@ authorization. If that authorization is pending, finish the requested source
 changes and safe checks, record the manual signoff as not run, and hold merge
 readiness until the signoff is available.
 
+List and select Unix smoke phases from the repository root:
+
+```bash
+bash bootstrap/scripts/run-smoke-tests.sh --list-phases
+bash bootstrap/scripts/run-smoke-tests.sh --phase docs --phase checker
+bash bootstrap/scripts/run-smoke-tests.sh --jobs 4
+```
+
+Use `--phase <name>` once per phase to check. `--docs` selects the `docs`
+phase. Omit the selection to run every phase. Use `--jobs N` or `-j N`
+to run up to N isolated phases at a time. The default is one job. The runner
+runs all selected phases even if one fails and prints each phase's log and
+elapsed time in registration order.
+
 Run PowerShell lint and Pester on native Windows when you change
 `bootstrap/windows/`, `dot_config/oh-my-devenv/powershell/`, or
 `.chezmoiscripts/*.ps1.tmpl`. Run the command from the repository root.

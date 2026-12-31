@@ -1,5 +1,11 @@
-# shellcheck shell=bash
+#!/usr/bin/env bash
+# shellcheck source-path=SCRIPTDIR
+# shellcheck source-path=SCRIPTDIR/../../scripts
 # Bash compatibility, CI path classification and final lint checks.
+set -euo pipefail
+
+# shellcheck source=bootstrap/tests/smoke/common.sh
+source "${BASH_SOURCE[0]%/*}/common.sh" phase
 
 smoke_phase "Checking the frozen 1.x public API..."
 check_public_api_v1() {
@@ -407,11 +413,8 @@ while IFS= read -r standalone_source; do
 done < <(find "$bootstrap_dir/scripts" "$bootstrap_dir/tests" \
   -path "$bootstrap_dir/tests/smoke" -prune -o \
   -type f -name '*.sh' ! -path "$bootstrap_dir/scripts/run-smoke-tests.sh" -print)
-shellcheck -P "$repo_root" -x "${standalone_sources[@]}" \
-  "$bootstrap_dir/install.sh" \
-  "$repo_root/docs/local-overlay-examples/git-pre-push.example"
-# Follow the entry point's sources so ShellCheck sees the shared fixture state.
-shellcheck -x -a "$bootstrap_dir/scripts/run-smoke-tests.sh"
+smoke_shellcheck -P "$repo_root" -x "${standalone_sources[@]}" \
+  "$bootstrap_dir/install.sh" "$bootstrap_dir/scripts/run-smoke-tests.sh" \
+  "$bootstrap_dir"/tests/smoke/*.sh "$repo_root/docs/local-overlay-examples/git-pre-push.example"
 
 log_phase_done
-log_summary "Smoke tests passed."

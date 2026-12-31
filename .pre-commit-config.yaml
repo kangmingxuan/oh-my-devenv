@@ -18,7 +18,8 @@ repos:
         files: ^bootstrap/(scripts/run-smoke-tests\.sh|tests/check-smoke-phase-registration\.sh|tests/smoke/.*\.sh)$
         entry: >-
           bash -c 'bash bootstrap/tests/check-smoke-phase-registration.sh &&
-          shellcheck -x -a bootstrap/scripts/run-smoke-tests.sh'
+          shellcheck -x -P . bootstrap/scripts/run-smoke-tests.sh
+          bootstrap/tests/check-smoke-phase-registration.sh bootstrap/tests/smoke/*.sh'
         pass_filenames: false
   - repo: https://github.com/zizmorcore/zizmor-pre-commit
     rev: v1.33.1

@@ -1,5 +1,11 @@
-# shellcheck shell=bash
+#!/usr/bin/env bash
+# shellcheck source-path=SCRIPTDIR
+# shellcheck source-path=SCRIPTDIR/../../scripts
 # CLI output, terminal behavior and the banner.
+set -euo pipefail
+
+# shellcheck source=bootstrap/tests/smoke/common.sh
+source "${BASH_SOURCE[0]%/*}/common.sh" phase
 
 output_pty() {
   local scenario="$1"
@@ -16,12 +22,6 @@ output_pty() {
     OUTPUT_COMMON="$script_dir/common.sh" OUTPUT_HARNESS="$output_fixtures/cli-output.sh" \
     OUTPUT_CASE="$scenario" OUTPUT_REDIRECTED="$tmp_dir/output.redirected" \
     "$@" "${runner[@]}" </dev/null | tr -d '\r' | sed "1s/^\\^D$(printf '\b\b')//"
-}
-
-assert_output_exact() {
-  if ! diff -u "$1" "$2"; then
-    fail_test "renderer output differed from its golden fixture"
-  fi
 }
 
 log_phase "Testing CLI output bytes and terminal behavior..."
@@ -164,4 +164,5 @@ OUTPUT_CASE=failure OUTPUT_COMMON="$script_dir/common.sh" bash "$output_fixtures
 [[ "$output_status" == 7 && ! -s "$tmp_dir/output.stdout" ]] || fail_test "error trap did not preserve child exit 7"
 assert_file_contains "$tmp_dir/output.stderr" "$plain_error_label Bootstrap step failed (exit 7)."
 assert_file_contains "$tmp_dir/output.stderr" '    script: fixture, line '
+
 log_phase_done

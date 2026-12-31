@@ -1,8 +1,13 @@
-# shellcheck shell=bash
+#!/usr/bin/env bash
+# shellcheck source-path=SCRIPTDIR
+# shellcheck source-path=SCRIPTDIR/../../scripts
 # Documentation contracts and checkout owner checks.
+set -euo pipefail
+
+# shellcheck source=bootstrap/tests/smoke/common.sh
+source "${BASH_SOURCE[0]%/*}/common.sh" docs
 
 smoke_phase "Checking documented Git minimum versions..."
-git_minimum="$(<"$repo_root/bootstrap/manifests/git-min-version.txt")"
 for git_minimum_doc in README.md README.zh.md docs/01-onboarding.md \
   docs/local-overlay-examples/README.md docs/local-overlay-examples/git-config.example; do
   documented_git_versions="$(awk '/zdiff3/ {
@@ -21,7 +26,7 @@ done
 
 smoke_phase "Checking manual bootstrap prerequisites..."
 # installers.sh also verifies the lookup behavior against the owner.
-owner_brew_order="$(grep -oE '/opt/homebrew/bin/brew|/usr/local/bin/brew' "$xdg_resolver" | head -2)"
+owner_brew_order="$(smoke_brew_lookup_order "$xdg_resolver")"
 prerequisites="$(sed -n 's/^bootstrap_tools=(\([^)]*\))$/\1/p' "$bootstrap_dir/install.sh")"
 [[ -n "$owner_brew_order" && -n "$prerequisites" && "$prerequisites" != *$'\n'* ]] \
   || fail_test 'Cannot identify the Homebrew order or a single bootstrap prerequisite list'
@@ -203,7 +208,7 @@ smoke_phase "Checking GitHub checkout owners..."
   done
   GIT_TEST_ASSUME_DIFFERENT_OWNER=1 check_checkout_owner "$owner_fixture" \
     || fail_test 'Owner check failed for a checkout with a different filesystem owner'
-  stale_slug=original-owner/oh-my-devenv
+  stale_slug="original-owner/oh-my-devenv"
   printf 'https://github.com/%s-extra https://github.com/%s.docs https://github.com/%s.\n' \
     "$stale_slug" "$stale_slug" "NEW-FORK/oh-my-devenv" >"$owner_fixture/README.md"
   check_checkout_owner "$owner_fixture" || fail_test 'Owner check rejected another repository or mixed-case owner'
@@ -225,3 +230,5 @@ smoke_phase "Checking GitHub checkout owners..."
   if check_checkout_owner "$owner_fixture" >"$tmp_dir/stale-owner"; then fail_test 'Owner check accepted a stale raw URL'; fi
   assert_file_contains "$tmp_dir/stale-owner" '.hidden'
 )
+
+log_phase_done

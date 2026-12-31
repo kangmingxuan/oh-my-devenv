@@ -7,6 +7,12 @@ versioning and release policy lives in
 
 ## [Unreleased]
 
+### Changed
+
+- The Unix smoke runner supports listing phases, selecting individual phases,
+  and running phases in parallel. Each phase uses a separate Bash process and
+  temporary home.
+
 ### Fixed
 
 - The apt installer rejects package tokens with leading `-` or invalid

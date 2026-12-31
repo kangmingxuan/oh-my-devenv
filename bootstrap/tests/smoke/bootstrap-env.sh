@@ -1,4 +1,10 @@
-# shellcheck shell=bash
+#!/usr/bin/env bash
+# shellcheck source-path=SCRIPTDIR
+# shellcheck source-path=SCRIPTDIR/../../scripts
+set -euo pipefail
+
+# shellcheck source=bootstrap/tests/smoke/common.sh
+source "${BASH_SOURCE[0]%/*}/common.sh" phase
 
 smoke_phase "Testing data-only bootstrap settings..."
 (
@@ -185,3 +191,5 @@ STUB
   [[ "$(<"$fixture_home/brew-install.log")" == 'https://brew.example.invalid/api|https://brew.example.invalid/bottles' ]] \
     || fail_test 'Homebrew Bundle did not receive both bootstrap.env mirror domains'
 )
+
+log_phase_done
