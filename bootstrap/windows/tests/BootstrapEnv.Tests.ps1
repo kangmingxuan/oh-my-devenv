@@ -1,14 +1,29 @@
+[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseDeclaredVarsMoreThanAssignments', '',
+    Justification = 'Pester shares cases prepared in BeforeDiscovery with the parameterized tests.')]
+param()
+
 BeforeAll {
     Import-Module (Join-Path $PSScriptRoot 'TestHarness.psm1') -Force
     . (Join-Path $PSScriptRoot '../bootstrap-env.ps1')
 }
 
 Describe 'Data-only bootstrap settings' {
+    BeforeDiscovery {
+        . (Join-Path $PSScriptRoot 'fixtures/parser-cases.ps1')
+        $cases = @(Read-ParserCase -FileName 'bootstrap-env-cases.tsv' -Columns @(
+            'CaseName', 'Platform', 'Setup', 'Assignment', 'Key', 'Outcome'
+        ) | Where-Object { $_.Platform -cne 'unix' })
+    }
+
+    BeforeAll {
+        . (Join-Path $PSScriptRoot 'fixtures/parser-cases.ps1')
+    }
+
     BeforeEach {
         $dataPath = Join-Path $TestDrive 'bootstrap.env'
         Remove-Item -LiteralPath $dataPath -ErrorAction SilentlyContinue
         $manifest = Join-Path $TestDrive 'bootstrap-env.tsv'
-        [IO.File]::WriteAllText($manifest, "FIXTURE_URL`turl`tboth`nFIXTURE_PROXY`tgoproxy`tboth`nFIXTURE_UNIX`tflag`tunix`nFIXTURE_WINDOWS`tflag`twindows`n")
+        [IO.File]::WriteAllText($manifest, "FIXTURE_URL`turl`tboth`nFIXTURE_PROXY`tgoproxy`tboth`nFIXTURE_UNIX`tflag`tunix`nFIXTURE_WINDOWS`tflag`twindows`nFIXTURE_FLAG`tflag`tboth`n")
     }
 
     It 'accepts a UTF-8 BOM before the example comment, CRLF, and a final assignment without a line break' {
@@ -27,35 +42,11 @@ Describe 'Data-only bootstrap settings' {
             Should -Throw '*Invalid UTF-8 in bootstrap.env*Save it as UTF-8*'
     }
 
-    It 'accepts the literal port <Port>' -ForEach @(
-        @{ Port = '1' }, @{ Port = '00080' }, @{ Port = '9999' }, @{ Port = '10000' }, @{ Port = '60000' },
-        @{ Port = '65000' }, @{ Port = '65500' }, @{ Port = '65530' }, @{ Port = '65535' }
-    ) {
-        $url = "https://file.example.invalid:$Port"
-        [IO.File]::WriteAllText($dataPath, "FIXTURE_URL=$url")
-        (Read-BootstrapEnvironment -Path $dataPath -Manifest $manifest)['FIXTURE_URL'] | Should -BeExactly $url
-    }
-
-    It 'accepts the literal Go proxy list <Value>' -ForEach @(
-        @{ Value = 'direct' }, @{ Value = 'off' },
-        @{ Value = 'https://one.example.invalid:8443/,direct|off,https://two.example.invalid/a' }
-    ) {
-        [IO.File]::WriteAllText($dataPath, "FIXTURE_PROXY=$Value")
-        (Read-BootstrapEnvironment -Path $dataPath -Manifest $manifest)['FIXTURE_PROXY'] | Should -BeExactly $Value
-    }
-
-    It 'rejects an invalid Go proxy list <Value>' -ForEach @(
-        @{ Value = '' }, @{ Value = ',direct' }, @{ Value = 'off|' }, @{ Value = 'direct,,off' },
-        @{ Value = 'direct|,off' }, @{ Value = 'direct, off' }, @{ Value = 'DIRECT' },
-        @{ Value = 'direct,https://user@value-do-not-print.invalid' },
-        @{ Value = 'off|https://value-do-not-print.invalid/?query' },
-        @{ Value = 'https://value-do-not-print.invalid:65536,direct' },
-        @{ Value = 'off,$value-do-not-print' }, @{ Value = 'direct|`value-do-not-print`' }
-    ) {
-        [IO.File]::WriteAllText($dataPath, "FIXTURE_PROXY=$Value")
-        $message = try { Read-BootstrapEnvironment -Path $dataPath -Manifest $manifest | Out-Null; $null } catch { $_.Exception.Message }
-        $message | Should -Match 'line 1 \(FIXTURE_PROXY\): expected a Go proxy list'
-        $message | Should -Not -Match 'value-do-not-print'
+    It 'exports <CaseName> as a literal value' -ForEach @($cases | Where-Object { $_.Setup -ceq 'value' }) {
+        $text = ConvertFrom-ParserFixtureText -Text $Assignment
+        [IO.File]::WriteAllText($dataPath, $text)
+        (Read-BootstrapEnvironment -Path $dataPath -Manifest $manifest)[$Key] |
+            Should -BeExactly (($text -split '=', 2)[1])
     }
 
     It 'accepts an absent or empty file' {
@@ -80,51 +71,32 @@ Describe 'Data-only bootstrap settings' {
         { Read-BootstrapEnvironment -Path $dataPath -Manifest $manifest } | Should -Throw '*expected a regular file*'
     }
 
-    It 'rejects <case> without exposing any values' -ForEach @(
-        @{ Case = 'an unknown key'; Assignment = 'UNKNOWN=value-do-not-print'; Key = 'UNKNOWN'; Reason = 'unknown key' }
-        @{ Case = 'a wrong-platform key'; Assignment = 'FIXTURE_UNIX=value-do-not-print'; Key = 'FIXTURE_UNIX'; Reason = 'key is unavailable on Windows' }
-        @{ Case = 'a duplicate key'; Assignment = 'FIXTURE_WINDOWS=value-do-not-print'; Key = 'FIXTURE_WINDOWS'; Reason = 'duplicate key' }
-        @{ Case = 'export'; Assignment = 'export FIXTURE_URL=value-do-not-print'; Key = 'FIXTURE_URL'; Reason = 'expected literal KEY=VALUE' }
-        @{ Case = 'whitespace in the key'; Assignment = 'FIXTURE_URL =value-do-not-print'; Key = '<assignment>'; Reason = 'expected literal KEY=VALUE' }
-        @{ Case = 'a malformed line'; Assignment = 'value-do-not-print'; Key = '<assignment>'; Reason = 'expected literal KEY=VALUE' }
-        @{ Case = 'double quotes'; Assignment = 'FIXTURE_URL="https://value-do-not-print.invalid/"'; Key = 'FIXTURE_URL'; Reason = 'expected a literal HTTPS URL' }
-        @{ Case = 'single quotes'; Assignment = "FIXTURE_URL='https://value-do-not-print.invalid/'"; Key = 'FIXTURE_URL'; Reason = 'expected a literal HTTPS URL' }
-        @{ Case = 'dollar expansion'; Assignment = 'FIXTURE_URL=$value-do-not-print'; Key = 'FIXTURE_URL'; Reason = 'expected a literal HTTPS URL' }
-        @{ Case = 'command expansion'; Assignment = 'FIXTURE_URL=$(value-do-not-print)'; Key = 'FIXTURE_URL'; Reason = 'expected a literal HTTPS URL' }
-        @{ Case = 'backticks'; Assignment = 'FIXTURE_URL=`value-do-not-print`'; Key = 'FIXTURE_URL'; Reason = 'expected a literal HTTPS URL' }
-        @{ Case = 'a NUL'; Assignment = "FIXTURE_URL=https://value-do-not-print.invalid/`0suffix"; Key = 'FIXTURE_URL'; Reason = 'expected literal KEY=VALUE' }
-        @{ Case = 'HTTP'; Assignment = 'FIXTURE_URL=http://value-do-not-print.invalid'; Key = 'FIXTURE_URL'; Reason = 'expected a literal HTTPS URL' }
-        @{ Case = 'userinfo'; Assignment = 'FIXTURE_URL=https://user@value-do-not-print.invalid'; Key = 'FIXTURE_URL'; Reason = 'expected a literal HTTPS URL' }
-        @{ Case = 'whitespace'; Assignment = 'FIXTURE_URL=https://value-do-not-print.invalid/a b'; Key = 'FIXTURE_URL'; Reason = 'expected a literal HTTPS URL' }
-        @{ Case = 'a fragment'; Assignment = 'FIXTURE_URL=https://value-do-not-print.invalid/#fragment'; Key = 'FIXTURE_URL'; Reason = 'expected a literal HTTPS URL' }
-        @{ Case = 'a query'; Assignment = 'FIXTURE_URL=https://value-do-not-print.invalid/?query'; Key = 'FIXTURE_URL'; Reason = 'expected a literal HTTPS URL' }
-        @{ Case = 'an empty domain label'; Assignment = 'FIXTURE_URL=https://value-do-not-print..invalid'; Key = 'FIXTURE_URL'; Reason = 'expected a literal HTTPS URL' }
-        @{ Case = 'a malformed URL escape'; Assignment = 'FIXTURE_URL=https://value-do-not-print.invalid/%ZZ'; Key = 'FIXTURE_URL'; Reason = 'expected a literal HTTPS URL' }
-        @{ Case = 'a missing port'; Assignment = 'FIXTURE_URL=https://value-do-not-print.invalid:'; Key = 'FIXTURE_URL'; Reason = 'expected a literal HTTPS URL' }
-        @{ Case = 'port zero'; Assignment = 'FIXTURE_URL=https://value-do-not-print.invalid:0'; Key = 'FIXTURE_URL'; Reason = 'expected a literal HTTPS URL' }
-        @{ Case = 'an out-of-range port'; Assignment = 'FIXTURE_URL=https://value-do-not-print.invalid:65536'; Key = 'FIXTURE_URL'; Reason = 'expected a literal HTTPS URL' }
-        @{ Case = 'a signed port'; Assignment = 'FIXTURE_URL=https://value-do-not-print.invalid:+80'; Key = 'FIXTURE_URL'; Reason = 'expected a literal HTTPS URL' }
-        @{ Case = 'a nondecimal port'; Assignment = 'FIXTURE_URL=https://value-do-not-print.invalid:abc'; Key = 'FIXTURE_URL'; Reason = 'expected a literal HTTPS URL' }
-        @{ Case = 'an empty value'; Assignment = 'FIXTURE_URL='; Key = 'FIXTURE_URL'; Reason = 'expected a literal HTTPS URL' }
-    ) {
-        [IO.File]::WriteAllText($dataPath, "FIXTURE_WINDOWS=1`n$assignment`n")
+    It 'rejects <CaseName> without exposing any values' -ForEach @($cases | Where-Object { $_.Setup -cin 'invalid', 'duplicate' }) {
+        $reason = @{
+            unknown = 'unknown key'
+            platform = 'key is unavailable on Windows'
+            duplicate = 'duplicate key'
+            assignment = 'expected literal KEY=VALUE'
+            flag = 'expected flag value 1'
+            url = 'expected a literal HTTPS URL'
+            proxy = 'expected a Go proxy list of HTTPS URLs, direct, or off'
+        }[$Outcome]
+        $prefix = if (($Key -cne 'FIXTURE_URL' -and $Setup -ceq 'invalid') -or
+            ($Key -ceq 'FIXTURE_URL' -and $Setup -ceq 'duplicate')) {
+            'FIXTURE_URL=https://valid.example.invalid/'
+        } else {
+            'FIXTURE_FLAG=1'
+        }
+        $text = ConvertFrom-ParserFixtureText -Text $Assignment
+        [IO.File]::WriteAllText($dataPath, "$prefix`n$text`n")
         $message = try { Read-BootstrapEnvironment -Path $dataPath -Manifest $manifest | Out-Null; $null } catch { $_.Exception.Message }
-        $message | Should -Match ([regex]::Escape("'$dataPath' on line 2 (${key}): $reason"))
+        $message | Should -Match ([regex]::Escape("'$dataPath' on line 2 (${Key}): $reason"))
         $message | Should -Match 'Edit the line or move the file aside before retrying\.'
         $message | Should -Not -Match 'value-do-not-print'
     }
 
-    It 'rejects a flag value other than 1' {
-        [IO.File]::WriteAllText($dataPath, 'FIXTURE_WINDOWS=0')
-        { Read-BootstrapEnvironment -Path $dataPath -Manifest $manifest } | Should -Throw '*expected flag value 1*'
-    }
-
-    It 'rejects malformed or duplicate rules' -ForEach @(
-        @{ Row = "BAD`tbogus`tboth" }
-        @{ Row = "BAD`tflag`tbogus" }
-        @{ Row = "FIXTURE_UNIX`tflag`tunix" }
-        @{ Row = "BAD`tflag`tboth`textra" }
-    ) {
+    It 'rejects the malformed or duplicate rule <CaseName>' -ForEach @($cases | Where-Object { $_.Setup -ceq 'rule' }) {
+        $row = ConvertFrom-ParserFixtureText -Text $Assignment
         [IO.File]::WriteAllText($manifest, "FIXTURE_UNIX`tflag`tunix`n$row`n")
         [IO.File]::WriteAllText($dataPath, '')
         { Read-BootstrapEnvironment -Path $dataPath -Manifest $manifest } |

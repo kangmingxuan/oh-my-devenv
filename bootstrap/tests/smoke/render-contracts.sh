@@ -450,34 +450,29 @@ Bare.Tool|Bare.Tool
 Fixture_Name==1.0|Fixture_Name
 EOF
 go_pin_manifest="$tmp_dir/go-pin.txt"
-for valid_go_pin in \
-  'example.com/tool/cmd/tool@v1.2.3' \
-  'example.com/tool@v1.2.3-rc.1' \
-  'example.com/tool@v0.0.0-20240101000000-abcdef123456'; do
-  printf '%s\n' "$valid_go_pin" >"$go_pin_manifest"
-  if [[ "$(read_go_tool_manifest "$go_pin_manifest")" != "$valid_go_pin" ]]; then
-    fail_test "read_go_tool_manifest rejected a valid pin: $valid_go_pin"
-  fi
-  if [[ "$(go_tool_binary_name "$valid_go_pin")" != tool ]]; then
-    fail_test "go_tool_binary_name derived the wrong binary for $valid_go_pin"
-  fi
-done
-while IFS='|' read -r go_name_spec expected_name; do
-  [[ "$(go_tool_binary_name "$go_name_spec")" == "$expected_name" ]] \
-    || fail_test "go_tool_binary_name must return $expected_name for $go_name_spec"
-done <<'EOF'
-example.com/foo/v2@v2.1.0|foo
-example.com/foo/v12@v12.1.0|foo
-example.com/foo/cmd/tool@v1.2.3|tool
-example.com/foo/v1@v1.2.3|v1
-example.com/foo/v2tool@v1.2.3|v2tool
-EOF
 go_pin_errors="$tmp_dir/go-pin.err"
-for invalid_go_pin in 'example.com/tool@latest' 'example.com/tool' 'example.com/tool@v1.2' 'example.com/tool@1.2.3'; do
-  printf '%s\n' "$invalid_go_pin" >"$go_pin_manifest"
-  expect_failure "$go_pin_errors" read_go_tool_manifest "$go_pin_manifest"
-  assert_file_contains "$go_pin_errors" "must pin an exact module version"
-done
+go_cases_path="$bootstrap_dir/tests/fixtures/go-tools-manifest-cases.tsv"
+expected_go_cases="$(awk -F '\t' '$1 != "" && $1 !~ /^#/ { count++ } END { print count + 0 }' "$go_cases_path")"
+go_cases_run=0
+while IFS=$'\t' read -r go_case go_input go_expected <&3; do
+  [[ -n "$go_case" && "$go_case" != '#'* ]] || continue
+  go_cases_run=$((go_cases_run + 1))
+  printf '%b\n' "$go_input" >"$go_pin_manifest"
+  if [[ "$go_expected" == reject ]]; then
+    expect_failure "$go_pin_errors" read_go_tool_manifest "$go_pin_manifest"
+    assert_file_contains "$go_pin_errors" 'must pin an exact module version'
+    continue
+  fi
+  go_specs="$(read_go_tool_manifest "$go_pin_manifest")" || fail_test "Valid Go fixture rejected: $go_case"
+  go_expected_specs="$(sed 's/#.*//; s/[[:space:]]*$//' "$go_pin_manifest")"
+  [[ "$go_specs" == "$go_expected_specs" ]] || fail_test "Unexpected Go specs for $go_case"
+  go_actual_names="$(
+    while IFS= read -r go_spec; do go_tool_binary_name "$go_spec"; done <<<"$go_specs" | paste -sd ',' -
+  )"
+  [[ "$go_actual_names" == "$go_expected" ]] || fail_test "Unexpected Go binary names for $go_case"
+done 3<"$go_cases_path"
+[[ "$go_cases_run" -gt 0 && "$go_cases_run" -eq "$expected_go_cases" ]] \
+  || fail_test "Executed $go_cases_run of $expected_go_cases Go tool parser cases"
 
 check_oh_my_zsh_manifest_contract "$repo_root/bootstrap/manifests/shell/oh-my-zsh-plugins.txt" "$tmp_dir/dot_zshrc"
 # Synthetic manifests render the zshrc from a minimal source copy: one without
@@ -526,76 +521,69 @@ if [[ ! -r "$unreadable_font_manifest" ]]; then
   expect_failure "$font_manifest_errors" bash -euo pipefail -c "$font_manifest_load_command" _ "$script_dir" "$unreadable_font_manifest"
   assert_file_contains "$font_manifest_errors" "Could not read desktop font manifest: $unreadable_font_manifest"
 fi
-invalid_font_manifest="$tmp_dir/font-manifest.invalid.env"
-while IFS= read -r font_assignment; do
-  {
-    cat "$desktop_font_manifest"
-    printf '\n%s\n' "$font_assignment"
-  } >"$invalid_font_manifest"
-  expect_failure "$font_manifest_errors" bash -euo pipefail -c "$font_manifest_load_command" _ "$script_dir" "$invalid_font_manifest"
-  assert_file_contains "$font_manifest_errors" "Duplicate assignment for ${font_assignment%%=*}"
-done < <(grep '^MAPLE_MONO_[A-Z0-9_]*=' "$desktop_font_manifest")
-
-sed 's/^MAPLE_MONO_VERSION=.*/& MAPLE_MONO_FAMILY="Fixture Typeface"/' "$desktop_font_manifest" >"$invalid_font_manifest"
-expect_failure "$font_manifest_errors" bash -euo pipefail -c "$font_manifest_load_command" _ "$script_dir" "$invalid_font_manifest"
-assert_file_contains "$font_manifest_errors" 'Invalid assignment'
-
-{
-  cat "$desktop_font_manifest"
-  printf '\n%s\n' 'UNKNOWN_KEY=fixture'
-} >"$invalid_font_manifest"
-expect_failure "$font_manifest_errors" bash -euo pipefail -c "$font_manifest_load_command" _ "$script_dir" "$invalid_font_manifest"
-assert_file_contains "$font_manifest_errors" 'Unknown key UNKNOWN_KEY'
-
 valid_font_manifest="$tmp_dir/font-manifest.valid.env"
-cat >"$valid_font_manifest" <<'EOF'
-MAPLE_MONO_FAMILY="Fixture Typeface"
-MAPLE_MONO_POSTSCRIPT_NAMES="Fixture-Regular Fixture-Bold"
-MAPLE_MONO_VERSION=12.3
-MAPLE_MONO_ARCHIVE=Fixture_Font-12.3.zip
-MAPLE_MONO_RELEASES_URL="https://example.com/releases"
-MAPLE_MONO_SHA256=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
-EOF
-
-while IFS= read -r invalid_assignment; do
-  {
-    printf '%b\n' "$invalid_assignment"
-    sed -e "/^${invalid_assignment%%=*}=/d" "$valid_font_manifest"
-  } >"$invalid_font_manifest"
-  expect_failure "$font_manifest_errors" bash -euo pipefail -c "$font_manifest_load_command" _ "$script_dir" "$invalid_font_manifest"
-  assert_file_contains "$font_manifest_errors" "Invalid assignment in desktop font manifest: $invalid_font_manifest:1"
-done <<'EOF'
-MAPLE_MONO_VERSION=7.9;MAPLE_MONO_VERSION=8.0
-MAPLE_MONO_ARCHIVE=Fixture'.zip
-MAPLE_MONO_RELEASES_URL='https://example.com/releases'
-MAPLE_MONO_FAMILY="Bad; Family"
-MAPLE_MONO_POSTSCRIPT_NAMES="\t\t"
-EOF
-
-while IFS='|' read -r invalid_assignment expected_error; do
-  {
-    sed -e "/^${invalid_assignment%%=*}=/d" "$valid_font_manifest"
-    printf '%s\n' "$invalid_assignment"
-  } >"$invalid_font_manifest"
-  expect_failure "$font_manifest_errors" bash -euo pipefail -c "$font_manifest_load_command" _ "$script_dir" "$invalid_font_manifest"
-  assert_file_contains "$font_manifest_errors" "$expected_error"
-done <<'EOF'
-MAPLE_MONO_FAMILY=""|does not define MAPLE_MONO_FAMILY
-MAPLE_MONO_FAMILY=Fixture|must be double-quoted
-MAPLE_MONO_FAMILY="Bad.Family"|must contain only letters, digits, spaces, and hyphens
-MAPLE_MONO_POSTSCRIPT_NAMES="Fixture-Regular Fixture-Regular"|duplicate PostScript name
-MAPLE_MONO_POSTSCRIPT_NAMES="Good-Face bad.face"|invalid PostScript name
-MAPLE_MONO_POSTSCRIPT_NAMES="  "|MAPLE_MONO_POSTSCRIPT_NAMES must contain at least one name
-MAPLE_MONO_SHA256=ABC|not a lowercase SHA-256 digest
-MAPLE_MONO_VERSION=12.3/extra|must be a single release path segment
-MAPLE_MONO_ARCHIVE=../Fixture.zip|must be a single release path segment
-MAPLE_MONO_RELEASES_URL=http://example.com/releases|must be an HTTPS release base URL
-MAPLE_MONO_RELEASES_URL=https://example.com/releases/|must be an HTTPS release base URL
-MAPLE_MONO_RELEASES_URL=https://mirror.example:1/releases|must be an HTTPS release base URL
-MAPLE_MONO_RELEASES_URL=https://mirror.example:65535/releases|must be an HTTPS release base URL
-MAPLE_MONO_RELEASES_URL=https://mirror.example:65536/releases|must be an HTTPS release base URL
-MAPLE_MONO_RELEASES_URL=https://mirror..example/releases|must be an HTTPS release base URL
-EOF
+font_cases_path="$bootstrap_dir/tests/fixtures/desktop-font-manifest-cases.tsv"
+expected_font_cases="$(awk -F '\t' '$1 != "" && $1 !~ /^#/ { count++ } END { print count + 0 }' "$font_cases_path")"
+font_cases_run=0
+while IFS=$'\t' read -r font_case font_operation font_input font_unix _font_windows <&3; do
+  [[ -n "$font_case" && "$font_case" != '#'* ]] || continue
+  font_cases_run=$((font_cases_run + 1))
+  font_case_manifest="$tmp_dir/font-case-$font_case.env"
+  font_key="${font_input%%=*}"
+  case "$font_operation" in
+    full)
+      printf '%b\n' "$font_input" >"$valid_font_manifest"
+      cp "$valid_font_manifest" "$font_case_manifest"
+      ;;
+    append)
+      {
+        cat "$valid_font_manifest"
+        printf '%b\n' "$font_input"
+      } >"$font_case_manifest"
+      ;;
+    remove) sed "/^$font_key=/d" "$valid_font_manifest" >"$font_case_manifest" ;;
+    replace)
+      {
+        sed "/^$font_key=/d" "$valid_font_manifest"
+        printf '%b\n' "$font_input"
+      } >"$font_case_manifest"
+      ;;
+    prepend)
+      {
+        printf '%b\n' "$font_input"
+        sed "/^$font_key=/d" "$valid_font_manifest"
+      } >"$font_case_manifest"
+      ;;
+    *) fail_test "Unknown font fixture operation: $font_operation" ;;
+  esac
+  if [[ "$font_unix" == ok ]]; then
+    bash -euo pipefail -c "$font_manifest_load_command" _ "$script_dir" "$font_case_manifest"
+    continue
+  fi
+  case "$font_unix" in
+    assignment) font_error='Invalid assignment in desktop font manifest' ;;
+    duplicate) font_error="Duplicate assignment for $font_key" ;;
+    unknown) font_error="Unknown key $font_key" ;;
+    missing) font_error="does not define $font_key" ;;
+    quote) font_error='must be double-quoted' ;;
+    family) font_error='must contain only letters, digits, spaces, and hyphens' ;;
+    duplicate-face) font_error='duplicate PostScript name' ;;
+    name) font_error='invalid PostScript name' ;;
+    empty-names) font_error='MAPLE_MONO_POSTSCRIPT_NAMES must contain at least one name' ;;
+    sha) font_error='not a lowercase SHA-256 digest' ;;
+    path) font_error='must be a single release path segment' ;;
+    url) font_error='must be an HTTPS release base URL' ;;
+    nul) font_error="Invalid data in desktop font manifest: $font_case_manifest:6" ;;
+    *) fail_test "Unknown font fixture outcome: $font_unix" ;;
+  esac
+  expect_failure "$font_manifest_errors" bash -euo pipefail -c "$font_manifest_load_command" _ "$script_dir" "$font_case_manifest"
+  assert_file_contains "$font_manifest_errors" "$font_error"
+  if [[ "$font_operation" == prepend && "$font_unix" == assignment ]]; then
+    assert_file_contains "$font_manifest_errors" "$font_case_manifest:1"
+  fi
+done 3<"$font_cases_path"
+[[ "$font_cases_run" -gt 0 && "$font_cases_run" -eq "$expected_font_cases" ]] \
+  || fail_test "Executed $font_cases_run of $expected_font_cases desktop font cases"
 
 # Check all public values after success and after rejection.
 # shellcheck disable=SC2016
@@ -626,8 +614,7 @@ https://example.com/releases
 https://example.com/releases/v12.3/Fixture_Font-12.3.zip
 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
 EOF
-version_bump_font_manifest="$tmp_dir/font-manifest.version-bump.env"
-sed 's/^MAPLE_MONO_VERSION=12\.3$/MAPLE_MONO_VERSION=12.4/' "$valid_font_manifest" >"$version_bump_font_manifest"
+version_bump_font_manifest="$tmp_dir/font-case-version-bump.env"
 bash -euo pipefail -c "$font_manifest_publication_command" _ "$script_dir" "$version_bump_font_manifest" 0 >"$font_manifest_output"
 assert_file_contains "$font_manifest_output" 'https://example.com/releases/v12.4/Fixture_Font-12.3.zip'
 
@@ -641,19 +628,14 @@ https://example.com/previous
 https://example.com/previous.zip
 previous-digest
 EOF
-late_failure_font_manifest="$tmp_dir/font-manifest.bad-digest.env"
-sed 's/^MAPLE_MONO_SHA256=.*/MAPLE_MONO_SHA256=ABC/' "$valid_font_manifest" >"$late_failure_font_manifest"
+late_failure_font_manifest="$tmp_dir/font-case-bad-digest.env"
 bash -euo pipefail -c "$font_manifest_publication_command" _ "$script_dir" "$late_failure_font_manifest" 1 \
   >"$font_manifest_output" 2>"$font_manifest_errors" || fail_test 'The font manifest must reject an invalid digest'
 assert_file_contains "$font_manifest_errors" 'MAPLE_MONO_SHA256 is not a lowercase SHA-256 digest'
 diff -u "$previous_font_manifest_output" "$font_manifest_output" \
   || fail_test 'Rejecting an invalid digest must preserve previously loaded font values'
 
-nul_font_manifest="$tmp_dir/font-manifest.nul.env"
-{
-  sed '/^MAPLE_MONO_VERSION=/d' "$valid_font_manifest"
-  printf 'MAPLE_MONO_VERSION=12.\0003\n'
-} >"$nul_font_manifest"
+nul_font_manifest="$tmp_dir/font-case-nul.env"
 bash -euo pipefail -c "$font_manifest_publication_command" _ "$script_dir" "$nul_font_manifest" 1 \
   >"$font_manifest_output" 2>"$font_manifest_errors" || fail_test 'The font manifest must reject a NUL byte'
 assert_file_contains "$font_manifest_errors" "Invalid data in desktop font manifest: $nul_font_manifest:6"

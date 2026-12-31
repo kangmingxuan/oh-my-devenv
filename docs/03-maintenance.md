@@ -551,8 +551,8 @@ the pull request cannot merge.
   - `none` skips documentation and platform jobs for changelog and design prose.
   - `docs` runs `docs-checks` for allowlisted prose. The job runs
     `bash bootstrap/scripts/run-smoke-tests.sh --docs` on `ubuntu-latest`.
-  - `full` runs the Unix and Windows smoke and apply jobs, except that a pull
-    request skips `apply-macos`. It covers paths outside the allowlist,
+  - `full` runs Unix smoke tests, Windows Pester tests, and apply jobs, except
+    that a pull request skips `apply-macos`. It covers paths outside the allowlist,
     including documents read by other tests. An empty path list also selects
     `full`.
 
@@ -603,9 +603,8 @@ the pull request cannot merge.
   `false`. It runs the same round trip without a Go build cache.
 - `unit-tests-windows` runs `bootstrap/windows/tests/Invoke-Tests.ps1 -CI`.
   It lints the PowerShell helpers, profile, and rendered hooks, and runs Pester.
-- `smoke-tests-windows` applies the configuration to a temporary destination
-  with fixture profile and backup paths. It runs in parallel with
-  `unit-tests-windows`.
+  Pester includes a stubbed full apply to a temporary destination with an
+  isolated profile, backup root, and User Path registry key.
 - `apply-windows` applies, reapplies, uninstalls, and restores the configuration
   under the hosted runner user's home. It uses native OpenSSH and checks rejection
   of unsafe ACLs on a managed config and a local drop-in. Both Windows apply jobs
@@ -616,7 +615,7 @@ the pull request cannot merge.
 - All Windows jobs install chezmoi with WinGet, as the README does, and check
   that the resolved chezmoi matches the runner architecture.
 - All Windows jobs log the PowerShell version and effective execution policy.
-  The smoke and apply jobs also log rendered home paths and the Git include origin.
+  The hosted apply jobs also log rendered home paths and the Git include origin.
 
 `ci-apply.sh` runs the following round trip on macOS and Linux.
 

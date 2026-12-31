@@ -1,0 +1,69 @@
+# Case, platform, setup, escaped input, diagnostic key, outcome.
+# value reads the assignment verbatim; invalid adds a different valid assignment on line 1.
+# duplicate adds a valid assignment to the same key; rule appends to the synthetic allowlist.
+# Escapes: \n = LF, \t = TAB, \0000 = NUL.
+port-1	both	value	FIXTURE_URL=https://file.example.invalid:1	FIXTURE_URL	ok
+port-00080	both	value	FIXTURE_URL=https://file.example.invalid:00080	FIXTURE_URL	ok
+port-9999	both	value	FIXTURE_URL=https://file.example.invalid:9999	FIXTURE_URL	ok
+port-10000	both	value	FIXTURE_URL=https://file.example.invalid:10000	FIXTURE_URL	ok
+port-60000	both	value	FIXTURE_URL=https://file.example.invalid:60000	FIXTURE_URL	ok
+port-65000	both	value	FIXTURE_URL=https://file.example.invalid:65000	FIXTURE_URL	ok
+port-65500	both	value	FIXTURE_URL=https://file.example.invalid:65500	FIXTURE_URL	ok
+port-65530	both	value	FIXTURE_URL=https://file.example.invalid:65530	FIXTURE_URL	ok
+port-65535	both	value	FIXTURE_URL=https://file.example.invalid:65535	FIXTURE_URL	ok
+proxy-1	both	value	FIXTURE_PROXY=direct	FIXTURE_PROXY	ok
+proxy-2	both	value	FIXTURE_PROXY=off	FIXTURE_PROXY	ok
+proxy-3	both	value	FIXTURE_PROXY=https://one.example.invalid:8443/,direct|off,https://two.example.invalid/a	FIXTURE_PROXY	ok
+unicode-comment	both	value	# café 中文 😀\nFIXTURE_FLAG=1	FIXTURE_FLAG	ok
+unknown	both	invalid	UNKNOWN=value-do-not-print	UNKNOWN	unknown
+unix-unavailable	unix	invalid	FIXTURE_WINDOWS=value-do-not-print	FIXTURE_WINDOWS	platform
+windows-unavailable	windows	invalid	FIXTURE_UNIX=value-do-not-print	FIXTURE_UNIX	platform
+duplicate-url	both	duplicate	FIXTURE_URL=https://value-do-not-print.invalid/	FIXTURE_URL	duplicate
+duplicate-flag	both	duplicate	FIXTURE_FLAG=value-do-not-print	FIXTURE_FLAG	duplicate
+export-flag	both	invalid	export FIXTURE_FLAG=value-do-not-print	FIXTURE_FLAG	assignment
+export-url	both	invalid	export FIXTURE_URL=value-do-not-print	FIXTURE_URL	assignment
+flag-key-space	both	invalid	FIXTURE_FLAG =value-do-not-print	<assignment>	assignment
+url-key-space	both	invalid	FIXTURE_URL =value-do-not-print	<assignment>	assignment
+malformed-line	both	invalid	value-do-not-print	<assignment>	assignment
+lowercase-key	both	invalid	fixture_url=https://value-do-not-print.invalid/	<assignment>	assignment
+nul	both	invalid	FIXTURE_URL=https://value-do-not-print.invalid/\0000suffix	FIXTURE_URL	assignment
+flag-double-quote	both	invalid	FIXTURE_FLAG="value-do-not-print"	FIXTURE_FLAG	flag
+url-double-quote	both	invalid	FIXTURE_URL="https://value-do-not-print.invalid/"	FIXTURE_URL	url
+flag-single-quote	both	invalid	FIXTURE_FLAG='value-do-not-print'	FIXTURE_FLAG	flag
+url-single-quote	both	invalid	FIXTURE_URL='https://value-do-not-print.invalid/'	FIXTURE_URL	url
+flag-dollar	both	invalid	FIXTURE_FLAG=$value-do-not-print	FIXTURE_FLAG	flag
+url-dollar	both	invalid	FIXTURE_URL=$value-do-not-print	FIXTURE_URL	url
+flag-command	both	invalid	FIXTURE_FLAG=$(value-do-not-print)	FIXTURE_FLAG	flag
+url-command	both	invalid	FIXTURE_URL=$(value-do-not-print)	FIXTURE_URL	url
+flag-backticks	both	invalid	FIXTURE_FLAG=`value-do-not-print`	FIXTURE_FLAG	flag
+url-backticks	both	invalid	FIXTURE_URL=`value-do-not-print`	FIXTURE_URL	url
+flag-zero	both	invalid	FIXTURE_FLAG=0	FIXTURE_FLAG	flag
+http	both	invalid	FIXTURE_URL=http://value-do-not-print.invalid	FIXTURE_URL	url
+userinfo	both	invalid	FIXTURE_URL=https://user@value-do-not-print.invalid	FIXTURE_URL	url
+url-space	both	invalid	FIXTURE_URL=https://value-do-not-print.invalid/a b	FIXTURE_URL	url
+fragment	both	invalid	FIXTURE_URL=https://value-do-not-print.invalid/#fragment	FIXTURE_URL	url
+query	both	invalid	FIXTURE_URL=https://value-do-not-print.invalid/?query	FIXTURE_URL	url
+empty-domain-label	both	invalid	FIXTURE_URL=https://value-do-not-print..invalid	FIXTURE_URL	url
+bad-escape	both	invalid	FIXTURE_URL=https://value-do-not-print.invalid/%ZZ	FIXTURE_URL	url
+missing-port	both	invalid	FIXTURE_URL=https://value-do-not-print.invalid:	FIXTURE_URL	url
+zero-port	both	invalid	FIXTURE_URL=https://value-do-not-print.invalid:0	FIXTURE_URL	url
+large-port	both	invalid	FIXTURE_URL=https://value-do-not-print.invalid:65536	FIXTURE_URL	url
+signed-port	both	invalid	FIXTURE_URL=https://value-do-not-print.invalid:+80	FIXTURE_URL	url
+nondigit-port	both	invalid	FIXTURE_URL=https://value-do-not-print.invalid:abc	FIXTURE_URL	url
+empty-url	both	invalid	FIXTURE_URL=	FIXTURE_URL	url
+invalid-proxy-1	both	invalid	FIXTURE_PROXY=	FIXTURE_PROXY	proxy
+invalid-proxy-2	both	invalid	FIXTURE_PROXY=,direct	FIXTURE_PROXY	proxy
+invalid-proxy-3	both	invalid	FIXTURE_PROXY=off|	FIXTURE_PROXY	proxy
+invalid-proxy-4	both	invalid	FIXTURE_PROXY=direct,,off	FIXTURE_PROXY	proxy
+invalid-proxy-5	both	invalid	FIXTURE_PROXY=direct|,off	FIXTURE_PROXY	proxy
+invalid-proxy-6	both	invalid	FIXTURE_PROXY=direct, off	FIXTURE_PROXY	proxy
+invalid-proxy-7	both	invalid	FIXTURE_PROXY=DIRECT	FIXTURE_PROXY	proxy
+invalid-proxy-8	both	invalid	FIXTURE_PROXY=direct,https://user@value-do-not-print.invalid	FIXTURE_PROXY	proxy
+invalid-proxy-9	both	invalid	FIXTURE_PROXY=off|https://value-do-not-print.invalid/?query	FIXTURE_PROXY	proxy
+invalid-proxy-10	both	invalid	FIXTURE_PROXY=https://value-do-not-print.invalid:65536,direct	FIXTURE_PROXY	proxy
+invalid-proxy-11	both	invalid	FIXTURE_PROXY=off,$value-do-not-print	FIXTURE_PROXY	proxy
+invalid-proxy-12	both	invalid	FIXTURE_PROXY=direct|`value-do-not-print`	FIXTURE_PROXY	proxy
+unknown-kind	both	rule	BAD\tbogus\tboth	-	rule
+unknown-platform	both	rule	BAD\tflag\tbogus	-	rule
+duplicate-rule	both	rule	FIXTURE_UNIX\tflag\tunix	-	rule
+extra-rule-column	both	rule	BAD\tflag\tboth\textra	-	rule

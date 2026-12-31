@@ -96,18 +96,31 @@ Describe 'Windows check report' {
         }
     }
 
-    It 'derives the layer from the ID and rejects duplicate, unknown or malformed rows' {
-        $path = Join-Path $TestDrive 'catalog.tsv'
-        $rows = [string[]]@("layers`tfixture", "owners`tteam", "fixture.probe`tteam`tboth")
-        [IO.File]::WriteAllLines($path, $rows)
-        $entry = (Read-CheckCatalog -Path $path)['fixture.probe']
-        $entry.Layer | Should -BeExactly 'fixture'
-        $entry.Owner | Should -BeExactly 'team'
-        $entry.Platform | Should -BeExactly 'both'
-        foreach ($row in "fixture.probe`tteam`tboth", "fixture.other`tunknown`tboth",
-            "unknown.probe`tteam`tboth", "fixture`tteam`tboth", "fixture.other`tteam`tinvalid",
-            "fixture.other`tteam", "fixture.other`tfixture`tteam`tboth") {
-            [IO.File]::WriteAllLines($path, [string[]]($rows + $row))
+    Context 'The shared check catalog corpus' {
+        BeforeDiscovery {
+            . (Join-Path $PSScriptRoot 'fixtures/parser-cases.ps1')
+            $cases = @(Read-ParserCase -FileName 'check-catalog-cases.tsv' -Columns @('CaseName', 'RowText', 'Outcome'))
+            $baseline = ($cases | Where-Object { $_.Outcome -ceq 'ok' }).RowText
+            foreach ($row in $cases) { $row.Baseline = $baseline }
+        }
+
+        BeforeAll {
+            . (Join-Path $PSScriptRoot 'fixtures/parser-cases.ps1')
+        }
+
+        It 'derives the layer from the ID in <CaseName>' -ForEach @($cases | Where-Object { $_.Outcome -ceq 'ok' }) {
+            $path = Join-Path $TestDrive 'catalog.tsv'
+            [IO.File]::WriteAllText($path, (ConvertFrom-ParserFixtureText -Text $RowText))
+            $entry = (Read-CheckCatalog -Path $path)['fixture.probe']
+            $entry.Layer | Should -BeExactly 'fixture'
+            $entry.Owner | Should -BeExactly 'team'
+            $entry.Platform | Should -BeExactly 'both'
+        }
+
+        It 'rejects <CaseName>' -ForEach @($cases | Where-Object { $_.Outcome -ceq 'reject' }) {
+            $path = Join-Path $TestDrive 'catalog.tsv'
+            $text = ConvertFrom-ParserFixtureText -Text "$Baseline\n$RowText"
+            [IO.File]::WriteAllText($path, $text)
             { Read-CheckCatalog -Path $path } | Should -Throw '*Invalid check catalog row*'
         }
     }

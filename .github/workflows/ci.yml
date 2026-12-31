@@ -326,9 +326,6 @@ jobs:
           - name: unit-tests
             mode: unit
             runner: windows-2025
-          - name: smoke-tests
-            mode: smoke
-            runner: windows-2025
           - name: apply
             mode: apply
             runner: windows-2025
@@ -417,7 +414,7 @@ jobs:
             }
             ./bootstrap/windows/tests/Invoke-Tests.ps1 -CI
           } else {
-            ./bootstrap/windows/tests/ci-configuration.ps1 -Mode '${{ matrix.mode }}' -Agents:($env:CI_AGENTS -ceq 'true')
+            ./bootstrap/windows/tests/ci-configuration.ps1 -Agents:($env:CI_AGENTS -ceq 'true')
           }
       - name: Verify recovery evidence
         if: always() && matrix.name == 'apply'

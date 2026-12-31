@@ -4,10 +4,11 @@
 smoke_phase "Testing the standalone environment check with stubbed tools..."
 # Registered desktop faces pass and missing faces fail. Font identities come
 # from the manifest.
-# These stubs are called by the extracted function, outside static analysis.
+# The sourced helper calls the fixture function through capture_probe.
 # shellcheck disable=SC2317,SC2329
 (
-  eval "$(sed -n '/^record_repair() {$/,/^}$/p; /^check_desktop_font_fontconfig() {$/,/^}$/p' "$script_dir/check.sh")"
+  # shellcheck source=/dev/null
+  source "$script_dir/check.sh"
   repair_commands=()
   font_repair='fixture font installer'
   fc-list() {
@@ -27,7 +28,8 @@ smoke_phase "Testing the standalone environment check with stubbed tools..."
 
 # The shared check helpers count every missing command and path.
 (
-  eval "$(sed -n '/^record_repair() {$/,/^}$/p; /^check_cmd() {$/,/^}$/p; /^check_path() {$/,/^}$/p' "$script_dir/check.sh")"
+  # shellcheck source=/dev/null
+  source "$script_dir/check.sh"
   repair_commands=()
   apply_repair='chezmoi apply'
   errors=0
@@ -474,18 +476,30 @@ smoke_phase "Checking Unix JSON report encoding and streams..."
   # shellcheck source=check-report.sh
   source "$script_dir/check-report.sh"
   catalog="$check_root/fixture-catalog.tsv"
-  printf 'layers\tfixture\nowners\tteam\nfixture.probe\tteam\tboth\n' >"$catalog"
-  [[ "$(read_check_catalog "$catalog")" == $'fixture.probe\tfixture\tteam\tboth' ]] \
-    || fail_test 'Check catalog did not derive the layer from the ID'
-  for bad_row in $'fixture.probe\tteam\tboth' $'fixture.other\tunknown\tboth' \
-    $'unknown.probe\tteam\tboth' $'fixture\tteam\tboth' $'fixture.other\tteam\tinvalid' \
-    $'fixture.other\tteam' $'fixture.other\tfixture\tteam\tboth'; do
-    {
-      cat "$catalog"
-      printf '%s\n' "$bad_row"
-    } >"$check_root/invalid-catalog.tsv"
-    if read_check_catalog "$check_root/invalid-catalog.tsv" >/dev/null; then fail_test "Invalid catalog row was accepted: $bad_row"; fi
-  done
+  catalog_cases_path="$bootstrap_dir/tests/fixtures/check-catalog-cases.tsv"
+  expected_cases="$(awk -F '\t' '$1 != "" && $1 !~ /^#/ { count++ } END { print count + 0 }' "$catalog_cases_path")"
+  cases_run=0
+  while IFS=$'\t' read -r catalog_case escaped_row outcome <&3; do
+    [[ -n "$catalog_case" && "$catalog_case" != '#'* ]] || continue
+    cases_run=$((cases_run + 1))
+    case "$outcome" in
+      ok)
+        printf '%b\n' "$escaped_row" >"$catalog"
+        [[ "$(read_check_catalog "$catalog")" == $'fixture.probe\tfixture\tteam\tboth' ]] \
+          || fail_test 'Check catalog did not derive the layer from the ID'
+        ;;
+      reject)
+        {
+          cat "$catalog"
+          printf '%b\n' "$escaped_row"
+        } >"$check_root/invalid-catalog.tsv"
+        if read_check_catalog "$check_root/invalid-catalog.tsv" >/dev/null; then fail_test "Invalid catalog case was accepted: $catalog_case"; fi
+        ;;
+      *) fail_test "Unknown catalog fixture outcome: $outcome" ;;
+    esac
+  done 3<"$catalog_cases_path"
+  [[ "$cases_run" -gt 0 && "$cases_run" -eq "$expected_cases" ]] \
+    || fail_test "Executed $cases_run of $expected_cases check catalog cases"
 )
 
 check_json="$check_root/check.json"
@@ -732,7 +746,13 @@ assert_file_contains "$check_root/invalid-stack-inventory.log" 'stacks.txt:2: ex
 mv "$check_stack_manifest.valid" "$check_stack_manifest"
 
 cp "$check_go_manifest" "$check_go_manifest.valid"
-for invalid_go_row in '@v1.2.3' 'a@b@v1.2.3' 'a/b@v1.2.3 garbage'; do
+go_cases_path="$bootstrap_dir/tests/fixtures/go-tools-manifest-cases.tsv"
+expected_go_rejects="$(awk -F '\t' '$1 != "" && $1 !~ /^#/ && $3 == "reject" { count++ } END { print count + 0 }' "$go_cases_path")"
+go_rejects_run=0
+while IFS=$'\t' read -r go_case go_input go_outcome <&3; do
+  [[ -n "$go_case" && "$go_case" != '#'* && "$go_outcome" == reject ]] || continue
+  go_rejects_run=$((go_rejects_run + 1))
+  invalid_go_row="$(printf '%b' "$go_input")"
   printf '%s\n' 'example.invalid/first@v1.2.3' "$invalid_go_row" >"$check_go_manifest"
   : >"$check_root/calls"
   for go_consumer in install-go-tools.sh check.sh; do
@@ -745,7 +765,9 @@ for invalid_go_row in '@v1.2.3' 'a@b@v1.2.3' 'a/b@v1.2.3 garbage'; do
     assert_file_contains "$check_root/go-row.err" "$invalid_go_row"
     assert_file_not_contains "$check_root/calls" 'selected-go install '
   done
-done
+done 3<"$go_cases_path"
+[[ "$go_rejects_run" -gt 0 && "$go_rejects_run" -eq "$expected_go_rejects" ]] \
+  || fail_test "Executed $go_rejects_run of $expected_go_rejects Go rejection cases through checker and installer"
 mv "$check_go_manifest.valid" "$check_go_manifest"
 
 # Keep each binary in its installer-owned directory while corrupting its metadata.

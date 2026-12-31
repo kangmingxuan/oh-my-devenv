@@ -1,0 +1,42 @@
+# Case, operation, escaped input, Unix outcome, Windows outcome.
+# full defines the baseline. replace and prepend remove any baseline assignment of the same key.
+# remove names the missing key. append preserves baseline assignments.
+# Escapes: \n = LF, \t = TAB, \0000 = NUL.
+baseline	full	MAPLE_MONO_FAMILY="Fixture Typeface"\nMAPLE_MONO_POSTSCRIPT_NAMES="Fixture-Regular Fixture-Bold"\nMAPLE_MONO_VERSION=12.3\nMAPLE_MONO_ARCHIVE=Fixture_Font-12.3.zip\nMAPLE_MONO_RELEASES_URL="https://example.com/releases"\nMAPLE_MONO_SHA256=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef	ok	ok
+version-bump	replace	MAPLE_MONO_VERSION=12.4	ok	ok
+duplicate-MAPLE_MONO_FAMILY	append	MAPLE_MONO_FAMILY="Fixture Typeface"	duplicate	duplicate
+missing-MAPLE_MONO_FAMILY	remove	MAPLE_MONO_FAMILY	missing	missing
+duplicate-MAPLE_MONO_POSTSCRIPT_NAMES	append	MAPLE_MONO_POSTSCRIPT_NAMES="Fixture-Regular Fixture-Bold"	duplicate	duplicate
+missing-MAPLE_MONO_POSTSCRIPT_NAMES	remove	MAPLE_MONO_POSTSCRIPT_NAMES	missing	missing
+duplicate-MAPLE_MONO_VERSION	append	MAPLE_MONO_VERSION=12.3	duplicate	duplicate
+missing-MAPLE_MONO_VERSION	remove	MAPLE_MONO_VERSION	missing	missing
+duplicate-MAPLE_MONO_ARCHIVE	append	MAPLE_MONO_ARCHIVE=Fixture_Font-12.3.zip	duplicate	duplicate
+missing-MAPLE_MONO_ARCHIVE	remove	MAPLE_MONO_ARCHIVE	missing	missing
+duplicate-MAPLE_MONO_RELEASES_URL	append	MAPLE_MONO_RELEASES_URL="https://example.com/releases"	duplicate	duplicate
+missing-MAPLE_MONO_RELEASES_URL	remove	MAPLE_MONO_RELEASES_URL	missing	missing
+duplicate-MAPLE_MONO_SHA256	append	MAPLE_MONO_SHA256=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef	duplicate	duplicate
+missing-MAPLE_MONO_SHA256	remove	MAPLE_MONO_SHA256	missing	missing
+two-assignments	prepend	MAPLE_MONO_VERSION=12.3 MAPLE_MONO_FAMILY="Fixture Typeface"	assignment	assignment
+other-key	append	UNKNOWN_KEY=fixture	unknown	assignment
+unknown-prefix-key	append	MAPLE_MONO_FIXTURE=fixture	unknown	unknown
+multiple-versions	prepend	MAPLE_MONO_VERSION=7.9;MAPLE_MONO_VERSION=8.0	assignment	path
+archive-apostrophe	prepend	MAPLE_MONO_ARCHIVE=Fixture'.zip	assignment	path
+single-quoted-url	prepend	MAPLE_MONO_RELEASES_URL='https://example.com/releases'	assignment	url
+unsafe-family	prepend	MAPLE_MONO_FAMILY="Bad; Family"	assignment	family
+tab-only-names	prepend	MAPLE_MONO_POSTSCRIPT_NAMES="\t\t"	assignment	name
+empty-family	replace	MAPLE_MONO_FAMILY=""	missing	missing
+unquoted-family	replace	MAPLE_MONO_FAMILY=Fixture	quote	quote
+dotted-family	replace	MAPLE_MONO_FAMILY="Bad.Family"	family	family
+duplicate-face	replace	MAPLE_MONO_POSTSCRIPT_NAMES="Fixture-Regular Fixture-Regular"	duplicate-face	duplicate-face
+dotted-face	replace	MAPLE_MONO_POSTSCRIPT_NAMES="Good-Face bad.face"	name	name
+spaces-only-names	replace	MAPLE_MONO_POSTSCRIPT_NAMES="  "	empty-names	name
+bad-digest	replace	MAPLE_MONO_SHA256=ABC	sha	sha
+version-slash	replace	MAPLE_MONO_VERSION=12.3/extra	path	path
+archive-parent	replace	MAPLE_MONO_ARCHIVE=../Fixture.zip	path	path
+http	replace	MAPLE_MONO_RELEASES_URL=http://example.com/releases	url	url
+trailing-slash	replace	MAPLE_MONO_RELEASES_URL=https://example.com/releases/	url	url
+minimum-port	replace	MAPLE_MONO_RELEASES_URL=https://mirror.example:1/releases	url	url
+maximum-port	replace	MAPLE_MONO_RELEASES_URL=https://mirror.example:65535/releases	url	url
+large-port	replace	MAPLE_MONO_RELEASES_URL=https://mirror.example:65536/releases	url	url
+empty-label	replace	MAPLE_MONO_RELEASES_URL=https://mirror..example/releases	url	url
+nul	replace	MAPLE_MONO_VERSION=12.\00003	nul	path

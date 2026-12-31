@@ -1,7 +1,7 @@
 [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingWriteHost', '',
     Justification = 'Fixture diagnostics are written to the hosted CI log.')]
+[CmdletBinding()]
 param(
-    [Parameter(Mandatory)][ValidateSet('smoke', 'apply')][string]$Mode,
     [switch]$Agents
 )
 
@@ -13,7 +13,6 @@ if (-not $IsWindows -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted') {
 }
 
 $helpers = Split-Path -Parent $PSScriptRoot
-Import-Module (Join-Path $PSScriptRoot 'TestHarness.psm1') -Force
 . (Join-Path $helpers 'common.ps1')
 . (Join-Path $helpers 'preflight.ps1')
 . (Join-Path $helpers 'backup.ps1')
@@ -32,6 +31,7 @@ $env:NO_COLOR = '1'
 . (Join-Path $PSScriptRoot 'fixtures/output-expected.ps1')
 . (Join-Path $PSScriptRoot 'fixtures/go-profile-path.ps1')
 $fixtureOutput = @(Read-OutputGolden)
+. (Join-Path $PSScriptRoot 'fixtures/git-defaults.ps1')
 $drill = $env:CI_RECOVERY_DRILL -ceq 'true'
 
 function Write-RecoveryPhase {
@@ -91,9 +91,7 @@ function Get-FixtureOutputLabel {
 }
 
 $previewLabel = Get-FixtureOutputLabel -Level would
-$okLabel = Get-FixtureOutputLabel -Level ok
 $nextLabel = Get-FixtureOutputLabel -Level next
-$missingLabel = Get-FixtureOutputLabel -Level missing
 
 function Invoke-FixtureChezmoi {
     param([string[]]$Arguments, [switch]$AllowFailure, [int]$TimeoutSeconds = 0)
@@ -104,7 +102,6 @@ function Invoke-FixtureChezmoi {
 function Invoke-FixtureApply {
     param([switch]$Reapply, [switch]$AfterRestore)
 
-    if ($Mode -ceq 'smoke') { $exportsBeforeApply = Get-FixtureWinGetExportCount }
     $applyArgs = @('apply')
     if (-not ($drill -and $AfterRestore)) { $applyArgs += '--force' }
     $result = Invoke-FixtureChezmoi -Arguments $applyArgs -AllowFailure -TimeoutSeconds 900
@@ -122,18 +119,11 @@ function Invoke-FixtureApply {
         -not $result.Stdout.Contains('Windows Terminal opens Windows PowerShell 5.1')) {
         throw 'The Windows check hook omitted its next steps.'
     }
-    if ($Mode -ceq 'smoke') {
-        $exportsAfterApply = Get-FixtureWinGetExportCount
-        Assert-FixtureWinGetExport -Before $exportsBeforeApply -After $exportsAfterApply -Phase 'apply'
-    }
     if ($AfterRestore) { Write-RecoveryPhase reapply }
     $check = Invoke-FixtureJsonCheck
     if ($check.ExitCode -ne 0) {
         Write-Host $check.Stderr
         throw "The standalone Windows check exited with code $($check.ExitCode)."
-    }
-    if ($Mode -ceq 'smoke') {
-        Assert-FixtureWinGetExport -Before $exportsAfterApply -After (Get-FixtureWinGetExportCount) -Phase 'standalone check'
     }
     $required = @('config.selection', 'managed.files', 'runtime.mise', 'shell.path', 'shell.profile',
         'shell.completions', 'shell.completion-probe', 'system.git-config', 'system.packages', 'system.ssh', 'system.version')
@@ -287,158 +277,15 @@ function Assert-UnsafeSshAcl {
     }
 }
 
-function Assert-FixtureGitValue {
-    param([string]$Root, [hashtable]$Environment, [string]$ExpectedFile, [string[]]$Keys)
-
-    $expectedOrigin = 'file:' + $ExpectedFile.Replace('\', '/')
-    foreach ($key in $Keys) {
-        $expected = (Invoke-NativeCommand -Executable $git.Source -Arguments @(
-            'config', '--file', $ExpectedFile, '--no-includes', '--get', $key
-        ) -Environment $Environment).Stdout.TrimEnd()
-        $effective = (Invoke-NativeCommand -Executable $git.Source -Arguments @(
-            '-C', $Root, 'config', '--null', '--show-origin', '--show-scope', '--get', $key
-        ) -Environment $Environment).Stdout
-        $fields = $effective -split "`0"
-        $display = ($fields -join ' ').TrimEnd()
-        Write-Host "Effective ${key}: $display"
-        if ($fields.Count -ne 4 -or $fields[0] -cne 'global' -or
-            $fields[1].Replace('\', '/') -ine $expectedOrigin -or $fields[2] -cne $expected) {
-            throw "Expected global $key from '$ExpectedFile'. Got '$display'."
-        }
-    }
-}
-
-function Assert-FixtureGitDefault {
-    $fsPolicy = Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem' `
-        -Name 'LongPathsEnabled' -ErrorAction SilentlyContinue
-    $longPathsEnabled = if ($null -ne $fsPolicy) { $fsPolicy.LongPathsEnabled } else { $null }
-    Write-Host "Runner HKLM LongPathsEnabled: $(if ($null -eq $longPathsEnabled) { '<unset>' } else { $longPathsEnabled })"
-
-    $gitFixtureRoot = [IO.Directory]::CreateDirectory((Join-Path $fixture 'git-defaults')).FullName
-    $gitFixtureHome = [IO.Directory]::CreateDirectory((Join-Path $gitFixtureRoot 'home')).FullName
-    $gitFixtureXdg = [IO.Directory]::CreateDirectory((Join-Path $gitFixtureRoot 'xdg')).FullName
-    $gitSystemConfig = Join-Path $gitFixtureRoot 'system.gitconfig'
-    Set-FixtureText -Path $gitSystemConfig -Content "[core]`n    autocrlf = true`n"
-    $gitEnv = @{
-        HOME = $gitFixtureHome
-        XDG_CONFIG_HOME = $gitFixtureXdg
-        GIT_CONFIG_GLOBAL = $gitConfig
-        GIT_CONFIG_SYSTEM = $gitSystemConfig
-        GIT_CONFIG_NOSYSTEM = $null
-    }
-    $portableGitKeys = @('diff.algorithm', 'fetch.prune', 'merge.conflictstyle')
-
-    try {
-        Assert-FixtureGitValue -Root $gitFixtureRoot -Environment $gitEnv -ExpectedFile $gitConfig -Keys $portableGitKeys
-        $effectiveAutoCrlf = (Invoke-NativeCommand -Executable $git.Source -Arguments @(
-            '-C', $gitFixtureRoot, 'config', '--show-origin', '--show-scope', '--get', 'core.autocrlf'
-        ) -Environment $gitEnv).Stdout.Trim()
-        $effectiveLongPaths = (Invoke-NativeCommand -Executable $git.Source -Arguments @(
-            '-C', $gitFixtureRoot, 'config', '--show-origin', '--show-scope', '--get', 'core.longpaths'
-        ) -Environment $gitEnv).Stdout.Trim()
-        Write-Host "Effective core.autocrlf: $effectiveAutoCrlf"
-        Write-Host "Effective core.longpaths: $effectiveLongPaths"
-        if ($effectiveAutoCrlf -notmatch '^global\s' -or $effectiveLongPaths -notmatch '^global\s') {
-            throw "Expected global scope for managed Git core defaults. Got '$effectiveAutoCrlf' and '$effectiveLongPaths'."
-        }
-
-        $eolRepo = [IO.Directory]::CreateDirectory((Join-Path $gitFixtureRoot 'eol-repo')).FullName
-        $null = Invoke-NativeCommand -Executable $git.Source -Arguments @('-C', $eolRepo, 'init', '-q') -Environment $gitEnv
-        $sampleFile = Join-Path $eolRepo 'sample.txt'
-        [byte[]]$crlfBytes = [Text.Encoding]::ASCII.GetBytes("line1`r`nline2`r`n")
-        [byte[]]$lfBytes = [Text.Encoding]::ASCII.GetBytes("line1`nline2`n")
-        [IO.File]::WriteAllBytes($sampleFile, $crlfBytes)
-        $null = Invoke-NativeCommand -Executable $git.Source -Arguments @('-C', $eolRepo, 'add', 'sample.txt') -Environment $gitEnv
-        $null = Invoke-NativeCommand -Executable $git.Source -Arguments @('-C', $eolRepo, 'commit', '-q', '-m', 'add crlf sample') -Environment $gitEnv
-        $eolInfo = (Invoke-NativeCommand -Executable $git.Source -Arguments @(
-            '-C', $eolRepo, 'ls-files', '--eol', '--', 'sample.txt'
-        ) -Environment $gitEnv).Stdout.Trim()
-        if ($eolInfo -notmatch '^i/lf\s+w/\S+\s+attr/\s+sample\.txt$') {
-            throw "Expected newly added CRLF text without attributes to be stored as LF. Got '$eolInfo'."
-        }
-        [IO.File]::Delete($sampleFile)
-        $null = Invoke-NativeCommand -Executable $git.Source -Arguments @('-C', $eolRepo, 'checkout', '--', 'sample.txt') -Environment $gitEnv
-        if (-not [Linq.Enumerable]::SequenceEqual[byte]([IO.File]::ReadAllBytes($sampleFile), $lfBytes)) {
-            throw 'Expected fresh checkout of LF blob without attributes to remain LF.'
-        }
-
-        $originalOverlayBytes = [IO.File]::ReadAllBytes($gitOverlay)
-        try {
-            $overrides = @'
-
-[core]
-    autocrlf = true
-[diff]
-    algorithm = patience
-[fetch]
-    prune = false
-[merge]
-    conflictstyle = diff3
-'@
-            $overrideContent = [IO.File]::ReadAllText($gitOverlay) + $overrides + "`n"
-            Set-FixtureText -Path $gitOverlay -Content $overrideContent
-            Assert-FixtureGitValue -Root $gitFixtureRoot -Environment $gitEnv -ExpectedFile $gitOverlay -Keys $portableGitKeys
-            $overriddenAutoCrlf = (Invoke-NativeCommand -Executable $git.Source -Arguments @(
-                '-C', $gitFixtureRoot, 'config', '--show-origin', '--show-scope', '--get', 'core.autocrlf'
-            ) -Environment $gitEnv).Stdout.Trim()
-            Write-Host "Overridden core.autocrlf: $overriddenAutoCrlf"
-            if ($overriddenAutoCrlf -notmatch '\strue$') {
-                throw "Local Git include did not override core.autocrlf. Got '$overriddenAutoCrlf'."
-            }
-            [IO.File]::Delete($sampleFile)
-            $null = Invoke-NativeCommand -Executable $git.Source -Arguments @('-C', $eolRepo, 'checkout', '--', 'sample.txt') -Environment $gitEnv
-            if (-not [Linq.Enumerable]::SequenceEqual[byte]([IO.File]::ReadAllBytes($sampleFile), $crlfBytes)) {
-                throw 'Overriding core.autocrlf in the local Git include did not affect checkout bytes.'
-            }
-        } finally {
-            [IO.File]::WriteAllBytes($gitOverlay, $originalOverlayBytes)
-        }
-
-        $longRepo = [IO.Directory]::CreateDirectory((Join-Path $gitFixtureRoot 'long-repo')).FullName
-        $null = Invoke-NativeCommand -Executable $git.Source -Arguments @('-C', $longRepo, 'init', '-q') -Environment $gitEnv
-        $longSegments = @(1..7 | ForEach-Object { "seg$_-" + ('a' * 36) }) + @('deep-file.txt')
-        $longRelative = $longSegments -join '/'
-        $longFullPath = Join-Path $longRepo ($longSegments -join '\')
-        if ($longFullPath.Length -le 260) {
-            throw "Fixture path length $($longFullPath.Length) must exceed 260 characters."
-        }
-        $extendedLongFile = "\\?\$longFullPath"
-        [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($extendedLongFile))
-        [IO.File]::WriteAllText($extendedLongFile, "long path payload`n")
-        $null = Invoke-NativeCommand -Executable $git.Source -Arguments @('-C', $longRepo, 'add', '--', $longRelative) -Environment $gitEnv
-        $null = Invoke-NativeCommand -Executable $git.Source -Arguments @('-C', $longRepo, 'commit', '-q', '-m', 'add long path') -Environment $gitEnv
-        $longClone = Join-Path $gitFixtureRoot 'long-clone'
-        $null = Invoke-NativeCommand -Executable $git.Source -Arguments @('clone', '-q', $longRepo, $longClone) -Environment $gitEnv
-        $clonedLongFile = "\\?\$longClone\$($longSegments -join '\')"
-        if (-not [IO.File]::Exists($clonedLongFile)) {
-            throw "Git clone did not check out the >260-character path at '$clonedLongFile'."
-        }
-        Write-Host "Git add and clone succeeded for $($longFullPath.Length)-character path."
-    } finally {
-        $extendedRoot = "\\?\$gitFixtureRoot"
-        if ([IO.Directory]::Exists($extendedRoot)) {
-            foreach ($file in [IO.Directory]::EnumerateFiles($extendedRoot, '*', [IO.SearchOption]::AllDirectories)) {
-                $attributes = [IO.File]::GetAttributes($file)
-                if (($attributes -band [IO.FileAttributes]::ReadOnly) -ne 0) {
-                    [IO.File]::SetAttributes($file, [IO.FileAttributes]::Normal)
-                }
-            }
-            [IO.Directory]::Delete($extendedRoot, $true)
-        }
-    }
-}
-
 function Assert-FixtureCheckFailure {
-    param([string]$Pattern, [switch]$ReadSavedDesktop)
+    param([string]$Pattern)
 
     $diagnostic = [IO.StringWriter]::new()
     $originalError = [Console]::Error
     try {
         [Console]::SetError($diagnostic)
-        $desktopArgument = @{}
-        if (-not $ReadSavedDesktop) { $desktopArgument.DesktopBaseline = $fixtureConfig.data.desktopBaseline }
         & (Join-Path $helpers 'check.ps1') -Destination $destination -ProfilePath $profilePath `
-            -Config $config @desktopArgument -RegistryPath $pathTarget.RegistryPath `
+            -Config $config -DesktopBaseline:($fixtureConfig.data.desktopBaseline) -RegistryPath $pathTarget.RegistryPath `
             -ProbeFixtureBin $fixtureConfig.scriptEnv.OH_MY_DEVENV_WINDOWS_PROBE_BIN
         $exitCode = $LASTEXITCODE
         $output = $diagnostic.ToString()
@@ -450,56 +297,6 @@ function Assert-FixtureCheckFailure {
         throw "Expected the checker to fail with '$Pattern'. Exit $exitCode.`n$output"
     }
     Write-Host $output
-}
-
-function Assert-FixtureGitFloorFailure {
-    $floorSource = Join-Path $fixture 'git-floor-source'
-    $floorDestination = Join-Path $fixture 'git-floor-home'
-    $floorConfigPath = Join-Path $fixture 'git-floor.json'
-    $floorBackup = Join-Path $fixture 'git-floor-backup'
-    $floorHooks = [IO.Directory]::CreateDirectory((Join-Path $floorSource '.chezmoiscripts')).FullName
-    foreach ($entry in @('.chezmoiignore', '.chezmoitemplates', 'bootstrap', 'dot_config', 'dot_gitconfig.tmpl')) {
-        Copy-Item -LiteralPath (Join-Path $source $entry) -Destination $floorSource -Recurse
-    }
-    foreach ($hook in @('run_before_00-banner.ps1.tmpl', 'run_once_before_10-bootstrap.ps1.tmpl',
-        'run_onchange_after_20-install-system-packages.ps1.tmpl')) {
-        Copy-Item -LiteralPath (Join-Path $source ".chezmoiscripts/$hook") -Destination $floorHooks
-    }
-    $minimum = '99.0'
-    Set-FixtureText -Path (Join-Path $floorSource 'bootstrap/manifests/git-min-version.txt') -Content "$minimum`n"
-    $floorConfig = $fixtureConfig.Clone()
-    $floorConfig.persistentState = Join-Path $fixture 'git-floor-state.boltdb'
-    $floorConfig.scriptEnv = $fixtureConfig.scriptEnv.Clone()
-    $floorConfig.scriptEnv.OH_MY_DEVENV_WINDOWS_BACKUP_ROOT = $floorBackup
-    Set-FixtureText -Path $floorConfigPath -Content ($floorConfig | ConvertTo-Json -Depth 4)
-
-    $sentinel = "# pre-existing Git configuration`n"
-    $floorGitConfig = Join-Path $floorDestination '.gitconfig'
-    $newTarget = Join-Path $floorDestination '.git-floor-new'
-    Set-FixtureText -Path $floorGitConfig -Content $sentinel
-    Set-FixtureText -Path (Join-Path $floorSource 'dot_git-floor-new') -Content 'managed content'
-    $observed = (Invoke-NativeCommand -Executable $git.Source -Arguments @('--version')).Stdout.Trim()
-    $expected = [regex]::Escape("Found '$observed'. Git $minimum or newer is required for merge.conflictstyle = zdiff3.")
-    $failedApply = Invoke-NativeCommand -Executable $chezmoi.Source -AllowFailure -TimeoutSeconds 60 -Arguments @(
-        "--source=$floorSource", "--config=$floorConfigPath", "--destination=$floorDestination", 'apply', '--force'
-    )
-    if ($failedApply.ExitCode -eq 0 -or ($failedApply.Stderr + $failedApply.Stdout) -notmatch $expected) {
-        throw "Expected Hook 00 to reject Git below the fixture floor.`n$($failedApply.Stderr)`n$($failedApply.Stdout)"
-    }
-    if (-not [IO.File]::Exists($floorGitConfig) -or [IO.File]::ReadAllText($floorGitConfig) -cne $sentinel -or
-        [IO.File]::Exists($newTarget) -or [IO.Directory]::Exists($floorBackup) -or
-        [IO.File]::Exists($env:OH_MY_DEVENV_TEST_WINGET_LOG)) {
-        throw 'The Git preflight allowed managed writes, backup, or WinGet activity.'
-    }
-    $floorChecker = Join-Path $floorSource 'bootstrap/windows/check.ps1'
-    $failedCheck = Invoke-NativeCommand -Executable $pwsh -AllowFailure -TimeoutSeconds 60 -Arguments @(
-        '-NoLogo', '-NoProfile', '-File', $floorChecker, '-Destination', $floorDestination,
-        '-Config', $floorConfigPath, '-ProfilePath', $profilePath, '-RegistryPath', $pathTarget.RegistryPath
-    )
-    if ($failedCheck.ExitCode -eq 0 -or ($failedCheck.Stderr + $failedCheck.Stdout) -notmatch $expected) {
-        throw "Expected the direct checker to reject Git below the fixture floor.`n$($failedCheck.Stderr)`n$($failedCheck.Stdout)"
-    }
-    Write-Host 'Hook 00 and the direct checker rejected the synthetic Git floor.'
 }
 
 function Assert-FixturePrerequisiteFailure {
@@ -565,173 +362,6 @@ function Get-PathApplication {
         throw "Hook 00 allowed managed writes or backup with missing $Prerequisite."
     }
     Write-Host "Hook 00 rejected missing $Prerequisite before managed writes or backup."
-}
-
-function Initialize-FixtureMiseInventory {
-    param([hashtable]$Versions)
-
-    $inventory = @{}
-    foreach ($name in $Versions.Keys) {
-        $inventory[$name] = @(@{ version = $Versions[$name]; active = $true; installed = $true; source = @{ path = $miseConfig } })
-    }
-    # Model an installed overlay tool whose key cannot resolve to a Windows executable in the stub.
-    $inventory.Add('npm:oh-my-devenv-fixture', @(@{
-        version = '1.2.3'; active = $true; installed = $true; source = @{ path = $overlayPaths['mise'] }
-    }))
-    Set-FixtureText -Path (Join-Path $fixture 'mise-tools.txt') -Content ($Versions.Keys -join "`n")
-    Set-FixtureText -Path (Join-Path $fixture 'mise-inventory.json') -Content ($inventory | ConvertTo-Json -Depth 5)
-    Set-FixtureText -Path (Join-Path $fixture 'mise-python-version') -Content $Versions.python
-}
-
-function Assert-FixtureAgentDesktopChoice {
-    $probeSource = [IO.Directory]::CreateDirectory((Join-Path $fixture "agent checker's source")).FullName
-    foreach ($directory in '.chezmoiignore', 'bootstrap', '.chezmoitemplates', 'dot_config') {
-        Copy-Item -LiteralPath (Join-Path $source $directory) -Destination $probeSource -Recurse
-    }
-    $probeBin = Join-Path $fixture 'agent checker bin'
-    Set-FixtureText -Path (Join-Path $probeBin 'fixture-core.cmd') -Content "@echo fixture core version`r`n@exit /b 0"
-    Set-FixtureText -Path (Join-Path $probeBin 'fixture-ui.cmd') -Content '@exit /b 29'
-    Set-FixtureText -Path (Join-Path $probeSource 'bootstrap/manifests/ecosystem/agent-clis.txt') -Content (@(
-        "fixture-core`thttps://fixture.invalid/sh`thttps://fixture.invalid/ps1`talways"
-        "fixture-ui`thttps://fixture.invalid/sh`thttps://fixture.invalid/ps1`tdesktop"
-    ) -join "`n")
-    # The smoke apply did not install agent completions. A launcher on Path
-    # must not change the completion expectations for this desktop-only probe.
-    $probeCompletionManifest = Join-Path $probeSource 'bootstrap/manifests/shell/completions.txt'
-    $retainedRows = foreach ($entry in @(Read-CompletionManifest -Path $probeCompletionManifest)) {
-        if ($entry.Stack -ceq 'agents') {
-            Set-FixtureText -Path (Join-Path $probeBin "$($entry.Name).cmd") -Content '@exit /b 97'
-        } elseif ($entry.Stack) {
-            "$($entry.Name)`t$($entry.Stack)"
-        } else {
-            $entry.Name
-        }
-    }
-    Set-FixtureText -Path $probeCompletionManifest -Content ($retainedRows -join "`n")
-    $probeConfig = Join-Path $fixture 'agent-check.json'
-    $data = $fixtureConfig.data.Clone()
-    $data.stacks = $data.stacks.Clone()
-    $data.stacks.agents = $true
-    $arguments = @('-NoProfile', '-File', (Join-Path $probeSource 'bootstrap/windows/check.ps1'),
-        '-Config', $probeConfig, '-Destination', $destination, '-ProfilePath', $profilePath,
-        '-RegistryPath', $pathTarget.RegistryPath, '-ProbeFixtureBin', $fixtureConfig.scriptEnv.OH_MY_DEVENV_WINDOWS_PROBE_BIN)
-    foreach ($saved in $true, $false) {
-        $data.desktopBaseline = $saved
-        Set-FixtureText -Path $probeConfig -Content (@{ data = $data; sourceDir = $probeSource } | ConvertTo-Json -Depth 4)
-        foreach ($explicit in $false, $true) {
-            $effective = if ($explicit) { -not $saved } else { $saved }
-            $argsForCheck = $arguments + @(if ($explicit) { "-DesktopBaseline:`$$effective" })
-            $result = Invoke-NativeCommand -Executable $pwsh -Arguments $argsForCheck -AllowFailure -Environment @{ PATH = "$probeBin;$env:PATH" }
-            $readiness = 'Agent launchers verified (sign-in untested). Optional secrets overlay: absent.'
-            if (-not $result.Stdout.Contains("$okLabel fixture-core fixture core version") -or
-                ($effective -and ($result.ExitCode -ne 29 -or $result.Stderr -notmatch 'fixture-ui\.cmd --version.*exit 29' -or
-                    $result.Stdout.Contains($readiness))) -or
-                (-not $effective -and ($result.ExitCode -ne 0 -or -not $result.Stdout.Contains($readiness)))) {
-                throw "Unexpected agent check for saved desktop $saved, explicit override $explicit.`n$($result.Stdout)`n$($result.Stderr)"
-            }
-        }
-    }
-}
-
-function Initialize-FixtureStub {
-    $shimDirectory = Join-Path $fixture 'stub-bin'
-    [void][IO.Directory]::CreateDirectory($shimDirectory)
-    $shim = Join-Path $fixture 'stub.exe'
-    New-TestStubExecutable -OutputPath $shim -AdditionalSourcePath (Join-Path $PSScriptRoot 'EcosystemStub.cs') -SourceCode @'
-using System;
-using System.IO;
-
-class Stub
-{
-    static int Main(string[] args)
-    {
-        Console.OutputEncoding = System.Text.Encoding.UTF8;
-        string program = Path.GetFileNameWithoutExtension(Environment.GetCommandLineArgs()[0]);
-        if (EcosystemStub.TryCompletion(program, args))
-            return 0;
-        if (program == "winget")
-        {
-            string action = null;
-            if (args.Length == 7 && args[0] == "import" && args[1] == "--import-file" &&
-                File.Exists(args[2]) && args[3] == "--no-upgrade" && args[4] == "--accept-package-agreements" &&
-                args[5] == "--accept-source-agreements" && args[6] == "--disable-interactivity")
-                action = "import";
-            if (args.Length == 7 && args[0] == "export" && args[1] == "--output" &&
-                args[3] == "--source" && args[4] == "winget" && args[5] == "--accept-source-agreements" &&
-                args[6] == "--disable-interactivity")
-            {
-                File.Copy(Environment.GetEnvironmentVariable("OH_MY_DEVENV_TEST_WINGET_MANIFEST"), args[2]);
-                action = "export";
-            }
-            if (action == null)
-                return 96;
-            File.AppendAllText(Environment.GetEnvironmentVariable("OH_MY_DEVENV_TEST_WINGET_LOG"), action + "\n");
-            Console.WriteLine("WinGet fixture: " + action);
-            return 0;
-        }
-        if (program == "mise" || program == "go" || program == "uv" || program == "python")
-            return EcosystemStub.Run(program, args);
-        if (program == "oh-my-posh")
-        {
-            if (args.Length != 4 || args[0] != "init" || args[1] != "pwsh" ||
-                args[2] != "--config" || !File.Exists(args[3]))
-                return 95;
-            string configPath = Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(args[3]));
-            Console.WriteLine("$env:POSH_CONFIG = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('" + configPath + "'))");
-            Console.WriteLine("$env:POSH_SESSION_ID = 'fixture'");
-            Console.WriteLine("function prompt { 'Oh My Posh fixture> ' }");
-            return 0;
-        }
-        if (program != "ssh")
-            return 97;
-        if (args.Length == 1 && args[0] == "-V")
-        {
-            Console.Error.WriteLine("OpenSSH fixture");
-            return 0;
-        }
-        if (args.Length != 3 || args[0] != "-v" || args[1] != "-G" || !args[2].EndsWith(".invalid"))
-            return 98;
-        string config = Path.Combine(Environment.GetEnvironmentVariable("OH_MY_DEVENV_TEST_HOME"), ".ssh", "config");
-        Console.Error.WriteLine("debug1: Reading configuration data " + config.Replace("\\", "\\\\"));
-        return 0;
-    }
-}
-'@
-    foreach ($tool in @('ssh', 'winget', 'oh-my-posh', 'mise', 'gh')) {
-        Copy-Item -LiteralPath $shim -Destination (Join-Path $shimDirectory "$tool.exe")
-    }
-    # The fresh profile probe uses persistent PATH plus these fixture entries.
-    $env:OH_MY_DEVENV_TEST_ECOSYSTEM = $fixture
-    $env:OH_MY_DEVENV_TEST_GO_BIN = Join-Path $fixture 'ecosystem-bin'
-    $env:UV_TOOL_BIN_DIR = Join-Path $fixture 'uv-bin'
-    $fixtureConfig.scriptEnv.OH_MY_DEVENV_WINDOWS_PROBE_BIN =
-        "$shimDirectory;$($env:UV_TOOL_BIN_DIR);$($env:OH_MY_DEVENV_TEST_GO_BIN);$([IO.Path]::GetDirectoryName($chezmoi.Source))"
-    $env:UV_TOOL_DIR = Join-Path $fixture 'uv-tools'
-    $env:OH_MY_DEVENV_TEST_HOME = $destination
-    $env:OH_MY_DEVENV_TEST_WINGET_LOG = Join-Path $fixture 'winget.log'
-    $env:OH_MY_DEVENV_TEST_WINGET_MANIFEST = $packageManifestPath
-    $env:PATH = "$shimDirectory;$(Join-Path $fixture 'runtime-bin');$($env:UV_TOOL_BIN_DIR);$env:PATH"
-}
-
-function Get-FixtureWinGetExportCount {
-    $path = $env:OH_MY_DEVENV_TEST_WINGET_LOG
-    if (-not [IO.File]::Exists($path)) { return 0 }
-    @([IO.File]::ReadAllLines($path) -ceq 'export').Count
-}
-
-function Assert-FixtureWinGetExport {
-    param([int]$Before, [int]$After, [string]$Phase)
-
-    if ($After - $Before -ne 1) {
-        throw "Expected one WinGet inventory export during $Phase."
-    }
-}
-
-function Assert-FixtureWinGetImport {
-    $calls = Get-Content -LiteralPath $env:OH_MY_DEVENV_TEST_WINGET_LOG
-    if (@($calls -ceq 'import').Count -ne 1) {
-        throw 'Expected one WinGet import across the first apply and reapply.'
-    }
 }
 
 function Get-FixtureFontState {
@@ -980,7 +610,7 @@ function Assert-FixturePathSnapshot {
 }
 
 function Assert-FixturePathUnchanged {
-    param([hashtable]$Expected = $afterPhase4)
+    param([hashtable]$Expected = $afterApply)
 
     Assert-FixturePathSnapshot -RegistryPath $pathTarget.RegistryPath -Expected $Expected
     if ($recordedPath.Count) {
@@ -1050,7 +680,7 @@ function Assert-FixtureOmdUninstall {
 }
 
 function Assert-FixturePathUninstall {
-    param([hashtable]$Options, [switch]$Omd)
+    param([hashtable]$Options)
 
     Assert-FixturePathUnchanged
     $before = Read-UserPath -RegistryPath $pathTarget.RegistryPath
@@ -1063,8 +693,7 @@ function Assert-FixturePathUninstall {
     $beforePreview = Get-FixturePathSnapshot -RegistryPath $pathTarget.RegistryPath
     $remaining = [Collections.Generic.List[string]]::new()
     $remaining.AddRange([string[]]($before.Value -split ';'))
-    # The hosted apply can install tools in the real .local\bin. Stub mode sends
-    # uv tools to UV_TOOL_BIN_DIR and uses a separate uninstall destination.
+    # The hosted apply can leave installed tools in .local\bin.
     $bin = Join-Path $destination '.local\bin'
     $binKey = ConvertTo-PathKey $bin
     $retained = @()
@@ -1072,7 +701,7 @@ function Assert-FixturePathUninstall {
         (Get-ChildItem -LiteralPath $bin -Force | Where-Object Name -NotIn @('omd.ps1', 'omd.cmd') | Select-Object -First 1)) {
         $retained = @($recordedPath | Where-Object { (ConvertTo-PathKey $_) -ceq $binKey })
     }
-    if ($Mode -eq 'apply' -and $retained.Count -ne 1) {
+    if ($retained.Count -ne 1) {
         throw 'Hosted apply must exercise retention of exactly one recorded, non-empty .local\bin entry.'
     }
     foreach ($entry in $recordedPath) {
@@ -1095,12 +724,7 @@ function Assert-FixturePathUninstall {
         }
     }
     Assert-FixturePathUnchanged -Expected $beforePreview
-    if ($Omd) {
-        Assert-FixtureOmdUninstall -Entry cmd -RetainedBinEntries $retained
-    } else {
-        & $uninstall @Options
-        if ($LASTEXITCODE -ne 0) { throw "Uninstall failed with exit $LASTEXITCODE." }
-    }
+    Assert-FixtureOmdUninstall -Entry cmd -RetainedBinEntries $retained
     $after = Read-UserPath -RegistryPath $pathTarget.RegistryPath
     $afterRecord = @(Read-UserPathRecord -StatePath $pathTarget.StatePath)
     if ($after.Value -cne $expected -or $after.Kind -ne $before.Kind) {
@@ -1113,12 +737,12 @@ function Assert-FixturePathUninstall {
     Write-Host 'Uninstall updated the recorded user Path entries and preserved the pre-existing entries.'
 }
 
-function Write-FixturePhase4Diagnostic {
+function Write-FixtureEcosystemDiagnostic {
     $pathError = $fixtureInstallLog -match '(?i)path.{0,60}(too long|length limit)|filename.{0,60}too long|(?:os error|Win32 error) 206\b'
     if ($fixtureInstallLog) {
-        Write-Host "Phase 4 installer log contains a path-length error: $pathError"
+        Write-Host "Ecosystem installer log contains a path-length error: $pathError"
     } else {
-        Write-Host 'Phase 4 installer path-length errors: unavailable without an apply log.'
+        Write-Host 'Ecosystem installer path-length errors: unavailable without an apply log.'
     }
 
     Update-HookPath -Managed
@@ -1140,12 +764,12 @@ function Write-FixturePhase4Diagnostic {
     foreach ($tool in $miseVersions.Keys | Sort-Object) {
         $records = @($inventory[$tool] | Where-Object { $_ -and $_['installed'] })
         $versions = if ($records.Count) { ($records | ForEach-Object { $_['version'] }) -join ', ' } else { 'unconfirmed' }
-        Write-Host "Phase 4 mise tool ${tool}: requested $($miseVersions[$tool]), installed $versions"
+        Write-Host "Ecosystem mise tool ${tool}: requested $($miseVersions[$tool]), installed $versions"
     }
     foreach ($name in 'mise data', 'uv tools') {
         $directory = $directories[$name]
         if (-not $directory -or -not [IO.Directory]::Exists($directory)) {
-            Write-Host "Phase 4 longest $name path: unavailable"
+            Write-Host "Ecosystem longest $name path: unavailable"
             continue
         }
         try {
@@ -1153,7 +777,7 @@ function Write-FixturePhase4Diagnostic {
             foreach ($entry in Get-ChildItem -LiteralPath $directory -Recurse -Force) {
                 $length = [Math]::Max($length, $entry.FullName.Length)
             }
-            Write-Host "Phase 4 longest $name path: $length characters under '$directory'"
+            Write-Host "Ecosystem longest $name path: $length characters under '$directory'"
         } catch { Write-Warning "Could not measure the $name paths. $_" }
     }
 }
@@ -1176,10 +800,10 @@ $agentProbe = Join-Path $PSScriptRoot 'agent-acceptance.ps1'
 $allStacks = @{}
 foreach ($stack in Get-KnownStack) { $allStacks[$stack] = $true }
 $fixtureStacks = $allStacks.Clone()
-if ($fixtureStacks.ContainsKey('agents')) { $fixtureStacks.agents = ($Mode -eq 'apply' -and $Agents) }
+if ($fixtureStacks.ContainsKey('agents')) { $fixtureStacks.agents = [bool]$Agents }
 $fixtureConfig = @{
     sourceDir = $source
-    data = @{ name = 'Windows CI'; email = 'smoke@example.invalid'; desktopBaseline = $false; stacks = $fixtureStacks }
+    data = @{ name = 'Windows CI'; email = 'ci@example.invalid'; desktopBaseline = $false; stacks = $fixtureStacks }
     persistentState = Join-Path $fixture 'state.boltdb'
     scriptEnv = @{ OH_MY_DEVENV_WINDOWS_BACKUP_ROOT = $backupRoot }
 }
@@ -1193,106 +817,54 @@ $pathTarget = $null
 $fixtureInstallLog = ''
 $miseVersions = @{}
 $originalToolEnvironment = @{}
-foreach ($name in @('GOPATH', 'GOBIN', 'UV_TOOL_BIN_DIR', 'UV_TOOL_DIR', 'OH_MY_DEVENV_TEST_GO_BIN')) {
+foreach ($name in @('GOPATH', 'GOBIN', 'UV_TOOL_BIN_DIR', 'UV_TOOL_DIR')) {
     $originalToolEnvironment[$name] = [Environment]::GetEnvironmentVariable($name)
 }
 try {
     $env:GOPATH = $null
     $env:GOBIN = $null
     Update-HookPath
-    if ($Mode -eq 'smoke') {
-        $fixtureSource = [IO.Directory]::CreateDirectory((Join-Path $fixture 'source')).FullName
-        $sourceEntries = @(Get-ChildItem -LiteralPath $source -Force | Where-Object Name -CNE '.git')
-        Copy-Item -LiteralPath $sourceEntries.FullName -Destination $fixtureSource -Recurse -Force
-        $source = $fixtureSource
-        $helpers = Join-Path $source 'bootstrap/windows'
-        $uninstall = Join-Path $helpers 'uninstall.ps1'
-        $fixtureConfig.sourceDir = $source
-        $packageManifestPath = Join-Path $source 'bootstrap/manifests/system/winget-packages.json'
-
-        $uvManifest = Join-Path $source 'bootstrap/manifests/ecosystem/uv-tools.txt'
-        [IO.File]::AppendAllText($uvManifest, "`nfixture-optional==1.2.3`tpython-tools`n")
-
-        # Use existing generator adapters for the fixture rows and keep other entries.
-        $goCompletionName = 'dlv'
-        $pythonCompletionName = 'ruff'
-        $fixtureCompletionNames = @('uv', $goCompletionName, $pythonCompletionName)
-        $completionManifest = Join-Path $source 'bootstrap/manifests/shell/completions.txt'
-        $completionLines = @(
-            'uv'
-            "$goCompletionName`tgo"
-            "$pythonCompletionName`tpython-tools"
-            foreach ($entry in Read-CompletionManifest -Path $completionManifest) {
-                if ($entry.Name -in $fixtureCompletionNames) { continue }
-                if ($entry.Stack) { "$($entry.Name)`t$($entry.Stack)" } else { $entry.Name }
-            }
-        )
-        [IO.File]::WriteAllLines($completionManifest, [string[]]$completionLines)
+    $pathTarget = Get-HookUserPathTarget -Destination $HOME -HomeDirectory $HOME
+    if ([IO.File]::Exists($pathTarget.StatePath)) {
+        throw 'The hosted runner already has a managed user Path ownership record.'
     }
-    if ($Mode -ne 'apply') {
-        $destination = Join-Path $fixture "home with spaces [test] and 'quote’"
-        $profilePath = Join-Path $fixture 'redirected Documents/PowerShell/profile.ps1'
-        $fixtureConfig.scriptEnv.OH_MY_DEVENV_WINDOWS_PROFILE_PATH = $profilePath
-        $fixtureConfig.data.stacks['python-tools'] = $false
-        Initialize-FixtureStub
-        if ($Mode -eq 'smoke') {
-            # Keep synthetic completion fallbacks behind uv-bin and ecosystem-bin
-            # so profile-probe resolves real manifest installs first.
-            $completionFallbackBin = [IO.Directory]::CreateDirectory((Join-Path $fixture 'completion-fallback-bin')).FullName
-            foreach ($name in $goCompletionName, $pythonCompletionName) {
-                [IO.File]::Copy((Join-Path $fixture 'stub.exe'), (Join-Path $completionFallbackBin "$name.exe"))
-            }
-            $env:PATH = "$env:PATH;$completionFallbackBin"
-        }
-        $pathTarget = @{
-            RegistryPath = "Software/oh-my-devenv-fixture-$([Guid]::NewGuid())".Replace('/', '\')
-            StatePath = Join-Path $fixture 'user-path.json'
-        }
-        $fixtureConfig.scriptEnv.OH_MY_DEVENV_WINDOWS_PATH_REGISTRY = $pathTarget.RegistryPath
-        $fixtureConfig.scriptEnv.OH_MY_DEVENV_WINDOWS_PATH_STATE = $pathTarget.StatePath
-    } else {
-        $pathTarget = Get-HookUserPathTarget -Destination $HOME -HomeDirectory $HOME
-        if ([IO.File]::Exists($pathTarget.StatePath)) {
-            throw 'The hosted runner already has a managed user Path ownership record.'
-        }
-        $pathSnapshot = Get-FixturePathSnapshot -RegistryPath $pathTarget.RegistryPath
-        Write-Host "Hosted image mise before apply: $((Get-PathApplication -Name mise.exe -Optional | Select-Object -ExpandProperty Source))"
-        $winget = Get-WinGetApplication
-        Write-Host "Hosted image: $env:ImageOS $env:ImageVersion"
-        Write-Host "Hosted image WinGet path: $($winget.Source)"
-        Write-Host (Invoke-NativeCommand -Executable $winget.Source -Arguments @('--version')).Stdout.Trim()
-        $terminal = Test-WindowsTerminal
-        Write-Host "Hosted image Windows Terminal discoverable: $terminal"
-        $destination = $HOME
-        $profilePath = $PROFILE.CurrentUserAllHosts
-        $openSsh = Join-Path $env:WINDIR 'System32/OpenSSH'
-        $env:PATH = "$openSsh;$env:PATH"
-        $fixtureConfig.data.desktopBaseline = $true
-        $fontManifest = Read-DesktopFontManifest -Path $fontManifestPath
-        $fontTarget = Get-DesktopFontTarget -LocalData (Get-DesktopLocalData -Destination $destination)
-        if ([IO.File]::Exists($fontTarget.StatePath)) {
-            throw 'The hosted runner already has a desktop font ownership record.'
-        }
-        $fontState = Get-FixtureFontState -Manifest $fontManifest -Target $fontTarget
-
-        # The hosted Windows Server stalls when activating the installed MSIX.
-        # Keep the real registration and run its binary from a fixture directory.
-        Install-WinGetPackage -ManifestPath $packageManifestPath
-        $windowsPowerShell = Join-Path $env:WINDIR 'System32/WindowsPowerShell/v1.0/powershell.exe'
-        $package = Invoke-NativeCommand -Executable $windowsPowerShell -Arguments @(
-            '-NoProfile', '-NonInteractive', '-Command', "(Get-AppxPackage -Name 'ohmyposh.cli').InstallLocation"
-        ) -TimeoutSeconds 90
-        $installLocation = $package.Stdout.Trim()
-        if (-not $installLocation) {
-            throw 'WinGet did not register Oh My Posh for the hosted user.'
-        }
-        $poshBin = [IO.Directory]::CreateDirectory((Join-Path $fixture 'posh-bin')).FullName
-        Copy-Item -LiteralPath (Join-Path $installLocation 'oh-my-posh.exe') -Destination $poshBin
-        $fixtureConfig.scriptEnv.OH_MY_DEVENV_WINDOWS_PROBE_BIN = "$poshBin;$([IO.Path]::GetDirectoryName($chezmoi.Source))"
-        Write-Host 'Hosted Oh My Posh probe uses the executable copied from the registered MSIX.'
+    $pathSnapshot = Get-FixturePathSnapshot -RegistryPath $pathTarget.RegistryPath
+    Write-Host "Hosted image mise before apply: $((Get-PathApplication -Name mise.exe -Optional | Select-Object -ExpandProperty Source))"
+    $winget = Get-WinGetApplication
+    Write-Host "Hosted image: $env:ImageOS $env:ImageVersion"
+    Write-Host "Hosted image WinGet path: $($winget.Source)"
+    Write-Host (Invoke-NativeCommand -Executable $winget.Source -Arguments @('--version')).Stdout.Trim()
+    $terminal = Test-WindowsTerminal
+    Write-Host "Hosted image Windows Terminal discoverable: $terminal"
+    $destination = $HOME
+    $profilePath = $PROFILE.CurrentUserAllHosts
+    $openSsh = Join-Path $env:WINDIR 'System32/OpenSSH'
+    $env:PATH = "$openSsh;$env:PATH"
+    $fixtureConfig.data.desktopBaseline = $true
+    $fontManifest = Read-DesktopFontManifest -Path $fontManifestPath
+    $fontTarget = Get-DesktopFontTarget -LocalData (Get-DesktopLocalData -Destination $destination)
+    if ([IO.File]::Exists($fontTarget.StatePath)) {
+        throw 'The hosted runner already has a desktop font ownership record.'
     }
+    $fontState = Get-FixtureFontState -Manifest $fontManifest -Target $fontTarget
+
+    # The hosted Windows Server stalls when activating the installed MSIX.
+    # Keep the real registration and run its binary from a fixture directory.
+    Install-WinGetPackage -ManifestPath $packageManifestPath
+    $windowsPowerShell = Join-Path $env:WINDIR 'System32/WindowsPowerShell/v1.0/powershell.exe'
+    $package = Invoke-NativeCommand -Executable $windowsPowerShell -Arguments @(
+        '-NoProfile', '-NonInteractive', '-Command', "(Get-AppxPackage -Name 'ohmyposh.cli').InstallLocation"
+    ) -TimeoutSeconds 90
+    $installLocation = $package.Stdout.Trim()
+    if (-not $installLocation) {
+        throw 'WinGet did not register Oh My Posh for the hosted user.'
+    }
+    $poshBin = [IO.Directory]::CreateDirectory((Join-Path $fixture 'posh-bin')).FullName
+    Copy-Item -LiteralPath (Join-Path $installLocation 'oh-my-posh.exe') -Destination $poshBin
+    $fixtureConfig.scriptEnv.OH_MY_DEVENV_WINDOWS_PROBE_BIN = "$poshBin;$([IO.Path]::GetDirectoryName($chezmoi.Source))"
+    Write-Host 'Hosted Oh My Posh probe uses the executable copied from the registered MSIX.'
     $ssh = Get-PathApplication -Name ssh
-    if ($Mode -eq 'apply' -and $ssh.Source -ne (Join-Path $openSsh 'ssh.exe')) {
+    if ($ssh.Source -ne (Join-Path $openSsh 'ssh.exe')) {
         throw "Expected Windows OpenSSH at '$openSsh'. Resolved '$($ssh.Source)'."
     }
     # Both native architectures exercise an explicit system directory.
@@ -1318,9 +890,6 @@ try {
     Assert-FixturePrerequisiteFailure -Prerequisite ssh
     Assert-FixturePrerequisiteFailure -Prerequisite redistributable
     $gitConfig = Join-Path $destination '.gitconfig'
-    if ($Mode -ne 'apply') {
-        $env:GIT_CONFIG_GLOBAL = $gitConfig
-    }
     $overlayManifest = Join-Path $source 'bootstrap/manifests/local-overlays.tsv'
     $overlays = @(Read-LocalOverlay -Manifest $overlayManifest)
     $overlayPaths = @{}
@@ -1333,14 +902,9 @@ try {
     $miseVersions = (Invoke-FixtureChezmoi -Arguments @(
         '--override-data', ($fixtureConfig.data | ConvertTo-Json -Compress), 'execute-template', $miseTools
     )).Stdout | ConvertFrom-Json -AsHashtable
-    if ($Mode -ne 'apply') {
-        Initialize-FixtureMiseInventory -Versions $miseVersions
-    }
     $profileBody = Join-Path $destination '.config/oh-my-devenv/powershell/profile.ps1'
     $profileCompletionLoader = Join-Path $destination '.config/oh-my-devenv/powershell/completions.ps1'
     $profileOverlay = $overlayPaths.powershell_profile
-    $poshThemeName = Get-ManagedPoshThemeName
-    $poshTheme = Join-Path (Split-Path -Parent $profileBody) $poshThemeName
     $sshConfig = Join-Path $destination '.ssh/config'
     $sshOverlayRow = $overlays | Where-Object { $_.Id -ceq 'ssh_config' }
     if (-not $sshOverlayRow) { throw "Missing ssh_config row in '$overlayManifest'. Update the CI SSH overlay fixture." }
@@ -1370,23 +934,21 @@ function prompt {{ 'overlay prompt> ' }}
     $completionOptions = @{ ManifestPath = $completionManifest; LocalData = $completionLocalData }
     $unownedCompletion = Join-Path $completionDirectory 'oh-my-devenv-user-fixture.ps1'
     $completionProbe = Join-Path $completionDirectory 'oh-my-devenv-startup-fixture.ps1'
-    if ($Mode -eq 'apply') {
-        if (@(Get-OwnedPowerShellCompletion -Directory $completionDirectory).Count -or
-            [IO.File]::Exists($unownedCompletion) -or [IO.File]::Exists($completionProbe)) {
-            throw 'The hosted runner already has a completion fixture or ownership marker.'
-        }
-        $runnerFileState = @(foreach ($file in @(
-            Get-ManagedFile -Executable $chezmoi.Source -Config $config -Source $source -Destination $destination
-            $profilePath; $profileOverlay; $gitOverlay; $sshOverlay
-        ) | Sort-Object -Unique) {
-            $bytes = $acl = $null
-            if ([IO.File]::Exists($file)) {
-                $bytes = [IO.File]::ReadAllBytes($file)
-                $acl = Get-Acl -LiteralPath $file
-            }
-            @{ Path = $file; Bytes = $bytes; Acl = $acl }
-        })
+    if (@(Get-OwnedPowerShellCompletion -Directory $completionDirectory).Count -or
+        [IO.File]::Exists($unownedCompletion) -or [IO.File]::Exists($completionProbe)) {
+        throw 'The hosted runner already has a completion fixture or ownership marker.'
     }
+    $runnerFileState = @(foreach ($file in @(
+        Get-ManagedFile -Executable $chezmoi.Source -Config $config -Source $source -Destination $destination
+        $profilePath; $profileOverlay; $gitOverlay; $sshOverlay
+    ) | Sort-Object -Unique) {
+        $bytes = $acl = $null
+        if ([IO.File]::Exists($file)) {
+            $bytes = [IO.File]::ReadAllBytes($file)
+            $acl = Get-Acl -LiteralPath $file
+        }
+        @{ Path = $file; Bytes = $bytes; Acl = $acl }
+    })
     $completionFilesTouched = $true
     Set-FixtureText -Path $unownedCompletion -Content 'throw "Loaded a user-owned completion"'
     $unownedCompletionBytes = [IO.File]::ReadAllBytes($unownedCompletion)
@@ -1405,118 +967,21 @@ function prompt {{ 'overlay prompt> ' }}
     Write-Host "Git overlay: $gitOverlay"
     Write-Host "CurrentUserAllHosts profile: $profilePath"
 
-    if ($Mode -eq 'smoke') {
-        Assert-FixtureGitFloorFailure
-
-        # An alternate desktop destination must fail before writing the fragment or reaching the installer.
-        $fixtureConfig.data.desktopBaseline = $true
-        Set-FixtureText -Path $config -Content ($fixtureConfig | ConvertTo-Json -Depth 4)
-        try {
-            $failed = Invoke-FixtureChezmoi -Arguments @('apply', '--force') -AllowFailure
-            if ($failed.ExitCode -eq 0 -or ($failed.Stderr + $failed.Stdout) -notmatch 'LocalAppData resolves to' -or
-                [IO.File]::Exists($terminalFragment) -or [IO.File]::Exists($env:OH_MY_DEVENV_TEST_WINGET_LOG)) {
-                throw "The alternate desktop destination did not stop before writes.`n$($failed.Stderr)`n$($failed.Stdout)"
-            }
-            Write-Host $failed.Stderr
-        } finally {
-            $fixtureConfig.data.desktopBaseline = $false
-            Set-FixtureText -Path $config -Content ($fixtureConfig | ConvertTo-Json -Depth 4)
-        }
-
-        # The mise file sorts before Git and proves a partial backup cannot authorize deletions.
-        $oldGit = "# pre-existing Git fixture`n"
-        Set-FixtureText -Path $gitConfig -Content $oldGit
-        $oldGitBytes = [IO.File]::ReadAllBytes($gitConfig)
-        $oldMiseBytes = [IO.File]::ReadAllBytes($miseConfig)
-        $oldProfileBytes = [IO.File]::ReadAllBytes($profilePath)
-        $originalAcl = Get-Acl -LiteralPath $gitConfig
-        $blockedAcl = Get-Acl -LiteralPath $gitConfig
-        $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
-        try {
-            $rule = [Security.AccessControl.FileSystemAccessRule]::new($identity.User, 'ReadData', 'Deny')
-        } finally {
-            $identity.Dispose()
-        }
-        $blockedAcl.AddAccessRule($rule)
-        $uninstallOptions = @{
-            Apply = $true; Config = $config; Destination = $destination
-            ProfilePath = $profilePath; BackupRoot = $uninstallBackupRoot
-            RegistryPath = $pathTarget.RegistryPath; StatePath = $pathTarget.StatePath
-        }
-        Set-Acl -LiteralPath $gitConfig -AclObject $blockedAcl
-        try {
-            if ($null -eq (Get-FileAttribute -Path $gitConfig)) {
-                throw 'The denied-read fixture must still have readable metadata.'
-            }
-            try {
-                $null = [IO.File]::ReadAllBytes($gitConfig)
-                throw 'The fixture ACL did not deny content reads.'
-            } catch [UnauthorizedAccessException] {
-                Write-Host 'The fixture denies content reads and permits metadata reads.'
-            }
-            $failed = Invoke-FixtureChezmoi -Arguments @('apply', '--force') -AllowFailure
-            if ($failed.ExitCode -eq 0 -or ($failed.Stderr + $failed.Stdout) -notmatch 'Could not back up') {
-                throw "Expected a first-run copy error.`n$($failed.Stderr)`n$($failed.Stdout)"
-            }
-            Write-Host "First-run copy failure stopped apply with exit $($failed.ExitCode)."
-            Write-Host $failed.Stderr
-            $diagnostic = [IO.StringWriter]::new()
-            $originalError = [Console]::Error
-            try {
-                [Console]::SetError($diagnostic)
-                & $uninstall @uninstallOptions
-                $exitCode = $LASTEXITCODE
-                $output = $diagnostic.ToString()
-            } finally {
-                [Console]::SetError($originalError)
-                $diagnostic.Dispose()
-            }
-            if ($exitCode -eq 0 -or $output -notlike '*Pre-uninstall backup failed*Could not back up*') {
-                throw "Expected a pre-delete copy failure. Exit $exitCode.`n$output"
-            }
-            Write-Host $output
-        } finally {
-            Set-Acl -LiteralPath $gitConfig -AclObject $originalAcl
-        }
-        if (-not [Linq.Enumerable]::SequenceEqual[byte]([IO.File]::ReadAllBytes($miseConfig), $oldMiseBytes) -or
-            -not [Linq.Enumerable]::SequenceEqual[byte]([IO.File]::ReadAllBytes($gitConfig), $oldGitBytes) -or
-            -not [Linq.Enumerable]::SequenceEqual[byte]([IO.File]::ReadAllBytes($profilePath), $oldProfileBytes) -or
-            [IO.File]::Exists($profileBody)) {
-            throw 'The failed backups allowed changes to the destination.'
-        }
-        [IO.Directory]::Move($uninstallBackupRoot, (Join-Path $fixture 'failed-uninstall-backup'))
-        & $uninstall @uninstallOptions
-        if ($LASTEXITCODE -ne 0) { throw "Uninstall failed with exit $LASTEXITCODE." }
-        $run = Get-ChildItem -LiteralPath $uninstallBackupRoot -Directory
-        $miseCopy = Get-BackupPath -Path $miseConfig -RunDirectory $run.FullName
-        $gitCopy = Get-BackupPath -Path $gitConfig -RunDirectory $run.FullName
-        if (-not [Linq.Enumerable]::SequenceEqual[byte]([IO.File]::ReadAllBytes($miseCopy), $oldMiseBytes) -or
-            -not [Linq.Enumerable]::SequenceEqual[byte]([IO.File]::ReadAllBytes($gitCopy), $oldGitBytes) -or
-            [IO.File]::Exists($miseConfig) -or [IO.File]::Exists($gitConfig)) {
-            throw 'Uninstall did not verify a backup and remove the pre-existing configuration.'
-        }
-        # Re-seed old mise content for the successful first-run backup assertion.
-        Set-FixtureText -Path $miseConfig -Content $oldMise
-        [IO.Directory]::Move($backupRoot, (Join-Path $fixture 'failed-backup'))
-    }
-
     $managedPath = @(Get-ManagedProfilePathEntry -Go)
     $seedPath = Read-UserPath -RegistryPath $pathTarget.RegistryPath
     # Keep one managed directory as a user-owned entry to check ownership on uninstall.
-    $preexistingPath = if ($Mode -eq 'apply') { $managedPath[0] } else { $managedPath[1] }
+    $preexistingPath = $managedPath[0]
     $originalValue = $seedPath.Value
-    if ($Mode -eq 'apply') {
-        # The runner snapshot covers this temporary removal. Hook 15 must own
-        # the bin entry after apply, even on an image with a pre-seeded Path.
-        $binKey = ConvertTo-PathKey $managedPath[1]
-        if ($null -ne $seedPath.Value) {
-            $seedPath.Value = ($seedPath.Value -split ';' | Where-Object {
-                (Get-UserPathEntryKey -Entry $_ -PathValue $seedPath) -cne $binKey
-            }) -join ';'
-        }
-        $env:UV_TOOL_BIN_DIR = $managedPath[1]
-        $env:UV_TOOL_DIR = Join-Path $fixture 'uv-tools'
+    # The runner snapshot covers this temporary removal. Hook 15 must own
+    # the bin entry after apply, even on an image with a pre-seeded Path.
+    $binKey = ConvertTo-PathKey $managedPath[1]
+    if ($null -ne $seedPath.Value) {
+        $seedPath.Value = ($seedPath.Value -split ';' | Where-Object {
+            (Get-UserPathEntryKey -Entry $_ -PathValue $seedPath) -cne $binKey
+        }) -join ';'
     }
+    $env:UV_TOOL_BIN_DIR = $managedPath[1]
+    $env:UV_TOOL_DIR = Join-Path $fixture 'uv-tools'
     if (@(Get-MissingUserPathEntry -PathValue $seedPath -Entries @($preexistingPath)).Count) {
         $seedPath.Value = if ($seedPath.Value) { "$($seedPath.Value);$preexistingPath" } else { $preexistingPath }
     }
@@ -1527,50 +992,45 @@ function prompt {{ 'overlay prompt> ' }}
         } finally { $key.Dispose() }
     }
     $managedMissingBeforeApply = @(Get-MissingUserPathEntry -PathValue (Read-UserPath -RegistryPath $pathTarget.RegistryPath) -Entries $managedPath)
-    if ($Mode -eq 'apply' -and $managedPath[1] -cnotin $managedMissingBeforeApply) {
+    if ($managedPath[1] -cnotin $managedMissingBeforeApply) {
         throw 'The hosted fixture did not clear the user .local\bin Path entry before apply.'
     }
     if ($fixtureConfig.data.stacks.agents) {
         $agentProfiles = @(Get-FixtureAgentProfileState -ExpectedManagedText ($oldProfile + (Get-ManagedProfileLine -Destination $destination) + "`n"))
     }
     Invoke-FixtureApply
-    if ($Mode -eq 'apply') {
-        Update-HookPath -Managed
-        $miseExecutable = (Get-PathApplication -Name mise.exe).Source
-        $goDefaults = @{
-            Executable = $miseExecutable
-            Environment = @{
-                GOBIN = $null; GOPATH = $null; GOENV = 'off'; GOROOT = $null
-                GOTOOLCHAIN = 'local'; MISE_GO_SET_GOBIN = $null
-            }
-            WorkingDirectory = "$env:SystemDrive\"
+    Update-HookPath -Managed
+    $miseExecutable = (Get-PathApplication -Name mise.exe).Source
+    $goDefaults = @{
+        Executable = $miseExecutable
+        Environment = @{
+            GOBIN = $null; GOPATH = $null; GOENV = 'off'; GOROOT = $null
+            GOTOOLCHAIN = 'local'; MISE_GO_SET_GOBIN = $null
         }
-        $goBinSetting = (Invoke-NativeCommand @goDefaults -Arguments @('exec', '--', 'go', 'env', 'GOBIN')).Stdout.Trim()
-        $goWorkspace = (Invoke-NativeCommand @goDefaults -Arguments @('exec', '--', 'go', 'env', 'GOPATH')).Stdout.Trim()
-        $miseGoDirectory = (Invoke-NativeCommand @goDefaults -Arguments @('where', 'go')).Stdout.Trim()
-        $goExecutable = Get-MiseToolExecutable -Name go
-        $originalGoEnv = $env:GOENV
-        try {
-            $env:GOENV = 'off'
-            $resolvedGoBin = Get-GoToolBin -GoExecutable $goExecutable
-        } finally {
-            $env:GOENV = $originalGoEnv
-        }
-        $userGoBin = $managedPath[-1]
-        Assert-FixtureGoDefault -ReportedGoBin $goBinSetting -ReportedGoPath $goWorkspace -MiseInstallDirectory $miseGoDirectory `
-            -ResolvedGoBin $resolvedGoBin -UserGoBin $userGoBin
-        $userPath = Read-UserPath -RegistryPath $pathTarget.RegistryPath
-        if (@(Get-MissingUserPathEntry -PathValue $userPath -Entries @($userGoBin)).Count) {
-            throw "Go's default directory '$userGoBin' is missing from the persisted user Path."
-        }
-        Write-Host 'mise Go reported its default GOBIN and GOPATH.'
-        Assert-FixtureGoEnvironment -GoExecutable $goExecutable -Directory $fixture `
-            -ProfileSource (Split-Path -Parent $profileBody)
-        Write-Host 'mise Go honored saved GOBIN and quoted GOPATH. Bootstrap rejected a semicolon in the Go bin directory.'
-    } else {
-        $fixtureGoBin = Get-GoToolBin -GoExecutable (Get-MiseToolExecutable -Name go)
-        Update-HookPath -Managed -GoBin $fixtureGoBin
+        WorkingDirectory = "$env:SystemDrive\"
     }
+    $goBinSetting = (Invoke-NativeCommand @goDefaults -Arguments @('exec', '--', 'go', 'env', 'GOBIN')).Stdout.Trim()
+    $goWorkspace = (Invoke-NativeCommand @goDefaults -Arguments @('exec', '--', 'go', 'env', 'GOPATH')).Stdout.Trim()
+    $miseGoDirectory = (Invoke-NativeCommand @goDefaults -Arguments @('where', 'go')).Stdout.Trim()
+    $goExecutable = Get-MiseToolExecutable -Name go
+    $originalGoEnv = $env:GOENV
+    try {
+        $env:GOENV = 'off'
+        $resolvedGoBin = Get-GoToolBin -GoExecutable $goExecutable
+    } finally {
+        $env:GOENV = $originalGoEnv
+    }
+    $userGoBin = $managedPath[-1]
+    Assert-FixtureGoDefault -ReportedGoBin $goBinSetting -ReportedGoPath $goWorkspace -MiseInstallDirectory $miseGoDirectory `
+        -ResolvedGoBin $resolvedGoBin -UserGoBin $userGoBin
+    $userPath = Read-UserPath -RegistryPath $pathTarget.RegistryPath
+    if (@(Get-MissingUserPathEntry -PathValue $userPath -Entries @($userGoBin)).Count) {
+        throw "Go's default directory '$userGoBin' is missing from the persisted user Path."
+    }
+    Write-Host 'mise Go reported its default GOBIN and GOPATH.'
+    Assert-FixtureGoEnvironment -GoExecutable $goExecutable -Directory $fixture `
+        -ProfileSource (Split-Path -Parent $profileBody)
+    Write-Host 'mise Go honored saved GOBIN and quoted GOPATH. Bootstrap rejected a semicolon in the Go bin directory.'
     $installedAgents = @()
     if ($fixtureConfig.data.stacks.agents) {
         Assert-FixtureAgentProfileState -State $agentProfiles
@@ -1628,7 +1088,7 @@ function prompt {{ 'overlay prompt> ' }}
     if (-not $ownedCompletions.Count -or $fixtureInstallLog -notmatch 'Installed PowerShell completion:') {
         throw 'The first apply did not install PowerShell completions through hook 55.'
     }
-    $afterPhase4 = Get-FixturePathSnapshot -RegistryPath $pathTarget.RegistryPath
+    $afterApply = Get-FixturePathSnapshot -RegistryPath $pathTarget.RegistryPath
     $recordedPath = @(Read-UserPathRecord -StatePath $pathTarget.StatePath)
     if (($recordedPath -join ';') -cne ($managedMissingBeforeApply -join ';')) {
         throw 'The user Path record did not contain exactly the newly inserted entries.'
@@ -1652,332 +1112,7 @@ function prompt {{ 'overlay prompt> ' }}
     if ($include.Stdout.TrimEnd() -notmatch '\sloaded$') {
         throw 'Git did not load the local include.'
     }
-    Assert-FixtureGitDefault
-
-    if ($Mode -eq 'smoke') {
-        $completion = $ownedCompletions[0]
-        $completionBytes = [IO.File]::ReadAllBytes($completion)
-        try {
-            [IO.File]::Delete($completion)
-            Assert-FixtureCheckFailure -Pattern ([regex]::Escape($missingLabel) + ' [^ ]+ Owned PowerShell completion:')
-        } finally {
-            [IO.File]::WriteAllBytes($completion, $completionBytes)
-        }
-        # Disable every owned completer so whichever positive probes are selected must fail.
-        $savedCompletions = @{}
-        try {
-            foreach ($path in $ownedCompletions) {
-                $savedCompletions[$path] = [IO.File]::ReadAllBytes($path)
-                Set-FixtureText -Path $path -Content @'
-# oh-my-devenv: generated by install-shell-completions.ps1
-throw 'Fixture completion could not load.'
-'@
-            }
-            Assert-FixtureCheckFailure -Pattern 'PowerShell did not complete'
-        } finally {
-            foreach ($path in $savedCompletions.Keys) { [IO.File]::WriteAllBytes($path, $savedCompletions[$path]) }
-        }
-        $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($pathTarget.RegistryPath, $true)
-        try {
-            $key.DeleteValue('Path', $true)
-            Assert-FixtureCheckFailure -Pattern 'Missing directories in the user Path'
-        } finally {
-            $key.Dispose()
-            Restore-FixturePathSnapshot -RegistryPath $pathTarget.RegistryPath -Snapshot $afterPhase4
-        }
-
-        $alternateGitConfig = Join-Path $fixture 'alternate.gitconfig'
-        Set-FixtureText -Path $alternateGitConfig -Content "# alternate global config`n"
-        $env:GIT_CONFIG_GLOBAL = $alternateGitConfig
-        try {
-            $actual = [regex]::Escape($alternateGitConfig.Replace('\', '/')) -replace '/', '[\\/]'
-            $expected = [regex]::Escape($gitConfig)
-            Assert-FixtureCheckFailure -Pattern "Git global config paths '$actual' do not include managed file '$expected'"
-        } finally {
-            $env:GIT_CONFIG_GLOBAL = $gitConfig
-        }
-
-        $installedProfile = [IO.File]::ReadAllText($profilePath)
-        Set-FixtureText -Path $profilePath -Content "return`n$installedProfile"
-        Assert-FixtureCheckFailure -Pattern 'profile body did not run'
-        Set-FixtureText -Path $profilePath -Content $installedProfile
-        $installedBody = [IO.File]::ReadAllText($profileBody)
-        $originalProbePath = $env:PATH
-        try {
-            $probeEntries = $managedPath
-            $env:PATH = ($probeEntries + $originalProbePath) -join ';'
-            foreach ($missingEntry in $probeEntries) {
-                $keptEntries = ($probeEntries | Where-Object { $_ -ne $missingEntry }) -join ';'
-                $keptEntries = [Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($keptEntries)
-                $fixtureBody = @'
-$env:PATH = '{0};' + $env:PATH
-$env:OH_MY_DEVENV_PROFILE_LOADED = '1'
-'@ -f $keptEntries
-                Set-FixtureText -Path $profileBody -Content $fixtureBody
-                $missingName = [regex]::Escape((Split-Path -Leaf $missingEntry))
-                Assert-FixtureCheckFailure -Pattern "(?s)The managed profile did not add.*?[\\/]$missingName'"
-            }
-        } finally {
-            $env:PATH = $originalProbePath
-            Set-FixtureText -Path $profileBody -Content $installedBody
-        }
-        $alternateThemeName = "fixture-alternate-$poshThemeName"
-        $alternateTheme = Join-Path (Split-Path -Parent $poshTheme) $alternateThemeName
-        Copy-Item -LiteralPath $poshTheme -Destination $alternateTheme
-        try {
-            $mutatedBody = $installedBody.Replace($poshThemeName, $alternateThemeName)
-            if ($mutatedBody -ceq $installedBody) { throw "The profile did not reference '$poshThemeName'." }
-            Set-FixtureText -Path $profileBody -Content $mutatedBody
-            $expectedTheme = [regex]::Escape($poshThemeName)
-            Assert-FixtureCheckFailure -Pattern "(?s)Oh My Posh did not load the managed theme\..*$expectedTheme"
-        } finally {
-            Set-FixtureText -Path $profileBody -Content $installedBody
-            [IO.File]::Delete($alternateTheme)
-        }
-        $generatorLog = Join-Path $fixture 'completion-generators.log'
-        $generatorCalls = @(Get-Content -LiteralPath $generatorLog)
-        if (-not $generatorCalls.Count) { throw 'The first apply did not call a stub completion generator.' }
-        $completionSnapshot = foreach ($file in $ownedCompletions) {
-            [IO.File]::SetLastWriteTimeUtc($file, [datetime]'2020-01-01Z')
-            @{
-                Path = $file
-                Time = [IO.File]::GetLastWriteTimeUtc($file)
-                Hash = (Get-FileHash -LiteralPath $file).Hash
-            }
-        }
-        Set-FixtureText -Path $profilePath -Content $oldProfile
-        [IO.File]::WriteAllText($generatorLog, '')
-        Invoke-FixtureApply -Reapply
-        if (((Get-Content -LiteralPath $generatorLog) -join "`n") -cne ($generatorCalls -join "`n")) {
-            throw 'An unchanged apply did not call the same completion generators.'
-        }
-        foreach ($file in $completionSnapshot) {
-            if ([IO.File]::GetLastWriteTimeUtc($file.Path) -ne $file.Time -or
-                (Get-FileHash -LiteralPath $file.Path).Hash -cne $file.Hash) {
-                throw "An unchanged apply rewrote '$($file.Path)'."
-            }
-        }
-        Assert-FixtureWinGetImport
-        Assert-FixturePathUnchanged
-        $phase4Calls = @(Get-Content -LiteralPath (Join-Path $fixture 'phase4.log'))
-        $manifestDirectory = Join-Path $source 'bootstrap/manifests/ecosystem'
-        $enabledStacks = @(Get-KnownStack | Where-Object { $fixtureConfig.data.stacks[$_] })
-        $uvManifest = Join-Path $manifestDirectory 'uv-tools.txt'
-        $allUvTools = @(Read-UvToolManifest -Path $uvManifest -EnabledStacks @(Get-KnownStack))
-        $pythonTools = @($allUvTools | Where-Object { $_.Stack -ceq 'python-tools' })
-        $goTools = @(Read-GoToolManifest -Path (Join-Path $manifestDirectory 'go-tools.txt'))
-        $expectedCalls = @(
-            'mise install'
-            $goTools | ForEach-Object { "go install $($_.Spec)" }
-            $allUvTools | Where-Object { -not $_.Stack -or $_.Stack -cin $enabledStacks } | ForEach-Object { "uv install $($_.Spec)" }
-        )
-        if (($phase4Calls -join "`n") -cne ($expectedCalls -join "`n")) {
-            throw "Unexpected stub install calls across apply and reapply: $phase4Calls"
-        }
-        $completionEntries = @(Read-CompletionManifest -Path $completionManifest)
-        $pythonCompletionEntries = @($completionEntries | Where-Object { $_.Stack -ceq 'python-tools' })
-        $pythonCompletions = @($pythonCompletionEntries | ForEach-Object { Join-Path $completionDirectory "$($_.Name).ps1" })
-        foreach ($file in $pythonCompletions) {
-            if ([IO.File]::Exists($file)) { throw "Clean Python-tools-off apply installed completion '$file'." }
-        }
-        foreach ($tool in $pythonTools) {
-            if ([IO.File]::Exists((Join-Path $env:UV_TOOL_BIN_DIR "$($tool.Name).exe")) -or
-                [IO.Directory]::Exists((Join-Path $env:UV_TOOL_DIR $tool.Name))) {
-                throw "Clean Python-tools-off apply installed '$($tool.Name)'."
-            }
-        }
-        # Exercise the same installer with a controlled PATH and one synthetic row.
-        $availabilityName = 'uvx'
-        $availabilityBin = [IO.Directory]::CreateDirectory((Join-Path $fixture 'availability-bin')).FullName
-        $availabilityOptions = @{
-            Action = 'install'
-            ManifestPath = Join-Path $fixture 'availability-completions.txt'
-            LocalData = Join-Path $fixture 'availability-data'
-            EnabledStacks = @()
-        }
-        Set-FixtureText -Path $availabilityOptions.ManifestPath -Content $availabilityName
-        $completion = Join-Path (Get-PowerShellCompletionDirectory -LocalData $availabilityOptions.LocalData) "$availabilityName.ps1"
-        $executable = Join-Path $availabilityBin "$availabilityName.exe"
-        $applyPath = $env:PATH
-        try {
-            $env:PATH = $availabilityBin
-            [IO.File]::WriteAllText($generatorLog, '')
-            Invoke-PowerShellCompletion @availabilityOptions
-            if ([IO.File]::Exists($completion) -or [IO.File]::ReadAllText($generatorLog)) {
-                throw "The installer processed '$availabilityName' without its application."
-            }
-            [IO.File]::Copy((Join-Path $fixture 'stub.exe'), $executable)
-            Invoke-PowerShellCompletion @availabilityOptions
-            if (-not (Test-OwnedPowerShellCompletion -Path $completion) -or
-                @(Get-Content -LiteralPath $generatorLog).Count -ne 1 -or
-                (Get-Content -LiteralPath $generatorLog) -cne $availabilityName) {
-                throw "The installer did not generate the completion for newly available '$availabilityName'."
-            }
-            [IO.File]::Delete($executable)
-            [IO.File]::WriteAllText($generatorLog, '')
-            Invoke-PowerShellCompletion @availabilityOptions
-            if ([IO.File]::Exists($completion) -or [IO.File]::ReadAllText($generatorLog)) {
-                throw "The installer did not prune the completion and skip the generator for newly absent '$availabilityName'."
-            }
-        } finally {
-            $env:PATH = $applyPath
-        }
-
-        $checkOptions = @{
-            Config = $config; Destination = $destination; ProfilePath = $profilePath
-            RegistryPath = $pathTarget.RegistryPath; ProbeFixtureBin = $fixtureConfig.scriptEnv.OH_MY_DEVENV_WINDOWS_PROBE_BIN
-        }
-        $goCompletions = @($completionEntries |
-            Where-Object { $_.Stack -ceq 'go' } |
-            ForEach-Object { Join-Path $completionDirectory "$($_.Name).ps1" } |
-            Where-Object { $_ -in $ownedCompletions })
-        $goFixtureCompletion = Join-Path $completionDirectory "$goCompletionName.ps1"
-        if ($goFixtureCompletion -notin $goCompletions) {
-            throw "The Go-on fixture did not install '$goFixtureCompletion'."
-        }
-        $coreCompletions = @($ownedCompletions | Where-Object { $_ -notin $goCompletions })
-        $goBinaries = @($goTools | ForEach-Object { Join-Path $fixtureGoBin "$($_.Name).exe" })
-        $goSkipLabel = Get-FixtureOutputLabel -Level skip
-        $phase4Log = Join-Path $fixture 'phase4.log'
-        foreach ($enabled in @($false, $false, $true, $false)) {
-            $previous = $fixtureConfig.data.stacks.go
-            $fixtureConfig.data.stacks.go = $enabled
-            Set-FixtureText -Path $config -Content ($fixtureConfig | ConvertTo-Json -Depth 4)
-            $versions = (Invoke-FixtureChezmoi -Arguments @('execute-template', $miseTools)).Stdout | ConvertFrom-Json -AsHashtable
-            Initialize-FixtureMiseInventory -Versions $versions
-            $callCount = @(Get-Content -LiteralPath $phase4Log).Count
-            $logLength = $fixtureInstallLog.Length
-            Invoke-FixtureApply -Reapply:($previous -eq $enabled)
-            $applyLog = $fixtureInstallLog.Substring($logLength)
-            if (($applyLog -match 'Syncing ecosystem tools') -ne ($previous -ne $enabled)) {
-                throw 'The ecosystem hook did not follow the Go stack transition.'
-            }
-            $calls = @(Get-Content -LiteralPath $phase4Log | Select-Object -Skip $callCount)
-            $expected = @(if ($previous -ne $enabled) {
-                'mise install'
-                foreach ($tool in $allUvTools) {
-                    if (-not $tool.Version -and (-not $tool.Stack -or $fixtureConfig.data.stacks[$tool.Stack])) {
-                        "uv install $($tool.Spec)"
-                    }
-                }
-            })
-            if (($calls -join "`n") -cne ($expected -join "`n")) {
-                throw "Unexpected stub install calls with Go set to ${enabled}: $calls"
-            }
-            if ($enabled -and $previous -ne $enabled) {
-                foreach ($tool in $goTools) {
-                    if (-not $applyLog.Contains("  $goSkipLabel $($tool.Spec) is already up to date (", [StringComparison]::Ordinal)) {
-                        throw "Re-enabling Go did not log a skip for '$($tool.Spec)'."
-                    }
-                }
-            }
-            foreach ($file in $goCompletions) {
-                if ([IO.File]::Exists($file) -ne $enabled) { throw "Unexpected Go completion state for '$file'." }
-            }
-            foreach ($file in ($coreCompletions + $goBinaries)) {
-                if (-not [IO.File]::Exists($file)) { throw "Go toggle removed '$file'." }
-            }
-            Assert-FixturePathUnchanged
-            & (Join-Path $helpers 'check.ps1') @checkOptions
-            if ($LASTEXITCODE -ne 0) { throw "Direct check failed with Go set to $enabled." }
-            if ($enabled) {
-                $orphanedGoBytes = @($goCompletions | ForEach-Object { ,([IO.File]::ReadAllBytes($_)) })
-            }
-        }
-        $uvBinaries = @($allUvTools |
-            Where-Object { -not $_.Stack -or $_.Stack -cin $enabledStacks -or $_.Stack -ceq 'python-tools' } |
-            ForEach-Object { Join-Path $env:UV_TOOL_BIN_DIR "$($_.Name).exe" })
-        foreach ($step in @(
-            @{ Enabled = $true; Rebuild = $false }
-            @{ Enabled = $false; Rebuild = $false }
-            @{ Enabled = $false; Rebuild = $false }
-            @{ Enabled = $true; Rebuild = $true }
-        )) {
-            $enabled = $step.Enabled
-            $previous = $fixtureConfig.data.stacks['python-tools']
-            if ($previous -and -not $enabled) {
-                # An erroneous selection must now try to rebuild optional tools.
-                foreach ($tool in $pythonTools) {
-                    $pyvenv = Join-Path $env:UV_TOOL_DIR "$($tool.Name)/pyvenv.cfg"
-                    Set-FixtureText -Path $pyvenv -Content 'version_info = 0.0.0'
-                }
-            }
-            $fixtureConfig.data.stacks['python-tools'] = $enabled
-            Set-FixtureText -Path $config -Content ($fixtureConfig | ConvertTo-Json -Depth 4)
-            $callCount = @(Get-Content -LiteralPath $phase4Log).Count
-            $logLength = $fixtureInstallLog.Length
-            Invoke-FixtureApply -Reapply:($previous -eq $enabled)
-            $applyLog = $fixtureInstallLog.Substring($logLength)
-            if ($applyLog -match 'Syncing mise-managed' -or
-                ($applyLog -match 'Syncing ecosystem tools') -ne ($previous -ne $enabled)) {
-                throw 'The wrong install hooks ran after a Python tools choice.'
-            }
-            $calls = @(Get-Content -LiteralPath $phase4Log | Select-Object -Skip $callCount)
-            $expected = @(if ($previous -ne $enabled) {
-                foreach ($tool in $allUvTools) {
-                    if ($tool.Stack -and -not $fixtureConfig.data.stacks[$tool.Stack]) { continue }
-                    if ($tool.Stack -ceq 'python-tools') {
-                        if ($step.Rebuild) { "uv uninstall $($tool.Name)" }
-                        "uv install $($tool.Spec)"
-                    } elseif (-not $tool.Version) {
-                        "uv install $($tool.Spec)"
-                    }
-                }
-            })
-            if (($calls -join "`n") -cne ($expected -join "`n")) {
-                throw "Unexpected stub install calls with Python tools set to ${enabled}: $calls"
-            }
-            foreach ($entry in $pythonCompletionEntries) {
-                $file = Join-Path $completionDirectory "$($entry.Name).ps1"
-                $expectedCompletion = $enabled -and ($entry.Name -ceq $pythonCompletionName -or
-                    (Get-PathApplication -Name $entry.Name -Optional))
-                if ([IO.File]::Exists($file) -ne $expectedCompletion) {
-                    throw "Unexpected completion state for '$file' with Python tools set to $enabled."
-                }
-            }
-            foreach ($file in $uvBinaries) {
-                if (-not [IO.File]::Exists($file)) { throw "Python tools toggle removed '$file'." }
-            }
-            if (-not [Linq.Enumerable]::SequenceEqual[byte]([IO.File]::ReadAllBytes($unownedCompletion), $unownedCompletionBytes)) {
-                throw 'Python tools toggle changed the unowned completion.'
-            }
-            & (Join-Path $helpers 'check.ps1') @checkOptions
-            if ($LASTEXITCODE -ne 0) { throw "Direct check failed with Python tools set to $enabled." }
-        }
-        $effectiveStacks = @(Get-KnownStack | Where-Object { $fixtureConfig.data.stacks[$_] })
-        Assert-FixtureAgentDesktopChoice
-        $savedDesktop = $fixtureConfig.data.desktopBaseline
-        try {
-            foreach ($invalid in @($null, 'false')) {
-                if ($null -eq $invalid) { $fixtureConfig.data.Remove('desktopBaseline') } else { $fixtureConfig.data.desktopBaseline = $invalid }
-                Set-FixtureText -Path $config -Content ($fixtureConfig | ConvertTo-Json -Depth 4)
-                Assert-FixtureCheckFailure -ReadSavedDesktop -Pattern '(?s)Desktop configuration.*boolean desktopBaseline.*chezmoi edit-config'
-            }
-        } finally {
-            $fixtureConfig.data.desktopBaseline = $savedDesktop
-            Set-FixtureText -Path $config -Content ($fixtureConfig | ConvertTo-Json -Depth 4)
-        }
-        foreach ($stack in Get-KnownStack) {
-            $saved = $fixtureConfig.data.stacks[$stack]
-            $fixtureConfig.data.stacks.Remove($stack)
-            Set-FixtureText -Path $config -Content ($fixtureConfig | ConvertTo-Json -Depth 4)
-            Assert-FixtureCheckFailure -Pattern "stacks\.$stack"
-            $guard = Invoke-FixtureChezmoi -Arguments @('apply', '--force') -AllowFailure
-            if ($guard.ExitCode -eq 0 -or $guard.Stderr -notmatch "stacks\.$stack") {
-                throw "Apply accepted a missing stack choice for '$stack'."
-            }
-            $fixtureConfig.data.stacks[$stack] = $saved
-        }
-        & (Join-Path $helpers 'check.ps1') @checkOptions -EnabledStacks $effectiveStacks -DesktopBaseline:$false
-        if ($LASTEXITCODE -ne 0) { throw 'Direct check did not honor the explicit stack selection.' }
-        Set-FixtureText -Path $config -Content ($fixtureConfig | ConvertTo-Json -Depth 4)
-        for ($i = 0; $i -lt $goCompletions.Count; $i++) {
-            [IO.File]::WriteAllBytes($goCompletions[$i], $orphanedGoBytes[$i])
-        }
-        Assert-FixturePathUninstall -Options $uninstallOptions
-        Assert-FixtureCompletionUninstall -Owned ($ownedCompletions + $pythonCompletions) -UserFile $unownedCompletion -UserBytes $unownedCompletionBytes
-        return
-    }
+    Assert-FixtureGitDefault -Fixture $fixture -GitExecutable $git.Source -GitConfig $gitConfig -GitOverlay $gitOverlay
 
     Set-FixtureText -Path $completionProbe -Content @'
 # oh-my-devenv: generated by install-shell-completions.ps1
@@ -2085,7 +1220,7 @@ if ($env:OH_MY_DEVENV_PROFILE_LOADED -cne '1' -or $env:OH_MY_DEVENV_POSH_CONFIG 
     }
     $managedFiles = @(Get-ManagedFile -Executable $chezmoi.Source -Config $config -Source $source -Destination $destination)
     if (-not $managedFiles.Count) { throw 'Expected managed files before uninstall.' }
-    Assert-FixturePathUninstall -Options @{ Apply = $true; Config = $config; BackupRoot = $uninstallBackupRoot } -Omd
+    Assert-FixturePathUninstall -Options @{ Apply = $true; Config = $config; BackupRoot = $uninstallBackupRoot }
     Assert-FixtureCompletionUninstall -Owned $ownedCompletions -UserFile $unownedCompletion -UserBytes $unownedCompletionBytes
     foreach ($target in $managedFiles) {
         if ($null -ne (Get-FileAttribute -Path $target)) {
@@ -2210,15 +1345,13 @@ if ($env:OH_MY_DEVENV_PROFILE_LOADED -cne '1' -or $env:OH_MY_DEVENV_POSH_CONFIG 
     try {
         try {
             # Retain WinGet's executable directory in this process for diagnostics.
-            if ($Mode -eq 'apply') { Update-HookPath -Managed }
+            Update-HookPath -Managed
         } finally {
             if ($null -ne $pathSnapshot) {
                 Restore-FixturePathSnapshot -RegistryPath $pathTarget.RegistryPath -Snapshot $pathSnapshot
                 Assert-FixturePathSnapshot -RegistryPath $pathTarget.RegistryPath -Expected $pathSnapshot
                 if ([IO.File]::Exists($pathTarget.StatePath)) { [IO.File]::Delete($pathTarget.StatePath) }
                 Send-UserPathChange
-            } elseif ($pathTarget -and $Mode -ne 'apply') {
-                [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree($pathTarget.RegistryPath, $false)
             }
         }
     } finally {
@@ -2228,10 +1361,10 @@ if ($env:OH_MY_DEVENV_PROFILE_LOADED -cne '1' -or $env:OH_MY_DEVENV_POSH_CONFIG 
                 if ([IO.File]::Exists($fontTarget.StatePath)) { [IO.File]::Delete($fontTarget.StatePath) }
                 Assert-FixtureFontState -State $fontState -Target $fontTarget
             }
-            if ($Mode -eq 'apply') { Write-FixturePhase4Diagnostic }
+            Write-FixtureEcosystemDiagnostic
         } finally {
             try {
-                if ($Mode -eq 'apply' -and $completionFilesTouched) {
+                if ($completionFilesTouched) {
                     foreach ($file in Get-OwnedPowerShellCompletion -Directory $completionDirectory) {
                         [IO.File]::Delete($file.FullName)
                     }

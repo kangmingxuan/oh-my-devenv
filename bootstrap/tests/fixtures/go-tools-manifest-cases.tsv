@@ -1,0 +1,23 @@
+# Case, escaped manifest text, expected binary names or reject.
+# The parser validates exact pins. Distinct specs that derive the same binary name are accepted.
+# Escapes: \n = LF, \t = TAB.
+command-path	example.com/tool/cmd/tool@v1.2.3	tool
+prerelease	example.com/tool@v1.2.3-rc.1	tool
+pseudo-version	example.com/tool@v0.0.0-20240101000000-abcdef123456	tool
+v2-suffix	example.com/foo/v2@v2.1.0	foo
+v12-suffix	example.com/foo/v12@v12.1.0	foo
+nested-command	example.com/foo/cmd/tool@v1.2.3	tool
+v1-name	example.com/foo/v1@v1.2.3	v1
+v2-prefix-in-name	example.com/foo/v2tool@v1.2.3	v2tool
+commented-pin	example.com/first@v1.2.3  # pinned for the fixture	first
+duplicate-names	example.com/one/tool@v1.2.3\nexample.com/two/tool@v1.2.3	tool,tool
+latest	example.com/tool@latest	reject
+later-latest	example.com/second@latest	reject
+no-pin	example.com/tool	reject
+short-version	example.com/tool@v1.2	reject
+no-v-prefix	example.com/tool@1.2.3	reject
+empty-module	@v1.2.3	reject
+multiple-at	a@b@v1.2.3	reject
+extra-column	a/b@v1.2.3 garbage	reject
+tab-column	a/b@v1.2.3\textra	reject
+module-space	a/b c@v1.2.3	reject
