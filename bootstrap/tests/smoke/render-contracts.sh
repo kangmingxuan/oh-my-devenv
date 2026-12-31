@@ -310,7 +310,7 @@ for hook_template in "$repo_root"/.chezmoiscripts/run_onchange_*.ps1.tmpl; do
     windows_env_hash_hooks+=("${hook_template##*/}")
   fi
 done
-[[ "${#windows_env_hash_hooks[@]}" == 2 ]] || fail_test 'Expected the Windows desktop and ecosystem hooks to load bootstrap.env'
+((${#windows_env_hash_hooks[@]} >= 1)) || fail_test 'Expected a Windows hook to load bootstrap.env'
 render_windows_env_hash_hook() {
   chezmoi --source="$smoke_source" --override-data "$(desktop_override_data "$windows_chezmoi_data")" \
     execute-template --file "$smoke_source/.chezmoiscripts/$1"

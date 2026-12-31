@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# Initial configuration and upgrades from partial saved stack selections.
+# Initial configuration and completion of partial saved stack selections.
 
 assert_toml_section_contains() {
   local file_path="$1"
@@ -21,8 +21,7 @@ assert_toml_section_contains() {
 }
 
 smoke_phase "Verifying the chezmoi init template..."
-# Values stored by an earlier init are reused; the prompt answers below would
-# only appear if the template asked again.
+# Saved identity values take precedence over the supplied prompt answers.
 tmp_chezmoi_toml="$tmp_dir/saved-init.toml"
 chezmoi execute-template --init \
   --source="$repo_root" \
@@ -233,8 +232,16 @@ for invalid_kind in cr nul blank duplicate boolean; do
     # shellcheck source=presets.sh
     source "$preset_fixture/bootstrap/scripts/presets.sh"
     preset_answers invalid-preset
-  ) >/dev/null 2>&1 || preset_status=$?
-  [[ "$preset_status" -eq 1 ]] || fail_test "Preset reader accepted $invalid_kind data"
+  ) >/dev/null 2>"$tmp_dir/preset-$invalid_kind.err" || preset_status=$?
+  [[ "$preset_status" -eq 1 ]] || fail_test "Expected preset reader to reject $invalid_kind data with exit 1, got $preset_status"
+  case "$invalid_kind" in
+    cr) preset_diagnostic='unexpected CR byte' ;;
+    nul) preset_diagnostic='unexpected NUL byte' ;;
+    blank) preset_diagnostic='invalid or duplicate preset ID' ;;
+    duplicate) preset_diagnostic='invalid or duplicate preset ID' ;;
+    boolean) preset_diagnostic='invalid boolean in fixture' ;;
+  esac
+  assert_file_contains "$tmp_dir/preset-$invalid_kind.err" "$preset_diagnostic"
 done
 
 # Omit one choice and save both boolean values for the others.
@@ -344,24 +351,41 @@ done
 
 fixture_inventory="$partial_source/bootstrap/manifests/stacks.txt"
 fixture_default_config="$tmp_dir/fixture-defaults.toml"
+fixture_default_expected="$tmp_dir/fixture-defaults-expected.toml"
 printf 'go\tInstall fixture Go\nnode\tInstall fixture Node\npython-tools\tInstall fixture Python tools\nagents\tInstall fixture agents\nordinary\tInstall ordinary stack\n' >"$fixture_inventory"
+partial_chezmoi "$fixture_default_config" execute-template --init --file "$partial_source/.chezmoi.toml.tmpl" \
+  --promptString "$default_init_identity" >"$fixture_default_expected"
 partial_chezmoi "$fixture_default_config" --no-tty init --promptDefaults \
   --promptString "$default_init_identity" </dev/null
-assert_toml_section_contains "$fixture_default_config" data.stacks 'go = false'
-assert_toml_section_contains "$fixture_default_config" data.stacks 'node = true'
-assert_toml_section_contains "$fixture_default_config" data.stacks 'python-tools = true'
-assert_toml_section_contains "$fixture_default_config" data.stacks 'agents = false'
-assert_toml_section_contains "$fixture_default_config" data.stacks 'ordinary = true'
+diff -u "$fixture_default_expected" "$fixture_default_config" \
+  || fail_test 'Unattended fixture init did not save the defaults from the init template'
+
+fixture_default_answers=
+fixture_opposite_answers=
+fixture_opposite_choices=()
+while IFS=$'\t' read -r stack_name stack_prompt; do
+  stack_default="$(awk -v name="$stack_name" '$1 == name && $2 == "=" { print $3 }' "$fixture_default_expected")"
+  case "$stack_default" in
+    true) stack_opposite=false ;;
+    false) stack_opposite=true ;;
+    *) fail_test "Missing boolean fixture default for $stack_name" ;;
+  esac
+  fixture_default_answers+="${fixture_default_answers:+,}$stack_prompt=$stack_default"
+  fixture_opposite_answers+="${fixture_opposite_answers:+,}$stack_prompt=$stack_opposite"
+  fixture_opposite_choices+=("$stack_name = $stack_opposite")
+done <"$fixture_inventory"
 
 rm "$fixture_default_config"
 partial_chezmoi "$fixture_default_config" --no-tty init --promptDefaults \
-  --promptString "$default_init_identity" --promptBool 'Install fixture Go=true,Install fixture agents=true' </dev/null
-assert_toml_section_contains "$fixture_default_config" data.stacks 'go = true'
-assert_toml_section_contains "$fixture_default_config" data.stacks 'agents = true'
+  --promptString "$default_init_identity" --promptBool "$fixture_opposite_answers" </dev/null
+for fixture_choice in "${fixture_opposite_choices[@]}"; do
+  assert_toml_section_contains "$fixture_default_config" data.stacks "$fixture_choice"
+done
 partial_chezmoi "$fixture_default_config" --no-tty init --promptDefaults \
-  --promptBool 'Install fixture Go=false,Install fixture agents=false' </dev/null
-assert_toml_section_contains "$fixture_default_config" data.stacks 'go = true'
-assert_toml_section_contains "$fixture_default_config" data.stacks 'agents = true'
+  --promptBool "$fixture_default_answers" </dev/null
+for fixture_choice in "${fixture_opposite_choices[@]}"; do
+  assert_toml_section_contains "$fixture_default_config" data.stacks "$fixture_choice"
+done
 
 printf 'ordinary\tInstall ordinary stack\ncollision\tInstall desktop baseline\n' >"$fixture_inventory"
 expect_failure "$tmp_dir/desktop-prompt-collision.err" partial_chezmoi "$tmp_dir/collision.toml" --no-tty init </dev/null

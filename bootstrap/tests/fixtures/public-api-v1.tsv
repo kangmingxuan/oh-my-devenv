@@ -1,0 +1,87 @@
+# Inventory-backed and structural subset of the frozen 1.x public API from v1.0.0.
+# See docs/design/01-release-and-versioning.en.md#1x-public-api for the full
+# contract, including behavior such as flags and exit codes.
+# This fixture protects the release promise. The manifests own mutable choices.
+# Maintainers can add manifest entries and commands during 1.x without changing
+# this file. Keep every frozen row and its fields throughout 1.x. A current
+# check_id or bootstrap_env platform of both satisfies a frozen unix or windows
+# platform. The overlay platform must match exactly.
+# Tests must never generate this file from manifests.
+# kind	key	details (one or more tab-separated fields where applicable)
+prompt	name	Git author name
+prompt	email	Git author email address
+prompt	desktopBaseline	Install desktop baseline
+prompt	stacks.go	Install Go toolchain stack
+prompt	stacks.node	Install Node.js toolchain stack
+prompt	stacks.python-tools	Install Python tools stack
+prompt	stacks.agents	Install AI agent CLI stack
+preset	workstation
+preset	server
+preset	minimal
+bootstrap_env	GOPROXY	both
+bootstrap_env	UV_INDEX_URL	both
+bootstrap_env	HOMEBREW_API_DOMAIN	unix
+bootstrap_env	HOMEBREW_BOTTLE_DOMAIN	unix
+bootstrap_env	DOTFILES_MISE_INSTALL_URL	unix
+bootstrap_env	DOTFILES_OH_MY_ZSH_GIT_URL	unix
+bootstrap_env	DOTFILES_MAPLE_MONO_URL	both
+bootstrap_env	DOTFILES_FORCE_REINSTALL	both
+bootstrap_env	DOTFILES_GITHUB_BASE_URL	both
+overlay	env	$XDG_CONFIG_HOME/oh-my-devenv/env.sh	exact	unix	standard
+overlay	bootstrap_env	$XDG_CONFIG_HOME/oh-my-devenv/bootstrap.env	exact	both	standard
+overlay	secrets	$XDG_CONFIG_HOME/oh-my-devenv/secrets.sh	exact	unix	secret
+overlay	zshrc	$XDG_CONFIG_HOME/oh-my-devenv/zshrc.zsh	exact	unix	standard
+overlay	bashrc	$XDG_CONFIG_HOME/oh-my-devenv/bashrc.bash	exact	unix	standard
+overlay	powershell_profile	$HOME/.config/oh-my-devenv/powershell/profile.local.ps1	exact	windows	standard
+overlay	powershell_secrets	$HOME/.config/oh-my-devenv/powershell/secrets.local.ps1	exact	windows	secret
+overlay	gitconfig	$XDG_CONFIG_HOME/oh-my-devenv/git/config	exact	both	standard
+overlay	git_hooks	$XDG_CONFIG_HOME/oh-my-devenv/git/hooks/*	glob	both	standard
+overlay	ssh_config	$HOME/.ssh/config.d/*.conf	glob	both	standard
+overlay	npmrc	$HOME/.npmrc	exact	both	standard
+overlay	mise	$XDG_CONFIG_HOME/mise/config.local.toml	exact	both	standard
+overlay	ghostty	$XDG_CONFIG_HOME/ghostty/config.local.ghostty	exact	unix	standard
+check_status	ok
+check_status	warn
+check_status	error
+check_status	skip
+check_id	agents.cli	agents	user	both
+check_id	config.selection	config	user	both
+check_id	config.xdg	config	user	unix
+check_id	desktop.assets	desktop	baseline	both
+check_id	desktop.packages	desktop	baseline	both
+check_id	ecosystem.go	ecosystem	baseline	both
+check_id	ecosystem.uv	ecosystem	baseline	both
+check_id	managed.files	managed	baseline	both
+check_id	managed.omd	managed	baseline	unix
+check_id	overlay.audit	overlay	user	both
+check_id	runtime.mise	runtime	baseline	both
+check_id	shell.assets	shell	baseline	unix
+check_id	shell.completion-probe	shell	baseline	windows
+check_id	shell.completions	shell	baseline	both
+check_id	shell.path	shell	user	windows
+check_id	shell.profile	shell	baseline	windows
+check_id	system.git-config	system	user	windows
+check_id	system.packages	system	baseline	both
+check_id	system.ssh	system	user	windows
+check_id	system.version	system	baseline	both
+omd_subcommand	help
+omd_subcommand	where
+omd_subcommand	update
+omd_subcommand	check
+omd_subcommand	doctor
+omd_subcommand	overlay
+omd_subcommand	uninstall
+omd_subcommand	restore
+checkout_default	branch	stable
+entry_point	install.sh
+entry_point	install.ps1
+entry_point	scripts/check.sh
+entry_point	windows/check.ps1
+entry_point	scripts/uninstall.sh
+entry_point	windows/uninstall.ps1
+entry_point	scripts/omd.sh
+entry_point	windows/omd.ps1
+entry_point	scripts/install-agent-clis.sh
+entry_point	windows/install-agent-clis.ps1
+entry_point	scripts/install-uv-tools.sh
+entry_point	scripts/install-oh-my-zsh-assets.sh

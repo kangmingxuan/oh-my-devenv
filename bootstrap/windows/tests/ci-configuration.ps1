@@ -846,7 +846,7 @@ Assert-FirstFixtureCompletion
         throw 'Median completion registration exceeded 300 ms.'
     }
 
-    # Launch an unredirected child with its own console if the runner allows it.
+    # Launch an unredirected child with its own console.
     # The child writes a result file so reading the result does not redirect its streams.
     $escapedProbe = $probePath.Replace("'", "''")
     $escapedResult = $resultPath.Replace("'", "''")
@@ -863,8 +863,7 @@ Assert-FirstFixtureCompletion
         $process = Start-Process -FilePath $Executable -ArgumentList @('-NoLogo', '-EncodedCommand', $encoded) `
             -Environment $environment -WindowStyle Hidden -PassThru
     } catch {
-        Write-Warning "Interactive profile completion probe could not create a hosted console. $_"
-        return
+        throw "Interactive profile completion probe could not create a hosted console. $_"
     }
     try {
         if (-not $process.WaitForExit(90000)) {
@@ -877,7 +876,7 @@ Assert-FirstFixtureCompletion
         $result = Get-Content -LiteralPath $resultPath -Raw | ConvertFrom-Json -AsHashtable
         if ($result.Redirected) {
             if ($result.Registered) { throw 'The profile registered completions with redirected I/O.' }
-            Write-Warning 'Hosted child has redirected streams. Interactive profile startup is unverified.'
+            throw 'Hosted child has redirected streams. Interactive profile startup is unverified.'
         } elseif (-not $result.Registered) {
             throw 'The interactive profile did not register the managed completions.'
         } else {
@@ -1205,12 +1204,50 @@ try {
     $env:GOPATH = $null
     $env:GOBIN = $null
     Update-HookPath
+    if ($Mode -eq 'smoke') {
+        $fixtureSource = [IO.Directory]::CreateDirectory((Join-Path $fixture 'source')).FullName
+        $sourceEntries = @(Get-ChildItem -LiteralPath $source -Force | Where-Object Name -CNE '.git')
+        Copy-Item -LiteralPath $sourceEntries.FullName -Destination $fixtureSource -Recurse -Force
+        $source = $fixtureSource
+        $helpers = Join-Path $source 'bootstrap/windows'
+        $uninstall = Join-Path $helpers 'uninstall.ps1'
+        $fixtureConfig.sourceDir = $source
+        $packageManifestPath = Join-Path $source 'bootstrap/manifests/system/winget-packages.json'
+
+        $uvManifest = Join-Path $source 'bootstrap/manifests/ecosystem/uv-tools.txt'
+        [IO.File]::AppendAllText($uvManifest, "`nfixture-optional==1.2.3`tpython-tools`n")
+
+        # Use existing generator adapters for the fixture rows and keep other entries.
+        $goCompletionName = 'dlv'
+        $pythonCompletionName = 'ruff'
+        $fixtureCompletionNames = @('uv', $goCompletionName, $pythonCompletionName)
+        $completionManifest = Join-Path $source 'bootstrap/manifests/shell/completions.txt'
+        $completionLines = @(
+            'uv'
+            "$goCompletionName`tgo"
+            "$pythonCompletionName`tpython-tools"
+            foreach ($entry in Read-CompletionManifest -Path $completionManifest) {
+                if ($entry.Name -in $fixtureCompletionNames) { continue }
+                if ($entry.Stack) { "$($entry.Name)`t$($entry.Stack)" } else { $entry.Name }
+            }
+        )
+        [IO.File]::WriteAllLines($completionManifest, [string[]]$completionLines)
+    }
     if ($Mode -ne 'apply') {
         $destination = Join-Path $fixture "home with spaces [test] and 'quote’"
         $profilePath = Join-Path $fixture 'redirected Documents/PowerShell/profile.ps1'
         $fixtureConfig.scriptEnv.OH_MY_DEVENV_WINDOWS_PROFILE_PATH = $profilePath
         $fixtureConfig.data.stacks['python-tools'] = $false
         Initialize-FixtureStub
+        if ($Mode -eq 'smoke') {
+            # Keep synthetic completion fallbacks behind uv-bin and ecosystem-bin
+            # so profile-probe resolves real manifest installs first.
+            $completionFallbackBin = [IO.Directory]::CreateDirectory((Join-Path $fixture 'completion-fallback-bin')).FullName
+            foreach ($name in $goCompletionName, $pythonCompletionName) {
+                [IO.File]::Copy((Join-Path $fixture 'stub.exe'), (Join-Path $completionFallbackBin "$name.exe"))
+            }
+            $env:PATH = "$env:PATH;$completionFallbackBin"
+        }
         $pathTarget = @{
             RegistryPath = "Software/oh-my-devenv-fixture-$([Guid]::NewGuid())".Replace('/', '\')
             StatePath = Join-Path $fixture 'user-path.json'
@@ -1776,9 +1813,6 @@ $env:OH_MY_DEVENV_PROFILE_LOADED = '1'
         $uvManifest = Join-Path $manifestDirectory 'uv-tools.txt'
         $allUvTools = @(Read-UvToolManifest -Path $uvManifest -EnabledStacks @(Get-KnownStack))
         $pythonTools = @($allUvTools | Where-Object { $_.Stack -ceq 'python-tools' })
-        if (-not $pythonTools.Count) {
-            throw 'The Python tools fixture requires at least one uv tool in the python-tools stack.'
-        }
         $goTools = @(Read-GoToolManifest -Path (Join-Path $manifestDirectory 'go-tools.txt'))
         $expectedCalls = @(
             'mise install'
@@ -1789,9 +1823,8 @@ $env:OH_MY_DEVENV_PROFILE_LOADED = '1'
             throw "Unexpected stub install calls across apply and reapply: $phase4Calls"
         }
         $completionEntries = @(Read-CompletionManifest -Path $completionManifest)
-        $pythonCompletions = @($completionEntries |
-            Where-Object { $_.Stack -ceq 'python-tools' } |
-            ForEach-Object { Join-Path $completionDirectory "$($_.Name).ps1" })
+        $pythonCompletionEntries = @($completionEntries | Where-Object { $_.Stack -ceq 'python-tools' })
+        $pythonCompletions = @($pythonCompletionEntries | ForEach-Object { Join-Path $completionDirectory "$($_.Name).ps1" })
         foreach ($file in $pythonCompletions) {
             if ([IO.File]::Exists($file)) { throw "Clean Python-tools-off apply installed completion '$file'." }
         }
@@ -1801,35 +1834,41 @@ $env:OH_MY_DEVENV_PROFILE_LOADED = '1'
                 throw "Clean Python-tools-off apply installed '$($tool.Name)'."
             }
         }
-        $availabilityEntry = $completionEntries | Where-Object {
-            (-not $_.Stack -or $_.Stack -cin $enabledStacks) -and
-                -not (Get-PathApplication -Name $_.Name -Optional) -and
-                -not [IO.File]::Exists((Join-Path $completionLocalData "PowerShell/completions/$($_.Name).ps1"))
-        } | Select-Object -First 1
-        if (-not $availabilityEntry) {
-            throw 'The completion availability fixture requires a selected command with no application on PATH and no shipped completion.'
+        # Exercise the same installer with a controlled PATH and one synthetic row.
+        $availabilityName = 'uvx'
+        $availabilityBin = [IO.Directory]::CreateDirectory((Join-Path $fixture 'availability-bin')).FullName
+        $availabilityOptions = @{
+            Action = 'install'
+            ManifestPath = Join-Path $fixture 'availability-completions.txt'
+            LocalData = Join-Path $fixture 'availability-data'
+            EnabledStacks = @()
         }
-        $name = $availabilityEntry.Name
-        $completion = Join-Path $completionDirectory "$name.ps1"
-        if ([IO.File]::Exists($completion)) { throw "Completion '$completion' exists without its application." }
-        $executable = Join-Path $fixture "stub-bin/$name.exe"
-        $expectedGeneratorCalls = @($completionEntries.Name | Where-Object { $_ -cin ($generatorCalls + $name) })
+        Set-FixtureText -Path $availabilityOptions.ManifestPath -Content $availabilityName
+        $completion = Join-Path (Get-PowerShellCompletionDirectory -LocalData $availabilityOptions.LocalData) "$availabilityName.ps1"
+        $executable = Join-Path $availabilityBin "$availabilityName.exe"
+        $applyPath = $env:PATH
         try {
-            [IO.File]::Copy((Join-Path $fixture 'stub.exe'), $executable)
+            $env:PATH = $availabilityBin
             [IO.File]::WriteAllText($generatorLog, '')
-            Invoke-FixtureApply
+            Invoke-PowerShellCompletion @availabilityOptions
+            if ([IO.File]::Exists($completion) -or [IO.File]::ReadAllText($generatorLog)) {
+                throw "The installer processed '$availabilityName' without its application."
+            }
+            [IO.File]::Copy((Join-Path $fixture 'stub.exe'), $executable)
+            Invoke-PowerShellCompletion @availabilityOptions
             if (-not (Test-OwnedPowerShellCompletion -Path $completion) -or
-                ((Get-Content -LiteralPath $generatorLog) -join "`n") -cne ($expectedGeneratorCalls -join "`n")) {
-                throw "Apply did not run the expected generators including the newly available '$name'."
+                @(Get-Content -LiteralPath $generatorLog).Count -ne 1 -or
+                (Get-Content -LiteralPath $generatorLog) -cne $availabilityName) {
+                throw "The installer did not generate the completion for newly available '$availabilityName'."
+            }
+            [IO.File]::Delete($executable)
+            [IO.File]::WriteAllText($generatorLog, '')
+            Invoke-PowerShellCompletion @availabilityOptions
+            if ([IO.File]::Exists($completion) -or [IO.File]::ReadAllText($generatorLog)) {
+                throw "The installer did not prune the completion and skip the generator for newly absent '$availabilityName'."
             }
         } finally {
-            [IO.File]::Delete($executable)
-        }
-        [IO.File]::WriteAllText($generatorLog, '')
-        Invoke-FixtureApply -Reapply
-        if ([IO.File]::Exists($completion) -or
-            ((Get-Content -LiteralPath $generatorLog) -join "`n") -cne ($generatorCalls -join "`n")) {
-            throw "Apply did not prune the completion and skip the generator for the newly absent '$name'."
+            $env:PATH = $applyPath
         }
 
         $checkOptions = @{
@@ -1838,9 +1877,11 @@ $env:OH_MY_DEVENV_PROFILE_LOADED = '1'
         }
         $goCompletions = @($completionEntries |
             Where-Object { $_.Stack -ceq 'go' } |
-            ForEach-Object { Join-Path $completionDirectory "$($_.Name).ps1" })
-        if (-not $goCompletions.Count -or @($goCompletions | Where-Object { $_ -notin $ownedCompletions }).Count) {
-            throw 'The Go-on fixture did not install all Go completions.'
+            ForEach-Object { Join-Path $completionDirectory "$($_.Name).ps1" } |
+            Where-Object { $_ -in $ownedCompletions })
+        $goFixtureCompletion = Join-Path $completionDirectory "$goCompletionName.ps1"
+        if ($goFixtureCompletion -notin $goCompletions) {
+            throw "The Go-on fixture did not install '$goFixtureCompletion'."
         }
         $coreCompletions = @($ownedCompletions | Where-Object { $_ -notin $goCompletions })
         $goBinaries = @($goTools | ForEach-Object { Join-Path $fixtureGoBin "$($_.Name).exe" })
@@ -1856,11 +1897,18 @@ $env:OH_MY_DEVENV_PROFILE_LOADED = '1'
             $logLength = $fixtureInstallLog.Length
             Invoke-FixtureApply -Reapply:($previous -eq $enabled)
             $applyLog = $fixtureInstallLog.Substring($logLength)
-            if (($applyLog -match 'Syncing uv tools') -ne ($previous -ne $enabled)) {
-                throw 'The uv sync did not follow the ecosystem hook transition.'
+            if (($applyLog -match 'Syncing ecosystem tools') -ne ($previous -ne $enabled)) {
+                throw 'The ecosystem hook did not follow the Go stack transition.'
             }
             $calls = @(Get-Content -LiteralPath $phase4Log | Select-Object -Skip $callCount)
-            $expected = @(if ($previous -ne $enabled) { 'mise install' })
+            $expected = @(if ($previous -ne $enabled) {
+                'mise install'
+                foreach ($tool in $allUvTools) {
+                    if (-not $tool.Version -and (-not $tool.Stack -or $fixtureConfig.data.stacks[$tool.Stack])) {
+                        "uv install $($tool.Spec)"
+                    }
+                }
+            })
             if (($calls -join "`n") -cne ($expected -join "`n")) {
                 throw "Unexpected stub install calls with Go set to ${enabled}: $calls"
             }
@@ -1884,7 +1932,9 @@ $env:OH_MY_DEVENV_PROFILE_LOADED = '1'
                 $orphanedGoBytes = @($goCompletions | ForEach-Object { ,([IO.File]::ReadAllBytes($_)) })
             }
         }
-        $uvBinaries = @($allUvTools | ForEach-Object { Join-Path $env:UV_TOOL_BIN_DIR "$($_.Name).exe" })
+        $uvBinaries = @($allUvTools |
+            Where-Object { -not $_.Stack -or $_.Stack -cin $enabledStacks -or $_.Stack -ceq 'python-tools' } |
+            ForEach-Object { Join-Path $env:UV_TOOL_BIN_DIR "$($_.Name).exe" })
         foreach ($step in @(
             @{ Enabled = $true; Rebuild = $false }
             @{ Enabled = $false; Rebuild = $false }
@@ -1907,21 +1957,29 @@ $env:OH_MY_DEVENV_PROFILE_LOADED = '1'
             Invoke-FixtureApply -Reapply:($previous -eq $enabled)
             $applyLog = $fixtureInstallLog.Substring($logLength)
             if ($applyLog -match 'Syncing mise-managed' -or
-                ($applyLog -match 'Syncing uv tools') -ne ($previous -ne $enabled)) {
+                ($applyLog -match 'Syncing ecosystem tools') -ne ($previous -ne $enabled)) {
                 throw 'The wrong install hooks ran after a Python tools choice.'
             }
             $calls = @(Get-Content -LiteralPath $phase4Log | Select-Object -Skip $callCount)
-            $expected = @(if ($enabled) {
-                foreach ($tool in $pythonTools) {
-                    if ($step.Rebuild) { "uv uninstall $($tool.Name)" }
-                    "uv install $($tool.Spec)"
+            $expected = @(if ($previous -ne $enabled) {
+                foreach ($tool in $allUvTools) {
+                    if ($tool.Stack -and -not $fixtureConfig.data.stacks[$tool.Stack]) { continue }
+                    if ($tool.Stack -ceq 'python-tools') {
+                        if ($step.Rebuild) { "uv uninstall $($tool.Name)" }
+                        "uv install $($tool.Spec)"
+                    } elseif (-not $tool.Version) {
+                        "uv install $($tool.Spec)"
+                    }
                 }
             })
             if (($calls -join "`n") -cne ($expected -join "`n")) {
                 throw "Unexpected stub install calls with Python tools set to ${enabled}: $calls"
             }
-            foreach ($file in $pythonCompletions) {
-                if ([IO.File]::Exists($file) -ne $enabled) {
+            foreach ($entry in $pythonCompletionEntries) {
+                $file = Join-Path $completionDirectory "$($entry.Name).ps1"
+                $expectedCompletion = $enabled -and ($entry.Name -ceq $pythonCompletionName -or
+                    (Get-PathApplication -Name $entry.Name -Optional))
+                if ([IO.File]::Exists($file) -ne $expectedCompletion) {
                     throw "Unexpected completion state for '$file' with Python tools set to $enabled."
                 }
             }

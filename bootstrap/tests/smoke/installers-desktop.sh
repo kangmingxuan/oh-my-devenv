@@ -17,7 +17,10 @@ case "$1" in
   shellenv) printf 'export BREW_FIXTURE_ENV=loaded\n' ;;
   bundle)
     [[ "$BREW_FIXTURE_ENV" == loaded && "$2" == install && -f "${3#--file=}" ]] || exit 1
-    [[ "${FAIL_BREW:-0}" != 1 ]]
+    if [[ "${FAIL_BREW:-0}" == 1 ]]; then
+      printf '%s\n' 'Fixture brew bundle install failed.' >&2
+      exit 1
+    fi
     ;;
   *) exit 1 ;;
 esac
@@ -33,6 +36,7 @@ expect_failure "$brew_fixture/failure.err" env -i \
   PATH="$brew_fixture/bin:/usr/bin:/bin" HOME="$brew_fixture" XDG_CONFIG_HOME="$brew_fixture/.config" \
   BREW_CALLS="$brew_fixture/calls" FAIL_BREW=1 \
   bash "$brew_fixture_scripts/install-brew-packages.sh" "$repo_root/bootstrap/manifests/system/Brewfile"
+assert_file_contains "$brew_fixture/failure.err" 'Fixture brew bundle install failed.'
 
 smoke_phase "Testing GitHub mirror selection for Oh My Zsh assets..."
 omz_mirror_fixture="$tmp_dir/omz-mirror"

@@ -1,6 +1,93 @@
 # shellcheck shell=bash
 # Bash compatibility, CI path classification and final lint checks.
 
+smoke_phase "Checking the frozen 1.x public API..."
+check_public_api_v1() {
+  local api_fixture="$bootstrap_dir/tests/fixtures/public-api-v1.tsv"
+  local api_manifests="$bootstrap_dir/manifests"
+  local init_template="$repo_root/.chezmoi.toml.tmpl"
+  local current_rows="$tmp_dir/public-api-v1-current.tsv"
+  local unix_commands="$tmp_dir/public-api-v1-unix"
+  local windows_commands="$tmp_dir/public-api-v1-windows"
+  local windows_report="$bootstrap_dir/windows/check-report.ps1"
+  local desktop_key desktop_prompt stack_key_prefix
+  local unix_statuses windows_write_statuses windows_read_statuses
+  local row kind key detail widened_row
+
+  desktop_key="$(sed -n 's/.*promptBoolOnce \. "\([^"]*\)" [$]desktopPrompt .*/\1/p' "$init_template")"
+  desktop_prompt="$(sed -n 's/.*[$]desktopPrompt := "\([^"]*\)".*/\1/p' "$init_template")"
+  stack_key_prefix="$(sed -n 's/.*promptBoolOnce [$] (printf "\([^"]*\)\.%s" [$]name).*/\1/p' "$init_template")"
+
+  {
+    sed -n $'s/.*promptStringOnce \\. "\\([^"]*\\)" "\\([^"]*\\)".*/prompt\t\\1\t\\2/p' "$init_template"
+    printf 'prompt\t%s\t%s\n' "$desktop_key" "$desktop_prompt"
+    awk -F '\t' -v prefix="$stack_key_prefix" 'BEGIN { OFS = FS } !/^[[:space:]]*(#|$)/ { print "prompt", prefix "." $1, $2 }' \
+      "$api_manifests/stacks.txt"
+    awk -F '\t' 'BEGIN { OFS = FS } !/^#/ && $1 != "preset" { print "preset", $1 }' "$api_manifests/presets.tsv"
+    awk -F '\t' 'BEGIN { OFS = FS } !/^#/ { print "bootstrap_env", $1, $3 }' "$api_manifests/bootstrap-env.tsv"
+    awk -F '\t' 'BEGIN { OFS = FS } !/^#/ { print "overlay", $1, $3, $4, $5, $6 }' "$api_manifests/local-overlays.tsv"
+    awk -F '\t' 'BEGIN { OFS = FS } $1 ~ /\./ { split($1, id, /\./); print "check_id", $1, id[1], $2, $3 }' "$api_manifests/checks.tsv"
+  } >"$current_rows"
+  # The main dispatcher is the last top-level case on the first argument.
+  awk '
+    /^case "[$][{]1:-[}]" in$/ { in_dispatch = 1; commands = ""; next }
+    /^esac$/ { in_dispatch = 0 }
+    in_dispatch && /^  [a-z][a-z-]*\)/ {
+      sub(/^  /, "")
+      sub(/\).*/, "")
+      commands = commands $0 "\n"
+    }
+    END { printf "%s", commands }
+  ' "$bootstrap_dir/scripts/omd.sh" >"$unix_commands"
+  sed -n "/^    switch -CaseSensitive (\\\$command) {$/,/^    }$/s/^        '\\([a-z][a-z-]*\\)' {.*/\\1/p" \
+    "$bootstrap_dir/windows/omd.ps1" >"$windows_commands"
+  unix_statuses="$(sed -n '/^  case "[$]status" in$/,/^  esac$/s/^    \([a-z][a-z |]*\)).*/\1/p' \
+    "$bootstrap_dir/scripts/check-report.sh" | tr -s ' |' '\n')"
+  windows_write_statuses="$(sed -n "s/.*[$]Status -cnotin \([^)]*\)).*/\1/p" "$windows_report" | tr -s "', " '\n')"
+  windows_read_statuses="$(sed -n "s/.*[$]record\['status'\] -cnotin \(.*\) -or$/\1/p" "$windows_report" | tr -s "', " '\n')"
+
+  while IFS= read -r row || [[ -n "$row" ]]; do
+    [[ -n "$row" && "$row" != '#'* ]] || continue
+    IFS=$'\t' read -r kind key detail <<<"$row"
+    case "$kind" in
+      prompt | preset | overlay)
+        grep -Fxq -- "$row" "$current_rows" || fail_test "Missing or changed frozen 1.x public API row: $row"
+        ;;
+      bootstrap_env | check_id)
+        widened_row="$row"
+        case "$row" in
+          *$'\t'unix | *$'\t'windows) widened_row="${row%$'\t'*}"$'\t'both ;;
+        esac
+        grep -Fxq -e "$row" -e "$widened_row" -- "$current_rows" \
+          || fail_test "Missing or changed frozen 1.x public API row: $row"
+        ;;
+      check_status)
+        grep -Fxq -- "$key" <<<"$unix_statuses" \
+          || fail_test "bootstrap/scripts/check-report.sh lacks frozen 1.x JSON check status: $key"
+        grep -Fxq -- "$key" <<<"$windows_write_statuses" \
+          || fail_test "bootstrap/windows/check-report.ps1 cannot write frozen 1.x JSON check status: $key"
+        grep -Fxq -- "$key" <<<"$windows_read_statuses" \
+          || fail_test "bootstrap/windows/check-report.ps1 cannot read frozen 1.x JSON check status: $key"
+        ;;
+      omd_subcommand)
+        grep -Fxq -- "$key" "$unix_commands" || fail_test "bootstrap/scripts/omd.sh lacks frozen 1.x subcommand: $key"
+        grep -Fxq -- "$key" "$windows_commands" || fail_test "bootstrap/windows/omd.ps1 lacks frozen 1.x subcommand: $key"
+        ;;
+      checkout_default)
+        grep -Fxq -- "$key=$detail" "$bootstrap_dir/install.sh" \
+          || fail_test "bootstrap/install.sh lacks frozen 1.x checkout default: $key=$detail"
+        grep -Fxq -- "\$$key = '$detail'" "$bootstrap_dir/install.ps1" \
+          || fail_test "bootstrap/install.ps1 lacks frozen 1.x checkout default: $key=$detail"
+        ;;
+      entry_point)
+        [[ -f "$bootstrap_dir/$key" ]] || fail_test "Missing frozen 1.x entry point: bootstrap/$key"
+        ;;
+      *) fail_test "Invalid frozen 1.x public API row: $row" ;;
+    esac
+  done <"$api_fixture"
+}
+check_public_api_v1
+
 smoke_phase "Checking Unix overlay slot references..."
 hook_slot="$(sed -n 's/.*"[$]1" == \([a-z0-9_]*\) && "[$]2" == standard.*/\1/p' "$bootstrap_dir/scripts/omd.sh")"
 env_slot="$(sed -n 's/.*"[$]1" != \([a-z0-9_]*\) \]\]$/\1/p' "$bootstrap_dir/scripts/local-overlays.sh")"
@@ -67,7 +154,8 @@ assert_ci_needs_checks full $'.agents/skills/refresh-devenv-baseline/SKILL.md\n'
 assert_ci_needs_checks full $'.agents/skills/refresh-devenv-baseline/agents/openai.yaml\n'
 assert_ci_needs_checks full $'docs/hook.sh\n'
 assert_ci_needs_checks full $'docs/design/dot_bashrc.md\n'
-for bootstrap_path in bootstrap/install.sh bootstrap/install.ps1 bootstrap/manifests/presets.tsv bootstrap/scripts/presets.sh bootstrap/windows/presets.ps1; do
+for bootstrap_path in bootstrap/install.sh bootstrap/install.ps1 bootstrap/manifests/presets.tsv bootstrap/scripts/presets.sh \
+  bootstrap/windows/presets.ps1 bootstrap/tests/fixtures/public-api-v1.tsv; do
   assert_ci_needs_checks full "$bootstrap_path"$'\n'
 done
 assert_ci_needs_checks full $'LICENSE\n'
