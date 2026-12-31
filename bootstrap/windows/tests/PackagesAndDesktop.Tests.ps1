@@ -130,6 +130,23 @@ Describe 'The WinGet layer' {
 }
 
 Describe 'The shared desktop font manifest' {
+    BeforeDiscovery {
+        . (Join-Path $PSScriptRoot 'fixtures/parser-cases.ps1')
+        $cases = @(Read-ParserCase -FileName 'desktop-font-manifest-cases.tsv' -Columns @(
+            'CaseName', 'Operation', 'Assignment', 'UnixOutcome', 'WindowsOutcome'
+        ))
+        $baseline = ($cases | Where-Object { $_.Operation -ceq 'full' }).Assignment
+        foreach ($row in $cases) { $row.Baseline = $baseline }
+    }
+
+    BeforeAll {
+        . (Join-Path $PSScriptRoot 'fixtures/parser-cases.ps1')
+    }
+
+    BeforeEach {
+        $manifestFixture = Join-Path $TestDrive 'font.env'
+    }
+
     It 'parses the same manifest used by the Unix platforms' {
         $manifest = Read-DesktopFontManifest -Path $fontManifestPath
         $manifest.Family | Should -Not -BeNullOrEmpty
@@ -142,54 +159,51 @@ Describe 'The shared desktop font manifest' {
         { Read-DesktopFontManifest -Path (Join-Path $TestDrive 'missing.env') } | Should -Throw '*not found*'
     }
 
-    It 'derives the archive URL when only the version changes' {
-        $path = Join-Path $TestDrive 'version.env'
-        $fixture = @'
-MAPLE_MONO_FAMILY="Fixture Typeface"
-MAPLE_MONO_POSTSCRIPT_NAMES="Fixture-Regular Fixture-Bold"
-MAPLE_MONO_VERSION=12.3
-MAPLE_MONO_ARCHIVE=Fixture_Font-12.3.zip
-MAPLE_MONO_RELEASES_URL=https://example.com/releases
-MAPLE_MONO_SHA256=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
-'@
-        Set-Content -LiteralPath $path -Value $fixture
-        (Read-DesktopFontManifest -Path $path).Url.AbsoluteUri |
-            Should -BeExactly 'https://example.com/releases/v12.3/Fixture_Font-12.3.zip'
-        Set-Content -LiteralPath $path -Value ($fixture.Replace('VERSION=12.3', 'VERSION=12.4'))
-        (Read-DesktopFontManifest -Path $path).Url.AbsoluteUri |
-            Should -BeExactly 'https://example.com/releases/v12.4/Fixture_Font-12.3.zip'
+    It 'derives the archive URL for <CaseName>' -ForEach @($cases | Where-Object { $_.WindowsOutcome -ceq 'ok' }) {
+        $text = ConvertFrom-ParserFixtureText -Text $Assignment
+        $lines = (ConvertFrom-ParserFixtureText -Text $Baseline).Split("`n")
+        if ($Operation -ceq 'replace') {
+            $key = ($text -csplit '=', 2)[0]
+            $lines = @($lines | Where-Object { -not $_.StartsWith("$key=", [StringComparison]::Ordinal) }) + $text
+        }
+        [IO.File]::WriteAllLines($manifestFixture, [string[]]$lines)
+        $parsed = Read-DesktopFontManifest -Path $manifestFixture
+        $parsed.Family | Should -BeExactly 'Fixture Typeface'
+        ($parsed.Faces -join ',') | Should -BeExactly 'Fixture-Regular,Fixture-Bold'
+        $version = if ($Operation -ceq 'replace') { '12.4' } else { '12.3' }
+        $parsed.Url.AbsoluteUri | Should -BeExactly "https://example.com/releases/v$version/Fixture_Font-12.3.zip"
+        $parsed.Sha256 | Should -BeExactly '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
     }
 
-    # Keep these cases in sync with the font manifest cases in bootstrap/tests/smoke/render-contracts.sh.
-    It 'rejects <assignment>' -ForEach @(
-        @{ Assignment = 'MAPLE_MONO_FAMILY=""'; Pattern = '*does not define MAPLE_MONO_FAMILY*' }
-        @{ Assignment = 'MAPLE_MONO_FAMILY=Fixture'; Pattern = '*must be double-quoted*' }
-        @{ Assignment = 'MAPLE_MONO_POSTSCRIPT_NAMES="Fixture-Regular Fixture-Regular"'; Pattern = '*duplicate PostScript names*' }
-        @{ Assignment = 'MAPLE_MONO_FAMILY="Bad; Family"'; Pattern = '*must contain only letters, digits, spaces, and hyphens*' }
-        @{ Assignment = 'MAPLE_MONO_POSTSCRIPT_NAMES="Good-Face bad.face"'; Pattern = '*invalid PostScript name*' }
-        @{ Assignment = 'MAPLE_MONO_SHA256=ABC'; Pattern = '*not a lowercase SHA-256 digest*' }
-        @{ Assignment = 'MAPLE_MONO_VERSION=12.3/extra'; Pattern = '*must be a single release path segment*' }
-        @{ Assignment = 'MAPLE_MONO_ARCHIVE=../Fixture.zip'; Pattern = '*must be a single release path segment*' }
-        @{ Assignment = 'MAPLE_MONO_RELEASES_URL=http://example.com/releases'; Pattern = '*must be an HTTPS release base URL*' }
-        @{ Assignment = 'MAPLE_MONO_RELEASES_URL=https://example.com/releases/'; Pattern = '*must be an HTTPS release base URL*' }
-        @{ Assignment = 'MAPLE_MONO_RELEASES_URL=https://mirror.example:1/releases'; Pattern = '*must be an HTTPS release base URL*' }
-        @{ Assignment = 'MAPLE_MONO_RELEASES_URL=https://mirror.example:65535/releases'; Pattern = '*must be an HTTPS release base URL*' }
-        @{ Assignment = 'MAPLE_MONO_RELEASES_URL=https://mirror.example:65536/releases'; Pattern = '*must be an HTTPS release base URL*' }
-        @{ Assignment = 'MAPLE_MONO_RELEASES_URL=https://mirror..example/releases'; Pattern = '*must be an HTTPS release base URL*' }
-        @{ Assignment = 'MAPLE_MONO_FIXTURE=fixture'; Pattern = '*Unknown key MAPLE_MONO_FIXTURE*' }
-    ) {
-        $path = Join-Path $TestDrive 'invalid.env'
-        $key = ($assignment -split '=', 2)[0]
-        $lines = Get-Content -LiteralPath $fontManifestPath | Where-Object { $_ -cnotmatch "^$key=" }
-        ($lines + $assignment) | Set-Content -LiteralPath $path
-        { Read-DesktopFontManifest -Path $path } | Should -Throw $pattern
-    }
-
-    It 'rejects multiple assignments for the same key' {
-        $path = Join-Path $TestDrive 'duplicate.env'
-        $lines = Get-Content -LiteralPath $fontManifestPath
-        ($lines + 'MAPLE_MONO_FAMILY="Fixture"') | Set-Content -LiteralPath $path
-        { Read-DesktopFontManifest -Path $path } | Should -Throw '*Duplicate assignment*MAPLE_MONO_FAMILY*'
+    It 'rejects <CaseName>' -ForEach @($cases | Where-Object { $_.WindowsOutcome -cne 'ok' }) {
+        $text = ConvertFrom-ParserFixtureText -Text $Assignment
+        $key = ($text -csplit '=', 2)[0]
+        $lines = (ConvertFrom-ParserFixtureText -Text $Baseline).Split("`n")
+        if ($Operation -cne 'append') {
+            $lines = @($lines | Where-Object { -not $_.StartsWith("$key=", [StringComparison]::Ordinal) })
+        }
+        $lines = switch -CaseSensitive ($Operation) {
+            'remove' { $lines }
+            'append' { $lines; $text }
+            'replace' { $lines; $text }
+            'prepend' { $text; $lines }
+            default { throw "Unknown font fixture operation '$Operation'." }
+        }
+        [IO.File]::WriteAllLines($manifestFixture, [string[]]$lines)
+        $pattern = @{
+            assignment = '*Invalid assignment*'
+            duplicate = "*Duplicate assignment*$key*"
+            unknown = "*Unknown key $key*"
+            missing = "*does not define $key*"
+            quote = '*must be double-quoted*'
+            family = '*must contain only letters, digits, spaces, and hyphens*'
+            'duplicate-face' = '*duplicate PostScript names*'
+            name = '*invalid PostScript name*'
+            sha = '*not a lowercase SHA-256 digest*'
+            path = '*must be a single release path segment*'
+            url = '*must be an HTTPS release base URL*'
+        }[$WindowsOutcome]
+        { Read-DesktopFontManifest -Path $manifestFixture } | Should -Throw $pattern
     }
 }
 

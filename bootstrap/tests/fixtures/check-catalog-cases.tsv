@@ -1,0 +1,13 @@
+# Case, escaped manifest text or appended row, expected outcome.
+# baseline declares layers and owners. Append every other row to the baseline.
+# Escapes: \n = LF, \t = TAB.
+baseline	layers\tfixture\nowners\tteam\nfixture.probe\tteam\tboth	ok
+duplicate-id	fixture.probe\tteam\tboth	reject
+unknown-owner	fixture.other\tunknown\tboth	reject
+unknown-layer	unknown.probe\tteam\tboth	reject
+missing-layer-separator	fixture\tteam\tboth	reject
+invalid-id	fixture.BAD!\tteam\tboth	reject
+invalid-platform	fixture.other\tteam\tinvalid	reject
+missing-column	fixture.other\tteam	reject
+extra-column	fixture.other\tfixture\tteam\tboth	reject
+empty-column	fixture.other\t\tboth	reject

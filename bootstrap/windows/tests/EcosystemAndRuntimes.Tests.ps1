@@ -235,6 +235,15 @@ Describe 'Windows ecosystem and runtime helpers' -Skip:(-not $IsWindows) {
     }
 
     Context 'Ecosystem installer decisions' {
+        BeforeDiscovery {
+            . (Join-Path $PSScriptRoot 'fixtures/parser-cases.ps1')
+            $goCases = @(Read-ParserCase -FileName 'go-tools-manifest-cases.tsv' -Columns @('CaseName', 'SpecText', 'Outcome'))
+        }
+
+        BeforeAll {
+            . (Join-Path $PSScriptRoot 'fixtures/parser-cases.ps1')
+        }
+
         BeforeEach {
             $manifest = Join-Path $TestDrive 'tools.txt'
             $venv = Join-Path $TestDrive 'fixture/Scripts'
@@ -443,25 +452,31 @@ Describe 'Windows ecosystem and runtime helpers' -Skip:(-not $IsWindows) {
             }
         }
 
-        It 'rejects a malformed Go row before installing or checking tools: <Spec>' -ForEach @(
-            @{ Spec = 'example.com/second@latest' }
-            @{ Spec = '@v1.2.3' }
-            @{ Spec = 'a@b@v1.2.3' }
-            @{ Spec = 'a/b@v1.2.3 garbage' }
-        ) {
-            [IO.File]::WriteAllLines($manifest, @('example.com/first@v1.2.3', $Spec))
-            $expected = "*tools.txt*must pin an exact module version*$Spec*"
+        It 'rejects <CaseName> before installing or checking tools' -ForEach @($goCases | Where-Object { $_.Outcome -ceq 'reject' }) {
+            $spec = ConvertFrom-ParserFixtureText -Text $SpecText
+            [IO.File]::WriteAllLines($manifest, @('example.com/first@v1.2.3', $spec))
+            $expected = "*tools.txt*must pin an exact module version*$spec*"
             { Install-GoTool -ManifestPath $manifest } | Should -Throw $expected
             { Confirm-EcosystemTool -GoManifest $manifest -EnabledStacks @() } | Should -Throw $expected
             Should -Invoke Invoke-NativeCommand -Times 0 -Exactly
         }
 
-        It 'passes a commented Go pin to the installer without trailing whitespace' {
-            [IO.File]::WriteAllText($manifest, 'example.com/first@v1.2.3  # pinned for the fixture')
+        It 'parses the Go specs and binary names in <CaseName>' -ForEach @($goCases | Where-Object { $_.Outcome -cne 'reject' }) {
+            $text = ConvertFrom-ParserFixtureText -Text $SpecText
+            [IO.File]::WriteAllText($manifest, $text)
+            $tools = @(Read-GoToolManifest -Path $manifest)
+            $expectedSpecs = @($text.Split("`n") | ForEach-Object { ($_ -creplace '#.*$').TrimEnd() })
+            ($tools.Spec -join "`n") | Should -BeExactly ($expectedSpecs -join "`n")
+            ($tools.Name -join ',') | Should -BeExactly $Outcome
+        }
+
+        It 'passes a commented Go pin to the installer without trailing whitespace' -ForEach @($goCases | Where-Object { $_.CaseName -ceq 'commented-pin' }) {
+            [IO.File]::WriteAllText($manifest, (ConvertFrom-ParserFixtureText -Text $SpecText))
+            $expectedSpec = ($SpecText -creplace '#.*$').TrimEnd()
             Install-GoTool -ManifestPath $manifest
             Should -Invoke Invoke-NativeCommand -Times 1 -Exactly -ParameterFilter {
                 $Executable -eq 'managed-go.exe' -and $Arguments[0] -ceq 'install' -and
-                $Arguments[-1] -ceq 'example.com/first@v1.2.3'
+                $Arguments[-1] -ceq $expectedSpec
             }
         }
 

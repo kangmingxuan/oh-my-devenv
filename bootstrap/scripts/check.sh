@@ -1,4 +1,79 @@
 #!/usr/bin/env bash
+record_repair() {
+  local command="$1" existing=""
+  [[ -n "$command" ]] || return 0
+  for existing in ${repair_commands[@]+"${repair_commands[@]}"}; do
+    [[ "$existing" != "$command" ]] || return 0
+  done
+  repair_commands+=("$command")
+}
+
+check_cmd() {
+  local name="$1" owned_bin_dir="$2" repair="$3" selected_path=""
+
+  if ! selected_path="$(command -v "$name")"; then
+    log_missing "$name"
+    record_repair "$repair"
+    errors=$((errors + 1))
+    return 1
+  fi
+  log_ok "$name"
+  # -ef follows symlinks and compares file identity on macOS and Linux.
+  if [[ -n "$owned_bin_dir" && ! "$selected_path" -ef "$owned_bin_dir/$name" ]]; then
+    log_warn "$name is shadowed: PATH selects $selected_path; expected $owned_bin_dir/$name"
+    errors=$((errors + 1))
+    return 1
+  fi
+}
+
+check_path() {
+  local path="$1"
+  local name="$2"
+  local repair="${3:-$apply_repair}"
+
+  if [[ -e "$path" ]]; then
+    log_ok "$name"
+  else
+    log_missing "$name"
+    record_repair "$repair"
+    errors=$((errors + 1))
+  fi
+}
+
+# Linux: verify the declared faces are available. Ghostty selects its font in
+# its own configuration; the system monospace preference belongs to the user.
+check_desktop_font_fontconfig() {
+  local installed_names=""
+  local postscript_name=""
+  local probe_status=0
+
+  if ! command -v fc-list >/dev/null 2>&1; then
+    log_missing "fontconfig"
+    record_repair "$desktop_packages_repair"
+    errors=$((errors + 1))
+    return 0
+  fi
+
+  installed_names="$(capture_probe fc-list -f '%{postscriptname}\n' ":family=$MAPLE_MONO_FAMILY")" || {
+    probe_status=$?
+    log_error 'Could not list registered font faces.' "$installed_names"
+    return "$probe_status"
+  }
+  for postscript_name in $MAPLE_MONO_POSTSCRIPT_NAMES; do
+    if ! grep -Fxq "$postscript_name" <<<"$installed_names"; then
+      log_missing "$postscript_name"
+      record_repair "$font_repair"
+      errors=$((errors + 1))
+      return 0
+    fi
+  done
+
+  log_ok "$MAPLE_MONO_FAMILY"
+}
+
+# Permit isolated tests to load the check helpers without running the checker.
+[[ "${BASH_SOURCE[0]}" == "$0" ]] || return 0
+
 set -euo pipefail
 
 check_usage() {
@@ -68,15 +143,6 @@ source "$scripts_dir/uv-tools.sh" 3>&-
 install_error_trap "$0"
 
 repair_commands=()
-
-record_repair() {
-  local command="$1" existing=""
-  [[ -n "$command" ]] || return 0
-  for existing in ${repair_commands[@]+"${repair_commands[@]}"}; do
-    [[ "$existing" != "$command" ]] || return 0
-  done
-  repair_commands+=("$command")
-}
 
 installer_command() {
   local installer="$1"
@@ -396,40 +462,8 @@ fi
 
 ghostty_bin=""
 
-check_cmd() {
-  local name="$1" owned_bin_dir="$2" repair="$3" selected_path=""
-
-  if ! selected_path="$(command -v "$name")"; then
-    log_missing "$name"
-    record_repair "$repair"
-    errors=$((errors + 1))
-    return 1
-  fi
-  log_ok "$name"
-  # -ef follows symlinks and compares file identity on macOS and Linux.
-  if [[ -n "$owned_bin_dir" && ! "$selected_path" -ef "$owned_bin_dir/$name" ]]; then
-    log_warn "$name is shadowed: PATH selects $selected_path; expected $owned_bin_dir/$name"
-    errors=$((errors + 1))
-    return 1
-  fi
-}
-
 managed_config_conflicts() {
   [[ -L "$1" || (-e "$1" && ! -f "$1") ]]
-}
-
-check_path() {
-  local path="$1"
-  local name="$2"
-  local repair="${3:-$apply_repair}"
-
-  if [[ -e "$path" ]]; then
-    log_ok "$name"
-  else
-    log_missing "$name"
-    record_repair "$repair"
-    errors=$((errors + 1))
-  fi
 }
 
 list_managed_files() (
@@ -665,37 +699,6 @@ check_ghostty_config() {
     [[ -z "$output" ]] || log_detail "$output"
     errors=$((errors + 1))
   fi
-}
-
-# Linux: verify the declared faces are available. Ghostty selects its font in
-# its own configuration; the system monospace preference belongs to the user.
-check_desktop_font_fontconfig() {
-  local installed_names=""
-  local postscript_name=""
-  local probe_status=0
-
-  if ! command -v fc-list >/dev/null 2>&1; then
-    log_missing "fontconfig"
-    record_repair "$desktop_packages_repair"
-    errors=$((errors + 1))
-    return 0
-  fi
-
-  installed_names="$(capture_probe fc-list -f '%{postscriptname}\n' ":family=$MAPLE_MONO_FAMILY")" || {
-    probe_status=$?
-    log_error 'Could not list registered font faces.' "$installed_names"
-    return "$probe_status"
-  }
-  for postscript_name in $MAPLE_MONO_POSTSCRIPT_NAMES; do
-    if ! grep -Fxq "$postscript_name" <<<"$installed_names"; then
-      log_missing "$postscript_name"
-      record_repair "$font_repair"
-      errors=$((errors + 1))
-      return 0
-    fi
-  done
-
-  log_ok "$MAPLE_MONO_FAMILY"
 }
 
 # macOS: the Homebrew cask installs one file per declared face in the user font directory.
