@@ -339,13 +339,11 @@ if "%1"=="execute-template" (
 )
 if "%1"=="init" (
   >>"%BOOTSTRAP_TEST_LOG%" echo %*
-  if defined BOOTSTRAP_TEST_CHILD_EXIT exit /b %BOOTSTRAP_TEST_CHILD_EXIT%
-  exit /b 0
+  if defined BOOTSTRAP_TEST_CHILD_EXIT (exit /b %BOOTSTRAP_TEST_CHILD_EXIT%) else (exit /b 0)
 )
 if "%1"=="apply" (
   >>"%BOOTSTRAP_TEST_LOG%" echo %*
-  if defined BOOTSTRAP_TEST_CHILD_EXIT exit /b %BOOTSTRAP_TEST_CHILD_EXIT%
-  exit /b 0
+  if defined BOOTSTRAP_TEST_CHILD_EXIT (exit /b %BOOTSTRAP_TEST_CHILD_EXIT%) else (exit /b 0)
 )
 exit /b 1
 '@ | Set-Content -LiteralPath (Join-Path $bin 'chezmoi.cmd') -Encoding Ascii
