@@ -4,8 +4,7 @@ param(
     [string[]]$Path = @($PSScriptRoot),
     [switch]$SkipLint,
     [switch]$SkipPester,
-    [switch]$CI,
-    [switch]$PassThru
+    [switch]$CI
 )
 
 Set-StrictMode -Version Latest
@@ -85,15 +84,34 @@ try {
 
     if (-not $SkipPester) {
         $minimumPesterVersion = [version]'6.0'
-        $pesterCommand = Get-Command -Name Invoke-Pester -Module Pester -ListImported -ErrorAction Ignore
-        if (-not $pesterCommand -or $pesterCommand.Version -lt $minimumPesterVersion) {
-            if (-not (Get-Module -ListAvailable -Name Pester | Where-Object Version -ge $minimumPesterVersion)) {
-                throw "Install Pester $minimumPesterVersion or later with Install-Module -Name Pester -Scope CurrentUser. The Windows CI module pins are in .github/workflows/ci.yml."
-            }
-            Import-Module -Name Pester -MinimumVersion $minimumPesterVersion
+        $pesterModule = @(Get-Module -Name Pester |
+            Where-Object { $_.Version -ge $minimumPesterVersion } |
+            Sort-Object -Property Version -Descending |
+            Select-Object -First 1)
+        if (-not $pesterModule.Count) {
+            $pesterModule = @(Get-Module -ListAvailable -Name Pester |
+                Where-Object { $_.Version -ge $minimumPesterVersion } |
+                Sort-Object -Property Version -Descending |
+                Select-Object -First 1)
+        }
+        if (-not $pesterModule.Count) {
+            throw "Install Pester $minimumPesterVersion or later with Install-Module -Name Pester -Scope CurrentUser. The Windows CI module pins are in .github/workflows/ci.yml."
+        }
+        $pesterManifest = Join-Path $pesterModule[0].ModuleBase 'Pester.psd1'
+        $pesterModulePath = if ([IO.File]::Exists($pesterManifest)) { $pesterManifest } else { $pesterModule[0].Path }
+
+        $analyzerModule = @(Get-Module -Name PSScriptAnalyzer |
+            Sort-Object -Property Version -Descending |
+            Select-Object -First 1)
+        $analyzerModulePath = ''
+        if ($analyzerModule.Count) {
+            $analyzerManifest = Join-Path $analyzerModule[0].ModuleBase 'PSScriptAnalyzer.psd1'
+            $analyzerModulePath = if ([IO.File]::Exists($analyzerManifest)) { $analyzerManifest } else { $analyzerModule[0].Path }
         }
 
         $testPaths = @($Path | ForEach-Object { (Resolve-Path -LiteralPath $_).ProviderPath })
+        $pathsFile = Join-Path $tempRoot.FullName 'test-paths.json'
+        [IO.File]::WriteAllText($pathsFile, (ConvertTo-Json -InputObject $testPaths -Compress))
         $testHome = [IO.Directory]::CreateDirectory((Join-Path $tempRoot.FullName 'home')).FullName
         $testLocalData = [IO.Directory]::CreateDirectory((Join-Path $testHome 'AppData/Local')).FullName
         $testRoamingData = [IO.Directory]::CreateDirectory((Join-Path $testHome 'AppData/Roaming')).FullName
@@ -107,6 +125,12 @@ try {
             XDG_DATA_HOME = $null
             XDG_STATE_HOME = $null
             XDG_CACHE_HOME = $null
+            GIT_DIR = $null
+            GIT_WORK_TREE = $null
+            GIT_INDEX_FILE = $null
+            GIT_OBJECT_DIRECTORY = $null
+            GIT_ALTERNATE_OBJECT_DIRECTORIES = $null
+            GIT_COMMON_DIR = $null
             GIT_CONFIG_GLOBAL = Join-Path $tempRoot.FullName 'gitconfig'
             GIT_CONFIG_NOSYSTEM = '1'
             GIT_CONFIG_COUNT = $null
@@ -114,24 +138,42 @@ try {
             GOPATH = $null
             GOBIN = $null
         }
-        $originalEnvironment = @{}
-        Push-Location -LiteralPath $tempRoot.FullName
-        try {
-            foreach ($name in $environment.Keys) {
-                $originalEnvironment[$name] = [Environment]::GetEnvironmentVariable($name)
-                [Environment]::SetEnvironmentVariable($name, $environment[$name])
-            }
-            $pester = Invoke-Pester -Path $testPaths -Output Detailed -PassThru -CI:$CI
-        } finally {
-            foreach ($name in $originalEnvironment.Keys) {
-                [Environment]::SetEnvironmentVariable($name, $originalEnvironment[$name])
-            }
-            Pop-Location
+        # Launch Pester in a fresh pwsh process so $HOME initializes from the
+        # isolated USERPROFILE and matches child processes spawned by the tests.
+        $pesterRunner = Join-Path $tempRoot.FullName 'run-pester.ps1'
+        [IO.File]::WriteAllText($pesterRunner, @'
+param(
+    [Parameter(Mandatory)][string]$ModulePath,
+    [Parameter(Mandatory)][string]$PathsFile,
+    [string]$AnalyzerModulePath,
+    [switch]$CI
+)
+
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+
+if ($AnalyzerModulePath) {
+    Import-Module -Name $AnalyzerModulePath -Force
+}
+Import-Module -Name $ModulePath -Force
+[string[]]$testPaths = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($PathsFile)) -NoEnumerate
+$pester = Invoke-Pester -Path $testPaths -Output Detailed -PassThru -CI:$CI
+if (-not $pester -or $pester.PassedCount -eq 0 -or $pester.FailedCount -gt 0 -or $pester.Result -ne 'Passed') {
+    throw 'Pester did not complete successfully with at least one passing test.'
+}
+'@)
+        $pesterArguments = @(
+            '-NoProfile', '-NonInteractive', '-File', $pesterRunner,
+            '-ModulePath', $pesterModulePath, '-PathsFile', $pathsFile
+        )
+        if ($analyzerModulePath) {
+            $pesterArguments += @('-AnalyzerModulePath', $analyzerModulePath)
         }
-        if (-not $pester -or $pester.PassedCount -eq 0 -or $pester.FailedCount -gt 0 -or $pester.Result -ne 'Passed') {
-            throw 'Pester did not complete successfully with at least one passing test.'
+        if ($CI) {
+            $pesterArguments += '-CI'
         }
-        if ($PassThru) { $pester }
+        $null = Invoke-NativeCommand -Executable (Join-Path $PSHOME 'pwsh.exe') -Arguments $pesterArguments `
+            -Environment $environment -WorkingDirectory $tempRoot.FullName -Live
     }
 } finally {
     try {

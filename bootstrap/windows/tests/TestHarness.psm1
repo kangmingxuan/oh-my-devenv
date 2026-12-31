@@ -4,6 +4,10 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot '../common.ps1')
 
 function New-TestStubExecutable {
+    <#
+    .SYNOPSIS
+    Compiles a C# test stub executable into a disposable output path.
+    #>
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '',
         Justification = 'Test fixtures compile executables inside disposable directories.')]
     [CmdletBinding(DefaultParameterSetName = 'Code')]
@@ -36,6 +40,10 @@ function New-TestStubExecutable {
 }
 
 function Copy-TestCheckout {
+    <#
+    .SYNOPSIS
+    Copies selected repository entries into a disposable test checkout directory.
+    #>
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][string]$Source,
