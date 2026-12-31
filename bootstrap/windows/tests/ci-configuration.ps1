@@ -1240,9 +1240,13 @@ try {
         $fixtureConfig.data.stacks['python-tools'] = $false
         Initialize-FixtureStub
         if ($Mode -eq 'smoke') {
+            # Keep synthetic completion fallbacks behind uv-bin and ecosystem-bin
+            # so profile-probe resolves real manifest installs first.
+            $completionFallbackBin = [IO.Directory]::CreateDirectory((Join-Path $fixture 'completion-fallback-bin')).FullName
             foreach ($name in $goCompletionName, $pythonCompletionName) {
-                [IO.File]::Copy((Join-Path $fixture 'stub.exe'), (Join-Path $fixture "stub-bin/$name.exe"))
+                [IO.File]::Copy((Join-Path $fixture 'stub.exe'), (Join-Path $completionFallbackBin "$name.exe"))
             }
+            $env:PATH = "$env:PATH;$completionFallbackBin"
         }
         $pathTarget = @{
             RegistryPath = "Software/oh-my-devenv-fixture-$([Guid]::NewGuid())".Replace('/', '\')
