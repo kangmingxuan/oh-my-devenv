@@ -1,5 +1,6 @@
 [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingWriteHost', '',
     Justification = 'Fixture diagnostics are written to the hosted CI log.')]
+[CmdletBinding()]
 param(
     [switch]$Agents
 )

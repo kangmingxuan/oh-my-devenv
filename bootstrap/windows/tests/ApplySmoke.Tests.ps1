@@ -194,6 +194,7 @@ function Get-ManagedProfilePathEntry {
             OH_MY_DEVENV_TEST_HOME = $destination
             OH_MY_DEVENV_TEST_WINGET_LOG = $wingetLog
             OH_MY_DEVENV_TEST_WINGET_MANIFEST = Join-Path $manifestRoot 'system/winget-packages.json'
+            OH_MY_DEVENV_WINDOWS_PROBE_BIN = $probeBins -join ';'
             UV_TOOL_DIR = Join-Path $fixture 'uv-tools'
             UV_TOOL_BIN_DIR = $uvBin
         }
