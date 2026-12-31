@@ -113,7 +113,9 @@ Describe 'Isolated Windows apply' -Skip:(-not $IsWindows) {
 
             $failed = Invoke-ApplyFixtureCheck -AllowFailure -ChildEnvironment $ChildEnvironment
             $failed.ExitCode | Should -Not -Be 0
-            ($failed.Stdout + $failed.Stderr) | Should -Match $Diagnostic
+            # Unwrap PowerShell ConciseView 80-column exception lines so full paths match.
+            $output = ($failed.Stdout + $failed.Stderr) -replace '\r?\n\s*\|\s+', ' '
+            $output | Should -Match $Diagnostic
         }
     }
 
