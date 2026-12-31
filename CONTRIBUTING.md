@@ -61,6 +61,30 @@ authorization. If that authorization is pending, finish the requested source
 changes and safe checks, record the manual signoff as not run, and hold merge
 readiness until the signoff is available.
 
+Run PowerShell lint and Pester on native Windows when you change
+`bootstrap/windows/`, `dot_config/oh-my-devenv/powershell/`, or
+`.chezmoiscripts/*.ps1.tmpl`. Run the command from the repository root.
+
+```powershell
+./bootstrap/windows/tests/Invoke-Tests.ps1
+```
+
+The `unit-tests-windows` CI job runs this check for contributors on other hosts.
+
+Install the PSScriptAnalyzer and Pester versions listed in the Windows job in
+[`.github/workflows/ci.yml`](.github/workflows/ci.yml). Put Git and chezmoi
+on `PATH`. The runner uses a temporary chezmoi configuration, state, and
+destination for hook rendering. Pester uses disposable filesystem fixtures.
+Registry tests create and clean up randomly named test keys under
+`HKCU\Software`.
+
+Use `-Path` to select one or more Pester files. Use `-SkipLint` to run only
+Pester or `-SkipPester` to run only lint. For example:
+
+```powershell
+./bootstrap/windows/tests/Invoke-Tests.ps1 -SkipLint -Path bootstrap/windows/tests/StackSelection.Tests.ps1
+```
+
 ## Shell Formatting
 
 [`.editorconfig`](.editorconfig) owns the shfmt style and file selection.

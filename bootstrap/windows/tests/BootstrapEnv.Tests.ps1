@@ -1,4 +1,5 @@
 BeforeAll {
+    Import-Module (Join-Path $PSScriptRoot 'TestHarness.psm1') -Force
     . (Join-Path $PSScriptRoot '../bootstrap-env.ps1')
 }
 
@@ -328,9 +329,8 @@ Describe 'Go repair bootstrap settings' -Skip:(-not $IsWindows) {
         $spec = 'example.invalid/tools/fixture-go@v1.2.3'
         [IO.File]::WriteAllText($manifest, "$spec`n")
 
-        $stubSource = Join-Path $bin 'go-proxy.cs'
         $stub = Join-Path $bin 'mise.exe'
-        [IO.File]::WriteAllText($stubSource, @'
+        New-TestStubExecutable -OutputPath $stub -SourceCode @'
 using System;
 using System.IO;
 
@@ -355,9 +355,7 @@ class GoProxyStub {
         return 92;
     }
 }
-'@)
-        $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
-        $null = Invoke-NativeCommand -Executable $compiler -Arguments @('/nologo', "/out:$stub", $stubSource)
+'@
         Copy-Item -LiteralPath $stub -Destination (Join-Path $bin 'go.exe')
         $log = Join-Path $fixture 'go-install.log'
         $environment = @{

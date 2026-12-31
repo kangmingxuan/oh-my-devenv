@@ -221,7 +221,7 @@ Describe 'The Windows desktop layer' {
         $caseRoot = [IO.Directory]::CreateDirectory((Join-Path $TestDrive ([guid]::NewGuid().ToString('N')))).FullName
         $fontDirectory = Join-Path $caseRoot 'fonts [fixture]'
         $statePath = Join-Path $caseRoot 'fonts.json'
-        $registryPath = "Software\oh-my-devenv-tests\$([guid]::NewGuid().ToString('N'))"
+        $registryPath = "Software\oh-my-devenv-tests-$([guid]::NewGuid().ToString('N'))"
         $sourceDirectory = [IO.Directory]::CreateDirectory((Join-Path $caseRoot 'zip input')).FullName
         $fontBytes = [byte[]](0, 255, 3, 27)
         [IO.File]::WriteAllBytes((Join-Path $sourceDirectory 'Example-Regular.ttf'), $fontBytes)

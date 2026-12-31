@@ -2,11 +2,11 @@ using System;
 using System.IO;
 using System.Text.RegularExpressions;
 
-static class Phase4Stub
+static class EcosystemStub
 {
     const string GoVersion = "go1.99.0";
     const string GoArchitecture = "amd64";
-    static readonly string Root = Environment.GetEnvironmentVariable("OH_MY_DEVENV_TEST_PHASE4");
+    static readonly string Root = Environment.GetEnvironmentVariable("OH_MY_DEVENV_TEST_ECOSYSTEM");
     static readonly string RuntimeBin = Path.Combine(Root, "runtime-bin");
     static readonly string Stub = Path.Combine(Root, "stub.exe");
     static readonly string ToolDir = Environment.GetEnvironmentVariable("UV_TOOL_DIR");
