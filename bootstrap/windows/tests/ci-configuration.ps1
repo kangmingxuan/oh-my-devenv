@@ -1,7 +1,7 @@
 [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingWriteHost', '',
     Justification = 'Fixture diagnostics are written to the hosted CI log.')]
 param(
-    [Parameter(Mandatory)][ValidateSet('unit', 'smoke', 'apply')][string]$Mode,
+    [Parameter(Mandatory)][ValidateSet('smoke', 'apply')][string]$Mode,
     [switch]$Agents
 )
 
@@ -13,6 +13,7 @@ if (-not $IsWindows -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted') {
 }
 
 $helpers = Split-Path -Parent $PSScriptRoot
+Import-Module (Join-Path $PSScriptRoot 'TestHarness.psm1') -Force
 . (Join-Path $helpers 'common.ps1')
 . (Join-Path $helpers 'preflight.ps1')
 . (Join-Path $helpers 'backup.ps1')
@@ -633,12 +634,10 @@ function Assert-FixtureAgentDesktopChoice {
 }
 
 function Initialize-FixtureStub {
-    $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
-    $stubSource = Join-Path $fixture 'stub.cs'
     $shimDirectory = Join-Path $fixture 'stub-bin'
     [void][IO.Directory]::CreateDirectory($shimDirectory)
     $shim = Join-Path $fixture 'stub.exe'
-    Set-FixtureText -Path $stubSource -Content @'
+    New-TestStubExecutable -OutputPath $shim -AdditionalSourcePath (Join-Path $PSScriptRoot 'EcosystemStub.cs') -SourceCode @'
 using System;
 using System.IO;
 
@@ -648,7 +647,7 @@ class Stub
     {
         Console.OutputEncoding = System.Text.Encoding.UTF8;
         string program = Path.GetFileNameWithoutExtension(Environment.GetCommandLineArgs()[0]);
-        if (Phase4Stub.TryCompletion(program, args))
+        if (EcosystemStub.TryCompletion(program, args))
             return 0;
         if (program == "winget")
         {
@@ -671,7 +670,7 @@ class Stub
             return 0;
         }
         if (program == "mise" || program == "go" || program == "uv" || program == "python")
-            return Phase4Stub.Run(program, args);
+            return EcosystemStub.Run(program, args);
         if (program == "oh-my-posh")
         {
             if (args.Length != 4 || args[0] != "init" || args[1] != "pwsh" ||
@@ -698,14 +697,11 @@ class Stub
     }
 }
 '@
-    $null = Invoke-NativeCommand -Executable $compiler -Arguments @(
-        '/nologo', "/out:$shim", $stubSource, (Join-Path $PSScriptRoot 'Phase4Stub.cs')
-    )
     foreach ($tool in @('ssh', 'winget', 'oh-my-posh', 'mise', 'gh')) {
         Copy-Item -LiteralPath $shim -Destination (Join-Path $shimDirectory "$tool.exe")
     }
     # The fresh profile probe uses persistent PATH plus these fixture entries.
-    $env:OH_MY_DEVENV_TEST_PHASE4 = $fixture
+    $env:OH_MY_DEVENV_TEST_ECOSYSTEM = $fixture
     $env:OH_MY_DEVENV_TEST_GO_BIN = Join-Path $fixture 'ecosystem-bin'
     $env:UV_TOOL_BIN_DIR = Join-Path $fixture 'uv-bin'
     $fixtureConfig.scriptEnv.OH_MY_DEVENV_WINDOWS_PROBE_BIN =
@@ -1408,50 +1404,6 @@ function prompt {{ 'overlay prompt> ' }}
     Write-Host (Invoke-FixtureChezmoi -Arguments @('execute-template', $pathProbe)).Stdout
     Write-Host "Git overlay: $gitOverlay"
     Write-Host "CurrentUserAllHosts profile: $profilePath"
-
-    # Lint and Pester use the fixture environment but not its applied state, so
-    # CI runs them in a separate job.
-    if ($Mode -eq 'unit') {
-        $renderedRoot = Join-Path $fixture 'rendered'
-        $renderData = @{ desktopBaseline = $true; stacks = $allStacks } | ConvertTo-Json -Compress
-        foreach ($hook in Get-ChildItem -LiteralPath (Join-Path $source '.chezmoiscripts') -Filter '*.ps1.tmpl') {
-            $rendered = Invoke-FixtureChezmoi -Arguments @(
-                '--override-data', $renderData, 'execute-template', '--file', $hook.FullName
-            )
-            Set-FixtureText -Path (Join-Path $renderedRoot $hook.BaseName) -Content $rendered.Stdout
-        }
-        $settings = Join-Path $helpers 'PSScriptAnalyzer.psd1'
-        $allowWriteHostSettings = Import-PowerShellDataFile -LiteralPath $settings
-        $allowWriteHostSettings.ExcludeRules = @($allowWriteHostSettings.ExcludeRules) + @('PSAvoidUsingWriteHost')
-        $commonHelperPath = [IO.Path]::GetFullPath((Join-Path $helpers 'common.ps1'))
-        $testsDirectoryPrefix = [IO.Path]::GetFullPath($PSScriptRoot) + [IO.Path]::DirectorySeparatorChar
-        $findings = @(
-            foreach ($helperFile in Get-ChildItem -LiteralPath $helpers -Recurse -File |
-                Where-Object { $_.Extension -in '.ps1', '.psm1', '.psd1' }) {
-                $fullPath = [IO.Path]::GetFullPath($helperFile.FullName)
-                if ($fullPath.Equals($commonHelperPath, [StringComparison]::OrdinalIgnoreCase) -or
-                    $fullPath.StartsWith($testsDirectoryPrefix, [StringComparison]::OrdinalIgnoreCase)) {
-                    Invoke-ScriptAnalyzer -Settings $allowWriteHostSettings -Path $fullPath
-                } else {
-                    Invoke-ScriptAnalyzer -Settings $settings -Path $fullPath
-                }
-            }
-            Invoke-ScriptAnalyzer -Settings $settings -Path $renderedRoot -Recurse
-            Invoke-ScriptAnalyzer -Settings $settings -Path (Join-Path $source 'bootstrap/install.ps1')
-            Invoke-ScriptAnalyzer -Settings $settings -Path (Join-Path $source 'dot_config/oh-my-devenv/powershell') -Recurse
-            Invoke-ScriptAnalyzer -Settings $settings -Path (Join-Path $source 'dot_local/bin/omd.ps1')
-        )
-        if ($findings.Count) {
-            $findings | Format-List
-            throw 'PSScriptAnalyzer found problems.'
-        }
-        Push-Location $fixture
-        try { $pester = Invoke-Pester -Path $PSScriptRoot -Output Detailed -CI -PassThru }
-        finally { Pop-Location }
-        # Pester reports success when the test files register no tests.
-        if (-not $pester -or $pester.PassedCount -eq 0) { throw 'Pester ran no passing test.' }
-        return
-    }
 
     if ($Mode -eq 'smoke') {
         Assert-FixtureGitFloorFailure

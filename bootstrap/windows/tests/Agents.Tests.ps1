@@ -6,6 +6,7 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
 BeforeAll {
+    Import-Module (Join-Path $PSScriptRoot 'TestHarness.psm1') -Force
     $bootstrap = Join-Path $PSScriptRoot '..'
     . (Join-Path $bootstrap 'common.ps1')
     . (Join-Path $bootstrap 'install-agent-clis.ps1')
@@ -320,9 +321,7 @@ Describe 'Windows agent hook transitions' {
     BeforeEach {
         $repo = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..'))
         $source = [IO.Directory]::CreateDirectory((Join-Path $TestDrive ([Guid]::NewGuid().ToString()))).FullName
-        foreach ($directory in '.chezmoiscripts', '.chezmoitemplates', 'bootstrap', 'dot_config') {
-            Copy-Item -LiteralPath (Join-Path $repo $directory) -Destination $source -Recurse
-        }
+        Copy-TestCheckout -Source $repo -Destination $source -Entries '.chezmoiscripts', '.chezmoitemplates', 'bootstrap', 'dot_config'
         $manifests = Join-Path $source 'bootstrap/manifests'
         $stacks = @{ go = $true; node = $true; 'python-tools' = $true; agents = $true }
         $stackRows = @($stacks.Keys | Sort-Object | ForEach-Object { "$_`tInstall fixture $_" })
@@ -477,7 +476,6 @@ Describe 'Agent launchers and redirected User Path on Windows' -Skip:(-not $IsWi
     }
 
     It 'waits for GUI launchers in a fresh pwsh and checks their own exit code after a console success' {
-        $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
         $source = Join-Path $TestDrive 'version.cs'
         [IO.File]::WriteAllText($source, @'
 using System;
@@ -497,7 +495,7 @@ class VersionStub {
 '@)
         foreach ($target in 'exe', 'winexe') {
             $launcher = Join-Path $TestDrive "fixture-$target.exe"
-            $null = Invoke-NativeCommand -Executable $compiler -Arguments @('/nologo', "/target:$target", "/out:$launcher", $source)
+            New-TestStubExecutable -OutputPath $launcher -SourcePath $source -Target $target
         }
         $gui = Join-Path $TestDrive 'fixture-winexe.exe'
         $console = Join-Path $TestDrive 'fixture-exe.exe'

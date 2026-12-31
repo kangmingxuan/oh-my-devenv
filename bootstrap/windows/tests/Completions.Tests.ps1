@@ -6,6 +6,7 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
 BeforeAll {
+    Import-Module (Join-Path $PSScriptRoot 'TestHarness.psm1') -Force
     $helpers = Join-Path $PSScriptRoot '..'
     $profileSource = Join-Path $helpers '../../dot_config/oh-my-devenv/powershell'
     . (Join-Path $helpers 'common.ps1')
@@ -238,7 +239,7 @@ Describe 'PowerShell completion lifecycle' {
             }
             $uninstall = Join-Path $helpers 'uninstall.ps1'
             $command = @('-NoProfile', '-File', $uninstall)
-            $registry = "Software\oh-my-devenv-tests\$([guid]::NewGuid())"
+            $registry = "Software\oh-my-devenv-tests-$([guid]::NewGuid())"
             $pathRecord = Join-Path $localData 'user-path.json'
             $arguments = @(
                 '-Config', $config, '-Destination', $destination, '-ProfilePath', (Join-Path $localData 'profile.ps1')
@@ -337,12 +338,11 @@ Describe 'PowerShell completion lifecycle' {
         ) {
             $bin = Join-Path $localData 'stub-bin'
             [void][IO.Directory]::CreateDirectory($bin)
-            $stubSource = Join-Path $bin 'chezmoi.cs'
             $stub = Join-Path $bin 'chezmoi.exe'
             $calls = Join-Path $bin 'calls.txt'
             $target = Join-Path $destination '.gitconfig'
             [IO.File]::WriteAllText($target, '# original managed file')
-            [IO.File]::WriteAllText($stubSource, @'
+            New-TestStubExecutable -OutputPath $stub -SourceCode @'
 using System;
 using System.IO;
 using System.Text;
@@ -367,9 +367,7 @@ class ChezmoiStub {
         return 1;
     }
 }
-'@)
-            $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
-            $null = Invoke-NativeCommand -Executable $compiler -Arguments @('/nologo', "/out:$stub", $stubSource)
+'@
             $stateBefore = (Invoke-NativeCommand -Executable $chezmoi -Arguments ($stateArgs + 'data')).Stdout
             $source = [IO.Path]::GetFullPath((Join-Path $helpers '../..'))
             $strict = Invoke-NativeCommand -Executable $chezmoi -AllowFailure -Arguments @(
@@ -420,11 +418,10 @@ class ChezmoiStub {
         It 'retains the backup and allows retry when the second state bucket reset fails' {
             $bin = [IO.Directory]::CreateDirectory((Join-Path $localData 'state-stub')).FullName
             $stub = Join-Path $bin 'chezmoi.exe'
-            $stubSource = Join-Path $bin 'chezmoi.cs'
             $calls = Join-Path $bin 'calls.txt'
             $target = Join-Path $destination 'fixture-managed.txt'
             [IO.File]::WriteAllText($target, 'original fixture bytes')
-            [IO.File]::WriteAllText($stubSource, @'
+            New-TestStubExecutable -OutputPath $stub -SourceCode @'
 using System;
 using System.Diagnostics;
 using System.IO;
@@ -457,9 +454,7 @@ class ChezmoiStub {
         }
     }
 }
-'@)
-            $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
-            $null = Invoke-NativeCommand -Executable $compiler -Arguments @('/nologo', "/out:$stub", $stubSource)
+'@
             $environment = @{
                 PATH = "$bin;$env:PATH"
                 FIXTURE_CALLS = $calls
@@ -587,9 +582,7 @@ class ChezmoiStub {
         It 'rechecks the <_> parent redirected after verified backup' -ForEach @('managed file', 'completion', 'profile') {
             $source = [IO.Path]::GetFullPath((Join-Path $helpers '../..'))
             $probe = [IO.Directory]::CreateDirectory((Join-Path $localData 'swap-source')).FullName
-            foreach ($entry in '.chezmoiignore', 'bootstrap', '.chezmoitemplates', 'dot_config') {
-                Copy-Item -LiteralPath (Join-Path $source $entry) -Destination $probe -Recurse
-            }
+            Copy-TestCheckout -Source $source -Destination $probe -Entries '.chezmoiignore', 'bootstrap', '.chezmoitemplates', 'dot_config'
             $scriptPath = Join-Path $probe 'bootstrap/windows/uninstall.ps1'
             # Inject the swap only in the disposable copy, after the real backup returns.
             $swap = @'
@@ -846,9 +839,7 @@ class ChezmoiStub {
             . (Join-Path $helpers 'profile.ps1')
             $source = [IO.Path]::GetFullPath((Join-Path $helpers '../..'))
             $probeSource = [IO.Directory]::CreateDirectory((Join-Path $localData "checker's source")).FullName
-            foreach ($directory in '.chezmoiignore', 'bootstrap', '.chezmoitemplates', 'dot_config') {
-                Copy-Item -LiteralPath (Join-Path $source $directory) -Destination $probeSource -Recurse
-            }
+            Copy-TestCheckout -Source $source -Destination $probeSource -Entries '.chezmoiignore', 'bootstrap', '.chezmoitemplates', 'dot_config'
             $probeHelpers = [IO.Path]::Combine($probeSource, 'bootstrap', 'windows')
             $probeManifests = [IO.Path]::Combine($probeSource, 'bootstrap', 'manifests')
             $missingGo = $Failure -ceq 'missing Go launcher with healthy uv'
@@ -898,8 +889,8 @@ function Invoke-PowerShellCompletion { throw 'Completion fixture reached.' }
                 $uvPython = Join-Path $uvDirectory 'fixture-uv/Scripts/python.exe'
                 [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($uvPython))
                 [IO.File]::WriteAllText((Join-Path $uvDirectory 'fixture-uv/pyvenv.cfg'), "version_info = 3.13.7.final.0`n")
-                $stubSource = Join-Path $localData 'uv-fixture.cs'
-                [IO.File]::WriteAllText($stubSource, @'
+                $uv = Join-Path $bin 'uv.exe'
+                New-TestStubExecutable -OutputPath $uv -SourceCode @'
 using System;
 using System.IO;
 
@@ -940,10 +931,7 @@ class Fixture {
         }
     }
 }
-'@)
-                $uv = Join-Path $bin 'uv.exe'
-                $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
-                $null = Invoke-NativeCommand -Executable $compiler -Arguments @('/nologo', "/out:$uv", $stubSource)
+'@
                 [IO.File]::Copy($uv, (Join-Path $bin 'python.exe'))
                 [IO.File]::Copy($uv, $uvPython)
                 if (-not $missingUv) { [IO.File]::Copy($uv, $uvLauncher) }

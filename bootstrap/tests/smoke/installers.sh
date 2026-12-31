@@ -365,11 +365,16 @@ bootstrap_bin="$bootstrap_fixture/bin"
 bootstrap_remote="$bootstrap_fixture/remote.git"
 bootstrap_snapshot="$bootstrap_fixture/snapshot"
 mkdir -p "$bootstrap_home" "$bootstrap_bin" "$bootstrap_snapshot"
-# Snapshot the current source, including untracked files, in an isolated Git fixture.
+# Snapshot files present in the worktree, including untracked files, in an isolated Git fixture.
 # The fixture commit never changes the working repository or its index.
 # The checkout can belong to a different user in a CI container.
-git -c safe.directory="$repo_root" -C "$repo_root" ls-files --cached --others --exclude-standard >"$bootstrap_fixture/files"
-tar -C "$repo_root" -cf "$bootstrap_fixture/source.tar" -T "$bootstrap_fixture/files"
+git -c safe.directory="$repo_root" -C "$repo_root" ls-files -z --cached --others --exclude-standard \
+  | while IFS= read -r -d '' bootstrap_entry; do
+    if [[ -e "$repo_root/$bootstrap_entry" || -L "$repo_root/$bootstrap_entry" ]]; then
+      printf '%s\0' "$bootstrap_entry"
+    fi
+  done >"$bootstrap_fixture/files"
+tar -C "$repo_root" -cf "$bootstrap_fixture/source.tar" --null -T "$bootstrap_fixture/files"
 tar -C "$bootstrap_snapshot" -xf "$bootstrap_fixture/source.tar"
 fixture_preset='fixture-desktop-test'
 while awk -F '\t' -v id="$fixture_preset" '$1 == id { found=1 } END { exit !found }' "$bootstrap_snapshot/bootstrap/manifests/presets.tsv"; do

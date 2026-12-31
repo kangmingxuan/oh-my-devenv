@@ -97,7 +97,7 @@ Describe 'mise install directories in the user Path' {
     }
 }
 
-Describe 'Windows phase 4 helpers' -Skip:(-not $IsWindows) {
+Describe 'Windows ecosystem and runtime helpers' -Skip:(-not $IsWindows) {
     BeforeAll {
         $helpers = Join-Path $PSScriptRoot '..'
         . (Join-Path $helpers 'common.ps1')
@@ -815,6 +815,7 @@ Describe 'Windows phase 4 helpers' -Skip:(-not $IsWindows) {
 
 Describe 'Standalone Windows ecosystem repair commands' -Skip:(-not $IsWindows) {
     BeforeAll {
+        Import-Module (Join-Path $PSScriptRoot 'TestHarness.psm1') -Force
         $source = Join-Path $TestDrive 'repair-source'
         $sourceHelpers = Join-Path $PSScriptRoot '..'
         $helpers = [IO.Directory]::CreateDirectory((Join-Path $source 'bootstrap/windows')).FullName
@@ -830,9 +831,8 @@ Describe 'Standalone Windows ecosystem repair commands' -Skip:(-not $IsWindows) 
         [IO.File]::WriteAllText((Join-Path $manifests 'stacks.txt'), "fixture-on`tInstall fixture tools`n")
         . (Join-Path $helpers 'common.ps1')
         $bin = [IO.Directory]::CreateDirectory((Join-Path $TestDrive 'repair bin')).FullName
-        $stubSource = Join-Path $bin 'repair.cs'
         $stub = Join-Path $bin 'mise.exe'
-        [IO.File]::WriteAllText($stubSource, @'
+        New-TestStubExecutable -OutputPath $stub -SourceCode @'
 using System;
 using System.IO;
 
@@ -879,9 +879,7 @@ class RepairStub {
         return 92;
     }
 }
-'@)
-        $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
-        $null = Invoke-NativeCommand -Executable $compiler -Arguments @('/nologo', "/out:$stub", $stubSource)
+'@
         foreach ($name in 'go', 'uv', 'python', 'chezmoi') {
             Copy-Item -LiteralPath $stub -Destination (Join-Path $bin "$name.exe")
         }
