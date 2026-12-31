@@ -556,6 +556,10 @@ the pull request cannot merge.
     including documents read by other tests. An empty path list also selects
     `full`.
 
+  The Unix `smoke` job runs all phases with
+  `bash bootstrap/scripts/run-smoke-tests.sh --jobs 4` on Ubuntu, Arch, and macOS.
+  The Ubuntu leg runs ShellCheck for all rendered Bash platform variants.
+
   A pull request that changes paths from several scopes uses the broadest
   scope. Pushes to `main`, weekly runs, and manual runs use `full`.
   `bootstrap/scripts/ci-needs-agents.sh` selects real agent installs for pull

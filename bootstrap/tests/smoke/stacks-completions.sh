@@ -1,70 +1,16 @@
-# shellcheck shell=bash
+#!/usr/bin/env bash
+# shellcheck source-path=SCRIPTDIR
+# shellcheck source-path=SCRIPTDIR/../../scripts
 # Stack transitions and completion generation, ownership and reconciliation.
+set -euo pipefail
+
+# shellcheck source=bootstrap/tests/smoke/common.sh
+source "${BASH_SOURCE[0]%/*}/common.sh" phase
 
 smoke_phase "Preparing stubbed shell completion assets..."
-completion_installer="$script_dir/install-shell-completions.sh"
-completion_manifest="$repo_root/bootstrap/manifests/shell/completions.txt"
-completion_stub_bin="$tmp_dir/completion-stub-bin"
+stage_completion_fixture
 completion_linux_data="$tmp_dir/completion-linux-data"
 completion_macos_data="$tmp_dir/completion-macos-data"
-completion_system_fixture="$tmp_dir/completion-system"
-completion_brew_prefix="$tmp_dir/completion-brew"
-mkdir -p "$completion_stub_bin" "$completion_system_fixture/usr/share/bash-completion/completions" \
-  "$completion_system_fixture/usr/share/zsh/vendor-completions" \
-  "$completion_system_fixture/usr/share/zsh/site-functions" "$completion_brew_prefix/share/zsh/site-functions"
-printf '_bat() { COMPREPLY=(stub); }\ncomplete -F _bat batcat\n' \
-  >"$completion_system_fixture/usr/share/bash-completion/completions/batcat"
-printf '#compdef batcat\n' >"$completion_system_fixture/usr/share/zsh/vendor-completions/_batcat"
-# macOS bat ships a completion. The Linux fixture exercises the batcat adapter.
-printf '#compdef bat\n' >"$completion_brew_prefix/share/zsh/site-functions/_bat"
-# Resolve a missing HOMEBREW_PREFIX through common.sh's brew_command route.
-cat >"$completion_stub_bin/brew" <<'EOF'
-#!/bin/sh
-[ "$1" = --prefix ] || exit 1
-printf '%s\n' "$OH_MY_DEVENV_SMOKE_COMPLETION_ROOT/brew"
-EOF
-chmod +x "$completion_stub_bin/brew"
-cat >"$completion_stub_bin/completion-generator" <<'EOF'
-#!/usr/bin/env bash
-set -euo pipefail
-command_name="${0##*/}"
-if [[ "$command_name" == gh ]]; then
-  [[ $# == 3 && "$1" == completion && "$2" == -s && -d "${GH_CONFIG_DIR:-}" && -z "$(ls -A "$GH_CONFIG_DIR")" ]] || exit 1
-  shell_name="$3"
-else
-  [[ $# == 2 ]] || exit 1
-  shell_name="$2"
-fi
-[[ "$shell_name" == bash || "$shell_name" == zsh ]] || exit 1
-case "$command_name:$1" in
-  uv:generate-shell-completion | ruff:generate-shell-completion | uvx:--generate-shell-completion | \
-  mise:completion | golangci-lint:completion | dlv:completion | chezmoi:completion | gh:completion | codex:completion) ;;
-  *)
-    printf 'Unexpected completion argv for %s: %s\n' "$command_name" "$*" >&2
-    exit 1
-    ;;
-esac
-if [[ "${FAIL_COMPLETION_FOR:-}" == "$command_name" ]]; then
-  exit 1
-fi
-if [[ "$shell_name" == zsh ]]; then
-  printf '#compdef %s\n_arguments "*:value:((stub))"\n' "$command_name"
-else
-  function_name="${command_name//-/_}_completion"
-  printf '%s() { COMPREPLY=(stub); }\ncomplete -F %s %s\n' \
-    "$function_name" "$function_name" "$command_name"
-fi
-EOF
-chmod +x "$completion_stub_bin/completion-generator"
-# Stub every command the production manifest lists. A command without a
-# generator adapter fails the install below, which is the documented contract.
-production_completion_commands="$(manifest_entries "$completion_manifest" | awk '{ print $1 }')"
-if [[ -z "$production_completion_commands" ]]; then
-  fail_test "completion manifest declares no commands"
-fi
-while IFS= read -r completion_command; do
-  ln -s completion-generator "$completion_stub_bin/$completion_command"
-done <<<"$production_completion_commands"
 
 smoke_phase "Testing Go stack transitions with stubbed installers..."
 stack_source="$tmp_dir/stack-source"
@@ -121,6 +67,7 @@ cp "$repo_root"/.chezmoiscripts/run_onchange_after_{40,50,51}-*.sh.tmpl \
 cp "$repo_root/dot_config/mise/config.toml.tmpl" "$stack_source/dot_config/mise/"
 map_smoke_brew_prefixes "$xdg_resolver" "$stack_source" >"$stack_source/dot_local/share/oh-my-devenv/xdg.sh"
 cp "$script_dir"/{common,local-overlays,go-tools,stack-selection,uv-tools,install-go-tools,install-shell-completions,install-agent-clis}.sh "$stack_source/bootstrap/scripts/"
+chmod u+w "$stack_source"/bootstrap/scripts/*.sh
 stack_agent_manifest="$stack_source/bootstrap/manifests/ecosystem/agent-clis.txt"
 printf '%s\n' $'agy\thttps://installer.invalid/unix\thttps://installer.invalid/windows\talways' \
   $'fixture-ui\thttps://installer.invalid/ui\thttps://installer.invalid/windows\tdesktop' >"$stack_agent_manifest"
@@ -248,9 +195,9 @@ apply_stack_fixture() {
 
 assert_unchanged_tool_calls() {
   local context="$1"
-  local selection=""
-  selection="$(sed -n 's/^check stacks=<\(.*\)>$/\1/p' "$stack_calls.before" | tail -n 1)"
-  printf 'checker\ncheck stacks=<%s>\ncheck desktop=%s\n' "$selection" "${2:-false}" >>"$stack_calls.before"
+  local prior_stack_selection=""
+  prior_stack_selection="$(sed -n 's/^check stacks=<\(.*\)>$/\1/p' "$stack_calls.before" | tail -n 1)"
+  printf 'checker\ncheck stacks=<%s>\ncheck desktop=%s\n' "$prior_stack_selection" "${2:-false}" >>"$stack_calls.before"
   cmp -s "$stack_calls.before" "$stack_calls" || fail_test "$context must run hook 60 without syncing tools"
 }
 
@@ -1133,3 +1080,5 @@ for_each_failed_write list "$completion_write_obsolete" assert_reports_failed_wr
 # A successful install removes the obsolete file, so test that path first.
 for_each_failed_write install "$completion_write_obsolete" assert_reports_failed_write
 for_each_failed_write install "$completion_write_target" assert_install_keeps_target
+
+log_phase_done

@@ -1,5 +1,11 @@
-# shellcheck shell=bash
+#!/usr/bin/env bash
+# shellcheck source-path=SCRIPTDIR
+# shellcheck source-path=SCRIPTDIR/../../scripts
 # Bash compatibility, CI path classification and final lint checks.
+set -euo pipefail
+
+# shellcheck source=bootstrap/tests/smoke/common.sh
+source "${BASH_SOURCE[0]%/*}/common.sh" phase
 
 smoke_phase "Checking the frozen 1.x public API..."
 check_public_api_v1() {
@@ -400,6 +406,89 @@ if [[ "${#output_lint_stale[@]}" -gt 0 ]]; then
   fail_test "stale output-lint allowlist entries matched no violating line"
 fi
 
+smoke_phase "Verifying smoke runner CLI and scheduler contracts..."
+runner_fixture="$tmp_dir/runner-fixture"
+mkdir -p "$runner_fixture/bootstrap/scripts" "$runner_fixture/bootstrap/tests/smoke"
+cp "$bootstrap_dir/scripts/run-smoke-tests.sh" "$runner_fixture/bootstrap/scripts/"
+cp "$bootstrap_dir/scripts/common.sh" "$runner_fixture/bootstrap/scripts/"
+cp "$bootstrap_dir/tests/check-smoke-phase-registration.sh" "$runner_fixture/bootstrap/tests/"
+cp "$bootstrap_dir/tests/smoke/common.sh" "$runner_fixture/bootstrap/tests/smoke/"
+# Populate the minimal paths copied into the runner's read-only snapshot.
+mkdir -p "$runner_fixture/.chezmoiscripts" "$runner_fixture/.chezmoitemplates" \
+  "$runner_fixture/AppData" "$runner_fixture/dot_local/share/oh-my-devenv" "$runner_fixture/private_dot_ssh"
+: >"$runner_fixture/.chezmoi.toml.tmpl"
+: >"$runner_fixture/.chezmoiignore"
+: >"$runner_fixture/dot_local/share/oh-my-devenv/xdg.sh"
+runner_phases="$(bash "$runner_fixture/bootstrap/scripts/run-smoke-tests.sh" --list-phases)"
+runner_sample_phases=()
+while IFS= read -r runner_phase; do
+  [[ -n "$runner_phase" ]] || continue
+  if [[ "$runner_phase" != docs && "${#runner_sample_phases[@]}" -lt 3 ]]; then
+    runner_sample_phases+=("$runner_phase")
+  fi
+  cat >"$runner_fixture/bootstrap/tests/smoke/$runner_phase.sh" <<EOF
+#!/usr/bin/env bash
+set -euo pipefail
+printf 'fixture-phase:%s\n' '$runner_phase'
+EOF
+done <<<"$runner_phases"
+[[ "${#runner_sample_phases[@]}" -eq 3 ]] \
+  || fail_test 'Expected at least three non-docs smoke phases from --list-phases'
+runner_p1="${runner_sample_phases[0]}"
+runner_p2="${runner_sample_phases[1]}"
+runner_p3="${runner_sample_phases[2]}"
+runner_overlap_marker="$tmp_dir/runner-overlap.marker"
+# Make the first sampled phase wait for a marker created by the third so the
+# test proves parallel overlap as well as deterministic registration-order logs.
+cat >"$runner_fixture/bootstrap/tests/smoke/$runner_p1.sh" <<EOF
+#!/usr/bin/env bash
+set -euo pipefail
+waited=0
+while [[ ! -f '$runner_overlap_marker' && "\$waited" -lt 60 ]]; do
+  sleep 0.05
+  waited=\$((waited + 1))
+done
+[[ -f '$runner_overlap_marker' ]] || {
+  printf 'parallel overlap marker missing\n' >&2
+  exit 1
+}
+printf 'fixture-phase:%s\n' '$runner_p1'
+EOF
+cat >"$runner_fixture/bootstrap/tests/smoke/$runner_p2.sh" <<EOF
+#!/usr/bin/env bash
+set -euo pipefail
+printf 'fixture-phase:%s\n' '$runner_p2'
+exit 1
+EOF
+cat >"$runner_fixture/bootstrap/tests/smoke/$runner_p3.sh" <<EOF
+#!/usr/bin/env bash
+set -euo pipefail
+: >'$runner_overlap_marker'
+printf 'fixture-phase:%s\n' '$runner_p3'
+EOF
+runner_bin="$runner_fixture/bootstrap/scripts/run-smoke-tests.sh"
+for bad_runner_args in '--phase unknown' '--phase' '--jobs 0' '--jobs abc' '--docs --phase docs' '--unknown-flag'; do
+  runner_bad_status=0
+  # shellcheck disable=SC2086
+  bash "$runner_bin" $bad_runner_args >/dev/null 2>"$tmp_dir/runner-bad.err" || runner_bad_status=$?
+  [[ "$runner_bad_status" -eq 2 ]] || fail_test "Expected exit 2 for runner args '$bad_runner_args', got $runner_bad_status"
+done
+rm -f "$runner_overlap_marker"
+runner_ok_out="$tmp_dir/runner-ok.out"
+bash "$runner_bin" --phase "$runner_p3" --phase "$runner_p1" --jobs 2 </dev/null >"$runner_ok_out" 2>&1 \
+  || fail_test "Synthetic parallel runner run failed: $(<"$runner_ok_out")"
+assert_file_contains "$runner_ok_out" 'Smoke tests passed.'
+[[ "$(grep -E '^fixture-phase:' "$runner_ok_out")" == "$(printf 'fixture-phase:%s\nfixture-phase:%s' "$runner_p1" "$runner_p3")" ]] \
+  || fail_test "Parallel runner printed logs out of registration order: $(<"$runner_ok_out")"
+rm -f "$runner_overlap_marker"
+runner_fail_out="$tmp_dir/runner-fail.out"
+runner_fail_status=0
+bash "$runner_bin" --phase "$runner_p3" --phase "$runner_p2" --phase "$runner_p1" --jobs 3 </dev/null >"$runner_fail_out" 2>&1 || runner_fail_status=$?
+[[ "$runner_fail_status" -eq 1 ]] || fail_test "Expected exit 1 for failing synthetic phase, got $runner_fail_status"
+assert_file_contains "$runner_fail_out" "Smoke tests failed: $runner_p2"
+[[ "$(grep -E '^fixture-phase:' "$runner_fail_out")" == "$(printf 'fixture-phase:%s\nfixture-phase:%s\nfixture-phase:%s' "$runner_p1" "$runner_p2" "$runner_p3")" ]] \
+  || fail_test "Failing parallel runner omitted or reordered logs: $(<"$runner_fail_out")"
+
 smoke_phase "Running shellcheck on bootstrap scripts..."
 standalone_sources=("$repo_root/dot_local/bin/executable_omd")
 while IFS= read -r standalone_source; do
@@ -407,11 +496,8 @@ while IFS= read -r standalone_source; do
 done < <(find "$bootstrap_dir/scripts" "$bootstrap_dir/tests" \
   -path "$bootstrap_dir/tests/smoke" -prune -o \
   -type f -name '*.sh' ! -path "$bootstrap_dir/scripts/run-smoke-tests.sh" -print)
-shellcheck -P "$repo_root" -x "${standalone_sources[@]}" \
-  "$bootstrap_dir/install.sh" \
-  "$repo_root/docs/local-overlay-examples/git-pre-push.example"
-# Follow the entry point's sources so ShellCheck sees the shared fixture state.
-shellcheck -x -a "$bootstrap_dir/scripts/run-smoke-tests.sh"
+smoke_shellcheck -P "$repo_root" -x "${standalone_sources[@]}" \
+  "$bootstrap_dir/install.sh" "$bootstrap_dir/scripts/run-smoke-tests.sh" \
+  "$bootstrap_dir"/tests/smoke/*.sh "$repo_root/docs/local-overlay-examples/git-pre-push.example"
 
 log_phase_done
-log_summary "Smoke tests passed."

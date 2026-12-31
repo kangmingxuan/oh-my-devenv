@@ -1,5 +1,11 @@
-# shellcheck shell=bash
+#!/usr/bin/env bash
+# shellcheck source-path=SCRIPTDIR
+# shellcheck source-path=SCRIPTDIR/../../scripts
 # Stubbed Homebrew installer and local desktop font archives.
+set -euo pipefail
+
+# shellcheck source=bootstrap/tests/smoke/common.sh
+source "${BASH_SOURCE[0]%/*}/common.sh" phase
 
 smoke_phase "Testing the Homebrew installer with a stubbed brew..."
 brew_fixture="$tmp_dir/brew-installer"
@@ -194,3 +200,5 @@ for font_source in default mirror exact; do
       || fail_test "failed Fontconfig refresh did not restore the previous installation"
   fi
 done
+
+log_phase_done

@@ -1,5 +1,11 @@
-# shellcheck shell=bash
+#!/usr/bin/env bash
+# shellcheck source-path=SCRIPTDIR
+# shellcheck source-path=SCRIPTDIR/../../scripts
 # Standalone environment checks against isolated tool and platform fixtures.
+set -euo pipefail
+
+# shellcheck source=bootstrap/tests/smoke/common.sh
+source "${BASH_SOURCE[0]%/*}/common.sh" phase
 
 smoke_phase "Testing the standalone environment check with stubbed tools..."
 # Registered desktop faces pass and missing faces fail. Font identities come
@@ -105,7 +111,7 @@ check_omz_dir="$(HOME="$check_root/home" XDG_CONFIG_HOME="$check_root/home/.conf
   bash -c 'source "$1"; oh_my_devenv_oh_my_zsh_dir' _ "$script_dir/common.sh")"
 mkdir -p "$check_omz_dir"
 touch "$check_omz_dir/oh-my-zsh.sh"
-while read -r plugin_repo plugin_path _; do
+while read -r _ plugin_path _; do
   mkdir -p "$check_omz_dir/custom/$plugin_path"
 done < <(manifest_entries "$repo_root/bootstrap/manifests/shell/oh-my-zsh-plugins.txt")
 cat >"$check_stub_bin/check-tool" <<'EOF'
@@ -1465,6 +1471,12 @@ EOF
 chmod +x "$check_stub_bin/apt-get" "$check_stub_bin/sudo"
 printf 'fixture-package\n' >"$check_root/bootstrap-packages.txt"
 
+chezmoi --source="$smoke_source" execute-template \
+  --file "$smoke_source/.chezmoiscripts/run_before_00-banner.sh.tmpl" >"$tmp_dir/xdg-banner.sh"
+stage_banner_fixture "$tmp_dir/xdg-banner.sh"
+render_smoke_hook run_onchange_after_20-install-system-packages \
+  "$tmp_dir/hook-debian-run_onchange_after_20-install-system-packages.sh" "$debian_chezmoi_data"
+
 run_bootstrap_entrypoint() {
   case "$1" in
     common)
@@ -1784,3 +1796,107 @@ if FAIL_CHECK=mise run_check_fixture "$darwin_chezmoi_data" bash "$check_root/ho
   fail_test "hook must propagate a failed environment check"
 fi
 assert_file_not_contains "$check_root/hook-failure.log" "$plain_next_label Reload your shell"
+
+smoke_phase "Comparing direct and omd checker behavior..."
+# Reuse the healthy checker fixture for both ways into the real checker.
+(
+  # The dispatcher uses pwd -P. Match its spelling in the literal path stubs.
+  check_root="$(cd "$check_root" && pwd -P)"
+  cp "$script_dir"/{omd,backup-root}.sh "$check_root/bootstrap/scripts/"
+  mkdir -p "$check_root/home/.local/share/oh-my-devenv"
+  cp "$check_root/dot_local/share/oh-my-devenv/xdg.sh" "$check_root/home/.local/share/oh-my-devenv/"
+  ln -s "$check_root/data/mise" "$check_root/home/.local/share/mise"
+  printf 'sourceDir = "%s"\n' "$check_root" >"$check_root/omd.toml"
+  cat "$check_config" >>"$check_root/omd.toml"
+  check_config="$check_root/omd.toml"
+  for entry in direct launcher; do
+    if [[ "$entry" == direct ]]; then
+      check_args=(bash "$check_root/bootstrap/scripts/check.sh" --format json "$check_config")
+    else
+      check_args=("$checker_omd" --config "$check_config" check --format json)
+    fi
+    for data_case in unset absolute relative; do
+      case "$data_case" in
+        unset) data_args=(-u XDG_DATA_HOME) ;;
+        absolute) data_args=("XDG_DATA_HOME=$check_root/data") ;;
+        relative) data_args=(XDG_DATA_HOME=relative/data) ;;
+      esac
+      result=0
+      run_check_fixture "$darwin_chezmoi_data" env "${data_args[@]}" "${check_args[@]}" >"$check_json" 2>"$check_stderr" || result=$?
+      if [[ "$result" != 0 ]] || ! validate_check_fixture_rows; then
+        cat "$check_stderr" >&2
+        fail_test "$entry $data_case XDG_DATA_HOME returned $result or invalid JSON"
+      fi
+      diagnostics="$(awk -F '\t' '$4=="warn" || $4=="error" {print $1, $4}' "$check_root/check.tsv")"
+      if [[ "$data_case" == relative ]]; then
+        [[ "$diagnostics" == 'config.xdg warn' ]] || fail_test "$entry unexpected findings: $diagnostics"
+        printf 'WARNING: ignoring relative XDG_DATA_HOME=relative/data; using %s/.local/share\n' "$check_root/home" \
+          | cmp - "$check_stderr"
+      else
+        [[ -z "$diagnostics" && ! -s "$check_stderr" ]] || fail_test "$entry $data_case produced diagnostics"
+      fi
+      if [[ "$entry" == direct ]]; then
+        cp "$check_json" "$check_root/$data_case.json"
+      else
+        cmp "$check_json" "$check_root/$data_case.json"
+      fi
+    done
+    managed_target="$check_root/home/.fixture-last"
+    mv "$managed_target" "$managed_target.saved"
+    for kind in missing symlink dangling directory; do
+      case "$kind" in
+        symlink) ln -s "$managed_target.saved" "$managed_target" ;;
+        dangling) ln -s "$managed_target.absent" "$managed_target" ;;
+        directory) mkdir "$managed_target" ;;
+      esac
+      result=0
+      run_check_fixture "$darwin_chezmoi_data" "${check_args[@]}" >"$check_json" 2>"$check_stderr" || result=$?
+      if [[ "$result" != 1 ]] || ! validate_check_fixture_rows; then
+        fail_test "$entry missed $kind managed file or returned invalid JSON"
+      fi
+      assert_file_contains "$check_root/check.tsv" $'managed.files\tmanaged\tbaseline\terror\t'
+      # shellcheck disable=SC2016
+      managed_repair="$(chezmoi --config="$check_config" execute-template --with-stdin \
+        '{{ range (mustFromJson .chezmoi.stdin).checks }}{{ if and (eq .id "managed.files") (eq .status "error") }}{{ .repair | mustToJson }}{{ end }}{{ end }}' <"$check_json")"
+      if [[ "$kind" == missing ]]; then
+        managed_diagnostic="Missing managed file '.fixture-last'. Run chezmoi apply."
+        assert_file_contains "$check_root/check.tsv" $'managed.files\tmanaged\tbaseline\terror\tmissing'
+        printf -v expected_managed_repair '%q apply %q %q' "$check_stub_bin/chezmoi" "--source=$check_root" "--config=$check_config"
+        [[ "$managed_repair" == "$(json_string "$expected_managed_repair")" ]] \
+          || fail_test "$entry missing managed file emitted wrong repair: $managed_repair"
+      else
+        managed_diagnostic="Managed file '.fixture-last' is not a regular file. Move any conflicting entry aside before applying."
+        [[ "$managed_repair" == null ]] \
+          || fail_test "$entry $kind managed file emitted unexpected repair: $managed_repair"
+        if [[ "$entry" == direct ]]; then
+          text_exit=0
+          run_check_fixture "$darwin_chezmoi_data" bash "$check_root/bootstrap/scripts/check.sh" "$check_config" \
+            >"$check_root/managed-$kind.log" 2>&1 || text_exit=$?
+          [[ "$text_exit" == 1 ]] || fail_test "direct text check accepted $kind managed file"
+          assert_file_not_contains "$check_root/managed-$kind.log" 'Repair commands for failed checks'
+        fi
+      fi
+      assert_file_contains "$check_json" "$managed_diagnostic"
+      assert_file_contains "$check_stderr" "$managed_diagnostic"
+      case "$kind" in
+        symlink | dangling) rm "$managed_target" ;;
+        directory) rmdir "$managed_target" ;;
+      esac
+    done
+    mv "$managed_target.saved" "$managed_target"
+  done
+  for kind in invalid linked; do
+    if [[ "$kind" == invalid ]]; then
+      printf 'bad assignment\n' >"$checker_bootstrap_path"
+    else ln -s "$check_root/bootstrap-target" "$checker_bootstrap_path"; fi
+    result=0
+    run_check_fixture "$darwin_chezmoi_data" "${check_args[@]}" >"$check_json" 2>"$check_stderr" || result=$?
+    [[ "$result" == 1 && -s "$check_stderr" ]] || fail_test "Launcher missed $kind bootstrap.env"
+    validate_check_fixture_rows || fail_test "Invalid report for $kind bootstrap.env"
+    assert_file_contains "$check_root/check.tsv" $'overlay.audit\toverlay\tuser\terror\t'
+    assert_file_contains "$check_json" 'Overlay bootstrap_env:'
+    rm "$checker_bootstrap_path"
+  done
+)
+
+log_phase_done

@@ -1,5 +1,11 @@
-# shellcheck shell=bash
+#!/usr/bin/env bash
+# shellcheck source-path=SCRIPTDIR
+# shellcheck source-path=SCRIPTDIR/../../scripts
 # Manifest and template contracts with synthetic sources.
+set -euo pipefail
+
+# shellcheck source=bootstrap/tests/smoke/common.sh
+source "${BASH_SOURCE[0]%/*}/common.sh" phase
 
 assert_desktop_platform_support() {
   local override_data="$1"
@@ -311,23 +317,25 @@ for hook_template in "$repo_root"/.chezmoiscripts/run_onchange_*.ps1.tmpl; do
   fi
 done
 ((${#windows_env_hash_hooks[@]} >= 1)) || fail_test 'Expected a Windows hook to load bootstrap.env'
+windows_hash_source="$tmp_dir/windows-env-hash-source"
+copy_writable_smoke_source "$smoke_source" "$windows_hash_source"
 render_windows_env_hash_hook() {
-  chezmoi --source="$smoke_source" --override-data "$(desktop_override_data "$windows_chezmoi_data")" \
-    execute-template --file "$smoke_source/.chezmoiscripts/$1"
+  chezmoi --source="$windows_hash_source" --override-data "$(desktop_override_data "$windows_chezmoi_data")" \
+    execute-template --file "$windows_hash_source/.chezmoiscripts/$1"
 }
 for hash_input in bootstrap/windows/{bootstrap-env,backup,local-overlays}.ps1 bootstrap/manifests/{bootstrap-env,local-overlays}.tsv; do
   for hash_hook in "${windows_env_hash_hooks[@]}"; do
     render_windows_env_hash_hook "$hash_hook" >"$tmp_dir/$hash_hook.before"
   done
-  cp "$smoke_source/$hash_input" "$tmp_dir/windows-hash-original"
-  printf '\n# smoke hash change\n' >>"$smoke_source/$hash_input"
+  cp "$windows_hash_source/$hash_input" "$tmp_dir/windows-hash-original"
+  printf '\n# smoke hash change\n' >>"$windows_hash_source/$hash_input"
   for hash_hook in "${windows_env_hash_hooks[@]}"; do
     render_windows_env_hash_hook "$hash_hook" >"$tmp_dir/$hash_hook.after"
     if cmp -s "$tmp_dir/$hash_hook.before" "$tmp_dir/$hash_hook.after"; then
       fail_test "$hash_hook did not change when $hash_input changed"
     fi
   done
-  cp "$tmp_dir/windows-hash-original" "$smoke_source/$hash_input"
+  cp "$tmp_dir/windows-hash-original" "$windows_hash_source/$hash_input"
 done
 
 # The template parser must read the manifest rather than a duplicate default.
@@ -417,6 +425,8 @@ chezmoi --source="$repo_root" \
 for synthetic_ghostty in "$synthetic_macos_ghostty" "$synthetic_linux_ghostty"; do
   assert_file_contains "$synthetic_ghostty" "font-family = $MAPLE_MONO_FAMILY"
   # Ghostty resolves this include relative to the containing config file.
+  ghostty_config_dir="$XDG_CONFIG_HOME/ghostty"
+  ghostty_overlay_path="$(local_overlay_expand "$(local_overlay_location ghostty)" exact)"
   ghostty_include="$(sed -n 's/^config-file = ?//p' "$synthetic_ghostty")"
   [[ -n "$ghostty_include" && "$ghostty_config_dir/$ghostty_include" == "$ghostty_overlay_path" ]] \
     || fail_test "Ghostty config does not include the inventory path: $ghostty_overlay_path"
@@ -474,6 +484,7 @@ done 3<"$go_cases_path"
 [[ "$go_cases_run" -gt 0 && "$go_cases_run" -eq "$expected_go_cases" ]] \
   || fail_test "Executed $go_cases_run of $expected_go_cases Go tool parser cases"
 
+render_template dot_zshrc.tmpl "$tmp_dir/dot_zshrc"
 check_oh_my_zsh_manifest_contract "$repo_root/bootstrap/manifests/shell/oh-my-zsh-plugins.txt" "$tmp_dir/dot_zshrc"
 # Synthetic manifests render the zshrc from a minimal source copy: one without
 # zsh-completions, and one that keeps it under a different parent directory.
@@ -494,6 +505,8 @@ OMZ_CASES
 assert_file_not_contains "$tmp_dir/dot_zshrc.without-completions" '/src")'
 omz_invalid_home="$tmp_dir/omz-invalid-home"
 mkdir -p "$omz_invalid_home"
+omz_stub_bin="$tmp_dir/omz-invalid-bin"
+stage_omz_git_stub "$omz_stub_bin"
 for invalid_plugin in 'example/one' 'example/one plugins/one extra'; do
   printf '%s\n' 'example/valid plugins/valid' "$invalid_plugin" >"$omz_contract_manifest"
   expect_failure "$tmp_dir/omz-render.err" chezmoi --source="$omz_contract_source" execute-template \
@@ -641,3 +654,5 @@ bash -euo pipefail -c "$font_manifest_publication_command" _ "$script_dir" "$nul
 assert_file_contains "$font_manifest_errors" "Invalid data in desktop font manifest: $nul_font_manifest:6"
 diff -u "$previous_font_manifest_output" "$font_manifest_output" \
   || fail_test 'Rejecting a NUL byte must preserve previously loaded font values'
+
+log_phase_done

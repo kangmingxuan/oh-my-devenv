@@ -1,5 +1,11 @@
-# shellcheck shell=bash
+#!/usr/bin/env bash
+# shellcheck source-path=SCRIPTDIR
+# shellcheck source-path=SCRIPTDIR/../../scripts
 # Stubbed agent, apt, pacman and uv installers, plus uv grammar.
+set -euo pipefail
+
+# shellcheck source=bootstrap/tests/smoke/common.sh
+source "${BASH_SOURCE[0]%/*}/common.sh" phase
 
 smoke_phase "Exercising the agent installer with stub downloads..."
 bash "$bootstrap_dir/tests/agent-clis.sh" "$script_dir/install-agent-clis.sh"
@@ -290,41 +296,55 @@ cmp -s "$tmp_dir/uv-expected" "$uv_log" \
 # stack. Include separators containing spaces, tabs, and CRLF.
 uv_grammar_cases="$repo_root/bootstrap/tests/fixtures/uv-tool-requirements.tsv"
 uv_trace="$tmp_dir/uv-trace"
+uv_grammar_source="$tmp_dir/uv-grammar-source"
+uv_grammar_manifest="$uv_grammar_source/bootstrap/manifests/ecosystem/uv-tools.txt"
+copy_writable_smoke_source "$smoke_source" "$uv_grammar_source"
+printf 'fixture-stack\tInstall fixture stack\n' >"$uv_grammar_source/bootstrap/manifests/stacks.txt"
 render_uv_grammar() {
-  "$stack_chezmoi" --source="$stack_source" execute-template \
+  chezmoi --source="$uv_grammar_source" execute-template \
     '{{ includeTemplate "selected-manifest-rows" (dict "path" "bootstrap/manifests/ecosystem/uv-tools.txt" "enabled" "'"$1"'") }}'
 }
-cp "$uv_manifest" "$uv_manifest.saved"
-cp "$stack_uv_manifest" "$stack_uv_manifest.saved"
+read_uv_grammar() (
+  # shellcheck source=/dev/null
+  source "$uv_grammar_source/bootstrap/scripts/stack-selection.sh"
+  # shellcheck source=/dev/null
+  source "$uv_grammar_source/bootstrap/scripts/uv-tools.sh"
+  read_uv_tool_requirements "$uv_grammar_manifest" "$1"
+)
+run_uv_grammar_installer() {
+  : >"$uv_log"
+  (
+    cd "$tmp_dir/uv-project"
+    PATH="$uv_stub_bin:$tmp_dir/uv-shims:$PATH" UV_TEST_TOOL_DIR="$uv_tool_dir" UV_TEST_LOG="$uv_log" \
+      UV_TEST_PYTHON="$tmp_dir/uv-python/python" \
+      bash "$uv_grammar_source/bootstrap/scripts/install-uv-tools.sh" "$uv_grammar_manifest" "" >/dev/null
+  )
+}
 while IFS=$'\t' read -r grammar_case requirement; do
-  printf 'healthy==1.0\n \t \r\n%s\tpython-tools # optional fixture\n' "$requirement" >"$uv_manifest"
-  cp "$uv_manifest" "$stack_uv_manifest"
+  printf 'healthy==1.0\n \t \r\n%s\tfixture-stack # optional fixture\n' "$requirement" >"$uv_grammar_manifest"
   if [[ "$grammar_case" == valid ]]; then
-    [[ "$(read_uv_tool_requirements "$uv_manifest" "")" == 'healthy==1.0' ]] \
+    [[ "$(read_uv_grammar "")" == 'healthy==1.0' ]] \
       || fail_test "Bash reader selected disabled requirement $requirement"
-    [[ "$(read_uv_tool_requirements "$uv_manifest" python-tools)" == "$(printf 'healthy==1.0\n%s' "$requirement")" ]] \
+    [[ "$(read_uv_grammar fixture-stack)" == "$(printf 'healthy==1.0\n%s' "$requirement")" ]] \
       || fail_test "Bash reader changed requirement $requirement"
     [[ "$(render_uv_grammar "")" == 'healthy==1.0' ]] \
       || fail_test "Template selected disabled requirement $requirement"
-    [[ "$(render_uv_grammar python-tools)" == "$(printf 'healthy==1.0\n%s\tpython-tools' "$requirement")" ]] \
+    [[ "$(render_uv_grammar fixture-stack)" == "$(printf 'healthy==1.0\n%s\tfixture-stack' "$requirement")" ]] \
       || fail_test "Template changed requirement $requirement"
   else
     # Keep the invalid requirement test independent of the blank-line case.
-    printf 'healthy==1.0\n%s\tpython-tools\n' "$requirement" >"$uv_manifest"
-    cp "$uv_manifest" "$stack_uv_manifest"
+    printf 'healthy==1.0\n%s\tfixture-stack\n' "$requirement" >"$uv_grammar_manifest"
     : >"$uv_trace"
-    UV_TEST_TRACE="$uv_trace" DOTFILES_FORCE_REINSTALL=1 expect_failure "$tmp_dir/uv-grammar.err" run_uv_installer
+    UV_TEST_TRACE="$uv_trace" DOTFILES_FORCE_REINSTALL=1 expect_failure "$tmp_dir/uv-grammar.err" run_uv_grammar_installer
     assert_file_contains "$tmp_dir/uv-grammar.err" 'invalid uv tool entry'
     [[ ! -s "$uv_trace" ]] || fail_test "Invalid requirement reached uv: $requirement"
     expect_failure "$tmp_dir/uv-render.err" render_uv_grammar ""
     assert_file_contains "$tmp_dir/uv-render.err" 'invalid uv tool entry'
   fi
 done <"$uv_grammar_cases"
-printf 'healthy==1.0\noptional\t\r\n' >"$stack_uv_manifest"
+printf 'healthy==1.0\noptional\t\r\n' >"$uv_grammar_manifest"
 expect_failure "$tmp_dir/uv-render.err" render_uv_grammar ""
 assert_file_contains "$tmp_dir/uv-render.err" 'unknown stack'
-mv "$uv_manifest.saved" "$uv_manifest"
-mv "$stack_uv_manifest.saved" "$stack_uv_manifest"
 
 if [[ "$(id -u)" != 0 ]]; then
   : >"$uv_trace"
@@ -587,8 +607,8 @@ expect_failure "$bootstrap_fixture/tag.err" run_bootstrap_fixture --branch fixtu
 assert_file_contains "$bootstrap_fixture/tag.err" 'no current branch'
 rm -rf "$bootstrap_checkout"
 mv "$bootstrap_checkout-real" "$bootstrap_checkout"
-bootstrap_brew_order="$(grep -oE '/opt/homebrew/bin/brew|/usr/local/bin/brew' "$bootstrap_dir/install.sh" | head -2)"
-[[ "$bootstrap_brew_order" == "$owner_brew_order" ]] || fail_test 'Bootstrap Homebrew lookup order differs from the XDG owner'
+bootstrap_brew_order="$(smoke_brew_lookup_order "$bootstrap_dir/install.sh")"
+[[ "$bootstrap_brew_order" == "$(smoke_brew_lookup_order "$xdg_resolver")" ]] || fail_test 'Bootstrap Homebrew lookup order differs from the XDG owner'
 brew_fixture="$bootstrap_fixture/brew"
 mkdir -p "$brew_fixture/opt/homebrew/bin" "$brew_fixture/usr/local/bin" "$brew_fixture/path-one" "$brew_fixture/path-two"
 for brew_fixture_file in "$brew_fixture/opt/homebrew/bin/brew" "$brew_fixture/usr/local/bin/brew" "$brew_fixture/path-one/brew" "$brew_fixture/path-two/brew"; do
@@ -731,3 +751,193 @@ assert_prerequisite_calls apt-sudo \
   'curl [-fsSL] [https://get.chezmoi.io]' "chezmoi installer [-b] [$prerequisite_template/apt-sudo/home/.local/bin]"
 assert_prerequisite_calls pacman-sudo \
   'sudo [pacman] [-S] [--needed] [--noconfirm] [git] [chezmoi]' 'pacman [-S] [--needed] [--noconfirm] [git] [chezmoi]'
+
+smoke_phase "Checking the Go installer and the CI-only apply guard..."
+# The Go installer must parse and execute on Bash 3.2 through its normal CLI.
+installer_fixture="$tmp_dir/installer-output"
+mkdir -p "$installer_fixture/bin" "$installer_fixture/home" \
+  "$installer_fixture/old-go/bin" "$installer_fixture/selected-go/bin"
+for fixture_command in awk bash dirname mkdir mktemp rm sed; do
+  ln -s "$(command -v "$fixture_command")" "$installer_fixture/bin/$fixture_command"
+done
+cat >"$installer_fixture/bin/mise" <<'EOF'
+#!/bin/bash
+[[ "$PWD" == / && "$*" == "which go" ]] || exit 1
+printf '%s\n' "${GO_EXECUTABLE_FIXTURE:-$HOME/../selected-go/bin/go}"
+EOF
+cat >"$installer_fixture/old-go/bin/go" <<'EOF'
+#!/bin/bash
+printf 'stale Go selected from PATH\n' >&2
+exit 1
+EOF
+cat >"$installer_fixture/selected-go/bin/go" <<'EOF'
+#!/bin/bash
+if [[ ${GOROOT+x} ]]; then
+  printf 'selected Go inherited GOROOT=%s\n' "$GOROOT" >&2
+  exit 1
+fi
+printf '%s\n' "$*" >>"$HOME/go.calls"
+case "$*" in
+  'env GOBIN')
+    [[ "$PWD" == / && "$GOTOOLCHAIN" == local && ! ${GOFLAGS+x} ]] || exit 1
+    case "${GO_QUERY_FIXTURE:-explicit}" in
+      explicit) printf '%s\n' "$HOME/install tools" ;;
+      failure) printf 'fixture GOBIN query failed\n' >&2; exit 7 ;;
+    esac
+    ;;
+  'env GOPATH')
+    [[ "$PWD" == / && "$GOTOOLCHAIN" == local && ! ${GOFLAGS+x} ]] || exit 1
+    if [[ "$GO_QUERY_FIXTURE" == gopath-failure ]]; then
+      printf 'fixture GOPATH query failed\n' >&2
+      exit 7
+    fi
+    printf '%s\n' "$HOME/first Go path:$HOME/second Go path"
+    ;;
+  'env GOVERSION')
+    [[ "$PWD" == / && "$GOTOOLCHAIN" == local && ! ${GOFLAGS+x} ]] || exit 1
+    printf '%s\n' "${GOVERSION-go1.99.0}"
+    ;;
+  'env GOOS')
+    [[ "$PWD" == / && "$GOTOOLCHAIN" == local && ! ${GOFLAGS+x} ]] || exit 1
+    printf '%s\n' "${GOOS-darwin}"
+    ;;
+  'env GOARCH')
+    [[ "$PWD" == / && "$GOTOOLCHAIN" == local && ! ${GOFLAGS+x} ]] || exit 1
+    printf '%s\n' "${GOARCH-arm64}"
+    ;;
+  'version -m '*)
+    [[ "$GOTOOLCHAIN" == local && ! ${GOFLAGS+x} && "$3" == "$HOME/install tools/fixture" ]] || exit 1
+    cat "$HOME/go.build-info"
+    exit "${GO_BUILD_INFO_STATUS:-0}"
+    ;;
+  *)
+    printf 'stub go: %s\n' "$*"
+    [[ ! ${GOBIN+x} && ! ${GOPATH+x} ]] || exit 1
+    ;;
+esac
+EOF
+chmod +x "$installer_fixture/bin/mise" \
+  "$installer_fixture/old-go/bin/go" "$installer_fixture/selected-go/bin/go"
+printf '  example.com/fixture@v1.2.3  # pinned\n' >"$installer_fixture/go.txt"
+for path_go in old-go selected-go; do
+  : >"$installer_fixture/home/go.calls"
+  env -i PATH="$installer_fixture/$path_go/bin:$installer_fixture/bin" HOME="$installer_fixture/home" \
+    GOROOT="$installer_fixture/old-go" NO_COLOR=1 \
+    bash "$script_dir/install-go-tools.sh" "$installer_fixture/go.txt" >"$installer_fixture/go.out" 2>&1 \
+    || fail_test "Go installer failed with $path_go first on PATH: $(<"$installer_fixture/go.out")"
+  assert_file_contains "$installer_fixture/go.out" 'stub go: install example.com/fixture@v1.2.3'
+  [[ -d "$installer_fixture/home/install tools" && ! -e "$installer_fixture/home/go/bin" ]] \
+    || fail_test 'Go installer did not create the directory from go env GOBIN'
+  [[ "$(grep -Fxc 'env GOBIN' "$installer_fixture/home/go.calls")" == 1 ]] \
+    || fail_test 'Go installer must query the selected Go for GOBIN once'
+  assert_file_not_contains "$installer_fixture/home/go.calls" 'version -m '
+done
+go_fixture_home="$installer_fixture/home"
+go_fixture_binary="$go_fixture_home/install tools/fixture"
+go_fixture_spec='example.com/fixture@v1.2.3'
+ln -s "$(command -v cat)" "$installer_fixture/bin/cat"
+touch "$go_fixture_binary"
+for go_case in current toolchain version path os arch missing-os missing-arch duplicate-os duplicate-arch \
+  unreadable duplicate-path duplicate-module non-executable; do
+  fixture_toolchain='go1.99.0'
+  fixture_version='v1.2.3'
+  fixture_import='example.com/fixture'
+  fixture_os=darwin
+  fixture_arch=arm64
+  fixture_status=0
+  chmod +x "$go_fixture_binary"
+  case "$go_case" in
+    toolchain) fixture_toolchain='go1.98.0' ;;
+    version) fixture_version='v1.2.2' ;;
+    path) fixture_import='example.com/other' ;;
+    os) fixture_os=linux ;;
+    arch) fixture_arch=amd64 ;;
+    unreadable) fixture_status=1 ;;
+    non-executable) chmod -x "$go_fixture_binary" ;;
+  esac
+  {
+    printf '%s: %s\n\tpath\t%s\n\tmod\texample.com/fixture\t%s\th1:fixture\n' \
+      "$go_fixture_binary" "$fixture_toolchain" "$fixture_import" "$fixture_version"
+    if [[ "$go_case" != missing-os ]]; then
+      printf '\tbuild\tGOOS=%s\n' "$fixture_os"
+    fi
+    if [[ "$go_case" != missing-arch ]]; then
+      printf '\tbuild\tGOARCH=%s\n' "$fixture_arch"
+    fi
+    case "$go_case" in
+      duplicate-os) printf '\tbuild\tGOOS=%s\n' "$fixture_os" ;;
+      duplicate-arch) printf '\tbuild\tGOARCH=%s\n' "$fixture_arch" ;;
+      duplicate-path) printf '\tpath\texample.com/other\n' ;;
+      duplicate-module) printf '\tmod\texample.com/other\tv1.2.2\n' ;;
+    esac
+  } >"$go_fixture_home/go.build-info"
+  : >"$go_fixture_home/go.calls"
+  env -i PATH="$installer_fixture/bin" HOME="$go_fixture_home" NO_COLOR=1 \
+    GOFLAGS=-json GOROOT=/stale-go GOTOOLCHAIN=auto GO_BUILD_INFO_STATUS="$fixture_status" \
+    bash "$script_dir/install-go-tools.sh" "$installer_fixture/go.txt" >"$installer_fixture/go.out" 2>&1 \
+    || fail_test "Go installer failed for $go_case: $(<"$installer_fixture/go.out")"
+  for fixture_go_key in GOVERSION GOOS GOARCH; do
+    [[ "$(grep -Fxc "env $fixture_go_key" "$go_fixture_home/go.calls")" == 1 ]] \
+      || fail_test "Go installer must query the selected Go for $fixture_go_key once"
+  done
+  if [[ "$go_case" == non-executable ]]; then
+    assert_file_not_contains "$go_fixture_home/go.calls" 'version -m '
+  else
+    assert_file_contains "$go_fixture_home/go.calls" "version -m $go_fixture_binary"
+  fi
+  if [[ "$go_case" == current ]]; then
+    assert_file_contains "$installer_fixture/go.out" "$go_fixture_spec is already up to date (go1.99.0)"
+    assert_file_not_contains "$go_fixture_home/go.calls" "install $go_fixture_spec"
+  else
+    assert_file_contains "$go_fixture_home/go.calls" "install $go_fixture_spec"
+    assert_file_not_contains "$installer_fixture/go.out" 'is already up to date'
+  fi
+done
+for fixture_go_key in GOVERSION GOOS GOARCH; do
+  for fixture_go_value in '' $'first\nsecond'; do
+    : >"$go_fixture_home/go.calls"
+    expect_failure "$installer_fixture/go.err" env -i PATH="$installer_fixture/bin" HOME="$go_fixture_home" \
+      NO_COLOR=1 "$fixture_go_key=$fixture_go_value" \
+      bash "$script_dir/install-go-tools.sh" "$installer_fixture/go.txt"
+    assert_file_contains "$installer_fixture/go.err" "could not resolve a single value with 'go env $fixture_go_key'"
+    assert_file_not_contains "$go_fixture_home/go.calls" 'install '
+  done
+done
+expect_failure "$installer_fixture/go.err" env -i PATH="$installer_fixture/bin" \
+  HOME="$installer_fixture/home" NO_COLOR=1 GO_EXECUTABLE_FIXTURE="$installer_fixture/selected-go/bin" \
+  bash "$script_dir/install-go-tools.sh" "$installer_fixture/go.txt"
+assert_file_contains "$installer_fixture/go.err" "could not resolve the mise-selected Go"
+: >"$installer_fixture/home/go.calls"
+env -i PATH="$installer_fixture/bin" HOME="$installer_fixture/home" NO_COLOR=1 GO_QUERY_FIXTURE=empty GOFLAGS=-json \
+  bash "$script_dir/install-go-tools.sh" "$installer_fixture/go.txt" >"$installer_fixture/go.out" 2>&1 \
+  || fail_test "Go installer failed when GOBIN was empty: $(<"$installer_fixture/go.out")"
+assert_file_contains "$installer_fixture/go.out" 'stub go: install example.com/fixture@v1.2.3'
+[[ -d "$installer_fixture/home/first Go path/bin" && ! -e "$installer_fixture/home/second Go path" ]] \
+  || fail_test 'Go installer did not use the first GOPATH entry when GOBIN was empty'
+[[ "$(grep -Fxc 'env GOPATH' "$installer_fixture/home/go.calls")" == 1 ]] \
+  || fail_test 'Go installer must query the selected Go for GOPATH once when GOBIN is empty'
+for go_failed_query in failure gopath-failure; do
+  : >"$installer_fixture/home/go.calls"
+  expect_failure "$installer_fixture/go.err" env -i PATH="$installer_fixture/bin" \
+    HOME="$installer_fixture/home" NO_COLOR=1 GO_QUERY_FIXTURE="$go_failed_query" \
+    bash "$script_dir/install-go-tools.sh" "$installer_fixture/go.txt"
+  if [[ "$go_failed_query" == failure ]]; then
+    assert_file_contains "$installer_fixture/go.err" 'fixture GOBIN query failed'
+    assert_file_not_contains "$installer_fixture/home/go.calls" 'env GOPATH'
+  else
+    assert_file_contains "$installer_fixture/go.err" 'fixture GOPATH query failed'
+  fi
+  assert_file_not_contains "$installer_fixture/home/go.calls" 'install '
+done
+installer_bootstrap_env="$(fixture_bootstrap_env "$installer_fixture/home")"
+mkdir -p "${installer_bootstrap_env%/*}"
+cat >"$installer_bootstrap_env" <<'EOF'
+export CI=true
+printf 'loaded\n' >"$HOME/ci-overlay-loaded"
+EOF
+expect_failure "$installer_fixture/ci-guard.err" env -i PATH="$installer_fixture/bin" \
+  HOME="$installer_fixture/home" bash "$script_dir/ci-apply.sh" false false
+assert_file_contains "$installer_fixture/ci-guard.err" "$plain_error_label $script_dir/ci-apply.sh applies to"
+[[ ! -e "$installer_fixture/home/ci-overlay-loaded" ]] || fail_test "CI guard loaded bootstrap.env before refusing"
+
+log_phase_done

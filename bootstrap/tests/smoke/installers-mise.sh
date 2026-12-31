@@ -1,11 +1,19 @@
-# shellcheck shell=bash
+#!/usr/bin/env bash
+# shellcheck source-path=SCRIPTDIR
+# shellcheck source-path=SCRIPTDIR/../../scripts
 # Linux mise install against a stubbed download.
+set -euo pipefail
+
+# shellcheck source=bootstrap/tests/smoke/common.sh
+source "${BASH_SOURCE[0]%/*}/common.sh" phase
 
 smoke_phase "Running the rendered Linux mise hook against a stubbed installer..."
 # The stub curl records its arguments and emits a fake installer that drops a
 # stub mise into the fake HOME, so the `curl ... | sh` pipeline runs end to end
 # without touching the network, the real HOME, or a real installer.
-synthetic_linux_mise_hook="$tmp_dir/hook-debian-run_onchange_after_30-install-mise.sh"
+mise_hook=run_onchange_after_30-install-mise.sh
+synthetic_linux_mise_hook="$tmp_dir/hook-debian-$mise_hook"
+render_smoke_hook "${mise_hook%.sh}" "$synthetic_linux_mise_hook" "$debian_chezmoi_data"
 synthetic_mise_install_url="https://mise-install.smoke.example/install.sh"
 mise_stub_bin="$tmp_dir/mise-stub-bin"
 mise_fake_home="$tmp_dir/mise-fake-home"
@@ -49,3 +57,5 @@ if [[ ! -x "$mise_fake_home/.local/bin/mise" ]]; then
   fail_test "Linux mise hook did not pipe the downloaded installer into sh"
 fi
 assert_file_contains "$mise_hook_output" "$plain_ok_label mise mise smoke-stub"
+
+log_phase_done

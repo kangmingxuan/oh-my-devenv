@@ -1,5 +1,11 @@
-# shellcheck shell=bash
+#!/usr/bin/env bash
+# shellcheck source-path=SCRIPTDIR
+# shellcheck source-path=SCRIPTDIR/../../scripts
 # Initial configuration and completion of partial saved stack selections.
+set -euo pipefail
+
+# shellcheck source=bootstrap/tests/smoke/common.sh
+source "${BASH_SOURCE[0]%/*}/common.sh" phase
 
 assert_toml_section_contains() {
   local file_path="$1"
@@ -36,7 +42,11 @@ assert_init_choices() {
   local config="$1" desktop="$2" default_stack_value="$3" expected
   shift 3
   expected="$(stack_fixture_data json "$default_stack_value" "$@")"
+  assert_init_data "$config" "$desktop" "$expected"
+}
 
+assert_init_data() {
+  local config="$1" desktop="$2" expected="$3"
   # Load the rendered TOML with the production parser, then compare every
   # saved key and the JSON types. JSON serialization sorts the map keys.
   chezmoi --source="$repo_root" --config="$config" execute-template "
@@ -73,8 +83,10 @@ diff -u "$default_init_expected" "$default_init_home/.config/chezmoi/chezmoi.tom
 
 render_fresh_init() {
   local platform="$1" output="$2" answers="$3"
+  local prompt_args=()
+  if [[ -n "$answers" ]]; then prompt_args=(--promptBool "$answers"); fi
   XDG_CURRENT_DESKTOP=fixture chezmoi --source="$repo_root" --override-data "{\"chezmoi\":$platform}" \
-    execute-template --init --file "$repo_root/.chezmoi.toml.tmpl" --promptBool "$answers" \
+    execute-template --init --file "$repo_root/.chezmoi.toml.tmpl" ${prompt_args[@]+"${prompt_args[@]}"} \
     --promptString 'Git author name=Smoke Tests,Git author email address=smoke@example.com' >"$output"
 }
 
@@ -138,19 +150,37 @@ init_answers() {
   printf '%s\n' "$answers"
 }
 
+# Check default choices and interpreter setup on every platform. Explicit
+# stack and preset answers use the same logic across platforms.
+default_stacks_json="$(chezmoi --source="$repo_root" --config="$default_init_expected" execute-template '{{ mustToJson .stacks }}')"
 for platform in "${hook_platforms[@]}" "windows|$windows_chezmoi_data"; do
-  explicit_config="$tmp_dir/${platform%%|*}-init.toml"
+  platform_name="${platform%%|*}"
+  platform_data="${platform#*|}"
+  platform_config="$tmp_dir/$platform_name-init.toml"
+  render_fresh_init "$platform_data" "$platform_config" ''
+  # shellcheck disable=SC2016
+  platform_desktop="$(chezmoi --source="$repo_root" --override-data "{\"chezmoi\":$platform_data}" \
+    execute-template '{{ if eq (includeTemplate "desktop-platform-supported" .) "true" }}true{{ else }}false{{ end }}')"
+  assert_init_data "$platform_config" "$platform_desktop" "$default_stacks_json"
+  if [[ "$platform_name" == windows ]]; then
+    assert_toml_section_contains "$platform_config" "interpreters.ps1" 'command = "pwsh"'
+    assert_toml_section_contains "$platform_config" "interpreters.ps1" 'args = ["-NoLogo", "-NoProfile", "-File"]'
+  else
+    assert_file_not_contains "$platform_config" '[interpreters.ps1]'
+  fi
+done
+
+explicit_config="$tmp_dir/explicit-init.toml"
+for explicit_platform_data in "$supported_linux_chezmoi_data" "$wsl_chezmoi_data"; do
   for value in true false; do
-    render_fresh_init "${platform#*|}" "$explicit_config" "$(init_answers "$value" "$value")"
+    render_fresh_init "$explicit_platform_data" "$explicit_config" "$(init_answers "$value" "$value")"
     assert_init_choices "$explicit_config" "$value" "$value"
   done
-  for stack_name in $full_stacks; do
-    render_fresh_init "${platform#*|}" "$explicit_config" "$(init_answers false false "$stack_name=true")"
-    assert_init_choices "$explicit_config" false false "$stack_name=true"
-  done
 done
-assert_toml_section_contains "$tmp_dir/windows-init.toml" "interpreters.ps1" 'command = "pwsh"'
-assert_toml_section_contains "$tmp_dir/windows-init.toml" "interpreters.ps1" 'args = ["-NoLogo", "-NoProfile", "-File"]'
+for stack_name in $full_stacks; do
+  render_fresh_init "$supported_linux_chezmoi_data" "$explicit_config" "$(init_answers false false "$stack_name=true")"
+  assert_init_choices "$explicit_config" false false "$stack_name=true"
+done
 
 smoke_phase "Checking preset schema and first-init answers..."
 # shellcheck source=presets.sh
@@ -169,17 +199,15 @@ while IFS= read -r preset_row; do
     preset_overrides+=("$stack_name=${preset_values%%$'\t'*}")
     if [[ "$preset_values" == *$'\t'* ]]; then preset_values="${preset_values#*$'\t'}"; fi
   done
-  for platform in "${hook_platforms[@]}" "windows|$windows_chezmoi_data"; do
-    preset_config="$tmp_dir/preset-$preset_id-${platform%%|*}.toml"
-    chezmoi --config="$preset_config" --source="$repo_root" --destination="$tmp_dir" \
-      --persistent-state="$tmp_dir/preset-state.boltdb" --override-data "{\"chezmoi\":${platform#*|}}" \
-      --no-tty init --promptBool "$answers" \
-      --promptString 'Git author name=Smoke Tests,Git author email address=smoke@example.com' </dev/null
-    assert_init_choices "$preset_config" "$preset_desktop" false "${preset_overrides[@]}"
-    if grep -Eq '^[[:space:]]*(preset|profile)[[:space:]]*=' "$preset_config"; then
-      fail_test 'Preset or profile was persisted in the init configuration'
-    fi
-  done
+  preset_config="$tmp_dir/preset-$preset_id.toml"
+  chezmoi --config="$preset_config" --source="$repo_root" --destination="$tmp_dir" \
+    --persistent-state="$tmp_dir/preset-state.boltdb" --override-data "{\"chezmoi\":$supported_linux_chezmoi_data}" \
+    --no-tty init --promptBool "$answers" \
+    --promptString 'Git author name=Smoke Tests,Git author email address=smoke@example.com' </dev/null
+  assert_init_choices "$preset_config" "$preset_desktop" false "${preset_overrides[@]}"
+  if grep -Eq '^[[:space:]]*(preset|profile)[[:space:]]*=' "$preset_config"; then
+    fail_test 'Preset or profile was persisted in the init configuration'
+  fi
 done <"$bootstrap_dir/manifests/presets.tsv"
 preset_status=0
 preset_answers invalid-preset >/dev/null 2>&1 || preset_status=$?
@@ -481,3 +509,5 @@ actual_go_node_prompts="$(extract_demo_prompts "$rendered_synthetic_tape")"
 grep -Fxq 'Type "python --version && uv --version && node --version"' "$rendered_synthetic_tape" \
   || fail_test 'demo.tape.tmpl missing active python + uv + node version probe'
 assert_file_not_contains "$rendered_synthetic_tape" 'go version'
+
+log_phase_done
