@@ -157,8 +157,18 @@ if ($AnalyzerModulePath) {
 }
 Import-Module -Name $ModulePath -Force
 [string[]]$testPaths = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($PathsFile)) -NoEnumerate
-$pester = Invoke-Pester -Path $testPaths -Output Detailed -PassThru -CI:$CI
-if (-not $pester -or $pester.PassedCount -eq 0 -or $pester.FailedCount -gt 0 -or $pester.Result -ne 'Passed') {
+$configuration = New-PesterConfiguration
+$configuration.Run.Path = $testPaths
+$configuration.Run.PassThru = $true
+$configuration.Run.Exit = $false
+$configuration.Output.Verbosity = 'Detailed'
+if ($CI) {
+    $configuration.TestResult.Enabled = $true
+}
+$pester = Invoke-Pester -Configuration $configuration
+if (-not $pester -or $pester.PassedCount -eq 0 -or $pester.FailedCount -gt 0 -or
+    $pester.FailedBlocksCount -gt 0 -or $pester.FailedContainersCount -gt 0 -or
+    $pester.Result -ne 'Passed') {
     throw 'Pester did not complete successfully with at least one passing test.'
 }
 '@)
