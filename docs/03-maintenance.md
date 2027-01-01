@@ -605,6 +605,14 @@ the pull request cannot merge.
 - `apply-linux-minimal` uses `ubuntu-latest`. It starts with the public
   unattended init options and sets the desktop baseline and every stack to
   `false`. It runs the same round trip without a Go build cache.
+- `apply-linux-installer` runs `bootstrap/install.sh` in a bare Ubuntu
+  container with no Git, curl, chezmoi, or CA certificates installed. It uses a
+  local Git mirror of the checked-out commit. It checks the dry run, unattended
+  installation with the `minimal` preset, checkout and environment health,
+  refusal to select a preset again, and reapply. It runs
+  `omd uninstall --confirm --no-backup`, verifies launcher removal, and checks
+  that `omd check` reports the missing managed files, launcher, and mise
+  toolchain.
 - `unit-tests-windows` runs `bootstrap/windows/tests/Invoke-Tests.ps1 -CI`.
   It lints the PowerShell helpers, profile, and rendered hooks, and runs Pester.
   Pester includes a stubbed full apply to a temporary destination with an

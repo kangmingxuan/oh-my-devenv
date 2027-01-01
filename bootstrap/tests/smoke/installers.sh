@@ -940,4 +940,48 @@ expect_failure "$installer_fixture/ci-guard.err" env -i PATH="$installer_fixture
 assert_file_contains "$installer_fixture/ci-guard.err" "$plain_error_label $script_dir/ci-apply.sh applies to"
 [[ ! -e "$installer_fixture/home/ci-overlay-loaded" ]] || fail_test "CI guard loaded bootstrap.env before refusing"
 
+ci_install_status=0
+env -i PATH="$installer_fixture/bin" HOME="$installer_fixture/home" \
+  bash "$script_dir/ci-install-linux.sh" 2>"$installer_fixture/ci-install-guard.err" || ci_install_status=$?
+[[ "$ci_install_status" == 2 ]] || fail_test "CI installer without CI=true must exit 2, got $ci_install_status"
+assert_file_contains "$installer_fixture/ci-install-guard.err" "$plain_error_label $script_dir/ci-install-linux.sh runs a live bootstrap"
+
+ci_install_status=0
+env -i PATH="$installer_fixture/bin" HOME="$installer_fixture/home" CI=true \
+  bash "$script_dir/ci-install-linux.sh" --unexpected 2>"$installer_fixture/ci-install-args.err" || ci_install_status=$?
+[[ "$ci_install_status" == 2 ]] || fail_test "CI installer with an unexpected argument must exit 2, got $ci_install_status"
+assert_file_contains "$installer_fixture/ci-install-args.err" "$plain_error_label Usage: $script_dir/ci-install-linux.sh (no arguments)"
+
+smoke_phase 'Mirroring a shallow Git checkout for the public installer...'
+ci_mirror_fixture="$tmp_dir/ci-installer-mirror"
+mkdir -p "$ci_mirror_fixture/bin" "$ci_mirror_fixture/home"
+ci_mirror_tip="$(git -C "$bootstrap_snapshot" \
+  -c user.name='Smoke Fixture' -c user.email=fixture@example.invalid \
+  -c commit.gpgsign=false commit-tree 'HEAD^{tree}' -p HEAD -m 'test: add a shallow boundary')"
+git -C "$bootstrap_snapshot" update-ref refs/heads/ci-mirror-fixture "$ci_mirror_tip"
+git clone --quiet --depth 1 --branch ci-mirror-fixture "file://$bootstrap_snapshot" "$ci_mirror_fixture/shallow"
+[[ "$(git -C "$ci_mirror_fixture/shallow" rev-parse --is-shallow-repository)" == true ]] \
+  || fail_test 'The CI installer mirror fixture is not a shallow clone'
+cat >"$ci_mirror_fixture/bin/docker" <<'STUB'
+#!/bin/bash
+set -euo pipefail
+for argument in "$@"; do
+  case "$argument" in
+    *:/mnt/ci-repo.git:ro)
+      git -C "${argument%:/mnt/ci-repo.git:ro}" rev-parse --verify refs/heads/ci-tested >"$CI_MIRROR_HEAD_FILE"
+      exit
+      ;;
+  esac
+done
+exit 1
+STUB
+chmod +x "$ci_mirror_fixture/bin/docker"
+ln -s "$(type -P git)" "$ci_mirror_fixture/bin/git"
+env -i PATH="$ci_mirror_fixture/bin:/usr/bin:/bin" HOME="$ci_mirror_fixture/home" GIT_CONFIG_NOSYSTEM=1 \
+  CI=true TMPDIR="$ci_mirror_fixture" CI_MIRROR_HEAD_FILE="$ci_mirror_fixture/mirror-head" \
+  bash "$ci_mirror_fixture/shallow/bootstrap/scripts/ci-install-linux.sh" \
+  || fail_test 'The CI installer could not mirror the shallow checkout'
+[[ "$(<"$ci_mirror_fixture/mirror-head")" == "$(git -C "$ci_mirror_fixture/shallow" rev-parse HEAD)" ]] \
+  || fail_test 'The installer mirror differs from the shallow checkout HEAD'
+
 log_phase_done

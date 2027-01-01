@@ -61,8 +61,7 @@ assert_hooks_ran() {
 }
 
 assert_healthy_check() {
-  local required='config.selection system.packages managed.files managed.omd runtime.mise shell.assets shell.completions system.version'
-  local versions='chezmoi: git: mise:'
+  local extra_required='' extra_versions=''
   if ! bash "$script_dir/omd.sh" --config "$config_file" check --format json >"$work_dir/check.json"; then
     log_error 'The standalone environment check failed after apply.'
     return 1
@@ -72,32 +71,12 @@ assert_healthy_check() {
     return 1
   fi
   if [[ "$desktop_baseline" == true ]]; then
-    required+=' desktop.packages desktop.assets'
-    versions+=' ghostty:'
+    extra_required+=' desktop.packages desktop.assets'
+    extra_versions+=' ghostty:'
   fi
-  if [[ " $configured_stacks " == *' go '* ]]; then required+=' ecosystem.go'; fi
-  if [[ -n "$selected_uv_tools" ]]; then required+=' ecosystem.uv'; fi
-  if ! awk -F '\t' -v required="$required" -v versions="$versions" '
-      BEGIN {
-        count = split(required, ids, " ")
-        for (i = 1; i <= count; i++) required_id[ids[i]] = 1
-        version_count = split(versions, version_subjects, " ")
-      }
-      NR == FNR {
-        if ($4 == "unix" || $4 == "both") metadata[$1] = $2 FS $3
-        next
-      }
-      !($1 in metadata) || metadata[$1] != $2 FS $3 || $4 !~ /^(ok|warn|skip)$/ { exit 1 }
-      $4 == "skip" && ($1 in required_id) { exit 1 }
-      $1 ~ /^(system.version|runtime.mise)$/ && !$5 { exit 1 }
-      $5 && seen[$1, $5]++ { exit 1 }
-      $4 == "ok" { verified[$1] = 1; verified_subject[$1, $5] = 1 }
-      END {
-        for (i = 1; i <= count; i++) if (!verified[ids[i]]) exit 1
-        for (i = 1; i <= version_count; i++) if (!verified_subject["system.version", version_subjects[i]]) exit 1
-        if (!verified_subject["runtime.mise", "mise toolchain:"] || !verified_subject["runtime.mise", "mise current:"]) exit 1
-      }
-    ' "$work_dir/check-catalog.tsv" "$work_dir/check.tsv"; then
+  if [[ " $configured_stacks " == *' go '* ]]; then extra_required+=' ecosystem.go'; fi
+  if [[ -n "$selected_uv_tools" ]]; then extra_required+=' ecosystem.uv'; fi
+  if ! validate_healthy_check_rows "$work_dir/check-catalog.tsv" "$work_dir/check.tsv" "$extra_required" "$extra_versions"; then
     log_error 'The standalone environment check omitted required evidence or returned an invalid finding.'
     return 1
   fi
@@ -108,17 +87,7 @@ assert_uninstalled_check() {
   bash "$script_dir/omd.sh" --config "$config_file" check --format json >"$work_dir/uninstalled.json" || status=$?
   if [[ "$status" != 1 ]] \
     || ! check_report_rows "$config_file" <"$work_dir/uninstalled.json" >"$work_dir/uninstalled.tsv" \
-    || ! awk -F '\t' '
-      NR == FNR {
-        if ($4 == "unix" || $4 == "both") metadata[$1] = $2 FS $3
-        next
-      }
-      !($1 in metadata) || metadata[$1] != $2 FS $3 || $4 !~ /^(ok|warn|error|skip)$/ { exit 1 }
-      $4 == "error" && $1 == "managed.files" && $5 == "missing" { files = 1 }
-      $4 == "error" && $1 == "managed.omd" { launcher = 1 }
-      $4 == "error" && $1 == "runtime.mise" && $5 == "mise toolchain:" { toolchain = 1 }
-      END { if (!files || !launcher || !toolchain) exit 1 }
-    ' "$work_dir/check-catalog.tsv" "$work_dir/uninstalled.tsv"; then
+    || ! validate_uninstalled_check_rows "$work_dir/check-catalog.tsv" "$work_dir/uninstalled.tsv"; then
     log_error "Expected exit 1 and errors for managed.files (missing), managed.omd and runtime.mise (mise toolchain) after uninstall. Exit $status."
     return 1
   fi

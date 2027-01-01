@@ -22,6 +22,48 @@ read_check_catalog() {
   ' "$1"
 }
 
+validate_healthy_check_rows() {
+  local required='config.selection system.packages managed.files managed.omd runtime.mise shell.assets shell.completions system.version'
+  local versions='chezmoi: git: mise:'
+  required+=" ${3:-}"
+  versions+=" ${4:-}"
+  awk -F '\t' -v required="$required" -v versions="$versions" '
+    BEGIN {
+      count = split(required, ids, " ")
+      for (i = 1; i <= count; i++) required_id[ids[i]] = 1
+      version_count = split(versions, version_subjects, " ")
+    }
+    NR == FNR {
+      if ($4 == "unix" || $4 == "both") metadata[$1] = $2 FS $3
+      next
+    }
+    !($1 in metadata) || metadata[$1] != $2 FS $3 || $4 !~ /^(ok|warn|skip)$/ { exit 1 }
+    $4 == "skip" && ($1 in required_id) { exit 1 }
+    $1 ~ /^(system.version|runtime.mise)$/ && !$5 { exit 1 }
+    $5 && seen[$1, $5]++ { exit 1 }
+    $4 == "ok" { verified[$1] = 1; verified_subject[$1, $5] = 1 }
+    END {
+      for (i = 1; i <= count; i++) if (!verified[ids[i]]) exit 1
+      for (i = 1; i <= version_count; i++) if (!verified_subject["system.version", version_subjects[i]]) exit 1
+      if (!verified_subject["runtime.mise", "mise toolchain:"] || !verified_subject["runtime.mise", "mise current:"]) exit 1
+    }
+  ' "$1" "$2"
+}
+
+validate_uninstalled_check_rows() {
+  awk -F '\t' '
+    NR == FNR {
+      if ($4 == "unix" || $4 == "both") metadata[$1] = $2 FS $3
+      next
+    }
+    !($1 in metadata) || metadata[$1] != $2 FS $3 || $4 !~ /^(ok|warn|error|skip)$/ { exit 1 }
+    $4 == "error" && $1 == "managed.files" && $5 == "missing" { files = 1 }
+    $4 == "error" && $1 == "managed.omd" { launcher = 1 }
+    $4 == "error" && $1 == "runtime.mise" && $5 == "mise toolchain:" { toolchain = 1 }
+    END { if (!files || !launcher || !toolchain) exit 1 }
+  ' "$1" "$2"
+}
+
 json_string() {
   local LC_ALL=C value="$1" strict="${2:-false}" character escaped
   local continuation=$'[\200-\277]'
