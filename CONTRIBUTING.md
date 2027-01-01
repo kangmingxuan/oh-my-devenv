@@ -92,8 +92,10 @@ destination for hook rendering. Pester uses disposable filesystem fixtures.
 Registry tests create and clean up randomly named test keys under
 `HKCU\Software`.
 
-Use `-Path` to select one or more Pester files. Use `-SkipLint` to run only
-Pester or `-SkipPester` to run only lint. For example:
+Use `-Jobs <N>` to run up to N test files in parallel, each in an isolated
+process. The default is one job with live output. Parallel runs print each
+file's log when it finishes. Use `-Path` to select files or directories. Use
+`-SkipLint` to run only Pester or `-SkipPester` to run only lint. For example:
 
 ```powershell
 ./bootstrap/windows/tests/Invoke-Tests.ps1 -SkipLint -Path bootstrap/windows/tests/StackSelection.Tests.ps1

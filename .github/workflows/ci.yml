@@ -425,7 +425,7 @@ jobs:
               Install-Module -Name $name -RequiredVersion $modules[$name] -Scope CurrentUser -Force
               Import-Module -Name $name -RequiredVersion $modules[$name]
             }
-            ./bootstrap/windows/tests/Invoke-Tests.ps1 -CI
+            ./bootstrap/windows/tests/Invoke-Tests.ps1 -CI -Jobs 4
           } else {
             ./bootstrap/windows/tests/ci-configuration.ps1 -Agents:($env:CI_AGENTS -ceq 'true')
           }

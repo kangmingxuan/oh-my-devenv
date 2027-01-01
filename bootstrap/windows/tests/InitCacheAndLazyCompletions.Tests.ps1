@@ -93,12 +93,15 @@ Describe 'PowerShell init cache' -Skip:(-not $IsWindows) {
     It 'preserves the Windows launch error and console encoding for an invalid executable' {
         $broken = Join-Path $bin 'bad.exe'
         [IO.File]::WriteAllBytes($broken, [byte[]]::new(0))
-        $encoding = [Console]::OutputEncoding.CodePage
-        $failure = try { Get-NativeToolInitScript -Executable $broken } catch { $_ }
-        $failure.Exception.InnerException | Should -BeOfType ([ComponentModel.Win32Exception])
-        $failure.Exception.Message | Should -BeExactly "Could not start '$broken': $($failure.Exception.InnerException.Message)"
-        $failure.Exception.Message | Should -Not -Match 'StandardOutputEncoding'
-        [Console]::OutputEncoding.CodePage | Should -Be $encoding
+        $encoding = [Console]::OutputEncoding
+        try {
+            [Console]::OutputEncoding = [Text.Encoding]::ASCII
+            $failure = try { Get-NativeToolInitScript -Executable $broken } catch { $_ }
+            $failure.Exception.InnerException | Should -BeOfType ([ComponentModel.Win32Exception])
+            $failure.Exception.Message | Should -BeExactly "Could not start '$broken': $($failure.Exception.InnerException.Message)"
+            $failure.Exception.Message | Should -Not -Match 'StandardOutputEncoding'
+            [Console]::OutputEncoding.CodePage | Should -Be ([Text.Encoding]::ASCII.CodePage)
+        } finally { [Console]::OutputEncoding = $encoding }
     }
 
     It 'decodes executable output as UTF-8 and preserves LF, the working directory, and exit status' {
