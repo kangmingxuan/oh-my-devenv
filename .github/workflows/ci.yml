@@ -313,6 +313,19 @@ jobs:
       - name: Run the minimal-server round trip
         run: bash bootstrap/scripts/ci-apply.sh --minimal
 
+  apply-linux-installer:
+    needs: changes
+    if: needs.changes.outputs.scope == 'full'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Run the public installer round trip
+        run: bash bootstrap/scripts/ci-install-linux.sh
+
   windows:
     name: ${{ matrix.name }}-windows
     needs: changes
@@ -454,7 +467,7 @@ jobs:
   # protection cannot require the platform jobs directly. always() keeps this
   # job from being skipped, because a skipped required check counts as passing.
   ci-gate:
-    needs: [changes, secret-scan, docs-checks, smoke, apply, apply-macos, apply-linux-minimal, windows]
+    needs: [changes, secret-scan, docs-checks, smoke, apply, apply-macos, apply-linux-minimal, apply-linux-installer, windows]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -466,13 +479,14 @@ jobs:
       APPLY: ${{ needs.apply.result }}
       APPLY_MACOS: ${{ needs.apply-macos.result }}
       APPLY_LINUX_MINIMAL: ${{ needs.apply-linux-minimal.result }}
+      APPLY_LINUX_INSTALLER: ${{ needs.apply-linux-installer.result }}
       WINDOWS: ${{ needs.windows.result }}
       SCOPE: ${{ needs.changes.outputs.scope }}
     steps:
       - name: Require every job that had to run
         shell: bash
         run: |
-          echo "scope=$SCOPE changes=$CHANGES secret-scan=$SECRET_SCAN docs-checks=$DOCS_CHECKS smoke=$SMOKE apply=$APPLY apply-macos=$APPLY_MACOS apply-linux-minimal=$APPLY_LINUX_MINIMAL windows=$WINDOWS"
+          echo "scope=$SCOPE changes=$CHANGES secret-scan=$SECRET_SCAN docs-checks=$DOCS_CHECKS smoke=$SMOKE apply=$APPLY apply-macos=$APPLY_MACOS apply-linux-minimal=$APPLY_LINUX_MINIMAL apply-linux-installer=$APPLY_LINUX_INSTALLER windows=$WINDOWS"
           [[ "$CHANGES" == success && "$SECRET_SCAN" == success ]] || exit 1
           case "$SCOPE" in
             none) docs_result=skipped; platform_result=skipped ;;
@@ -484,4 +498,5 @@ jobs:
           if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then macos_result=skipped; fi
           [[ "$DOCS_CHECKS" == "$docs_result" && "$SMOKE" == "$platform_result" &&
             "$APPLY" == "$platform_result" && "$APPLY_MACOS" == "$macos_result" &&
-            "$APPLY_LINUX_MINIMAL" == "$platform_result" && "$WINDOWS" == "$platform_result" ]]
+            "$APPLY_LINUX_MINIMAL" == "$platform_result" && "$APPLY_LINUX_INSTALLER" == "$platform_result" &&
+            "$WINDOWS" == "$platform_result" ]]

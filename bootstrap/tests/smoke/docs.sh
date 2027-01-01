@@ -75,7 +75,14 @@ done
   && "$(grep -oE 'ubuntu:[[:alnum:]_.-]+' "$repo_root/docs/03-maintenance.md")" == "ubuntu:$ubuntu_floor" ]] \
   || fail_test "CI and the maintenance guide must use ubuntu:$ubuntu_floor for the desktop job"
 
-smoke_phase "Checking README Docker trial images and presets..."
+smoke_phase "Checking Docker trial images and presets..."
+installer_image="$(awk '
+  /^docker run[[:blank:]]/ { invocation = 1 }
+  invocation && $2 == "bash" && $3 == "-euo" { print $1 }
+  !/\\$/ { invocation = 0 }
+' "$script_dir/ci-install-linux.sh")"
+[[ "$installer_image" == "ubuntu:$ubuntu_floor" ]] \
+  || fail_test "bootstrap/scripts/ci-install-linux.sh must use ubuntu:$ubuntu_floor for the installer container"
 for trial_doc in README.md README.zh.md; do
   docker_trial="$(awk '/^docker run[[:blank:]]/ { trial = 1 }
     /^```/ { trial = 0 }

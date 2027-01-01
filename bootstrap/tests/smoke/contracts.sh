@@ -267,6 +267,8 @@ allow_raw_output "bootstrap/scripts/check.sh" "unsupported XDG_CONFIG_HOME="
 allow_raw_output "bootstrap/scripts/ci-apply.sh" "[error] %s --minimal | <desktop-baseline: true|false> <agents: true|false>"
 # Pre-source CI=true guard before common.sh is loaded.
 allow_raw_output "bootstrap/scripts/ci-apply.sh" "applies to and uninstalls from the home directory."
+# The cold-start driver rejects misuse and reports failures before any checkout exists in the container.
+allow_raw_output "bootstrap/scripts/ci-install-linux.sh" "printf '[error] %s\\n\\n'"
 # Overlay initialization skips common.sh so it can run with invalid bootstrap.env data.
 allow_raw_output "bootstrap/scripts/omd.sh" "Review the hook and register it"
 allow_raw_output "bootstrap/scripts/omd.sh" "Edit the placeholders in this overlay"
