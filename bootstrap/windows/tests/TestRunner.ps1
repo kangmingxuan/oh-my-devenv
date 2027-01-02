@@ -227,41 +227,45 @@ function Invoke-PesterTestFile {
             if ($completed -lt 0) { continue }
 
             $worker = $active[$completed]
-            $process = $worker.Process
-            $worker.ExitTask.GetAwaiter().GetResult()
-            $worker.Timer.Stop()
-            Complete-PesterWorkerCapture -Worker $worker
-            $problems = @(
-                if ($process.ExitCode -ne 0) { "Child exited with code $($process.ExitCode)." }
-                try {
-                    $summary = Read-PesterChildSummary -Path $worker.SummaryPath
-                    foreach ($key in $countKeys) {
-                        $totals[$key] += $summary[$key]
-                    }
-                    if (($summary.PassedCount -eq 0 -and $summary.SkippedCount -eq 0) -or
-                        $summary.FailedCount -gt 0 -or $summary.FailedBlocksCount -gt 0 -or
-                        $summary.FailedContainersCount -gt 0 -or $summary.Result -cne 'Passed') {
-                        "Pester reported $($summary.Result) with $($summary.PassedCount) passed, " +
-                            "$($summary.FailedCount) failed, $($summary.SkippedCount) skipped, " +
-                            "$($summary.FailedBlocksCount) failed blocks, and $($summary.FailedContainersCount) failed containers."
-                    }
-                } catch {
-                    $_.Exception.Message
-                }
-            )
-            $label = if ($problems.Count) { '[failed]' } else { '==>' }
-            $seconds = '{0:F1}' -f $worker.Timer.Elapsed.TotalSeconds
-            Write-Host "$label [$($worker.Index)/$($files.Count)] $([IO.Path]::GetFileName($worker.File)) (${seconds}s)"
-            Write-PesterWorkerOutput -Worker $worker
-            if ($worker.CaptureNote) {
-                Write-Warning $worker.CaptureNote -WarningAction Continue
-            }
-            if ($problems.Count) {
-                $failed.Add($worker.File)
-                foreach ($problem in $problems) { Write-Host "  $problem" }
-            }
-            $process.Dispose()
             $active.RemoveAt($completed)
+            $process = $worker.Process
+            try {
+                $worker.ExitTask.GetAwaiter().GetResult()
+                $worker.Timer.Stop()
+                Complete-PesterWorkerCapture -Worker $worker
+                $problems = @(
+                    if ($process.ExitCode -ne 0) { "Child exited with code $($process.ExitCode)." }
+                    try {
+                        $summary = Read-PesterChildSummary -Path $worker.SummaryPath
+                        foreach ($key in $countKeys) {
+                            $totals[$key] += $summary[$key]
+                        }
+                        if (($summary.PassedCount -eq 0 -and $summary.SkippedCount -eq 0) -or
+                            $summary.FailedCount -gt 0 -or $summary.FailedBlocksCount -gt 0 -or
+                            $summary.FailedContainersCount -gt 0 -or $summary.Result -cne 'Passed') {
+                            "Pester reported $($summary.Result) with $($summary.PassedCount) passed, " +
+                                "$($summary.FailedCount) failed, $($summary.SkippedCount) skipped, " +
+                                "$($summary.FailedBlocksCount) failed blocks, and $($summary.FailedContainersCount) failed containers."
+                        }
+                    } catch {
+                        $_.Exception.Message
+                    }
+                )
+                $label = if ($problems.Count) { '[failed]' } else { '==>' }
+                $seconds = '{0:F1}' -f $worker.Timer.Elapsed.TotalSeconds
+                Write-Host "$label [$($worker.Index)/$($files.Count)] $([IO.Path]::GetFileName($worker.File)) (${seconds}s)"
+                Write-PesterWorkerOutput -Worker $worker
+                if ($worker.CaptureNote) {
+                    Write-Warning $worker.CaptureNote -WarningAction Continue
+                }
+                if ($problems.Count) {
+                    $failed.Add($worker.File)
+                    foreach ($problem in $problems) { Write-Host "  $problem" }
+                }
+            } finally {
+                Complete-PesterWorkerCapture -Worker $worker
+                $process.Dispose()
+            }
         }
     } finally {
         # Stop every active tree before draining or reporting any of them.

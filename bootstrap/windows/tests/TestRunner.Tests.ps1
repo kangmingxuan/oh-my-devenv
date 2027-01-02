@@ -105,7 +105,7 @@ if ($Sleeper) {
     [Console]::Out.Write('inherited stdout')
     [Console]::Error.Write('inherited stderr')
     [IO.File]::WriteAllText($ready, "$PID")
-    Start-Sleep -Seconds 10
+    Start-Sleep -Seconds 60
     [IO.File]::WriteAllText((Join-Path $PSScriptRoot 'sleeper.finished'), '')
     exit 0
 }
@@ -405,5 +405,6 @@ $summary = @{
         }
         $log = $output.ToString()
         $log | Should -Match '(?s)\[interrupted\] \[1/2\] long\.Tests\.ps1.*partial worker stdout.*partial worker stderr'
+        $log | Should -Not -Match '\[interrupted\].*short\.Tests\.ps1'
     }
 }
