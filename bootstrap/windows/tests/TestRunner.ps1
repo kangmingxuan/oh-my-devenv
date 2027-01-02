@@ -83,10 +83,62 @@ function Read-PesterChildSummary {
     }
 }
 
+function Complete-PesterWorkerCapture {
+    param([hashtable]$Worker)
+
+    if ($Worker.CaptureClosed) { return }
+    try {
+        [Threading.Tasks.Task[]]$tasks = @(
+            foreach ($capture in $Worker.Captures) {
+                if ($capture.Copy) { $capture.Copy }
+            }
+        )
+        if ($tasks.Count -and -not [Threading.Tasks.Task]::WaitAll($tasks, 2000)) {
+            $Worker.CaptureNote = "Timed out draining output for '$($Worker.File)'. Showing the captured output."
+        }
+    } finally {
+        $Worker.CaptureClosed = $true
+        try {
+            $Worker.Cancellation.Cancel()
+        } finally {
+            try {
+                foreach ($capture in $Worker.Captures) {
+                    try {
+                        $capture.Pipe.Dispose()
+                    } finally {
+                        if ($capture.Log) { $capture.Log.Dispose() }
+                    }
+                }
+            } finally {
+                $Worker.Cancellation.Dispose()
+            }
+        }
+    }
+}
+
+function Write-PesterWorkerOutput {
+    param([hashtable]$Worker, [switch]$Interrupted)
+
+    foreach ($capture in $Worker.Captures) {
+        if (-not [IO.File]::Exists($capture.Path)) { continue }
+        $output = [IO.File]::ReadAllText($capture.Path, [Text.Encoding]::UTF8)
+        if (-not $output) { continue }
+        $needsNewline = -not $output.EndsWith("`n")
+        if ($Interrupted) {
+            # A stopped PowerShell pipeline can still write to the console.
+            [Console]::Write($output)
+            if ($needsNewline) { [Console]::WriteLine() }
+        } else {
+            Write-Host -NoNewline $output
+            if ($needsNewline) { Write-Host }
+        }
+    }
+}
+
 function Invoke-PesterTestFile {
     param(
         [string[]]$Path,
-        [ValidateRange(1, [int]::MaxValue)][int]$Jobs,
+        [Parameter(Mandatory)][ValidateRange(1, [int]::MaxValue)][int]$Jobs,
         [string]$Executable,
         [string[]]$PesterArguments,
         [string]$TempRoot
@@ -130,8 +182,6 @@ function Invoke-PesterTestFile {
                 $start.RedirectStandardInput = $true
                 $start.RedirectStandardOutput = $true
                 $start.RedirectStandardError = $true
-                $start.StandardOutputEncoding = [Text.Encoding]::UTF8
-                $start.StandardErrorEncoding = [Text.Encoding]::UTF8
                 foreach ($argument in $PesterArguments + @('-PathsFile', $pathsFile, '-SummaryPath', $summaryPath)) {
                     $start.ArgumentList.Add($argument)
                 }
@@ -148,27 +198,39 @@ function Invoke-PesterTestFile {
                 $worker = @{
                     Process = $process; Started = $false; File = $file; Index = $next; SummaryPath = $summaryPath
                     Timer = [Diagnostics.Stopwatch]::StartNew()
+                    Captures = [Collections.Generic.List[hashtable]]::new()
+                    Cancellation = [Threading.CancellationTokenSource]::new()
+                    CaptureClosed = $false; CaptureNote = ''; StopNote = ''
                 }
                 $active.Add($worker)
                 Write-Host "[start] [$next/$($files.Count)] $([IO.Path]::GetFileName($file))"
                 $worker.Started = $process.Start()
                 if (-not $worker.Started) { throw "Could not start Pester for '$file'." }
-                $worker.Stdout = $process.StandardOutput.ReadToEndAsync()
-                $worker.Stderr = $process.StandardError.ReadToEndAsync()
+                foreach ($capture in @(
+                    @{ Path = Join-Path $root 'stdout.log'; Pipe = $process.StandardOutput.BaseStream; Log = $null; Copy = $null }
+                    @{ Path = Join-Path $root 'stderr.log'; Pipe = $process.StandardError.BaseStream; Log = $null; Copy = $null }
+                )) {
+                    $worker.Captures.Add($capture)
+                }
+                foreach ($capture in $worker.Captures) {
+                    # Disable buffering so bytes already copied remain readable when a pipe stays open.
+                    $capture.Log = [IO.FileStream]::new($capture.Path, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write,
+                        [IO.FileShare]::ReadWrite, 1, [IO.FileOptions]::Asynchronous)
+                    $capture.Copy = $capture.Pipe.CopyToAsync($capture.Log, $worker.Cancellation.Token)
+                }
                 $process.StandardInput.Close()
-                $worker.Completion = [Threading.Tasks.Task]::WhenAll([Threading.Tasks.Task[]]@(
-                    $process.WaitForExitAsync(), $worker.Stdout, $worker.Stderr
-                ))
+                $worker.ExitTask = $process.WaitForExitAsync()
             }
 
             # Use a bounded wait so PowerShell can process an interrupt.
-            $completed = [Threading.Tasks.Task]::WaitAny([Threading.Tasks.Task[]]$active.Completion, 100)
+            $completed = [Threading.Tasks.Task]::WaitAny([Threading.Tasks.Task[]]$active.ExitTask, 100)
             if ($completed -lt 0) { continue }
 
             $worker = $active[$completed]
             $process = $worker.Process
-            $worker.Completion.GetAwaiter().GetResult()
+            $worker.ExitTask.GetAwaiter().GetResult()
             $worker.Timer.Stop()
+            Complete-PesterWorkerCapture -Worker $worker
             $problems = @(
                 if ($process.ExitCode -ne 0) { "Child exited with code $($process.ExitCode)." }
                 try {
@@ -176,9 +238,11 @@ function Invoke-PesterTestFile {
                     foreach ($key in $countKeys) {
                         $totals[$key] += $summary[$key]
                     }
-                    if ($summary.PassedCount -eq 0 -or $summary.FailedCount -gt 0 -or $summary.FailedBlocksCount -gt 0 -or
+                    if (($summary.PassedCount -eq 0 -and $summary.SkippedCount -eq 0) -or
+                        $summary.FailedCount -gt 0 -or $summary.FailedBlocksCount -gt 0 -or
                         $summary.FailedContainersCount -gt 0 -or $summary.Result -cne 'Passed') {
-                        "Pester reported $($summary.Result) with $($summary.PassedCount) passed, $($summary.FailedCount) failed, " +
+                        "Pester reported $($summary.Result) with $($summary.PassedCount) passed, " +
+                            "$($summary.FailedCount) failed, $($summary.SkippedCount) skipped, " +
                             "$($summary.FailedBlocksCount) failed blocks, and $($summary.FailedContainersCount) failed containers."
                     }
                 } catch {
@@ -188,11 +252,9 @@ function Invoke-PesterTestFile {
             $label = if ($problems.Count) { '[failed]' } else { '==>' }
             $seconds = '{0:F1}' -f $worker.Timer.Elapsed.TotalSeconds
             Write-Host "$label [$($worker.Index)/$($files.Count)] $([IO.Path]::GetFileName($worker.File)) (${seconds}s)"
-            foreach ($output in @($worker.Stdout.GetAwaiter().GetResult(), $worker.Stderr.GetAwaiter().GetResult())) {
-                if ($output) {
-                    Write-Host -NoNewline $output
-                    if (-not $output.EndsWith("`n")) { Write-Host }
-                }
+            Write-PesterWorkerOutput -Worker $worker
+            if ($worker.CaptureNote) {
+                Write-Warning $worker.CaptureNote -WarningAction Continue
             }
             if ($problems.Count) {
                 $failed.Add($worker.File)
@@ -202,6 +264,7 @@ function Invoke-PesterTestFile {
             $active.RemoveAt($completed)
         }
     } finally {
+        # Stop every active tree before draining or reporting any of them.
         foreach ($worker in $active) {
             $process = $worker.Process
             try {
@@ -209,12 +272,37 @@ function Invoke-PesterTestFile {
                     try { $process.Kill($true) } catch [InvalidOperationException] {
                         if (-not $process.HasExited) { throw }
                     }
-                    $process.WaitForExit()
                 }
             } catch {
-                Write-Warning "Could not stop the Pester child for '$($worker.File)'. $_" -WarningAction Continue
+                $worker.StopNote = "Could not stop the Pester child for '$($worker.File)'. $_"
+            }
+        }
+        foreach ($worker in $active) {
+            try {
+                if ($worker.Started -and -not $worker.Process.WaitForExit(2000) -and -not $worker.StopNote) {
+                    $worker.StopNote = "The Pester child for '$($worker.File)' did not exit after cleanup."
+                }
+            } catch {
+                $worker.StopNote = "Could not wait for the Pester child for '$($worker.File)'. $_"
+            }
+            try {
+                Complete-PesterWorkerCapture -Worker $worker
+            } catch {
+                $worker.CaptureNote = "Could not finish capturing output for '$($worker.File)'. $_"
+            }
+            try {
+                if ($worker.Started) {
+                    [Console]::WriteLine("[interrupted] [$($worker.Index)/$($files.Count)] $([IO.Path]::GetFileName($worker.File))")
+                    Write-PesterWorkerOutput -Worker $worker -Interrupted
+                }
+                foreach ($note in $worker.StopNote, $worker.CaptureNote) {
+                    if ($note) { [Console]::Error.WriteLine($note) }
+                }
+            } catch {
+                # Reporting during cleanup must not replace the scheduler error.
+                continue
             } finally {
-                $process.Dispose()
+                $worker.Process.Dispose()
             }
         }
     }
@@ -227,5 +315,8 @@ function Invoke-PesterTestFile {
         Write-Host 'Failed test files:'
         foreach ($file in $failed) { Write-Host "  $file" }
         throw "Pester failed in $($failed.Count) of $($files.Count) test files."
+    }
+    if ($totals.PassedCount -eq 0) {
+        throw 'Pester did not run any passing tests.'
     }
 }

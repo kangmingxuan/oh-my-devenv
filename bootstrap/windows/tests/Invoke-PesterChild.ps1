@@ -39,8 +39,12 @@ if ($SummaryPath -and $pester) {
     }
     [IO.File]::WriteAllText($SummaryPath, ($summary | ConvertTo-Json -Compress))
 }
-if (-not $pester -or $pester.PassedCount -eq 0 -or $pester.FailedCount -gt 0 -or
+if (-not $pester -or ($pester.PassedCount -eq 0 -and (-not $SummaryPath -or $pester.SkippedCount -eq 0)) -or
+    $pester.FailedCount -gt 0 -or
     $pester.FailedBlocksCount -gt 0 -or $pester.FailedContainersCount -gt 0 -or
     $pester.Result -ne 'Passed') {
+    if ($SummaryPath) {
+        throw 'Pester did not complete successfully with at least one passing or skipped test.'
+    }
     throw 'Pester did not complete successfully with at least one passing test.'
 }

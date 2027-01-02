@@ -52,6 +52,24 @@ Describe 'Pester process execution' {
         [IO.Directory]::GetFileSystemEntries($runRoot) | Should -BeNullOrEmpty
     }
 
+    It 'requires Jobs when called without the entry point' {
+        $command = @'
+$ErrorActionPreference = 'Stop'
+. $env:OMD_TEST_RUNNER_PATH
+try {
+    Invoke-PesterTestFile
+} catch [Management.Automation.ParameterBindingException] {
+    if ($_.FullyQualifiedErrorId -eq 'MissingMandatoryParameter,Invoke-PesterTestFile') { exit 0 }
+    throw
+}
+throw 'Expected a mandatory parameter binding error for Jobs.'
+'@
+        $environment = Get-PesterChildEnvironment -Root $runRoot -IsolateTemp
+        $environment.OMD_TEST_RUNNER_PATH = Join-Path $PSScriptRoot 'TestRunner.ps1'
+        $null = Invoke-NativeCommand -Executable $pwsh -Arguments @('-NoProfile', '-NonInteractive', '-Command', $command) `
+            -Environment $environment -WorkingDirectory $runRoot -CloseStandardInput -TimeoutSeconds 30
+    }
+
     It 'runs <Count> files in one live child when Jobs is <Jobs>' -ForEach @(
         @{ Count = 2; Jobs = 1 }
         @{ Count = 1; Jobs = 4 }
@@ -74,6 +92,109 @@ Describe 'Single process fixture' {
         @($pids | Select-Object -Unique).Count | Should -Be 1
         [IO.File]::Exists((Join-Path $runRoot 'testResults.xml')) | Should -BeTrue
         [IO.Directory]::Exists((Join-Path $runRoot '1')) | Should -BeFalse
+    }
+
+    It 'releases a worker slot when a descendant keeps the output pipes open' {
+        $fakeChild = Join-Path $caseRoot 'pipe-child.ps1'
+        [IO.File]::WriteAllText($fakeChild, @'
+param($PathsFile, $SummaryPath, [switch]$Sleeper)
+
+$ErrorActionPreference = 'Stop'
+$ready = Join-Path $PSScriptRoot 'sleeper.pid'
+if ($Sleeper) {
+    [Console]::Out.Write('inherited stdout')
+    [Console]::Error.Write('inherited stderr')
+    [IO.File]::WriteAllText($ready, "$PID")
+    Start-Sleep -Seconds 10
+    [IO.File]::WriteAllText((Join-Path $PSScriptRoot 'sleeper.finished'), '')
+    exit 0
+}
+if ((ConvertFrom-Json ([IO.File]::ReadAllText($PathsFile)) -NoEnumerate)[0].EndsWith('pipes.Tests.ps1')) {
+    $start = [Diagnostics.ProcessStartInfo]::new((Get-Process -Id $PID).Path)
+    $start.UseShellExecute = $false
+    $start.CreateNoWindow = $true
+    # Set up standard handles explicitly so Windows passes the worker's output pipes through.
+    $start.RedirectStandardInput = $true
+    foreach ($argument in '-NoProfile', '-NonInteractive', '-File', $PSCommandPath, '-Sleeper') {
+        $start.ArgumentList.Add($argument)
+    }
+    $sleeperProcess = [Diagnostics.Process]::Start($start)
+    try {
+        $sleeperProcess.StandardInput.Close()
+        $timer = [Diagnostics.Stopwatch]::StartNew()
+        while (-not [IO.File]::Exists($ready)) {
+            if ($timer.Elapsed.TotalSeconds -gt 15) {
+                $sleeperProcess.Kill($true)
+                throw 'Sleeper did not start.'
+            }
+            Start-Sleep -Milliseconds 50
+        }
+    } finally {
+        $sleeperProcess.Dispose()
+    }
+}
+$summary = @{
+    PassedCount = 1; FailedCount = 0; SkippedCount = 0
+    FailedBlocksCount = 0; FailedContainersCount = 0; Result = 'Passed'
+}
+[IO.File]::WriteAllText($SummaryPath, ($summary | ConvertTo-Json -Compress))
+'@)
+        $options.PesterArguments = @('-NoProfile', '-NonInteractive', '-File', $fakeChild)
+        $tests = foreach ($name in 'pipes', 'other') {
+            $file = Join-Path $fixture "$name.Tests.ps1"
+            [IO.File]::WriteAllText($file, '')
+            $file
+        }
+        $ready = Join-Path $caseRoot 'sleeper.pid'
+        try {
+            $log = Invoke-PesterTestFile @options -Path $tests -Jobs 2 3>&1 6>&1 | Out-String
+            [IO.File]::Exists($ready) | Should -BeTrue
+            [IO.File]::Exists((Join-Path $caseRoot 'sleeper.finished')) | Should -BeFalse
+            $log | Should -Match 'Timed out draining output.*pipes\.Tests\.ps1'
+            $log | Should -Match 'inherited stdout'
+            $log | Should -Match 'inherited stderr'
+            foreach ($name in 'stdout.log', 'stderr.log') {
+                $logPath = Join-Path $runRoot "1/$name"
+                [IO.File]::Exists($logPath) | Should -BeTrue
+                [IO.File]::Delete($logPath)
+                [IO.File]::Exists($logPath) | Should -BeFalse
+            }
+            [IO.File]::Exists((Join-Path $caseRoot 'sleeper.finished')) | Should -BeFalse
+        } finally {
+            # Windows can remove the worker directory after the sleeper exits.
+            if ([IO.File]::Exists($ready)) {
+                $process = Get-Process -Id ([int][IO.File]::ReadAllText($ready)) -ErrorAction SilentlyContinue
+                if ($process) {
+                    try {
+                        if (-not $process.HasExited) { $process.Kill($true) }
+                        if (-not $process.WaitForExit(5000)) { throw 'Sleeper did not exit during cleanup.' }
+                    } finally {
+                        $process.Dispose()
+                    }
+                }
+            }
+            [IO.Directory]::Delete($runRoot, $true)
+        }
+    }
+
+    It 'accepts a passing file and a skipped-only file with <Jobs> jobs' -ForEach @(@{ Jobs = 1 }, @{ Jobs = 2 }) {
+        $pass = Join-Path $fixture 'pass.Tests.ps1'
+        $skip = Join-Path $fixture 'skip.Tests.ps1'
+        [IO.File]::WriteAllText($pass, "Describe 'pass' { It 'passes' { 1 | Should -Be 1 } }")
+        [IO.File]::WriteAllText($skip, "Describe 'skip' { It 'skips' -Skip {} }")
+
+        $log = Invoke-PesterTestFile @options -Path @($pass, $skip) -Jobs $Jobs 6>&1 | Out-String
+        if ($Jobs -eq 2) { $log | Should -Match 'Tests Passed: 1, Failed: 0, Skipped: 1' }
+    }
+
+    It 'rejects an all-skipped suite with <Jobs> jobs' -ForEach @(@{ Jobs = 1 }, @{ Jobs = 2 }) {
+        $tests = foreach ($name in 'first', 'second') {
+            $file = Join-Path $fixture "$name.Tests.ps1"
+            [IO.File]::WriteAllText($file, "Describe 'skip' { It 'skips' -Skip {} }")
+            $file
+        }
+        $expected = if ($Jobs -eq 1) { '*exited with code 1*' } else { '*Pester did not run any passing tests*' }
+        { Invoke-PesterTestFile @options -Path $tests -Jobs $Jobs } | Should -Throw $expected
     }
 
     It 'runs the next file as soon as a slot frees and prints each log as a block' {
@@ -157,11 +278,14 @@ Describe 'failing teardown' {
         $log | Should -Match 'Tests Passed: 2, Failed: 0, Skipped: 0\. Failed blocks: 1, failed containers: 0, failed files: 1/2\.'
     }
 
-    It 'reports a failing Pester file and still runs every selected file' {
+    It 'reports a <Case> Pester file and still runs every selected file' -ForEach @(
+        @{ Case = 'failing'; Content = "Describe 'fail' { It 'fails' { 1 | Should -Be 2 } }"; Failed = 1 }
+        @{ Case = 'zero-test'; Content = ''; Failed = 0 }
+    ) {
         $pass = Join-Path $fixture 'pass.Tests.ps1'
         $fail = Join-Path $fixture 'fail.Tests.ps1'
         [IO.File]::WriteAllText($pass, "Describe 'pass' { It 'passes' { 1 | Should -Be 1 } }")
-        [IO.File]::WriteAllText($fail, "Describe 'fail' { It 'fails' { 1 | Should -Be 2 } }")
+        [IO.File]::WriteAllText($fail, $Content)
         $messages = [Collections.Generic.List[string]]::new()
         {
             Invoke-PesterTestFile @options -Path @($fail, $pass) -Jobs 2 6>&1 |
@@ -169,7 +293,8 @@ Describe 'failing teardown' {
         } | Should -Throw '*Pester failed in 1 of 2 test files*'
         $log = $messages -join "`n"
         $log | Should -Match '\[failed\] \[1/2\] fail\.Tests\.ps1'
-        $log | Should -Match 'Tests Passed: 1, Failed: 1, Skipped: 0'
+        $log | Should -Match "Tests Passed: 1, Failed: $Failed, Skipped: 0"
+        $log | Should -Match 'Child exited with code 1'
         $log | Should -Match ([regex]::Escape($fail))
     }
 
@@ -214,7 +339,7 @@ if ($file.EndsWith('exit.Tests.ps1')) { exit 17 }
         $log | Should -Match '==> \[9/9\] pass\.Tests\.ps1'
     }
 
-    It 'terminates the active process tree if the scheduler stops while reporting another worker' {
+    It 'prints partial output and terminates the active process tree if reporting another worker fails' {
         $fakeChild = Join-Path $caseRoot 'tree-child.ps1'
         [IO.File]::WriteAllText($fakeChild, @'
 param($PathsFile, $SummaryPath, [switch]$Grandchild)
@@ -229,6 +354,8 @@ if ($Grandchild) {
 $file = (ConvertFrom-Json ([IO.File]::ReadAllText($PathsFile)) -NoEnumerate)[0]
 if ($file.EndsWith('long.Tests.ps1')) {
     [IO.File]::WriteAllText((Join-Path $PSScriptRoot 'worker.pid'), "$PID")
+    [Console]::Out.Write('partial worker stdout')
+    [Console]::Error.Write('partial worker stderr')
     $start = [Diagnostics.ProcessStartInfo]::new((Get-Process -Id $PID).Path)
     $start.UseShellExecute = $false
     foreach ($argument in '-NoProfile', '-NonInteractive', '-File', $PSCommandPath, '-Grandchild') {
@@ -259,7 +386,15 @@ $summary = @{
         Mock Write-Host { throw 'Stopped while reporting short worker.' } -ParameterFilter {
             $Object -like '==>*short.Tests.ps1*'
         }
-        { Invoke-PesterTestFile @options -Path $tests -Jobs 2 } | Should -Throw '*Stopped while reporting short worker*'
+        $console = [Console]::Out
+        $output = [IO.StringWriter]::new()
+        try {
+            [Console]::SetOut($output)
+            { Invoke-PesterTestFile @options -Path $tests -Jobs 2 } | Should -Throw '*Stopped while reporting short worker*'
+        } finally {
+            [Console]::SetOut($console)
+            $output.Dispose()
+        }
 
         foreach ($name in 'worker.pid', 'grandchild.pid') {
             $childId = [int][IO.File]::ReadAllText((Join-Path $caseRoot $name))
@@ -268,5 +403,7 @@ $summary = @{
                 try { $process.WaitForExit(5000) | Should -BeTrue } finally { $process.Dispose() }
             }
         }
+        $log = $output.ToString()
+        $log | Should -Match '(?s)\[interrupted\] \[1/2\] long\.Tests\.ps1.*partial worker stdout.*partial worker stderr'
     }
 }
