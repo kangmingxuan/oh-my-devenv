@@ -7,6 +7,11 @@ versioning and release policy lives in
 
 ## [Unreleased]
 
+## [1.0.1] - 2027-01-02
+
+Patch release with Arch Linux and apt package-installer fixes plus parallel Unix
+and Windows test runners.
+
 ### Changed
 
 - The Unix smoke runner supports listing phases, selecting individual phases,
@@ -18,11 +23,12 @@ versioning and release policy lives in
 ### Fixed
 
 - The apt installer rejects package tokens with leading `-` or invalid
-  characters and passes `--` before the package names. On Debian and Ubuntu,
-  the `install-apt-packages.sh` hash reruns `run_onchange_` hook 20 once. The
-  hash also reruns hook 22 once on supported apt desktop platforms when
-  `desktopBaseline = true`. This change leaves the triggers for all other Unix
-  and Windows `run_once_` and `run_onchange_` hooks intact.
+  characters and passes `--` before the package names. On systems that use the
+  apt package-manager branch, the `install-apt-packages.sh` hash reruns
+  `run_onchange_` hook 20 once. The hash also reruns hook 22 once on supported
+  apt desktop platforms when `desktopBaseline = true`. This change leaves the
+  triggers for all other Unix and Windows `run_once_` and `run_onchange_` hooks
+  intact.
 - Added `libatomic` to `bootstrap/manifests/system/pacman-packages.txt` so
   `mise`-managed Node.js finds `libatomic.so.1` on Arch Linux after the GCC 16
   packaging split. On Arch-family systems, the updated manifest hash reruns
@@ -1500,7 +1506,8 @@ Before the next apply, migrate manually:
   again when the mise configuration changes, and the environment check reports
   stale uv tool environments.
 
-[Unreleased]: https://github.com/kangmingxuan/oh-my-devenv/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/kangmingxuan/oh-my-devenv/compare/v1.0.1...HEAD
+[1.0.1]: https://github.com/kangmingxuan/oh-my-devenv/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/kangmingxuan/oh-my-devenv/compare/v0.21.0...v1.0.0
 [0.21.0]: https://github.com/kangmingxuan/oh-my-devenv/compare/v0.20.2...v0.21.0
 [0.20.2]: https://github.com/kangmingxuan/oh-my-devenv/compare/v0.20.1...v0.20.2
