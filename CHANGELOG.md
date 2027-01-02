@@ -12,6 +12,8 @@ versioning and release policy lives in
 - The Unix smoke runner supports listing phases, selecting individual phases,
   and running phases in parallel. Each phase uses a separate Bash process and
   temporary home.
+- The Windows Pester runner, `Invoke-Tests.ps1`, supports `-Jobs <N>` to run
+  test files in parallel with isolated environments.
 
 ### Fixed
 

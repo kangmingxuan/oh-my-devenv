@@ -613,8 +613,10 @@ the pull request cannot merge.
   `omd uninstall --confirm --no-backup`, verifies launcher removal, and checks
   that `omd check` reports the missing managed files, launcher, and mise
   toolchain.
-- `unit-tests-windows` runs `bootstrap/windows/tests/Invoke-Tests.ps1 -CI`.
-  It lints the PowerShell helpers, profile, and rendered hooks, and runs Pester.
+- `unit-tests-windows` runs `bootstrap/windows/tests/Invoke-Tests.ps1 -CI` with
+  parallel Pester jobs in isolated processes. The worker count is set in
+  [the CI workflow](../.github/workflows/ci.yml). The job lints the PowerShell
+  helpers, profile, and rendered hooks.
   Pester includes a stubbed full apply to a temporary destination with an
   isolated profile, backup root, and User Path registry key.
 - `apply-windows` applies, reapplies, uninstalls, and restores the configuration

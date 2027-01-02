@@ -2,6 +2,7 @@
 [CmdletBinding()]
 param(
     [string[]]$Path = @($PSScriptRoot),
+    [ValidateRange(1, [int]::MaxValue)][int]$Jobs = 1,
     [switch]$SkipLint,
     [switch]$SkipPester,
     [switch]$CI
@@ -18,6 +19,7 @@ $helpers = Split-Path -Parent $PSScriptRoot
 $source = [IO.Path]::GetFullPath((Join-Path $helpers '../..'))
 . (Join-Path $helpers 'common.ps1')
 . (Join-Path $helpers 'stack-selection.ps1')
+. (Join-Path $PSScriptRoot 'TestRunner.ps1')
 
 if (-not $SkipLint -or -not $SkipPester) {
     $chezmoi = Get-PathApplication -Name chezmoi -Optional
@@ -29,7 +31,7 @@ if (-not $SkipLint -or -not $SkipPester) {
 Write-Host "PowerShell $($PSVersionTable.PSVersion) at $PSHOME"
 Write-Host "Effective execution policy: $(Get-ExecutionPolicy)"
 
-$tempRoot = [IO.Directory]::CreateTempSubdirectory('oh-my-devenv-win-tests-')
+$tempRoot = [IO.Directory]::CreateTempSubdirectory('omd-tests-')
 try {
     if (-not $SkipLint) {
         if (-not (Get-Module -ListAvailable -Name PSScriptAnalyzer)) {
@@ -109,72 +111,9 @@ try {
             $analyzerModulePath = if ([IO.File]::Exists($analyzerManifest)) { $analyzerManifest } else { $analyzerModule[0].Path }
         }
 
-        $testPaths = @($Path | ForEach-Object { (Resolve-Path -LiteralPath $_).ProviderPath })
-        $pathsFile = Join-Path $tempRoot.FullName 'test-paths.json'
-        [IO.File]::WriteAllText($pathsFile, (ConvertTo-Json -InputObject $testPaths -Compress))
-        $testHome = [IO.Directory]::CreateDirectory((Join-Path $tempRoot.FullName 'home')).FullName
-        $testLocalData = [IO.Directory]::CreateDirectory((Join-Path $testHome 'AppData/Local')).FullName
-        $testRoamingData = [IO.Directory]::CreateDirectory((Join-Path $testHome 'AppData/Roaming')).FullName
-        $environment = @{
-            NO_COLOR = '1'
-            HOME = $testHome
-            USERPROFILE = $testHome
-            LOCALAPPDATA = $testLocalData
-            APPDATA = $testRoamingData
-            XDG_CONFIG_HOME = $null
-            XDG_DATA_HOME = $null
-            XDG_STATE_HOME = $null
-            XDG_CACHE_HOME = $null
-            GIT_DIR = $null
-            GIT_WORK_TREE = $null
-            GIT_INDEX_FILE = $null
-            GIT_OBJECT_DIRECTORY = $null
-            GIT_ALTERNATE_OBJECT_DIRECTORIES = $null
-            GIT_COMMON_DIR = $null
-            GIT_CONFIG_GLOBAL = Join-Path $tempRoot.FullName 'gitconfig'
-            GIT_CONFIG_NOSYSTEM = '1'
-            GIT_CONFIG_COUNT = $null
-            GIT_CONFIG_PARAMETERS = $null
-            GOPATH = $null
-            GOBIN = $null
-        }
-        # Launch Pester in a fresh pwsh process so $HOME initializes from the
-        # isolated USERPROFILE and matches child processes spawned by the tests.
-        $pesterRunner = Join-Path $tempRoot.FullName 'run-pester.ps1'
-        [IO.File]::WriteAllText($pesterRunner, @'
-param(
-    [Parameter(Mandatory)][string]$ModulePath,
-    [Parameter(Mandatory)][string]$PathsFile,
-    [string]$AnalyzerModulePath,
-    [switch]$CI
-)
-
-Set-StrictMode -Version Latest
-$ErrorActionPreference = 'Stop'
-
-if ($AnalyzerModulePath) {
-    Import-Module -Name $AnalyzerModulePath -Force
-}
-Import-Module -Name $ModulePath -Force
-[string[]]$testPaths = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($PathsFile)) -NoEnumerate
-$configuration = New-PesterConfiguration
-$configuration.Run.Path = $testPaths
-$configuration.Run.PassThru = $true
-$configuration.Run.Exit = $false
-$configuration.Output.Verbosity = 'Detailed'
-if ($CI) {
-    $configuration.TestResult.Enabled = $true
-}
-$pester = Invoke-Pester -Configuration $configuration
-if (-not $pester -or $pester.PassedCount -eq 0 -or $pester.FailedCount -gt 0 -or
-    $pester.FailedBlocksCount -gt 0 -or $pester.FailedContainersCount -gt 0 -or
-    $pester.Result -ne 'Passed') {
-    throw 'Pester did not complete successfully with at least one passing test.'
-}
-'@)
         $pesterArguments = @(
-            '-NoProfile', '-NonInteractive', '-File', $pesterRunner,
-            '-ModulePath', $pesterModulePath, '-PathsFile', $pathsFile
+            '-NoProfile', '-NonInteractive', '-File', (Join-Path $PSScriptRoot 'Invoke-PesterChild.ps1'),
+            '-ModulePath', $pesterModulePath
         )
         if ($analyzerModulePath) {
             $pesterArguments += @('-AnalyzerModulePath', $analyzerModulePath)
@@ -182,8 +121,8 @@ if (-not $pester -or $pester.PassedCount -eq 0 -or $pester.FailedCount -gt 0 -or
         if ($CI) {
             $pesterArguments += '-CI'
         }
-        $null = Invoke-NativeCommand -Executable (Join-Path $PSHOME 'pwsh.exe') -Arguments $pesterArguments `
-            -Environment $environment -WorkingDirectory $tempRoot.FullName -Live
+        Invoke-PesterTestFile -Path $Path -Jobs $Jobs -Executable (Join-Path $PSHOME 'pwsh.exe') `
+            -PesterArguments $pesterArguments -TempRoot $tempRoot.FullName
     }
 } finally {
     try {
